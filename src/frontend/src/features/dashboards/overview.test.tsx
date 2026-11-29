@@ -647,7 +647,17 @@ it('resolves shared watchlist pins once, preserves order, and hides unavailable 
   expect(screen.queryByText('Hidden by filter')).toBeNull();
   expect(metadata).toHaveBeenCalledTimes(1);
   expect(details).not.toHaveBeenCalled();
-  await user.click(widget.getByRole('button', { name: 'View health for Zulu app' }));
+  const trigger = widget.getByRole('button', { name: 'View health for Zulu app' });
+  await user.hover(trigger);
+  const preview = within(await screen.findByRole('dialog', { name: 'Zulu app' }));
+  expect(preview.getByText('Degraded')).toBeVisible();
+  await user.unhover(trigger);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Zulu app' })).toBeNull());
+  await user.hover(trigger);
+  const reopened = within(await screen.findByRole('dialog', { name: 'Zulu app' }));
+  expect(details).not.toHaveBeenCalled();
+  await user.click(reopened.getByRole('button', { name: 'View details' }));
+  expect(await screen.findByRole('dialog', { name: 'Health details' })).toBeVisible();
   await waitFor(() => expect(details).toHaveBeenCalledTimes(1));
 });
 

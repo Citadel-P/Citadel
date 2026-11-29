@@ -57,7 +57,7 @@ services:
         fi
         exec docker-entrypoint.sh "$$@"
       - --
-    command: ["postgres", "-c", "shared_buffers=128MB"]
+    command: ["postgres", "-c", "shared_buffers=64MB"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${PG_USER:-citadel}

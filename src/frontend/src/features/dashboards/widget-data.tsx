@@ -183,11 +183,12 @@ export function SupplementalTiles({ plan, ...options }: Options & { plan: Dashbo
                   <Tile tile={tile} key={tile.id} pending={groups.some((b) => b?.pending)}>
                     <ul className="divide-y">
                       {tile.settings.pins.map((pin, i) => {
+                        const { kind } = pin;
                         const batch = groups[i];
                         const row = batch?.rows.find((r) => r.id === pin.id);
-                        const Icon = CitadelIcons[pin.kind];
+                        const Icon = CitadelIcons[kind];
                         return (
-                          <li className="group flex min-h-10 items-center gap-2 py-1" key={pin.kind + pin.id}>
+                          <li className="group flex min-h-10 items-center gap-2 py-1" key={kind + pin.id}>
                             <Icon className="size-4" />
                             {!row ? (
                               batch?.pending ? (
@@ -201,27 +202,36 @@ export function SupplementalTiles({ plan, ...options }: Options & { plan: Dashbo
                               'Outside current filter.'
                             ) : (
                               <>
-                                <Link className="table-link flex-1 truncate" to={sourcePath(pin.kind, row)}>
+                                <Link className="table-link flex-1 truncate" to={sourcePath(kind, row)}>
                                   {row.name}
                                 </Link>
                                 <StateIndicator
-                                  kind={pin.kind === 'Platform' ? 'platform' : undefined}
+                                  kind={kind === 'Platform' ? 'platform' : undefined}
                                   value={row.status}
                                 />
                                 {row.status}
-                                {pin.kind !== 'Platform' && row.platformId && (
+                                {kind !== 'Platform' && row.platformId && (
                                   <HealthCard
-                                    title="Workload health"
+                                    title={row.name}
                                     resourceName={row.name}
                                     triggerLabel={'View health for ' + row.name}
                                     trigger={<Activity className="size-4" />}
                                     status={null}
-                                    summary={<WorkloadDetail kind={pin.kind} id={row.id} />}
+                                    summary={
+                                      <div className="flex items-center justify-between gap-3 text-sm">
+                                        <span className="text-muted-foreground">Workload state</span>
+                                        <span className="flex items-center gap-2">
+                                          <StateIndicator value={row.status} />
+                                          {row.status}
+                                        </span>
+                                      </div>
+                                    }
+                                    renderDetails={() => <WorkloadDetail kind={kind} id={row.id} />}
                                   />
                                 )}
                                 <ResourceMenu
-                                  path={sourcePath(pin.kind, row)}
-                                  kind={pin.kind}
+                                  path={sourcePath(kind, row)}
+                                  kind={kind}
                                   range={options.range}
                                   logs={row.canViewLogs}
                                 />
