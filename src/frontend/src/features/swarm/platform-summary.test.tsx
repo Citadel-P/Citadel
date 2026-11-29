@@ -13,6 +13,10 @@ import { createQueryClient } from '@/query-client-wrapper';
 import { useSwarmOverview } from './hooks/useSwarmOverview';
 import { SwarmPlatformSummary } from './platform-summary';
 
+/** Matches a workload status count rendered as visible text, e.g. "2 healthy". */
+const stateCount = (label: string, value: number) => (_: string, element: Element | null) =>
+  element?.tagName === 'SPAN' && element.textContent === `${value} ${label.toLowerCase()}`;
+
 const platformId = '00000000-0000-0000-0000-000000000200';
 
 describe('SwarmPlatformSummary', () => {
@@ -225,8 +229,8 @@ describe('SwarmPlatformSummary', () => {
     expect(cards[2]).toHaveTextContent('Services');
     expect(cards[2]).toHaveTextContent('4');
     expect(cards[2]).toHaveAttribute('href', `/swarm-services?platformId=${platformId}`);
-    expect(within(cards[2]).getByLabelText('Healthy: 1')).toBeVisible();
-    expect(within(cards[2]).getByLabelText('Failed: 1')).toBeVisible();
+    expect(within(cards[2]).getByText(stateCount('Healthy', 1))).toBeVisible();
+    expect(within(cards[2]).getByText(stateCount('Failed', 1))).toBeVisible();
     expect(cards[3]).toHaveTextContent('Running tasks');
     expect(cards[4]).toHaveTextContent('Networks');
     expect(cards[4]).toHaveTextContent('2');

@@ -4,7 +4,7 @@ import { workloadHealthColumn, useHealthColumn } from '@/features/workload-healt
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { StateBadge } from '@/components/custom/state-badge';
-import { DataTable, DataTableEmptyState } from '@/components/ui/data-table';
+import { DataTable, DataTableEmptyState, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import {
   AutoUpdateStatus,
   ImageUpdateState,
@@ -76,7 +76,8 @@ const columns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

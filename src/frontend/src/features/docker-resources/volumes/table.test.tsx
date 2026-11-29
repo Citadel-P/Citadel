@@ -99,7 +99,7 @@ it('filters volume backup coverage in the shared toolbar and follows new snapsho
   expect(screen.queryByText('protected-data')).not.toBeInTheDocument();
   expect(screen.getByText('unknown-data')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Remove Coverage unavailable backup filter' }));
-  expect(screen.getByText('No volumes match the current filters.')).toBeVisible();
+  expect(screen.getByText('No volumes match your search or filters')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Remove Protected backup filter' }));
   expect(screen.getByText('protected-data')).toBeVisible();
   expect(screen.getByText('unprotected-data')).toBeVisible();

@@ -1,7 +1,7 @@
 import { ImageReferenceDialog, type ImageReferenceAction } from './reference-actions';
 import { ImageUpdateStatus } from './update-status';
 import { ImageUsedBy } from './used-by';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { ImageView, PlatformType, ResourceControlState } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef, type CellContext } from '@tanstack/react-table';
@@ -31,12 +31,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 export const ImagesTable = ({
   items,
   isLoading,
-  isFiltered,
   actions,
 }: {
   items: ImageView[];
   isLoading: boolean;
-  isFiltered?: boolean;
   actions: Record<
     string,
     React.FC<{ resource: ImageView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
@@ -68,20 +66,7 @@ export const ImagesTable = ({
 
   return (
     <>
-      <DataTable
-        columns={cols}
-        data={items}
-        isLoading={isLoading}
-        onSelectionChange={setSelectedResources}
-        emptyState={
-          isFiltered
-            ? {
-                title: 'No images match the current filters.',
-                description: 'Adjust the search or turn off Updates available.',
-              }
-            : undefined
-        }
-      />
+      <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
       {referenceAction && (
         <ImageReferenceDialog
           image={referenceAction.image}
@@ -110,7 +95,8 @@ const columns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

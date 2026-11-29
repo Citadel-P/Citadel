@@ -1,4 +1,4 @@
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { NetworkView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
@@ -34,10 +34,8 @@ export const NetworksTable = ({
   items,
   actions,
   isLoading,
-  isFiltered,
 }: {
   isLoading: boolean;
-  isFiltered?: boolean;
   items: NetworkView[];
   actions: Record<
     string,
@@ -88,14 +86,6 @@ export const NetworksTable = ({
         data={items}
         getRowId={networkRowId}
         isLoading={isLoading}
-        emptyState={
-          isFiltered
-            ? {
-                title: 'No networks match the current filters.',
-                description: 'Adjust the search or clear the network filters.',
-              }
-            : undefined
-        }
         onSelectionChange={setSelectedResources}
       />
       {focused && (
@@ -129,7 +119,8 @@ const columns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

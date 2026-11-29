@@ -210,6 +210,8 @@ interface HeaderOptions {
   title?: string;
   /** Override subtitle */
   subtitle?: string;
+  /** Plural name of the listed items when it differs from the title, e.g. "Backup Policies" on Backups. */
+  itemLabel?: string;
   /** Whether to show the search field. Defaults to true. */
   showSearch?: boolean;
   /** Whether to show the "Add" button. Defaults to true. */

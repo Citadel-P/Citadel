@@ -12,6 +12,10 @@ import {
   PlatformStatsTab,
 } from './platform-stats';
 
+/** Matches a workload status count rendered as visible text, e.g. "2 healthy". */
+const stateCount = (label: string, value: number) => (_: string, element: Element | null) =>
+  element?.tagName === 'SPAN' && element.textContent === `${value} ${label.toLowerCase()}`;
+
 vi.mock('@/features/swarm/hooks/useSwarmOverview', () => ({
   useSwarmOverview: () => ({ overview: undefined, isLoading: false, error: undefined }),
 }));
@@ -432,16 +436,16 @@ describe('platform disk statistics', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByLabelText('Running: 4')).toBeVisible();
-    expect(screen.getByLabelText('Healthy: 2')).toBeVisible();
-    expect(screen.getByLabelText('Healthy: 3')).toBeVisible();
-    expect(screen.getAllByLabelText('Paused: 1')).toHaveLength(2);
+    expect(screen.getByText(stateCount('Running', 4))).toBeVisible();
+    expect(screen.getByText(stateCount('Healthy', 2))).toBeVisible();
+    expect(screen.getByText(stateCount('Healthy', 3))).toBeVisible();
+    expect(screen.getAllByText(stateCount('Paused', 1))).toHaveLength(2);
     expect(screen.getByRole('link', { name: /Containers/ }).querySelector('svg')).toHaveClass('text-emerald-500');
     expect(screen.getByRole('link', { name: /Deployments/ }).querySelector('svg')).toHaveClass('text-sky-500');
     expect(screen.getByRole('link', { name: /Backups/ })).toHaveAttribute('href', '/backup-policies');
-    expect(screen.getByLabelText('Volume policies: 1')).toBeVisible();
-    expect(screen.getByLabelText('Stack policies: 1')).toBeVisible();
-    expect(screen.getByLabelText('Deployment policies: 1')).toBeVisible();
+    expect(screen.getByText(stateCount('Volume policies', 1))).toBeVisible();
+    expect(screen.getByText(stateCount('Stack policies', 1))).toBeVisible();
+    expect(screen.getByText(stateCount('Deployment policies', 1))).toBeVisible();
     expect(screen.getByRole('link', { name: /Stacks/ }).querySelector('svg')).toHaveClass('text-violet-500');
     expect(screen.getByRole('link', { name: /Images/ }).querySelector('svg')).toHaveClass('text-orange-500');
     expect(screen.getByRole('link', { name: /Volumes/ }).querySelector('svg')).toHaveClass('text-amber-500');

@@ -14,7 +14,7 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { TagChips } from '@/features/tags/components';
 import { useSelectedResources } from '@/lib/atoms';
 import { getTaskName } from '@/lib/utils';
@@ -49,11 +49,9 @@ export const SwarmServicesTable = ({
   items,
   actions,
   isLoading,
-  isFiltered,
 }: {
   items: ManagedSwarmServiceView[];
   isLoading: boolean;
-  isFiltered?: boolean;
   actions: SwarmServiceActions;
 }) => {
   const [, setSelected] = useSelectedResources<ManagedSwarmServiceView>('SwarmService');
@@ -94,14 +92,6 @@ export const SwarmServicesTable = ({
       enableRowSelection={isServiceRow}
       enableSubRowSelection={false}
       onSelectionChange={onSelectionChange}
-      emptyState={
-        isFiltered
-          ? {
-              title: 'No services match the current filters.',
-              description: 'Adjust the search and filters.',
-            }
-          : { title: 'No managed Services found.' }
-      }
     />
   );
 };
@@ -111,7 +101,8 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all Services"
       />

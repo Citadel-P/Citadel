@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
 import type { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { AlertRuleStatus, AlertType, type AlertRuleListItem } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { useSelectedResources } from '@/lib/atoms';
@@ -63,7 +63,8 @@ function columns(actions: RuleActions): ColumnDef<StockFeatures, RuleTableRow>[]
       id: 'select',
       header: ({ table }) => (
         <Checkbox
-          checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+          checked={pageSelectionState(table)}
+          disabled={!canSelectPageRows(table)}
           onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
           aria-label="Select all rules"
         />

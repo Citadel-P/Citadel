@@ -11,6 +11,8 @@ import { useLocalStorage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { Plus } from 'lucide-react';
 import { useState, useEffect } from 'react';
+import { DataTableEmptyStateProvider } from '@/components/ui/data-table';
+import { resourceEmptyState } from './resource-empty-state';
 import { useNavigate, useParams } from 'react-router';
 import { ResourceHeader } from './resource-header';
 import { TabElement, TabbedResourceComponents } from './types';
@@ -28,6 +30,11 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
   const navigate = useNavigate();
   const { platformId = '', tab: routeSegment } = useParams();
   const [search, setSearch] = useState('');
+  const [searchKey, setSearchKey] = useState(0);
+  const clearSearch = () => {
+    setSearch('');
+    setSearchKey((key) => key + 1);
+  };
   const [_, setSelected] = useSelectedResources(type);
 
   const tabs = Components.Tabs;
@@ -85,6 +92,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
           icon={Components.Icon}
           title={header.title}
           subtitle={header.subtitle}
+          itemLabel={header.itemLabel}
           variant={header.variant}
           Details={header.Details}
           showSearch={showTopSearch}
@@ -96,6 +104,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
           Extra={header.Extra}
           Actions={header.Actions}
           onSearch={setSearch}
+          searchKey={searchKey}
           onAdd={() => navigate('./add')}
         />
 
@@ -134,6 +143,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
               )}>
               {showTabSearch && (
                 <SearchField
+                  key={searchKey}
                   placeholder={tabHeader.searchPlaceholder}
                   onSearch={(q) => {
                     tabHeader.onSearch?.(q);
@@ -164,7 +174,23 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
           {/* Content */}
           {tabs.map((t) => (
             <TabsContent key={t.label} value={t.label}>
-              <TabContentWrapper key={t.label} tab={t} Components={Components} search={search} />
+              <DataTableEmptyStateProvider
+                value={resourceEmptyState({
+                  label: t.label,
+                  Icon: Components.Icon,
+                  isFiltered: Boolean(search.trim()),
+                  onClearFilters: clearSearch,
+                  add:
+                    (t.Header?.showAdd ?? header.showAdd)
+                      ? {
+                          title: t.Header?.addButtonTitle ?? header.addButtonTitle ?? `Add ${type}`,
+                          disabled: addDisabled,
+                          onAdd: () => navigate(t.Header?.addButtonUrl ?? './add'),
+                        }
+                      : undefined,
+                })}>
+                <TabContentWrapper key={t.label} tab={t} Components={Components} search={search} />
+              </DataTableEmptyStateProvider>
             </TabsContent>
           ))}
         </Tabs>

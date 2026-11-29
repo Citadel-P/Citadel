@@ -17,7 +17,7 @@ import {
 } from '@tanstack/react-table';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
 import { TableSkeletonRows } from './table-skeleton';
@@ -31,8 +31,34 @@ const features = {
 
 export interface DataTableEmptyState {
   title: string;
-  description?: string;
+  description?: ReactNode;
+  /** Decorative icon shown above the title. */
+  icon?: ReactNode;
+  /** Next step, such as an Add or Clear filters button. */
+  action?: ReactNode;
 }
+
+/**
+ * Default empty state for tables rendered on a page, e.g. a resource list. A table's own
+ * `emptyState` prop takes precedence, and tables nested inside rows do not inherit it.
+ */
+const DataTableEmptyStateContext = createContext<DataTableEmptyState | undefined>(undefined);
+
+type SelectableTable = {
+  getRowModel: () => { flatRows: { getCanSelect: () => boolean }[] };
+  getIsAllPageRowsSelected: () => boolean;
+  getIsSomePageRowsSelected: () => boolean;
+};
+
+/** Whether any row on the page can be selected; disable "Select all" otherwise. */
+export const canSelectPageRows = (table: SelectableTable) =>
+  table.getRowModel().flatRows.some((row) => row.getCanSelect());
+
+/** "Select all" checkbox state; unchecked when no row on the page can be selected. */
+export const pageSelectionState = (table: SelectableTable): boolean | 'indeterminate' =>
+  canSelectPageRows(table) &&
+  (table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate'));
+export const DataTableEmptyStateProvider = DataTableEmptyStateContext.Provider;
 
 interface DataTableProps<TData extends Identifiable> {
   columns: ColumnDef<StockFeatures, TData>[];
@@ -65,6 +91,8 @@ export function DataTable<TData extends Identifiable>({
   onSelectionChange,
   emptyState,
 }: DataTableProps<TData>) {
+  const pageEmptyState = useContext(DataTableEmptyStateContext);
+  const empty = emptyState ?? pageEmptyState;
   const [sorting, setSorting] = useState<SortingState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [expanded, setExpanded] = useLocalStorage<ExpandedState>(expansionStorageKey, {}, normalizeExpandedRows);
@@ -123,57 +151,72 @@ export function DataTable<TData extends Identifiable>({
   }, [selectedModelRows]);
 
   return (
-    <div data-slot="data-table">
-      {isLoading && !data.length && (
-        <span role="status" className="sr-only">
-          Loading rows…
-        </span>
-      )}
-      <Table aria-busy={isLoading && !data.length}>
-        <TableHeader>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id}>
-              {headerGroup.headers.map((header) => {
-                return (
-                  <TableHead key={header.id} className={columnClassName(header.column.id)}>
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                );
-              })}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {table.getRowModel().rows?.length ? (
-            table.getRowModel().rows.map((row) => (
-              <TableRow
-                key={row.id}
-                data-state={row.getIsSelected() && 'selected'}
-                className={cn('group/rowid', getRowClassName?.(row))}>
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id} className={columnClassName(cell.column.id)}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                ))}
+    <DataTableEmptyStateProvider value={undefined}>
+      <div data-slot="data-table">
+        {isLoading && !data.length && (
+          <span role="status" className="sr-only">
+            Loading rows…
+          </span>
+        )}
+        <Table aria-busy={isLoading && !data.length}>
+          <TableHeader>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <TableRow key={headerGroup.id}>
+                {headerGroup.headers.map((header) => {
+                  return (
+                    <TableHead key={header.id} className={columnClassName(header.column.id)}>
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    </TableHead>
+                  );
+                })}
               </TableRow>
-            ))
-          ) : isLoading ? (
-            <TableSkeletonRows columns={table.getVisibleLeafColumns().length} />
-          ) : (
-            <TableRow className="group">
-              <TableCell colSpan={columns.length} className="h-24 border-0 px-3 text-sm">
-                <div className="flex flex-col items-center justify-center gap-1 p-4 text-center">
-                  <div className="text-sm font-medium text-foreground">{emptyState?.title ?? 'No results.'}</div>
-                  {emptyState?.description && (
-                    <div className="text-xs text-muted-foreground">{emptyState.description}</div>
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {table.getRowModel().rows?.length ? (
+              table.getRowModel().rows.map((row) => (
+                <TableRow
+                  key={row.id}
+                  data-state={row.getIsSelected() && 'selected'}
+                  className={cn('group/rowid', getRowClassName?.(row))}>
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id} className={columnClassName(cell.column.id)}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : isLoading ? (
+              <TableSkeletonRows columns={table.getVisibleLeafColumns().length} />
+            ) : (
+              <TableRow className="group">
+                <TableCell colSpan={columns.length} className="h-24 border-0 px-3 text-sm whitespace-normal">
+                  <div
+                    data-slot="data-table-empty"
+                    className={cn(
+                      'flex flex-col items-center justify-center gap-1 p-4 text-center',
+                      (empty?.icon || empty?.action) && 'gap-1.5 py-10',
+                    )}>
+                    {empty?.icon && (
+                      <div
+                        aria-hidden="true"
+                        className="mb-1 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-5">
+                        {empty.icon}
+                      </div>
+                    )}
+                    <div className="text-sm font-medium text-foreground">{empty?.title ?? 'No results.'}</div>
+                    {empty?.description && (
+                      <div className="max-w-md text-xs text-muted-foreground">{empty.description}</div>
+                    )}
+                    {empty?.action && <div className="mt-2">{empty.action}</div>}
+                  </div>
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+    </DataTableEmptyStateProvider>
   );
 }
 

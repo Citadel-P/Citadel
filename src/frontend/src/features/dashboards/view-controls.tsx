@@ -23,7 +23,7 @@ export function DashboardView({
   return (
     <ClearScopeContext.Provider value={() => setTags([])}>
       {config.widgets.length > 0 && (
-        <div className="dashboard-view-controls mb-3 flex flex-wrap items-center justify-end gap-2 rounded-lg border bg-card p-2">
+        <div className="dashboard-view-controls mb-3 flex flex-wrap items-center justify-end gap-2">
           {config.widgets.some((w) => w.settings.kind === 'Metrics') && <RangeField value={range} change={setRange} />}
           <ScopeField value={tags} change={setTags} />
         </div>

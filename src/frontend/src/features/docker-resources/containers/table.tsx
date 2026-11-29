@@ -5,7 +5,7 @@ import { ContainerGroupHealthCell } from './group-health-cell';
 import { currentHealth } from './health';
 import { ContainerTableHealth } from './container-info/container-health-card';
 import { backupColumn, ResourceBackupCell } from '@/features/backup-policies/table-coverage';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { StockFeatures, ColumnDef, Row, flexRender } from '@tanstack/react-table';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -59,12 +59,10 @@ type PlatformResourceLimits = {
 export const ContainersTable = ({
   items,
   isLoading,
-  isFiltered,
   actions,
 }: {
   items: ContainerHealthItem[];
   isLoading: boolean;
-  isFiltered?: boolean;
   actions: Record<
     string,
     React.FC<{ resource: ContainerActionResource; onAction?: (actionKey: string, actionData?: ActionData) => void }>
@@ -109,14 +107,6 @@ export const ContainersTable = ({
       columns={cols}
       data={rows}
       isLoading={isLoading}
-      emptyState={
-        isFiltered
-          ? {
-              title: 'No containers match the current filters.',
-              description: 'Adjust the search and filters.',
-            }
-          : undefined
-      }
       getSubRows={getSubRows}
       getRowClassName={(row) =>
         row.depth > 0 ? 'bg-muted/30 even:bg-muted/30 hover:bg-muted/50 data-[state=selected]:bg-muted/60' : undefined
@@ -163,7 +153,8 @@ const columns = (
       id: 'select',
       header: ({ table }) => (
         <Checkbox
-          checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+          checked={pageSelectionState(table)}
+          disabled={!canSelectPageRows(table)}
           onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
           aria-label="Select all"
         />

@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { LicenseFeatureIndicator, LicensedFeatureDescription } from '@/components/custom/license-feature-indicator';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { Plus } from 'lucide-react';
+import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 export const ServiceAccountsTabLabel = () => {
   const { hasCapability } = useLicenseEntitlements();
@@ -105,7 +106,8 @@ const buildColumns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

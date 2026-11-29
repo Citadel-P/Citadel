@@ -7,7 +7,7 @@ import { ActionBar } from '@/components/custom/action-bar';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { useSelectedResources } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
 import { DashboardRowActions, dashboardGroupActions } from './actions';
@@ -28,7 +28,8 @@ const columns: ColumnDef<StockFeatures, DashboardSummaryView>[] = [
     header: ({ table }) => (
       <Checkbox
         aria-label="Select all dashboards on this page"
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(v) => table.toggleAllPageRowsSelected(!!v)}
       />
     ),

@@ -12,8 +12,8 @@ const EMPTY_NETWORKS: never[] = [];
 
 export const NetworkComponents: RequiredComponents = {
   Icon: Network,
-  Content: ({ items, actions, isLoading, isFiltered }) => {
-    return <NetworkViews items={items} actions={actions} isLoading={isLoading} isFiltered={isFiltered} />;
+  Content: ({ items, actions, isLoading }) => {
+    return <NetworkViews items={items} actions={actions} isLoading={isLoading} />;
   },
   DropdownActions: NetworkDropdownActions,
   GroupActions: ({ items }) => <ActionBar type="Network" items={items} actions={Object.values(NetworkGroupActions)} />,
