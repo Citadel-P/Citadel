@@ -17,16 +17,8 @@ export const PlatformComponents: RegularResourceComponents<PlatformView> = {
     addButtonUrl: '/platforms/add',
   },
 
-  Content: ({ items, actions, isLoading, isFiltered, realtimeGroup }) => {
-    return (
-      <Platforms
-        groupName={realtimeGroup}
-        items={items}
-        actions={actions}
-        isLoading={isLoading}
-        isFiltered={isFiltered}
-      />
-    );
+  Content: ({ items, actions, isLoading, realtimeGroup }) => {
+    return <Platforms groupName={realtimeGroup} items={items} actions={actions} isLoading={isLoading} />;
   },
   DropdownActions: PlatformDropdownActions,
   useData: function (): ResourceDataHookResult<any> {

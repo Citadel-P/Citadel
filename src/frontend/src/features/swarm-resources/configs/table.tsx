@@ -92,13 +92,7 @@ export const ConfigsTable = ({
   );
   return (
     <>
-      <DataTable
-        columns={columns}
-        data={items}
-        isLoading={isLoading}
-        onSelectionChange={setSelectedResources}
-        emptyState={{ title: 'No configs found.', description: 'No configs were returned by the Swarm manager.' }}
-      />
+      <DataTable columns={columns} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
       {editing && (
         <SwarmResourceEditDialog
           resource={editing}

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
-import { canSelectPageRows, DataTable, DataTableEmptyStateProvider, pageSelectionState } from './data-table';
+import { canSelectPageRows, DataTable, pageSelectionState } from './data-table';
+import { PageEmptyStateProvider } from './empty-state';
 
 type TestRow = {
   id: string;
@@ -198,25 +199,25 @@ describe('DataTable empty state', () => {
       { id: 'nested', cell: () => <DataTable columns={nameColumn} data={[]} isLoading={false} /> },
     ];
     const { rerender } = render(
-      <DataTableEmptyStateProvider value={page}>
+      <PageEmptyStateProvider value={page}>
         <DataTable columns={nameColumn} data={[]} isLoading={false} />
-      </DataTableEmptyStateProvider>,
+      </PageEmptyStateProvider>,
     );
     expect(screen.getByText('No platforms yet')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Add Platform' })).toBeVisible();
 
     rerender(
-      <DataTableEmptyStateProvider value={page}>
+      <PageEmptyStateProvider value={page}>
         <DataTable columns={nameColumn} data={[]} isLoading={false} emptyState={{ title: 'No nodes found.' }} />
-      </DataTableEmptyStateProvider>,
+      </PageEmptyStateProvider>,
     );
     expect(screen.getByText('No nodes found.')).toBeVisible();
     expect(screen.queryByText('No platforms yet')).not.toBeInTheDocument();
 
     rerender(
-      <DataTableEmptyStateProvider value={page}>
+      <PageEmptyStateProvider value={page}>
         <DataTable columns={nested} data={[{ id: 'row', name: 'row' }]} isLoading={false} />
-      </DataTableEmptyStateProvider>,
+      </PageEmptyStateProvider>,
     );
     expect(screen.getByText('No results.')).toBeVisible();
     expect(screen.queryByText('No platforms yet')).not.toBeInTheDocument();

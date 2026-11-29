@@ -8,6 +8,7 @@ import { ServiceDropdownActions, ServiceGroupActions } from './actions';
 const { adopt, importStack, ...groupedServiceActions } = ServiceGroupActions;
 
 export const ServiceComponents: RegularResourceComponents<SwarmServiceListView> = {
+  emptyState: { title: 'No services found', description: 'The Swarm manager returned no services.' },
   Icon: Boxes,
   header: {
     title: 'Services',

@@ -257,9 +257,7 @@ export const ServicesTable = ({
           ? (selected) => setSelectedResources(selected.filter(isServiceRow).map((row) => row.service))
           : undefined
       }
-      emptyState={
-        emptyState ?? { title: 'No services found.', description: 'No services were returned by the Swarm manager.' }
-      }
+      emptyState={emptyState}
     />
   );
 };

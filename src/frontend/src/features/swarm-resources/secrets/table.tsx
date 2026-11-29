@@ -92,13 +92,7 @@ export const SecretsTable = ({
   );
   return (
     <>
-      <DataTable
-        columns={columns}
-        data={items}
-        isLoading={isLoading}
-        onSelectionChange={setSelectedResources}
-        emptyState={{ title: 'No secrets found.', description: 'No secrets were returned by the Swarm manager.' }}
-      />
+      <DataTable columns={columns} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
       {editing && (
         <SwarmResourceEditDialog
           resource={editing}

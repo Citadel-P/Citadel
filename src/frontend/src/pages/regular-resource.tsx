@@ -2,7 +2,7 @@ import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
 import { PluralResourceMap, ResourceType } from '@/api/types';
-import { DataTableEmptyStateProvider } from '@/components/ui/data-table';
+import { PageEmptyStateProvider } from '@/components/ui/empty-state';
 import TaskSheet from '@/components/custom/task-sheet';
 import { useSelectedResources } from '@/lib/atoms';
 import { useCallback, useMemo, useState, useEffect } from 'react';
@@ -80,6 +80,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
     Icon: Components.Icon,
     isFiltered,
     onClearFilters: clearFilters,
+    unfiltered: Components.emptyState,
     add: headerCfg.showAdd
       ? { title: headerCfg.addButtonTitle ?? `Add ${type}`, disabled: !capabilities?.canWrite, onAdd: handleAdd }
       : undefined,
@@ -128,7 +129,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
           />
         )}
         {showContent && (
-          <DataTableEmptyStateProvider value={emptyState}>
+          <PageEmptyStateProvider value={emptyState}>
             <Content
               key={Components.GroupActions ? String(updatesFilter) : undefined}
               items={filtered}
@@ -138,7 +139,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
               search={search}
               isFiltered={isFiltered}
             />
-          </DataTableEmptyStateProvider>
+          </PageEmptyStateProvider>
         )}
       </AppContent>
 

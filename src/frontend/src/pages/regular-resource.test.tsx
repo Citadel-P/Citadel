@@ -5,6 +5,7 @@ import type { RegularResourceComponents } from './types';
 import { renderCitadel } from '@/test/render-citadel';
 import { DataTable } from '@/components/ui/data-table';
 import { useSelectedResources } from '@/lib/atoms';
+import { RealtimeContext } from '@/lib/context/realtime-context';
 
 type Item = { id: string; name: string; status: string; update: boolean };
 const rows: Item[] = [
@@ -187,7 +188,7 @@ describe('resource list empty states', () => {
     },
     useData: () => ({ items: [], isLoading: false, capabilities: { canWrite } as never }),
   });
-  const emptyState = () => screen.getByText(/^No deployments/).closest<HTMLElement>('[data-slot="data-table-empty"]')!;
+  const emptyState = () => screen.getByText(/^No deployments/).closest<HTMLElement>('[data-slot="empty-state"]')!;
 
   it('explains an empty list and offers the page Add action', async () => {
     const { user } = renderCitadel(<View config={emptyList(true)} />);
@@ -203,6 +204,21 @@ describe('resource list empty states', () => {
     expect(within(emptyState()).queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('uses resource-specific wording only when the list is not filtered', async () => {
+    const config: RegularResourceComponents<Item> = {
+      ...components,
+      header: { showSearch: true, showAdd: false },
+      emptyState: { title: 'No deployments found', description: 'The Swarm manager returned no deployments.' },
+      useData: () => ({ items: [], isLoading: false, capabilities: undefined }),
+    };
+    const { user } = renderCitadel(<View config={config} />);
+    expect(screen.getByText('No deployments found')).toBeVisible();
+    expect(screen.getByText('The Swarm manager returned no deployments.')).toBeVisible();
+    await user.type(screen.getByPlaceholderText('Search deployments…'), 'api');
+    expect(await screen.findByText('No deployments match your search or filters')).toBeVisible();
+    expect(within(emptyState()).getByRole('button', { name: 'Clear filters' })).toBeVisible();
+  });
+
   it('clears the search and URL filters from a filtered empty list', async () => {
     const config = { ...components, header: { showSearch: true, showAdd: false, activeFilterParams: ['health'] } };
     const { user } = renderCitadel(<View config={config} />, { route: '/deployments?health=Failed&keep=yes' });
@@ -215,4 +231,23 @@ describe('resource list empty states', () => {
     expect(screen.getByPlaceholderText('Search deployments…')).toHaveValue('');
     expect(screen.getByLabelText('Location')).toHaveTextContent('?keep=yes');
   });
+});
+
+it('shows the page empty state in card lists such as Platforms', async () => {
+  const { PlatformComponents } = await import('@/features/platforms');
+  const config = {
+    ...PlatformComponents,
+    useData: () => ({ items: [], isLoading: false, capabilities: { canWrite: true } as never }),
+  } as unknown as RegularResourceComponents<never>;
+  const realtime = { liveConnectionState: 'connected', retryConnection: async () => {} } as const;
+  const { user } = renderCitadel(
+    <RealtimeContext.Provider value={realtime}>
+      <RegularResourceView Components={config} type="Platform" showTaskSheet={false} />
+    </RealtimeContext.Provider>,
+  );
+  const empty = (await screen.findByText('No platforms yet')).closest<HTMLElement>('[data-slot="empty-state"]')!;
+  expect(within(empty).getByRole('button', { name: 'Add Platform' })).toBeVisible();
+  await user.type(screen.getByPlaceholderText('Search platforms…'), 'missing');
+  expect(await screen.findByText('No platforms match your search or filters')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Clear filters' })).toBeVisible();
 });

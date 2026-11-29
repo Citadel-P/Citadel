@@ -11,7 +11,7 @@ import { useLocalStorage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { Plus } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { DataTableEmptyStateProvider } from '@/components/ui/data-table';
+import { PageEmptyStateProvider } from '@/components/ui/empty-state';
 import { resourceEmptyState } from './resource-empty-state';
 import { useNavigate, useParams } from 'react-router';
 import { ResourceHeader } from './resource-header';
@@ -174,12 +174,13 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
           {/* Content */}
           {tabs.map((t) => (
             <TabsContent key={t.label} value={t.label}>
-              <DataTableEmptyStateProvider
+              <PageEmptyStateProvider
                 value={resourceEmptyState({
                   label: t.label,
                   Icon: Components.Icon,
                   isFiltered: Boolean(search.trim()),
                   onClearFilters: clearSearch,
+                  unfiltered: Components.emptyState,
                   add:
                     (t.Header?.showAdd ?? header.showAdd)
                       ? {
@@ -190,7 +191,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
                       : undefined,
                 })}>
                 <TabContentWrapper key={t.label} tab={t} Components={Components} search={search} />
-              </DataTableEmptyStateProvider>
+              </PageEmptyStateProvider>
             </TabsContent>
           ))}
         </Tabs>

@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { FilterX, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { DataTableEmptyState } from '@/components/ui/data-table';
+import type { EmptyStateContent } from '@/components/ui/empty-state';
 
 type ResourceEmptyStateOptions = {
   /** Plural label shown in the page title, e.g. "Platforms". */
@@ -11,6 +11,8 @@ type ResourceEmptyStateOptions = {
   onClearFilters: () => void;
   /** The page's own Add action, when the page offers one. */
   add?: { title: string; disabled: boolean; onAdd: () => void };
+  /** Resource-specific wording for the unfiltered state, e.g. inventory reported by Docker. */
+  unfiltered?: { title?: string; description?: string };
 };
 
 /** Readable form of a route-style plural such as "BackupPolicies" → "Backup Policies". */
@@ -30,7 +32,8 @@ export function resourceEmptyState({
   isFiltered,
   onClearFilters,
   add,
-}: ResourceEmptyStateOptions): DataTableEmptyState {
+  unfiltered,
+}: ResourceEmptyStateOptions): EmptyStateContent {
   const name = inSentence(label);
   if (isFiltered) {
     return {
@@ -47,12 +50,14 @@ export function resourceEmptyState({
   }
   return {
     icon: Icon ? <Icon /> : undefined,
-    title: `No ${name} yet`,
-    description: add
-      ? add.disabled
-        ? `You need write access to add ${name}. Ask an administrator if you need one.`
-        : 'Get started by adding the first one.'
-      : undefined,
+    title: unfiltered?.title ?? `No ${name} yet`,
+    description: unfiltered?.description
+      ? unfiltered.description
+      : add
+        ? add.disabled
+          ? `You need write access to add ${name}. Ask an administrator if you need one.`
+          : 'Get started by adding the first one.'
+        : undefined,
     action:
       add && !add.disabled ? (
         <Button type="button" size="sm" onClick={add.onAdd}>

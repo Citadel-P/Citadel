@@ -17,10 +17,11 @@ import {
 } from '@tanstack/react-table';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
 import { TableSkeletonRows } from './table-skeleton';
+import { EmptyState, PageEmptyStateProvider, usePageEmptyState, type EmptyStateContent } from './empty-state';
 
 const features = {
   ...stockFeatures,
@@ -29,20 +30,8 @@ const features = {
   sortFns,
 };
 
-export interface DataTableEmptyState {
-  title: string;
-  description?: ReactNode;
-  /** Decorative icon shown above the title. */
-  icon?: ReactNode;
-  /** Next step, such as an Add or Clear filters button. */
-  action?: ReactNode;
-}
-
-/**
- * Default empty state for tables rendered on a page, e.g. a resource list. A table's own
- * `emptyState` prop takes precedence, and tables nested inside rows do not inherit it.
- */
-const DataTableEmptyStateContext = createContext<DataTableEmptyState | undefined>(undefined);
+/** Empty state for a table; defaults to the page's empty state (see PageEmptyStateProvider). */
+export type DataTableEmptyState = EmptyStateContent;
 
 type SelectableTable = {
   getRowModel: () => { flatRows: { getCanSelect: () => boolean }[] };
@@ -58,7 +47,6 @@ export const canSelectPageRows = (table: SelectableTable) =>
 export const pageSelectionState = (table: SelectableTable): boolean | 'indeterminate' =>
   canSelectPageRows(table) &&
   (table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate'));
-export const DataTableEmptyStateProvider = DataTableEmptyStateContext.Provider;
 
 interface DataTableProps<TData extends Identifiable> {
   columns: ColumnDef<StockFeatures, TData>[];
@@ -91,7 +79,7 @@ export function DataTable<TData extends Identifiable>({
   onSelectionChange,
   emptyState,
 }: DataTableProps<TData>) {
-  const pageEmptyState = useContext(DataTableEmptyStateContext);
+  const pageEmptyState = usePageEmptyState();
   const empty = emptyState ?? pageEmptyState;
   const [sorting, setSorting] = useState<SortingState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -151,7 +139,7 @@ export function DataTable<TData extends Identifiable>({
   }, [selectedModelRows]);
 
   return (
-    <DataTableEmptyStateProvider value={undefined}>
+    <PageEmptyStateProvider value={undefined}>
       <div data-slot="data-table">
         {isLoading && !data.length && (
           <span role="status" className="sr-only">
@@ -191,32 +179,14 @@ export function DataTable<TData extends Identifiable>({
             ) : (
               <TableRow className="group">
                 <TableCell colSpan={columns.length} className="h-24 border-0 px-3 text-sm whitespace-normal">
-                  <div
-                    data-slot="data-table-empty"
-                    className={cn(
-                      'flex flex-col items-center justify-center gap-1 p-4 text-center',
-                      (empty?.icon || empty?.action) && 'gap-1.5 py-10',
-                    )}>
-                    {empty?.icon && (
-                      <div
-                        aria-hidden="true"
-                        className="mb-1 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-5">
-                        {empty.icon}
-                      </div>
-                    )}
-                    <div className="text-sm font-medium text-foreground">{empty?.title ?? 'No results.'}</div>
-                    {empty?.description && (
-                      <div className="max-w-md text-xs text-muted-foreground">{empty.description}</div>
-                    )}
-                    {empty?.action && <div className="mt-2">{empty.action}</div>}
-                  </div>
+                  <EmptyState {...(empty ?? { title: 'No results.' })} />
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </div>
-    </DataTableEmptyStateProvider>
+    </PageEmptyStateProvider>
   );
 }
 

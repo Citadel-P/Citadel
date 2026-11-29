@@ -52,7 +52,6 @@ export function AlertRulesTable({
       enableRowSelection={isRuleRow}
       enableSubRowSelection={true}
       onSelectionChange={onSelectionChange}
-      emptyState={{ title: items.length ? 'No rules match your filters.' : 'No alert rules.' }}
     />
   );
 }

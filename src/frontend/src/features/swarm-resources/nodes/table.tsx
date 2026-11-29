@@ -168,7 +168,6 @@ export const NodesTable = ({
         enableRowSelection={(row) => isNodeRow(row)}
         enableSubRowSelection={false}
         onSelectionChange={(selected) => setSelectedResources(selected.filter(isNodeRow).map((row) => row.node))}
-        emptyState={{ title: 'No nodes found.', description: 'No nodes were returned by the Swarm manager.' }}
       />
       {editing && <NodeEditDialog resource={editing} open onOpenChange={(open) => !open && setEditing(null)} />}
     </>

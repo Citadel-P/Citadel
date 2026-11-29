@@ -26,6 +26,9 @@ interface BaseResourceComponents<T = any> {
   /** Icon displayed in the page header */
   Icon?: React.ComponentType<{ className?: string }>;
 
+  /** Wording for the unfiltered empty list; search and filter results always use the shared message. */
+  emptyState?: { title?: string; description?: string };
+
   /** Dropdown actions for table rows */
   DropdownActions?: {
     [action: string]: DropdownActionComponent<T>;

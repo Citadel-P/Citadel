@@ -74,13 +74,7 @@ export function DashboardsTable({ items, isLoading }: { items: DashboardSummaryV
   return (
     <>
       <HomeDashboardId.Provider value={homeId}>
-        <DataTable
-          columns={columns}
-          data={items}
-          isLoading={isLoading}
-          emptyState={{ title: 'No dashboards found.' }}
-          onSelectionChange={setSelected}
-        />
+        <DataTable columns={columns} data={items} isLoading={isLoading} onSelectionChange={setSelected} />
       </HomeDashboardId.Provider>
       <ActionBar type="Dashboard" items={items} actions={dashboardGroupActions} />
     </>

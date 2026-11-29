@@ -5,6 +5,7 @@ import { useTasksGroup } from './hooks/useTasksGroup';
 import { TasksTable } from './table';
 
 export const TaskComponents: RegularResourceComponents = {
+  emptyState: { title: 'No tasks found', description: 'The Swarm manager returned no tasks.' },
   Icon: CitadelIcons.Task,
   header: {
     title: 'Tasks',
