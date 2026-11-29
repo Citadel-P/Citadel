@@ -28,7 +28,11 @@ export const CopyToClipboard = ({
           copyCmd ? 'visible' : 'invisible group-hover:visible group-hover/rowid:visible focus-visible:visible',
         )}
         onClick={() => setCopyCmd(textToCopy)}>
-        {copyCmd ? <CheckCheck className="w-3 h-3 text-green-500" /> : <Clipboard className="w-3 h-3 text-primary" />}
+        {copyCmd ? (
+          <CheckCheck className="w-3 h-3 text-status-success" />
+        ) : (
+          <Clipboard className="w-3 h-3 text-primary" />
+        )}
       </button>
     </div>
   );

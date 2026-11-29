@@ -45,16 +45,16 @@ it('shows the failed run separately from the enabled policy', async () => {
   await user.unhover(enabled);
 
   const result = screen.getByRole('img', { name: 'Last run: Failed' });
-  expect(result.querySelector('svg')).toHaveClass('text-red-500');
+  expect(result.querySelector('svg')).toHaveClass('text-status-danger');
   await user.hover(result);
   expect(await screen.findByRole('tooltip')).toHaveTextContent('Failed');
 });
 
 it.each([
-  [BackupRunStatus.Succeeded, 'Succeeded', 'text-green-500'],
-  [BackupRunStatus.SucceededWithWarnings, 'Succeeded with warnings', 'text-orange-500'],
-  [BackupRunStatus.TimedOut, 'Timed out', 'text-red-500'],
-  [BackupRunStatus.Interrupted, 'Interrupted', 'text-red-500'],
+  [BackupRunStatus.Succeeded, 'Succeeded', 'text-status-success'],
+  [BackupRunStatus.SucceededWithWarnings, 'Succeeded with warnings', 'text-status-warning'],
+  [BackupRunStatus.TimedOut, 'Timed out', 'text-status-danger'],
+  [BackupRunStatus.Interrupted, 'Interrupted', 'text-status-danger'],
 ])('shows the latest %s result after a table update', (status, label, color) => {
   const view = renderCitadel(<BackupPoliciesTable items={[policy()]} actions={{}} isLoading={false} />);
   expect(screen.getByText('No runs')).toBeVisible();

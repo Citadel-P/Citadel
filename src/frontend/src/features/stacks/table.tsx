@@ -270,7 +270,7 @@ const StackGitUpdateStateRow = ({ stack, state }: { stack: StackView; state: Rec
       {remoteCommit && (
         <>
           <span className="text-muted-foreground text-xs">Available</span>
-          <span className="font-mono text-xs text-amber-600 dark:text-amber-500 truncate" title={remoteCommit}>
+          <span className="font-mono text-xs text-status-warning-foreground truncate" title={remoteCommit}>
             {formatId(remoteCommit)}
           </span>
         </>
@@ -298,7 +298,7 @@ const StackUpdateStateRow = ({ state }: { state: ImageUpdateState }) => {
         <>
           <span className="text-muted-foreground text-xs">Available</span>
           <span
-            className="font-mono text-xs text-amber-600 dark:text-amber-500 truncate"
+            className="font-mono text-xs text-status-warning-foreground truncate"
             title={state.remoteDigest ?? undefined}>
             {formatId(state.remoteDigest ?? undefined)}
           </span>

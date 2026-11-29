@@ -73,8 +73,10 @@ it('groups run and result details and opens metadata from the colored play contr
   expect(within(row).getByText('Test run')).toBeVisible();
   expect(within(row).getByText('3.0 s')).toBeVisible();
   expect(within(row).getByText('Exit code 0')).toBeVisible();
-  expect(within(button).getByRole('img', { name: 'Run: Succeeded' }).firstElementChild).toHaveClass('text-green-500');
-  expect(screen.getByRole('img', { name: 'Run: Failed' }).firstElementChild).toHaveClass('text-red-500');
+  expect(within(button).getByRole('img', { name: 'Run: Succeeded' }).firstElementChild).toHaveClass(
+    'text-status-success',
+  );
+  expect(screen.getByRole('img', { name: 'Run: Failed' }).firstElementChild).toHaveClass('text-status-danger');
   expect(actors).not.toHaveBeenCalled();
 
   button.focus();

@@ -539,7 +539,7 @@ export const PlatformResourceMetric = ({
         <Icon className={cn('h-4 w-4 text-muted-foreground', iconClassName)} />
       </span>
       <div className="min-w-0">
-        <div className="truncate text-[11px] font-medium uppercase text-muted-foreground">{label}</div>
+        <div className="truncate text-2xs font-medium uppercase text-muted-foreground">{label}</div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="truncate text-xl font-semibold tabular-nums text-foreground">{value}</span>
           {detail !== undefined && (

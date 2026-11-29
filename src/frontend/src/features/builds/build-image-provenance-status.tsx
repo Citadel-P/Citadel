@@ -46,11 +46,11 @@ export const BuildImageProvenanceStatus = ({
         className={cn(
           'flex items-center gap-1.5',
           isApplied
-            ? 'text-emerald-600'
+            ? 'text-status-success-foreground'
             : hasDesired || hasApplied
-              ? 'text-amber-600'
+              ? 'text-status-queued-foreground'
               : hasLatest
-                ? 'text-blue-600'
+                ? 'text-status-info-foreground'
                 : 'text-muted-foreground',
         )}>
         {isApplied ? <CheckCircle2 className="size-3.5" /> : <Clock3 className="size-3.5" />}

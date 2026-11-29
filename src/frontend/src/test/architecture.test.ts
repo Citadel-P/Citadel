@@ -71,3 +71,55 @@ describe('frontend dependency boundaries', () => {
     expect(violation('components/ui/button.tsx', 'lib/utils')).toBe(false);
   });
 });
+
+const RAW_PALETTE_CLASS =
+  /\b(?:text|bg|border|ring|fill|stroke|from|to|via|outline|decoration|divide|shadow|accent|caret)-(?:red|green|blue|yellow|orange|amber|emerald|rose|slate|gray|zinc|neutral|stone|sky|violet|indigo|purple|lime|teal|cyan|pink|fuchsia)-\d{2,3}\b/g;
+// Fixed sizes only; em-relative sizes (such as inline code in markdown) scale with their text.
+const ARBITRARY_FONT_SIZE = /\btext-\[\d+(?:\.\d+)?(?:px|rem)\]/g;
+// Categorical palettes: colors that identify a kind of thing, never a state.
+const PALETTE_MODULES = new Set([
+  'components/custom/category-colors.ts',
+  'components/custom/container-series-colors.ts',
+]);
+// The breadcrumb separator is collapsed to 1px on purpose; it is not part of the type scale.
+const FONT_SIZE_EXCEPTIONS = new Set(['layout/breadcrumb.tsx:text-[1px]']);
+
+function designViolations(owner: string, source: string): string[] {
+  const found: string[] = [];
+  if (!PALETTE_MODULES.has(owner)) {
+    for (const match of source.matchAll(RAW_PALETTE_CLASS)) found.push(`${owner}: ${match[0]}`);
+  }
+  for (const match of source.matchAll(ARBITRARY_FONT_SIZE)) {
+    if (!FONT_SIZE_EXCEPTIONS.has(`${owner}:${match[0]}`)) found.push(`${owner}: ${match[0]}`);
+  }
+  return found;
+}
+
+describe('design tokens', () => {
+  it('keeps raw palette colors and arbitrary font sizes out of screens and components', () => {
+    // States use components/custom/status-tone.ts; kinds of things use category-colors.ts;
+    // type sizes come from the scale in main.css.
+    const violations = sources(root).flatMap((file) =>
+      designViolations(relative(root, file).replaceAll('\\', '/'), readFileSync(file, 'utf8')),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  it('detects palette classes, variants and arbitrary sizes', () => {
+    expect(
+      designViolations(
+        'features/example.tsx',
+        "cn('bg-red-500 dark:text-green-300 hover:border-sky-500/20 text-[11px]')",
+      ),
+    ).toEqual([
+      'features/example.tsx: bg-red-500',
+      'features/example.tsx: text-green-300',
+      'features/example.tsx: border-sky-500',
+      'features/example.tsx: text-[11px]',
+    ]);
+    expect(designViolations('components/custom/category-colors.ts', "'text-sky-500'")).toEqual([]);
+    expect(
+      designViolations('features/example.tsx', "'bg-status-success text-status-danger-foreground text-2xs'"),
+    ).toEqual([]);
+  });
+});

@@ -311,7 +311,13 @@ runtime mappings across Core/Direct/Edge, not compilation alone.
 Register screens through the shared resource list/form/detail factories in
 `src/frontend/src/features/index.tsx`. Reuse FormShell/FormBuilder, resource pages,
 shared appearance tokens and semantic health colors. Avoid bespoke routing and
-refresh mechanisms where existing abstractions fit.
+refresh mechanisms where existing abstractions fit. Colors and type sizes come
+from the tokens in `src/frontend/src/main.css`. Map resource, run and health
+states to status tones in `components/custom/status-resolver.ts` and render them
+with `StateIndicator`/`StateBadge` or the classes in `status-tone.ts`; colors that
+identify a kind of thing come from `category-colors.ts`. The frontend
+architecture test rejects raw palette classes and fixed arbitrary font sizes
+elsewhere.
 
 Core advertises realtime capability; the frontend connects only when enabled.
 HTTP reads and snapshots retain distinct ownership. Scoped invalidation,

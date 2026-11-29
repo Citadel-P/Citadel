@@ -16,7 +16,7 @@ it('updates the shared badge when the MFA status query is refreshed', async () =
 
   const { queryClient } = renderCitadel(<ProfileMfaStatusBadge canUseLocalPassword />);
   const badge = await screen.findByRole('status', { name: 'Two-factor authentication: Disabled' });
-  expect(badge.querySelector('[data-slot="badge"]')).toHaveClass('text-muted-foreground');
+  expect(badge.querySelector('[data-slot="badge"]')).toHaveClass('text-status-neutral-foreground');
 
   enabled = true;
   await act(async () => {
@@ -24,7 +24,7 @@ it('updates the shared badge when the MFA status query is refreshed', async () =
   });
 
   await waitFor(() => expect(badge).toHaveAccessibleName('Two-factor authentication: Enabled'));
-  expect(badge.querySelector('[data-slot="badge"]')).toHaveClass('text-green-700');
+  expect(badge.querySelector('[data-slot="badge"]')).toHaveClass('text-status-success-foreground');
 });
 
 it('shows loading until the status is known', async () => {
@@ -59,7 +59,7 @@ it('does not request local-password MFA status for an ineligible account', async
   renderCitadel(<ProfileMfaStatusBadge canUseLocalPassword={false} />);
 
   expect(screen.getByRole('status')).toHaveTextContent('Unavailable');
-  expect(screen.getByRole('status').querySelector('[data-slot="badge"]')).toHaveClass('text-muted-foreground');
+  expect(screen.getByRole('status').querySelector('[data-slot="badge"]')).toHaveClass('text-status-unknown-foreground');
   await act(async () => {});
   expect(request).not.toHaveBeenCalled();
 });

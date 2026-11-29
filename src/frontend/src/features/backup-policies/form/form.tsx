@@ -669,7 +669,7 @@ export function BackupPolicyForm({
                       placeholder="Select Backup Repository"
                     />
                     {repositoryCompatibilityMessage && (
-                      <div className="flex items-start gap-2 rounded-sm border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                      <div className="flex items-start gap-2 rounded-sm border border-status-warning-border bg-status-warning-subtle p-3 text-xs text-status-warning-foreground">
                         <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                         <span>{repositoryCompatibilityMessage}</span>
                       </div>
@@ -1080,16 +1080,16 @@ function StackSourcePreview({
                     {volume.nodeHostname}
                   </span>
                 )}
-                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-[10px]">
+                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-3xs">
                   {volumeKindLabel(volume.kind)}
                 </Badge>
                 {volume.isShared && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-[10px]">
+                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
                     Shared
                   </Badge>
                 )}
                 {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-[10px]">
+                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
                     {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
                   </Badge>
                 )}
@@ -1105,7 +1105,7 @@ function StackSourcePreview({
         {preview.warnings.length > 0 && (
           <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
             {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
+              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span>{warning}</span>
               </div>
@@ -1173,11 +1173,11 @@ export function DeploymentSourcePreview({
                     {volume.nodeHostname}
                   </span>
                 )}
-                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-[10px]">
+                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-3xs">
                   {volumeKindLabel(volume.kind)}
                 </Badge>
                 {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-[10px]">
+                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
                     {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
                   </Badge>
                 )}
@@ -1196,7 +1196,7 @@ export function DeploymentSourcePreview({
           excluded.
         </p>
         {excludedCount > 0 && (
-          <p className="text-xs text-amber-700 dark:text-amber-300">
+          <p className="text-xs text-status-warning-foreground">
             {excludedCount} {excludedCount === 1 ? 'Docker volume is' : 'Docker volumes are'} not included in this
             deployment backup. Configure a separate Docker volume policy to back them up.
           </p>
@@ -1205,7 +1205,7 @@ export function DeploymentSourcePreview({
         {preview.warnings.length > 0 && (
           <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
             {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
+              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span>{warning}</span>
               </div>
@@ -1272,12 +1272,12 @@ function SwarmServiceSourcePreview({
                   {volume.nodeHostname ?? volume.dockerNodeId}
                 </span>
                 {volume.isShared && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-[10px]">
+                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
                     Shared
                   </Badge>
                 )}
                 {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-[10px]">
+                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
                     {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
                   </Badge>
                 )}
@@ -1291,7 +1291,7 @@ function SwarmServiceSourcePreview({
         {preview.warnings.length > 0 && (
           <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
             {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
+              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span>{warning}</span>
               </div>

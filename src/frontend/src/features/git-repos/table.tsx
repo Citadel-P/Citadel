@@ -50,14 +50,14 @@ const columns = (
     accessorKey: 'url',
     header: ({ column }) => <SortableCell cellName="URL" column={column} />,
     cell: ({ row }) => (
-      <span className="text-[13px] text-muted-foreground truncate max-w-75 block">{row.original.url}</span>
+      <span className="text-sm text-muted-foreground truncate max-w-75 block">{row.original.url}</span>
     ),
     sortFn: (rowA, rowB) => rowA.original.url.localeCompare(rowB.original.url),
   },
   {
     accessorKey: 'defaultBranch',
     header: ({ column }) => <SortableCell cellName="Branch" column={column} />,
-    cell: ({ row }) => <span className="text-[13px]">{row.original.defaultBranch ?? '-'}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.defaultBranch ?? '-'}</span>,
   },
   {
     accessorKey: 'createdAt',

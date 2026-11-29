@@ -55,7 +55,7 @@ describe('NodeComponents', () => {
 
     const nodeLink = await screen.findByRole('link', { name: 'manager-1' });
     expect(nodeLink).toHaveAttribute('href', `/platforms/${platformId}/nodes/node-1`);
-    expect(nodeLink.parentElement?.querySelector('.bg-orange-500')).not.toBeNull();
+    expect(nodeLink.parentElement?.querySelector('.bg-status-warning')).not.toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'web.1' })).not.toBeInTheDocument();
 

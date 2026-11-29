@@ -34,6 +34,7 @@ import { useLicenseEntitlements } from '@/features/license/use-license-entitleme
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useNavigate } from 'react-router';
 import { LicensedFeatureDescription } from '@/components/custom/license-feature-indicator';
+import { categoryColors } from '@/components/custom/category-colors';
 
 const EMPTY_CHANNEL: AlertChannelInput = {
   name: '',
@@ -86,9 +87,9 @@ const getDestinationColor = (dest: AlertDestination) => {
     case AlertDestination.Discord:
       return 'bg-[#5865F2] border-[#5865F2]/10';
     case AlertDestination.Generic:
-      return 'bg-blue-600 border-blue-600/10';
+      return categoryColors.blue.tile;
     default:
-      return 'bg-zinc-900 border-zinc-900/10';
+      return categoryColors.zinc.tile;
   }
 };
 
@@ -173,13 +174,8 @@ function ChannelCard({
       }
       footerLeft={
         <div className="flex items-center gap-1.5">
-          <div
-            className={cn(
-              'h-2 w-2 rounded-full',
-              channel.isActive ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]' : 'bg-zinc-300',
-            )}
-          />
-          <span className="text-xs font-medium text-zinc-600">{channel.isActive ? 'Active' : 'Inactive'}</span>
+          <div className={cn('h-2 w-2 rounded-full', channel.isActive ? 'bg-status-success' : 'bg-status-neutral')} />
+          <span className="text-xs font-medium text-muted-foreground">{channel.isActive ? 'Active' : 'Inactive'}</span>
         </div>
       }
       footerRight={

@@ -1,0 +1,253 @@
+import type { ReactNode } from 'react';
+import { Palette } from 'lucide-react';
+import { AlertMessage } from '@/components/custom/alert-message';
+import { AppContent } from '@/components/custom/app-content';
+import { AppearanceCustomizer } from '@/components/custom/appearance-customizer';
+import { categoryColors, resourceTypeHue, type CategoryHue } from '@/components/custom/category-colors';
+import { PageHeader } from '@/components/custom/page-header';
+import { StateBadge } from '@/components/custom/state-badge';
+import { StateIndicator } from '@/components/custom/state-indicator';
+import {
+  statusBadgeClass,
+  statusIconClass,
+  statusIndicatorClass,
+  statusTextClass,
+  type StatusTone,
+} from '@/components/custom/status-tone';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { useAppearance } from '@/lib/appearance/appearance-context';
+import { cn } from '@/lib/utils';
+
+/**
+ * Development-only catalog of Citadel's design tokens and shared components.
+ * Registered in router.tsx only when import.meta.env.DEV is true.
+ */
+
+const TONES: { tone: StatusTone; examples: string }[] = [
+  { tone: 'success', examples: 'Running, healthy, succeeded, ready' },
+  { tone: 'info', examples: 'Run or operation in progress' },
+  { tone: 'queued', examples: 'Queued, pending, applying, restarting, starting' },
+  { tone: 'warning', examples: 'Degraded, paused, finished with warnings' },
+  { tone: 'danger', examples: 'Failed, dead, offline, rejected' },
+  { tone: 'idle', examples: 'Created, uninitialized, not started' },
+  { tone: 'neutral', examples: 'Stopped, cancelled, disabled' },
+  { tone: 'unknown', examples: 'No current or stale observation' },
+  { tone: 'special', examples: 'Outside the health scale, e.g. restricted visibility' },
+];
+
+const SURFACES = [
+  ['background', 'bg-background', 'text-foreground'],
+  ['card', 'bg-card', 'text-card-foreground'],
+  ['popover', 'bg-popover', 'text-popover-foreground'],
+  ['muted', 'bg-muted', 'text-muted-foreground'],
+  ['accent', 'bg-accent', 'text-accent-foreground'],
+  ['secondary', 'bg-secondary', 'text-secondary-foreground'],
+  ['primary', 'bg-primary', 'text-primary-foreground'],
+  ['destructive', 'bg-destructive', 'text-destructive-foreground'],
+  ['code-surface', 'bg-code-surface', 'text-foreground'],
+  ['sidebar', 'bg-sidebar', 'text-sidebar-foreground'],
+] as const;
+
+const TYPE_SCALE = [
+  ['text-3xs', '10px', 'Dense metadata'],
+  ['text-2xs', '11px', 'Labels, chips, captions'],
+  ['text-xs', '12px', 'Secondary text, hints'],
+  ['text-sm', '13px', 'Body and table text'],
+  ['text-md', '15px', 'Card titles and key figures'],
+  ['text-base', '16px', 'Emphasized body'],
+  ['text-lg', '18px', 'Section titles'],
+  ['text-xl', '20px', 'Panel titles'],
+  ['text-2xl', '24px', 'Page titles'],
+] as const;
+
+const COMPONENT_STATES = {
+  container: ['Running', 'Created', 'Restarting', 'Paused', 'Exited', 'Dead', 'Offline', 'Unknown'],
+  swarmTask: ['running', 'pending', 'complete', 'failed'],
+  job: ['running', 'backingOff', 'failed', 'notStarted', 'stopped', 'unavailable'],
+  buildRun: ['Queued', 'Running', 'Succeeded', 'Failed', 'Cancelled'],
+} as const;
+
+const HEALTH_STATES = ['Healthy', 'Starting', 'Unhealthy', 'NoCheck', 'NotRunning', 'Unknown'];
+
+export default function DesignSystem() {
+  const { preferences } = useAppearance();
+  return (
+    <AppContent className="flex flex-col gap-(--section-gap)">
+      <PageHeader
+        icon={<Palette className="size-5" />}
+        title="Design system"
+        description="Development-only catalog of tokens and shared components. Accent, font, radius and density follow your appearance preferences; switch them to compare. Light and dark render side by side."
+        actions={<AppearanceCustomizer showLabel />}
+      />
+      <p className="text-xs text-muted-foreground">
+        Current: {preferences.color} accent · {preferences.font} · {preferences.radius} radius · {preferences.density}{' '}
+        density. Accent shades follow the app&apos;s active mode in both panels.
+      </p>
+      <div className="grid gap-(--section-gap) 2xl:grid-cols-2">
+        <ModePanel mode="light" />
+        <ModePanel mode="dark" />
+      </div>
+    </AppContent>
+  );
+}
+
+function ModePanel({ mode }: { mode: 'light' | 'dark' }) {
+  return (
+    <section
+      aria-label={`${mode} mode`}
+      className={cn(mode, 'flex flex-col gap-8 rounded-lg border bg-background p-(--surface-padding) text-foreground')}>
+      <h2 className="text-lg font-semibold capitalize">{mode}</h2>
+      <Section title="Surfaces" note="Background tokens with their paired foreground.">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {SURFACES.map(([name, bg, fg]) => (
+            <div key={name} className={cn('flex h-16 items-end rounded-md border p-2 text-2xs font-medium', bg, fg)}>
+              {name}
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Status tones" note="states → status-resolver.ts → these classes (status-tone.ts).">
+        <div className="divide-y rounded-md border">
+          {TONES.map(({ tone, examples }) => (
+            <div
+              key={tone}
+              className="grid grid-cols-[6rem_1fr] items-center gap-3 px-3 py-2 sm:grid-cols-[6rem_auto_auto_auto_1fr]">
+              <code className="text-xs">{tone}</code>
+              <span className="flex items-center gap-2">
+                <span className={cn('size-2 rounded-full', statusIndicatorClass[tone])} aria-hidden="true" />
+                <Palette className={cn('size-4', statusIconClass[tone])} aria-hidden="true" />
+              </span>
+              <span
+                className={cn(
+                  'inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium',
+                  statusBadgeClass[tone],
+                )}>
+                Badge
+              </span>
+              <span className={cn('text-sm', statusTextClass[tone])}>Inline text</span>
+              <span className="text-xs text-muted-foreground max-sm:col-span-2">{examples}</span>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Status components" note="StateIndicator and StateBadge resolve the same tone for a state.">
+        <div className="flex flex-col gap-3">
+          {Object.entries(COMPONENT_STATES).map(([kind, values]) => (
+            <div key={kind} className="flex flex-wrap items-center gap-2">
+              <code className="w-24 text-xs text-muted-foreground">{kind}</code>
+              {values.map((value) => (
+                <span key={value} className="inline-flex items-center">
+                  <StateIndicator value={value} kind={kind as keyof typeof COMPONENT_STATES} />
+                  <StateIndicator value={value} kind={kind as keyof typeof COMPONENT_STATES} variant="badge" />
+                </span>
+              ))}
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="w-24 text-xs text-muted-foreground">health</code>
+            {HEALTH_STATES.map((value) => (
+              <StateBadge key={value} value={value} kind="health" />
+            ))}
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Alerts">
+        <div className="flex flex-col gap-2">
+          <AlertMessage type="success" title="Success">
+            Changes were applied.
+          </AlertMessage>
+          <AlertMessage type="info" title="Info">
+            A new version is available.
+          </AlertMessage>
+          <AlertMessage type="warning" title="Warning">
+            The inventory observation is stale.
+          </AlertMessage>
+          <AlertMessage type="error" title="Error">
+            The platform is unreachable.
+          </AlertMessage>
+        </div>
+      </Section>
+
+      <Section title="Categorical colors" note="Identify a kind of thing, never a state (category-colors.ts).">
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(categoryColors) as CategoryHue[]).map((hue) => (
+            <span
+              key={hue}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs',
+                categoryColors[hue].chip,
+              )}>
+              <span className={cn('size-2 rounded-full', categoryColors[hue].fill)} aria-hidden="true" />
+              {hue}
+            </span>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {Object.entries(resourceTypeHue).map(([resource, hue]) => (
+            <span key={resource} className="inline-flex items-center gap-1.5">
+              <span className={cn('size-2 rounded-full', categoryColors[hue].fill)} aria-hidden="true" />
+              {resource}
+            </span>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Type scale" note="2xs, 3xs and md inherit their line-height.">
+        <div className="flex flex-col gap-1.5">
+          {TYPE_SCALE.map(([className, size, use]) => (
+            <div key={className} className="grid grid-cols-[5.5rem_3rem_1fr] items-baseline gap-3">
+              <code className="text-xs text-muted-foreground">{className}</code>
+              <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
+              <span className={cn('truncate', className)}>{use}</span>
+            </div>
+          ))}
+          <div className="grid grid-cols-[5.5rem_3rem_1fr] items-baseline gap-3">
+            <code className="text-xs text-muted-foreground">font-mono</code>
+            <span className="text-xs text-muted-foreground">13px</span>
+            <span className="truncate font-mono text-sm">sha256:4f9a1c2e7b3d · 10.0.12.4:8080</span>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Controls" note="Height follows density; corners follow radius.">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button>Primary</Button>
+          <Button variant="secondary">Secondary</Button>
+          <Button variant="outline">Outline</Button>
+          <Button variant="ghost">Ghost</Button>
+          <Button variant="destructive">Delete</Button>
+          <Button variant="link">Link</Button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Badge>Default</Badge>
+          <Badge variant="secondary">Secondary</Badge>
+          <Badge variant="outline">Outline</Badge>
+          <Badge variant="destructive">Destructive</Badge>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Input className="max-w-xs" placeholder="Input" aria-label="Example input" />
+          <Switch defaultChecked aria-label="Example switch" />
+          <span className="text-sm text-primary">Primary text link</span>
+        </div>
+      </Section>
+    </section>
+  );
+}
+
+function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}

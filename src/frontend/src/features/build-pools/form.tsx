@@ -966,7 +966,7 @@ function SetupCommandEditor({ value, filename }: { value: string; filename: stri
         className="absolute right-5 top-4 z-10 bg-background/80"
         onClick={() => value && copy(value)}
         disabled={!value}>
-        {isCopied ? <CheckCheck className="size-3 text-green-500" /> : <Clipboard className="size-3" />}
+        {isCopied ? <CheckCheck className="size-3 text-status-success" /> : <Clipboard className="size-3" />}
         <span className="sr-only">Copy docker command</span>
       </Button>
       <MonacoEditor

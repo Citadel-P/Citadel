@@ -8,16 +8,17 @@ import { CornerUpLeft, LoaderCircle, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { globalSearchCategories, globalSearchResourceMetadata } from './global-search-metadata';
+import { statusIndicatorClass } from '@/components/custom/status-tone';
 
 const MINIMUM_QUERY_LENGTH = 2;
 const SEARCH_DELAY_MS = 275;
 
 const statusToneClass: Record<SearchStatusTone, string> = {
-  [SearchStatusTone.Positive]: 'bg-emerald-500',
-  [SearchStatusTone.Negative]: 'bg-red-500',
-  [SearchStatusTone.Warning]: 'bg-amber-500',
-  [SearchStatusTone.Info]: 'bg-blue-500',
-  [SearchStatusTone.Neutral]: 'bg-gray-400',
+  [SearchStatusTone.Positive]: statusIndicatorClass.success,
+  [SearchStatusTone.Negative]: statusIndicatorClass.danger,
+  [SearchStatusTone.Warning]: statusIndicatorClass.warning,
+  [SearchStatusTone.Info]: statusIndicatorClass.info,
+  [SearchStatusTone.Neutral]: statusIndicatorClass.neutral,
 };
 
 export function GlobalSearch() {
@@ -98,7 +99,7 @@ export function GlobalSearch() {
         <span className="sr-only min-w-0 flex-1 truncate text-left text-foreground/70 sm:not-sr-only">
           Search resources...
         </span>
-        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded border border-border/80 bg-background px-1.5 font-mono text-[10px] font-medium text-muted-foreground shadow-xs lg:inline-flex">
+        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded border border-border/80 bg-background px-1.5 font-mono text-3xs font-medium text-muted-foreground shadow-xs lg:inline-flex">
           <span>{isMac ? '⌘' : 'Ctrl'}</span>
           <span>K</span>
         </kbd>
@@ -205,7 +206,7 @@ function SearchResult({
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium">{item.name}</span>
           {showType ? (
-            <span className="shrink-0 text-[11px] font-normal text-muted-foreground">{metadata.singularLabel}</span>
+            <span className="shrink-0 text-2xs font-normal text-muted-foreground">{metadata.singularLabel}</span>
           ) : null}
         </div>
         {item.secondaryText ? (

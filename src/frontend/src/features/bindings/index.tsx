@@ -29,6 +29,8 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { BindingDropdownActions, BindingGroupActions } from './actions';
 import { BindingsAddButton, BindingsTable } from './table';
+import { categoryColors } from '@/components/custom/category-colors';
+import { cn } from '@/lib/utils';
 
 const EMPTY_CAPABILITIES: ResourceCapabilitiesView = { canRead: false, canWrite: false, canExecute: false };
 const PROVIDER_INPUT: SecretProviderInput = {
@@ -58,11 +60,15 @@ function SecretProviderCard({
       disabled={disabled}
       onEdit={onEdit}
       icon={
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-violet-600/10 bg-violet-600 font-bold text-white shadow-sm">
+        <div
+          className={cn(
+            'flex h-10 w-10 items-center justify-center rounded-lg border font-bold text-white shadow-sm',
+            categoryColors.violet.tile,
+          )}>
           {letter}
         </div>
       }
-      footerLeft={<span className="text-xs font-medium text-zinc-600">Vault KV v2</span>}
+      footerLeft={<span className="text-xs font-medium text-muted-foreground">Vault KV v2</span>}
       footerRight={
         <div className="flex items-center gap-2">
           <span className="rounded-sm border px-2 py-0.5 text-xs text-muted-foreground">{provider.mountPath}</span>

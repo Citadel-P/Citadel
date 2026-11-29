@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
 import { ContainerHealthStatus as Status, type ContainerHealthView } from '@/api/generated/api.types';
 import { StateBadge } from './state-badge';
+import { statusIconClass, type StatusTone } from './status-tone';
 
 export const healthLabels: Record<Status | 'Partial', string> = {
   Partial: 'Partial health',
@@ -41,14 +42,17 @@ export function useHealthClock() {
   // eslint-disable-next-line react-hooks/purity
   return Date.now();
 }
+/** Status tone for a health state; Partial and stale observations read as unknown. */
+export function healthStatusTone(status: `${Status}` | 'Partial'): StatusTone {
+  if (status === Status.Healthy) return 'success';
+  if (status === Status.Unhealthy) return 'danger';
+  if (status === Status.Starting) return 'queued';
+  if (status === Status.Unknown || status === 'Partial') return 'unknown';
+  return 'neutral';
+}
+/** Icon color for a health state. */
 export function healthTone(status: `${Status}` | 'Partial') {
-  return status === Status.Healthy
-    ? 'text-emerald-600 dark:text-emerald-400'
-    : status === Status.Unhealthy
-      ? 'text-destructive'
-      : status === Status.Starting
-        ? 'text-amber-700 dark:text-amber-400'
-        : 'text-muted-foreground';
+  return statusIconClass[healthStatusTone(status)];
 }
 export function HealthLabel({ status }: { status: `${Status}` | 'Partial' }) {
   return (

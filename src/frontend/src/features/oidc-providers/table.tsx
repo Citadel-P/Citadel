@@ -62,19 +62,19 @@ const columns = (
   {
     accessorKey: 'issuer',
     header: ({ column }) => <SortableCell cellName="Issuer" column={column} />,
-    cell: ({ row }) => <span className="block max-w-85 truncate text-[13px]">{row.original.issuer}</span>,
+    cell: ({ row }) => <span className="block max-w-85 truncate text-sm">{row.original.issuer}</span>,
     sortFn: (rowA, rowB) => rowA.original.issuer.localeCompare(rowB.original.issuer),
   },
   {
     accessorKey: 'clientId',
     header: ({ column }) => <SortableCell cellName="Client ID" column={column} />,
-    cell: ({ row }) => <span className="block max-w-60 truncate text-[13px]">{row.original.clientId}</span>,
+    cell: ({ row }) => <span className="block max-w-60 truncate text-sm">{row.original.clientId}</span>,
     sortFn: (rowA, rowB) => rowA.original.clientId.localeCompare(rowB.original.clientId),
   },
   {
     accessorKey: 'scopes',
     header: ({ column }) => <SortableCell cellName="Scopes" column={column} />,
-    cell: ({ row }) => <span className="block max-w-64 truncate text-[13px]">{row.original.scopes}</span>,
+    cell: ({ row }) => <span className="block max-w-64 truncate text-sm">{row.original.scopes}</span>,
     sortFn: (rowA, rowB) => rowA.original.scopes.localeCompare(rowB.original.scopes),
   },
   {

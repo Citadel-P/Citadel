@@ -283,7 +283,7 @@ const RoleDetail = ({ role, permissionMatrix }: { role: RoleView; permissionMatr
         <div className="flex flex-row gap-2 items-center">
           <h2 className="text-base font-semibold">{role.name}</h2>
           {role.roleType === RoleType.System && (
-            <p className="flex flex-row gap-2 items-center text-xs text-amber-700 bg-amber-100 px-2 rounded-4xl">
+            <p className="flex flex-row gap-2 items-center text-xs text-status-warning-foreground bg-status-warning-subtle px-2 rounded-4xl">
               <Lock className="h-3 w-3" />
               System Role
             </p>

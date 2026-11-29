@@ -28,6 +28,8 @@ import type { DateTimeFormatter } from '@/lib/date-time';
 import { cn, formatActivityEvent } from '@/lib/utils';
 import { LiveConnectionIndicator } from './live-connection-indicator';
 import { ThemeToggle } from './theme-toggle';
+import { resourceColor } from '@/components/custom/category-colors';
+import { statusIndicatorClass, statusTextClass } from '@/components/custom/status-tone';
 
 export function Header() {
   return (
@@ -112,7 +114,7 @@ export function AlertBell() {
         <Button variant="ghost" size="icon-sm" aria-label="Open alert notifications" className="relative">
           <Bell className="size-4" />
           {unresolvedAlertCount > 0 ? (
-            <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground">
+            <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-destructive px-1 text-3xs font-semibold leading-4 text-destructive-foreground">
               {badge}
             </span>
           ) : null}
@@ -125,7 +127,7 @@ export function AlertBell() {
             <span className="block text-xs font-normal text-muted-foreground">Recent unresolved events</span>
           </span>
           {unresolvedAlertCount > 0 ? (
-            <span className="shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+            <span className="shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
               {unresolvedAlertCount} unresolved
             </span>
           ) : null}
@@ -186,9 +188,9 @@ function AlertEventPreview({
 
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-medium text-foreground">{formatActivityEvent(event.type)}</span>
+          <span className="truncate text-sm font-medium text-foreground">{formatActivityEvent(event.type)}</span>
           <span
-            className="ml-auto shrink-0 text-[11px] font-normal text-muted-foreground"
+            className="ml-auto shrink-0 text-2xs font-normal text-muted-foreground"
             title={formatDateTime(event.createdAt, 'exact')}>
             {formatDateTime(event.createdAt)}
           </span>
@@ -196,7 +198,7 @@ function AlertEventPreview({
 
         <p className="mt-1 line-clamp-2 text-xs font-normal leading-4 text-muted-foreground">{event.message}</p>
 
-        <div className="mt-2 flex min-w-0 items-center gap-1.5 text-[11px] font-normal">
+        <div className="mt-2 flex min-w-0 items-center gap-1.5 text-2xs font-normal">
           <span className={cn('inline-flex shrink-0 items-center gap-1.5 font-medium', severityStyle.text)}>
             <span className={cn('size-1.5 rounded-full', severityStyle.dot)} />
             {event.severity}
@@ -218,33 +220,24 @@ function AlertEventPreview({
 }
 
 const alertResourceIconStyles: Record<AlertResourceType, string> = {
-  [AlertResourceType.Platform]: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-  [AlertResourceType.Deployment]: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-  [AlertResourceType.SwarmService]: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-  [AlertResourceType.Stack]: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  [AlertResourceType.GitRepository]: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
-  [AlertResourceType.Webhook]: 'bg-pink-500/10 text-pink-600 dark:text-pink-400',
-  [AlertResourceType.Script]: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-  [AlertResourceType.BackupPolicy]: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  [AlertResourceType.Build]: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
-  [AlertResourceType.BuildAgentPool]: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
-  [AlertResourceType.License]: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-  [AlertResourceType.Updates]: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  [AlertResourceType.Platform]: resourceColor('platforms').chip,
+  [AlertResourceType.Deployment]: resourceColor('deployments').chip,
+  [AlertResourceType.SwarmService]: resourceColor('services').chip,
+  [AlertResourceType.Stack]: resourceColor('stacks').chip,
+  [AlertResourceType.GitRepository]: resourceColor('gitRepositories').chip,
+  [AlertResourceType.Webhook]: resourceColor('webhooks').chip,
+  [AlertResourceType.Script]: resourceColor('scripts').chip,
+  [AlertResourceType.BackupPolicy]: resourceColor('backups').chip,
+  [AlertResourceType.Build]: resourceColor('builds').chip,
+  [AlertResourceType.BuildAgentPool]: resourceColor('builds').chip,
+  [AlertResourceType.License]: resourceColor('license').chip,
+  [AlertResourceType.Updates]: resourceColor('updates').chip,
 };
 
 const alertSeverityStyles: Record<AlertSeverity, { dot: string; text: string }> = {
-  [AlertSeverity.Info]: {
-    dot: 'bg-blue-500',
-    text: 'text-blue-600 dark:text-blue-400',
-  },
-  [AlertSeverity.Warning]: {
-    dot: 'bg-amber-500',
-    text: 'text-amber-600 dark:text-amber-400',
-  },
-  [AlertSeverity.Critical]: {
-    dot: 'bg-red-500',
-    text: 'text-red-600 dark:text-red-400',
-  },
+  [AlertSeverity.Info]: { dot: statusIndicatorClass.info, text: statusTextClass.info },
+  [AlertSeverity.Warning]: { dot: statusIndicatorClass.warning, text: statusTextClass.warning },
+  [AlertSeverity.Critical]: { dot: statusIndicatorClass.danger, text: statusTextClass.danger },
 };
 
 function getTokenProfile(accessToken: string | undefined) {

@@ -84,8 +84,8 @@ describe('ServiceComponents', () => {
 
     const serviceLink = await screen.findByRole('link', { name: 'web' });
     expect(serviceLink).toHaveAttribute('href', `/platforms/${platformId}/services/service-1`);
-    expect(serviceLink.parentElement?.querySelector('.bg-green-500')).not.toBeNull();
-    expect(screen.getByText('Paused')).toHaveClass('border-orange-300', 'text-orange-700');
+    expect(serviceLink.parentElement?.querySelector('.bg-status-success')).not.toBeNull();
+    expect(screen.getByText('Paused')).toHaveClass('border-status-warning-border', 'text-status-warning-foreground');
     expect(screen.queryByRole('link', { name: 'web.1' })).not.toBeInTheDocument();
 
     await act(async () => screen.getByRole('button', { name: 'Expand service web' }).click());

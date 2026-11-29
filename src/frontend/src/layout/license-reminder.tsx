@@ -43,11 +43,9 @@ export function LicenseReminder() {
         className={
           notice.tone === 'danger'
             ? 'rounded-sm border-destructive/40 bg-destructive/5'
-            : 'rounded-sm border-amber-500/40 bg-amber-500/5'
+            : 'rounded-sm border-status-warning-border bg-status-warning-subtle'
         }>
-        <AlertTriangle
-          className={notice.tone === 'danger' ? 'text-destructive' : 'text-amber-600 dark:text-amber-300'}
-        />
+        <AlertTriangle className={notice.tone === 'danger' ? 'text-destructive' : 'text-status-warning'} />
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <AlertTitle>{notice.title}</AlertTitle>

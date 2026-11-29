@@ -16,7 +16,7 @@ export function SegmentedControl({ options, className, ...props }: SegmentedCont
         <RadioGroupPrimitive.Item
           key={value}
           value={value}
-          className="inline-flex h-full items-center justify-center rounded-sm px-2 text-[11px] font-medium leading-none whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-background data-[state=checked]:text-foreground data-[state=checked]:shadow-xs motion-reduce:transition-none">
+          className="inline-flex h-full items-center justify-center rounded-sm px-2 text-2xs font-medium leading-none whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-background data-[state=checked]:text-foreground data-[state=checked]:shadow-xs motion-reduce:transition-none">
           {label}
         </RadioGroupPrimitive.Item>
       ))}

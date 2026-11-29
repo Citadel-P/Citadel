@@ -5,11 +5,11 @@ import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 
 const toneClasses = {
-  success: 'border-success/30 text-success',
-  warning: 'border-warning/30 text-warning',
-  failure: 'border-destructive/30 text-destructive',
-  info: 'border-info/30 text-info',
-  neutral: 'border-border text-muted-foreground',
+  success: 'border-status-success-border text-status-success-foreground',
+  warning: 'border-status-warning-border text-status-warning-foreground',
+  failure: 'border-status-danger-border text-status-danger-foreground',
+  info: 'border-status-info-border text-status-info-foreground',
+  neutral: 'border-status-neutral-border text-status-neutral-foreground',
 };
 
 export function TimelineItem({

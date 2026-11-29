@@ -182,7 +182,7 @@ export function BackupSummaryDetails({
         </ul>
       )}
       {backupConfigurationIssue(policies) && (
-        <div className="space-y-2 rounded-lg bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+        <div className="space-y-2 rounded-lg bg-status-warning-subtle p-3 text-xs leading-relaxed text-status-warning-foreground">
           <p className="font-medium">{backupConfigurationIssue(policies)}</p>
           <p>
             {lastSuccessful
@@ -217,7 +217,7 @@ export function BackupSummaryDetails({
       {backupCoverageMessages(coverage).map((warning) => (
         <div
           key={warning}
-          className="flex items-start gap-2 rounded-lg bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+          className="flex items-start gap-2 rounded-lg bg-status-warning-subtle p-3 text-xs leading-relaxed text-status-warning-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <p>{warning}</p>
         </div>

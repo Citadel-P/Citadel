@@ -103,7 +103,7 @@ const MemoryUsage = ({
           <dl className="flex flex-wrap gap-x-4 gap-y-1">
             {summary.map(([label, value]) => (
               <div key={label}>
-                <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                <dt className="text-2xs text-muted-foreground">{label}</dt>
                 <dd className="font-mono text-base font-semibold">{value == null ? '—' : byteTransform(value, 2)}</dd>
               </div>
             ))}

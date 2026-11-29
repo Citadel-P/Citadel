@@ -4,8 +4,8 @@ import { estimatePasswordStrength } from '@/lib/password-strength';
 
 const strengths = [
   { label: 'Weak', text: 'text-destructive' },
-  { label: 'Fair', text: 'text-warning' },
-  { label: 'Strong', text: 'text-success' },
+  { label: 'Fair', text: 'text-status-warning-foreground' },
+  { label: 'Strong', text: 'text-status-success-foreground' },
 ];
 
 export function PasswordFeedback({
@@ -28,7 +28,7 @@ export function PasswordFeedback({
   const strength = level > 0 ? strengths[level - 1] : null;
 
   return (
-    <div id={id} className="space-y-1.5 text-[11px] text-muted-foreground">
+    <div id={id} className="space-y-1.5 text-2xs text-muted-foreground">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <span
           className={cn(
@@ -42,7 +42,7 @@ export function PasswordFeedback({
               ? `Maximum ${maximumLength} characters`
               : strength?.label}
         </span>
-        <span className={cn('text-[11px] tabular-nums', tooLong && 'text-destructive')}>
+        <span className={cn('text-2xs tabular-nums', tooLong && 'text-destructive')}>
           {length} {length === 1 ? 'character' : 'characters'}
           {hasPassword && ` · min ${minimumLength}`}
         </span>

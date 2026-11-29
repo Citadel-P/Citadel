@@ -303,7 +303,7 @@ function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>)
     <div
       data-slot="sidebar-group-label"
       className={cn(
-        'flex h-6 shrink-0 items-center px-2 text-[11px] font-medium tracking-[0.02em] text-muted-foreground outline-hidden transition-[margin,opacity] duration-200 ease-linear',
+        'flex h-6 shrink-0 items-center px-2 text-2xs font-medium tracking-[0.02em] text-muted-foreground outline-hidden transition-[margin,opacity] duration-200 ease-linear',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}
@@ -313,7 +313,7 @@ function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>)
 }
 
 function SidebarGroupContent({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="sidebar-group-content" className={cn('w-full text-[13px]', className)} {...props} />;
+  return <div data-slot="sidebar-group-content" className={cn('w-full text-sm', className)} {...props} />;
 }
 
 function SidebarGroupAction({
@@ -409,7 +409,7 @@ function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'div'>) 
     <div
       data-slot="sidebar-menu-badge"
       className={cn(
-        'pointer-events-none absolute top-1.5 right-2 flex h-5 min-w-5 select-none items-center justify-center rounded-full bg-destructive/10 px-1 text-[11px] font-semibold leading-none text-destructive tabular-nums',
+        'pointer-events-none absolute top-1.5 right-2 flex h-5 min-w-5 select-none items-center justify-center rounded-full bg-destructive/10 px-1 text-2xs font-semibold leading-none text-destructive tabular-nums',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}

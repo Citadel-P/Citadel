@@ -267,7 +267,7 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
                 {formatId(state.currentDigest)}
               </span>
               <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              <span className="font-mono text-amber-700 dark:text-amber-500" title={state.remoteDigest ?? undefined}>
+              <span className="font-mono text-status-warning-foreground" title={state.remoteDigest ?? undefined}>
                 {formatId(state.remoteDigest ?? undefined)}
               </span>
             </div>
@@ -660,7 +660,7 @@ const createStackReleasePreviewConfig = (stack: StackView, release: StackRelease
 const StackReleaseActorCell = ({ release }: { release: StackReleaseView }) => (
   <span className="flex min-w-0 items-center gap-2 text-sm " title={release.createdByActorId}>
     <span className="shrink-0 text-foreground/80 ">{getReleaseActorIcon(release.actorType)}</span>
-    <span className="truncate text-[13px]">{release.actorName}</span>
+    <span className="truncate text-sm">{release.actorName}</span>
   </span>
 );
 

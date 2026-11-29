@@ -31,6 +31,7 @@ import {
 } from './platform-workload-status';
 import { useSwarmOverview } from '@/features/swarm/hooks/useSwarmOverview';
 import { SwarmQuorumStatus } from '@/features/swarm/swarm-quorum-status';
+import { categoryColors, resourceColor } from '@/components/custom/category-colors';
 
 export const DockerPlatform = ({
   platform,
@@ -145,7 +146,7 @@ const DockerPlatformCard = ({
             <Tooltip>
               <TooltipTrigger asChild>
                 <div
-                  className={`absolute top-0 right-0 h-3 w-3 rounded-full border-2 border-card ${isOnline ? 'bg-success' : 'bg-danger'}`}
+                  className={`absolute top-0 right-0 h-3 w-3 rounded-full border-2 border-card ${isOnline ? 'bg-status-success' : 'bg-status-danger'}`}
                 />
               </TooltipTrigger>
               <TooltipContent>
@@ -160,7 +161,7 @@ const DockerPlatformCard = ({
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <Link
                 to={`/platforms/edit/${platform.id}`}
-                className="min-w-0 truncate text-[15px] font-medium text-foreground hover:underline">
+                className="min-w-0 truncate text-md font-medium text-foreground hover:underline">
                 {platform.name}
               </Link>
               <StateBadge value={platform.status} />
@@ -255,7 +256,7 @@ const DockerPlatformCard = ({
                 label="Services"
                 total={platform.swarmServiceStatusCounts.total}
                 to={`/swarm-services?platformId=${platform.id}`}
-                iconClassName="text-sky-500"
+                iconClassName={resourceColor('services').icon}
                 states={getServiceStates(platform.swarmServiceStatusCounts)}
               />
             ) : (
@@ -282,8 +283,8 @@ const DockerPlatformCard = ({
               label="CPU"
               value={cpuUsage}
               online={isOnline}
-              colorClassName="bg-sky-500"
-              iconClassName="text-sky-500"
+              colorClassName={categoryColors.sky.fill}
+              iconClassName={categoryColors.sky.icon}
               tooltip={`Container CPU usage normalized across ${platform.cpuCount} ${isSwarm ? 'connected manager' : 'platform'} cores`}
             />
             <UsageMetric
@@ -291,8 +292,8 @@ const DockerPlatformCard = ({
               label="RAM"
               value={memUsage}
               online={isOnline}
-              colorClassName="bg-emerald-500"
-              iconClassName="text-emerald-500"
+              colorClassName={categoryColors.emerald.fill}
+              iconClassName={categoryColors.emerald.icon}
               tooltip={`Container working-set memory as a share of ${byteTransform(platform.memTotal, 1)} ${isSwarm ? 'connected manager' : 'platform'} memory`}
             />
             <UsageMetric
@@ -300,8 +301,8 @@ const DockerPlatformCard = ({
               label="Disk"
               value={diskUsage}
               online={isOnline}
-              colorClassName="bg-amber-500"
-              iconClassName="text-amber-500"
+              colorClassName={categoryColors.amber.fill}
+              iconClassName={categoryColors.amber.icon}
               tooltip={diskUsageDetails}
             />
           </section>
@@ -396,11 +397,11 @@ const WorkloadMetric = ({
       )}
       <div className="flex min-w-0 items-center justify-center gap-1.5">
         {to ? (
-          <Link to={to} className="tabular-nums text-[15px] font-medium text-foreground hover:underline">
+          <Link to={to} className="tabular-nums text-md font-medium text-foreground hover:underline">
             {total ?? '-'}
           </Link>
         ) : (
-          <span className="tabular-nums text-[15px] font-medium text-foreground">{total ?? '-'}</span>
+          <span className="tabular-nums text-md font-medium text-foreground">{total ?? '-'}</span>
         )}
         {states.length > 0 && <WorkloadStatusBreakdown states={states} />}
       </div>
@@ -423,7 +424,7 @@ const CompactTagSummary = ({ tags }: { tags?: ResourcesTagsTagSummary[] | null }
           {visibleTags.map((tag) => (
             <span
               key={tag.id}
-              className="inline-flex min-w-0 max-w-24 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium"
+              className="inline-flex min-w-0 max-w-24 items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs font-medium"
               style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
               title={tag.name}>
               <span className="truncate">{tag.name}</span>

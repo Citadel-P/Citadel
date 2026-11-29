@@ -64,7 +64,7 @@ function UpdateDetails({ status, format }: { status: UpdateStatusView; format: D
               {status.installedVersion}
             </span>
             {status.available && (
-              <span className="flex min-w-0 items-center gap-1 text-info">
+              <span className="flex min-w-0 items-center gap-1 text-status-info-foreground">
                 <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="break-all">Available {status.available.version}</span>
               </span>
@@ -83,7 +83,9 @@ function UpdateDetails({ status, format }: { status: UpdateStatusView; format: D
                   {status.databaseVersion}
                 </span>
               )}
-              {status.databaseAvailable && <span className="text-info">Available {status.databaseAvailable}</span>}
+              {status.databaseAvailable && (
+                <span className="text-status-info-foreground">Available {status.databaseAvailable}</span>
+              )}
             </dd>
           )}
         </div>

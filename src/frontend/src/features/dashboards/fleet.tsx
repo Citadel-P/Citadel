@@ -345,7 +345,7 @@ function FleetSummary({ data, measures, tags }: { data: DashboardFleetPage; meas
                   : sum(workloads).toLocaleString()}
             </strong>
             {m === 'Platforms' && totalPlatforms > 0 && (
-              <span className={online === totalPlatforms ? 'text-success' : 'text-muted-foreground'}>
+              <span className={online === totalPlatforms ? 'text-status-success-foreground' : 'text-muted-foreground'}>
                 {Math.round((100 * online) / totalPlatforms)}%
               </span>
             )}
@@ -444,7 +444,7 @@ function ResourceStateDonut({
       </div>
       <div className="flex max-w-[63%] flex-col items-center text-center">
         <strong className="text-lg font-semibold leading-none tabular-nums">{total.toLocaleString()}</strong>
-        <span className="mt-1 text-[10px] leading-tight text-muted-foreground">{label}</span>
+        <span className="mt-1 text-3xs leading-tight text-muted-foreground">{label}</span>
       </div>
     </div>
   );

@@ -18,7 +18,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
     return { ...neutral, label: hasBindMounts ? 'No eligible storage targets' : 'No eligible volumes' };
   }
   if (aggregate === Status.Failed) {
-    return { Icon: ShieldAlert, className: 'text-destructive', label: 'Backup failed' };
+    return { Icon: ShieldAlert, className: 'text-status-danger', label: 'Backup failed' };
   }
   if (
     aggregate === Status.Warning &&
@@ -29,7 +29,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
   ) {
     return {
       Icon: ShieldAlert,
-      className: 'text-amber-700 dark:text-amber-400',
+      className: 'text-status-warning',
       label: coverage.reasons?.some((reason) => reason === 'SchedulingUnavailable')
         ? 'Automatic backups paused'
         : (backupConfigurationIssue(coverage.policies) ?? 'Needs attention'),
@@ -38,7 +38,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
   if (statuses.includes(Status.Unprotected)) {
     return {
       Icon: ShieldOff,
-      className: 'text-amber-700 dark:text-amber-400',
+      className: 'text-status-warning',
       label: statuses.includes(Status.Protected)
         ? 'Partially protected'
         : hasBindMounts
@@ -49,7 +49,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
   if (aggregate === Status.Protected) {
     return {
       Icon: ShieldCheck,
-      className: 'text-emerald-600 dark:text-emerald-400',
+      className: 'text-status-success',
       label: hasBindMounts ? 'All storage targets protected' : 'All volumes protected',
     };
   }

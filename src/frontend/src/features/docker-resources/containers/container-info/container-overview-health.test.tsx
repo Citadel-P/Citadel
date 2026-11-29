@@ -154,18 +154,18 @@ it('updates status and semantic color when live evidence changes or becomes stal
   const container = resource();
   const { user, rerender } = renderCitadel(<ContainerOverviewHealth resource={container} />);
   const trigger = screen.getByRole('button', { name: 'Health: Healthy' });
-  expect(trigger).toHaveClass('text-emerald-600');
+  expect(trigger).toHaveClass('text-status-success');
   await user.click(trigger);
   rerender(
     <ContainerOverviewHealth resource={{ ...container, health: { ...container.health!, status: Status.Unhealthy } }} />,
   );
-  expect(screen.getByRole('button', { name: 'Health: Unhealthy' })).toHaveClass('text-destructive');
+  expect(screen.getByRole('button', { name: 'Health: Unhealthy' })).toHaveClass('text-status-danger');
   rerender(<ContainerOverviewHealth resource={{ ...container, state: ContainerStateStatus.Exited }} />);
   const inactive = screen.getByRole('button', { name: 'Health: Not running' });
   expect(inactive).toHaveTextContent('—');
-  expect(inactive).toHaveClass('text-muted-foreground');
+  expect(inactive).toHaveClass('text-status-neutral');
   expect(screen.getByText('Health checks are not running while this container is inactive.')).toBeVisible();
   rerender(<ContainerOverviewHealth resource={{ ...container, projectionStaleSince: Date.now() }} />);
-  expect(screen.getByRole('button', { name: 'Health: Unknown' })).toHaveClass('text-muted-foreground');
+  expect(screen.getByRole('button', { name: 'Health: Unknown' })).toHaveClass('text-status-unknown');
   expect(screen.getByText(/Current health evidence is unavailable/)).toBeVisible();
 });

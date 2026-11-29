@@ -27,14 +27,14 @@ export function CoverageIndicator({
           Icon: ShieldCheck,
           label: 'Protected',
           description: `This ${kind} has an enabled schedule and a successful available backup.`,
-          color: 'text-emerald-600 dark:text-emerald-400',
+          color: 'text-status-success-foreground',
         }
       : state === BackupCoverageStatus.Unprotected
         ? {
             Icon: ShieldOff,
             label: 'Unprotected',
             description: `No backup policy covers this ${kind}. Coverage reflects policies you can access.`,
-            color: 'text-amber-700 dark:text-amber-400',
+            color: 'text-status-warning-foreground',
           }
         : state === BackupCoverageStatus.Failed
           ? {
@@ -50,7 +50,7 @@ export function CoverageIndicator({
                 description: backupConfigurationIssue(coverage.policies)
                   ? `${backupConfigurationIssue(coverage.policies)}. Configure an enabled schedule for ongoing protection.`
                   : 'A backup policy is configured, but protection needs attention. Check whether it is enabled, its repository is ready, and a backup has succeeded.',
-                color: 'text-amber-700 dark:text-amber-400',
+                color: 'text-status-warning-foreground',
               }
             : state === BackupCoverageStatus.NotApplicable
               ? {

@@ -220,7 +220,7 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
             <>
               <span className="text-muted-foreground text-xs">Available</span>
               <span
-                className="font-mono text-xs text-amber-600 dark:text-amber-500 truncate"
+                className="font-mono text-xs text-status-warning-foreground truncate"
                 title={state.remoteDigest ?? undefined}>
                 {formatId(state.remoteDigest ?? undefined)}
               </span>

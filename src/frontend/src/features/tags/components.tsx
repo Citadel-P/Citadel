@@ -233,7 +233,7 @@ export const TagChips = ({ tags, max = 3 }: { tags?: ResourcesTagsTagSummary[] |
       {visibleTags.map((tag) => (
         <span
           key={tag.id}
-          className="inline-flex max-w-32 items-center gap-1 rounded-sm bg-muted/40 px-2 py-1 text-[13px] text-foreground"
+          className="inline-flex max-w-32 items-center gap-1 rounded-sm bg-muted/40 px-2 py-1 text-sm text-foreground"
           style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
           title={tag.name}>
           <span className="truncate">{tag.name}</span>

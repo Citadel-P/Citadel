@@ -28,8 +28,8 @@ describe('ConfigsTable', () => {
     });
 
     expect(screen.getAllByRole('checkbox')).toHaveLength(3);
-    expect(screen.getByRole('link', { name: 'Used config' }).previousElementSibling).toHaveClass('bg-green-500');
-    expect(screen.getByRole('link', { name: 'Unused config' }).previousElementSibling).toHaveClass('bg-gray-500');
+    expect(screen.getByRole('link', { name: 'Used config' }).previousElementSibling).toHaveClass('bg-status-success');
+    expect(screen.getByRole('link', { name: 'Unused config' }).previousElementSibling).toHaveClass('bg-status-neutral');
   });
 
   it('allows deletion only when the projection is current and unused', () => {

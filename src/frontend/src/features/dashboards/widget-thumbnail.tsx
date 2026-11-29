@@ -18,7 +18,7 @@ export function WidgetThumbnail({ kind, color }: { kind: WidgetKind; color?: str
       case 'ResourceState':
         return (
           <div className="flex h-2 w-9 overflow-hidden rounded-full">
-            <span className="w-2/3 bg-success" />
+            <span className="w-2/3 bg-status-success" />
             <span className="grow bg-muted-foreground" />
           </div>
         );
@@ -37,7 +37,7 @@ export function WidgetThumbnail({ kind, color }: { kind: WidgetKind; color?: str
               <div key={i} className="flex items-center gap-1">
                 <Icon
                   className={
-                    kind === 'NeedsAttention' && i === 0 ? 'size-2 text-warning' : 'size-2 text-muted-foreground'
+                    kind === 'NeedsAttention' && i === 0 ? 'size-2 text-status-warning' : 'size-2 text-muted-foreground'
                   }
                 />
                 <span className="h-1 w-5 rounded-sm bg-muted-foreground/35" />

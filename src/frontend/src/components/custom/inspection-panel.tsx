@@ -28,7 +28,7 @@ export const InspectionPanel = ({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      <div className="w-full flex-1 overflow-hidden rounded-md border bg-slate-50 dark:bg-zinc-950">
+      <div className="w-full flex-1 overflow-hidden rounded-md border bg-code-surface">
         <MonacoEditor
           value={value}
           language="json"

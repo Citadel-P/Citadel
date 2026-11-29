@@ -46,7 +46,7 @@ function ResourceNode({ data, selected }: NodeProps<FlowNode>) {
           className="nodrag min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => data.onSelect(data.id)}
           aria-label={`Show details for ${data.label}`}>
-          <span className="block truncate text-[13px] font-medium leading-5" title={data.label}>
+          <span className="block truncate text-sm font-medium leading-5" title={data.label}>
             {data.label}
           </span>
           {!data.expanded && (
@@ -55,7 +55,7 @@ function ResourceNode({ data, selected }: NodeProps<FlowNode>) {
                 {data.subtitle}
               </span>
               {data.address && (
-                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground" title={data.address}>
+                <span className="mt-1 block truncate font-mono text-2xs text-muted-foreground" title={data.address}>
                   {data.address}
                 </span>
               )}

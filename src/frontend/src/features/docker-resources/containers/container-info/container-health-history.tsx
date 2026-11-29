@@ -70,7 +70,7 @@ export function ContainerHealthHistory({
             <h2 id={titleId} className="text-sm font-semibold">
               Health history
             </h2>
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
               {isError ? 'Unavailable' : isConnected ? '' : 'Reconnecting'}
             </span>
           </div>
