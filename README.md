@@ -50,7 +50,7 @@ Capabilities vary by edition; see the [Community and Team comparison](docs/conte
 ## Try Citadel
 
 Explore the [stable demo](https://demo.citadelplane.com/) with **read-only access**:
-username `demo` · password `citadel-demo-2026`.
+username `demo` · password `citadel-demo`.
 
 ## Install Citadel
 

@@ -114,7 +114,7 @@ Core after saving. `CITADEL_DATABASE_MAX_CONNECTIONS` overrides the saved value
 for that Core. See [Instance settings](/operations/instance-settings#database-connections)
 for connection counts and database buffer settings.
 
-The packaged Compose files start PostgreSQL with `shared_buffers=128MB`. This is
+The packaged Compose files start PostgreSQL with `shared_buffers=64MB`. This is
 the database page-buffer budget, not a total memory limit; query sessions and the
 operating system's filesystem cache consume additional memory. For a larger
 database workload, edit the `pg_db.command` value in your Compose file, for example

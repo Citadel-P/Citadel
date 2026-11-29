@@ -1,7 +1,17 @@
 import { useDashboardRead } from './use-dashboard-read';
 import { useState, useContext, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ArrowRight, ChevronRight, CircleCheck, ArrowUpRight } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronRight,
+  CircleCheck,
+  ArrowUpRight,
+  Bell,
+  Clock3,
+  GitCommitHorizontal,
+  Package,
+  TriangleAlert,
+} from 'lucide-react';
 import {
   DashboardFleetMeasure,
   DashboardAttentionTab,
@@ -12,11 +22,21 @@ import {
   type ActivityResourceType,
   type DashboardWidget,
 } from '@/api/generated/api.types';
+import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
+import { DetailSection } from '@/components/custom/resource-detail';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Select, SelectValue, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
 import { PaginationControls, TargetCell } from '@/components/custom/common';
 import { StateBadge } from '@/components/custom/state-badge';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
@@ -43,13 +63,13 @@ type Filter = {
 type TileType = DashboardWidget & {
   settings: Extract<DashboardWidget['settings'], { kind: 'NeedsAttention' | 'ResourceState' | 'FleetSummary' }>;
 };
-function owner(row: DashboardFleetRow) {
+function owner(row: DashboardFleetRow, label: string) {
   return row.kind === 'Container' ? (
     <Link className="table-link" to={sourcePath('Container', row)}>
-      {row.name}
+      {label}
     </Link>
   ) : (
-    <TargetCell resourceId={row.id} resourceType={row.kind as ActivityResourceType} resourceName={row.name} />
+    <TargetCell resourceId={row.id} resourceType={row.kind as ActivityResourceType} resourceName={label} />
   );
 }
 function Reason({ code }: { code: string }) {
@@ -93,44 +113,84 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
           <ChevronRight className="col-start-3 row-start-1 size-3.5" />
         </Button>
       </SheetTrigger>
-      <SheetContent className="overflow-auto">
-        <SheetHeader>
-          <SheetTitle>{row.name}</SheetTitle>
+      <SheetContent className="w-full gap-0 sm:max-w-md">
+        <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
+          <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
+            <Icon aria-hidden="true" className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <SheetTitle className="break-words">{row.name}</SheetTitle>
+            <SheetDescription>{formatActivityEvent(row.kind)} · Needs attention</SheetDescription>
+          </div>
         </SheetHeader>
-        <div className="space-y-4 px-4">
-          {owner(row)}
-          {row.reasons.map((r, i) => (
-            <div key={i} className="space-y-1 border-t py-2">
-              <Reason code={r.code} />{' '}
-              {r.occurrences > 1 && (
-                <span className="text-xs text-muted-foreground">{r.occurrences} observations · earliest shown</span>
-              )}
-              {r.evidence && <p className="break-all font-mono text-xs">{r.evidence}</p>}
-              {r.observedAt && <Timestamp value={r.observedAt} formatDateTime={format} />}
-              {['Image update', 'New Git commit'].includes(r.code) &&
-                (row.kind === 'Stack' || row.kind === 'Deployment' || row.kind === 'SwarmService') && (
-                  <Link className="table-link block" to={sourcePath(row.kind, row)}>
-                    View update details
-                  </Link>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          {row.reasons.map((reason) => {
+            const image = reason.code === 'Image update';
+            const commit = reason.code === 'New Git commit';
+            const alert = reason.code.endsWith(' alert');
+            const backup = reason.code.startsWith('Backup ');
+            const target = reason.target;
+            const title =
+              alert && reason.evidence ? formatActivityEvent(reason.evidence) : formatActivityEvent(reason.code);
+            return (
+              <DetailSection
+                key={reason.code}
+                title={title}
+                icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
+                actions={alert && reason.evidence ? <Reason code={reason.code} /> : undefined}>
+                {reason.evidence && !alert && (
+                  <div className="min-w-0">
+                    <p className="mb-1 text-xs text-muted-foreground">
+                      {image ? 'Image digest' : commit ? 'Commit' : 'Evidence'}
+                    </p>
+                    <CopyToClipboard
+                      textToCopy={reason.evidence}
+                      textClassName="font-mono text-xs"
+                      groupClassName="justify-between [&_button]:visible"
+                    />
+                  </div>
                 )}
-              {r.target &&
-                (r.code.startsWith('Backup ') ? (
-                  <Link className="table-link" to={'/backup-policies/edit/' + row.id + '?runId=' + r.target + '#runs'}>
-                    Open backup run
-                  </Link>
-                ) : (
-                  <button type="button" className="table-link" onClick={() => openAlert(r.target!)}>
-                    Open alert
-                  </button>
-                ))}
-            </div>
-          ))}
+                {(reason.observedAt || reason.occurrences > 1) && (
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                    <Clock3 aria-hidden="true" className="size-3.5" />
+                    {reason.observedAt && (
+                      <>
+                        {reason.occurrences > 1 ? 'First observed' : 'Observed'}
+                        <Timestamp value={reason.observedAt} formatDateTime={format} className="text-xs text-inherit" />
+                      </>
+                    )}
+                    {reason.occurrences > 1 && (
+                      <span>
+                        {reason.observedAt && '· '}
+                        {reason.occurrences} observations
+                      </span>
+                    )}
+                  </div>
+                )}
+                {target &&
+                  (backup ? (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={'/backup-policies/edit/' + row.id + '?runId=' + target + '#runs'}>
+                        Open backup run <ArrowUpRight aria-hidden="true" />
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" onClick={() => openAlert(target)}>
+                      Open alert <ChevronRight aria-hidden="true" />
+                    </Button>
+                  ))}
+              </DetailSection>
+            );
+          })}
         </div>
+        <SheetFooter className="shrink-0 border-t bg-muted/15 text-sm">
+          {owner(row, 'Open ' + formatActivityEvent(row.kind).toLowerCase())}
+        </SheetFooter>
       </SheetContent>
     </Sheet>
   );
 }
-function Results({ query }: { query: Filter }) {
+function Results({ query, title }: { query: Filter; title: string }) {
   const format = useProfileDateTimeFormatter();
   const openAlert = useOpenAlertEventSheet();
   const [page, setPage] = useState(1);
@@ -139,58 +199,60 @@ function Results({ query }: { query: Filter }) {
     { query: { ...query, offset: (page - 1) * 25, limit: 25 } },
     { retry: false },
   );
-  if (read.isError)
-    return (
-      <div className="px-4">
-        <WidgetNotice>Resource list unavailable.</WidgetNotice>
-      </div>
-    );
-  const result = read.data?.data;
-  if (!result) return <Loader />;
-  const total =
-    query.read === 'Attention' && query.tab === 'Updates'
-      ? result.updates
-      : query.read === 'Attention' && query.tab === 'Problems'
-        ? result.problems
-        : result.total;
+  const result = read.isError ? undefined : read.data?.data;
+  const alerts = query.read === 'OpenAlerts';
+  const total = query.tab === 'Updates' ? result?.updates : query.tab === 'Problems' ? result?.problems : result?.total;
+  const Icon = alerts ? Bell : TriangleAlert;
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto px-4">
-      <p className="pb-2 text-xs text-muted-foreground" aria-live="polite">
-        {total.toLocaleString()}{' '}
-        {query.read === 'OpenAlerts'
-          ? total === 1
-            ? 'open alert'
-            : 'open alerts'
-          : total === 1
-            ? 'matching resource'
-            : 'matching resources'}
-      </p>
-      {query.read === 'OpenAlerts' ? (
-        <ul>
-          {result.rows.map((row) => {
-            const event = row.reasons[0];
-            return (
-              <TimelineItem
-                key={row.id}
-                format={format}
-                type={row.kind}
-                title={event ? formatActivityEvent(event.code) : row.name}
-                time={event?.observedAt ?? undefined}
-                onOpen={() => openAlert(row.id)}
-                tone={row.state === 'Critical' ? 'failure' : row.state === 'Warning' ? 'warning' : 'info'}
-                status={<StateBadge kind="alertSeverity" value={row.state} />}
-                context={event && row.name}
-              />
-            );
-          })}
-        </ul>
-      ) : (
-        result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} />)
+    <>
+      <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
+        <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
+          <Icon aria-hidden="true" className="size-5" />
+        </span>
+        <div>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription aria-live="polite">
+            {total != null &&
+              (alerts
+                ? `${total.toLocaleString()} unresolved`
+                : `${total.toLocaleString()} matching ${total === 1 ? 'resource' : 'resources'}`)}
+          </SheetDescription>
+        </div>
+      </SheetHeader>
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        {read.isError ? (
+          <WidgetNotice>Resource list unavailable.</WidgetNotice>
+        ) : !result ? (
+          <Loader />
+        ) : alerts ? (
+          <ul>
+            {result.rows.map((row) => {
+              const event = row.reasons[0];
+              return (
+                <TimelineItem
+                  key={row.id}
+                  format={format}
+                  type={row.kind}
+                  title={event ? formatActivityEvent(event.code) : row.name}
+                  time={event?.observedAt ?? undefined}
+                  onOpen={() => openAlert(row.id)}
+                  tone={row.state === 'Critical' ? 'failure' : row.state === 'Warning' ? 'warning' : 'info'}
+                  statusLabel={row.state}
+                  context={event && row.name}
+                />
+              );
+            })}
+          </ul>
+        ) : (
+          result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} />)
+        )}
+      </div>
+      {total != null && total > 25 && (
+        <SheetFooter className="shrink-0 border-t py-2">
+          <PaginationControls currentPage={page} onPageChange={setPage} totalPages={Math.ceil(total / 25)} />
+        </SheetFooter>
       )}
-      {total > 25 && (
-        <PaginationControls currentPage={page} onPageChange={setPage} totalPages={Math.ceil(total / 25)} />
-      )}
-    </div>
+    </>
   );
 }
 function Drill({
@@ -220,12 +282,7 @@ function Drill({
         {query.read === 'Members' ? (
           <FleetMembers title={title} kinds={query.kinds} state={query.state} tags={query.tags} />
         ) : (
-          <>
-            <SheetHeader className="border-b pe-10">
-              <SheetTitle>{title}</SheetTitle>
-            </SheetHeader>
-            <Results query={query} />
-          </>
+          <Results query={query} title={title} />
         )}
       </SheetContent>
     </Sheet>
