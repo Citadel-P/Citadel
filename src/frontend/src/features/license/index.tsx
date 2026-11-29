@@ -125,7 +125,7 @@ export default function LicensePage() {
         </header>
 
         {license?.warnings?.length ? (
-          <Alert className="rounded-sm border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-300">
+          <Alert className="rounded-sm border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
             <AlertTriangle className="size-4" />
             <AlertTitle>License needs attention</AlertTitle>
             <AlertDescription>{license.warnings.join(' ')}</AlertDescription>
@@ -158,7 +158,7 @@ export default function LicensePage() {
                     disabled={!requestJson}
                     onClick={() => copyRequest(requestJson)}>
                     {copiedRequest ? (
-                      <CheckCheck className="size-4 text-green-500" />
+                      <CheckCheck className="size-4 text-status-success" />
                     ) : (
                       <Clipboard className="size-4" />
                     )}
@@ -250,7 +250,7 @@ function LicenseStatusBadge({ status }: { status: LicenseStatus }) {
       variant={active ? 'secondary' : 'destructive'}
       className={cn(
         'rounded-md',
-        active && status === LicenseStatus.Valid && 'bg-green-500/10 text-green-700 dark:text-green-300',
+        active && status === LicenseStatus.Valid && 'bg-status-success-subtle text-status-success-foreground',
       )}>
       {active && status === LicenseStatus.Valid ? <ShieldCheck className="size-3.5" /> : null}
       {LICENSE_STATUS_LABELS[status] ?? status}
@@ -265,7 +265,7 @@ function CapabilityRow({ capability }: { capability: LicenseCapabilityView }) {
         className={cn(
           'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm',
           capability.enabled
-            ? 'bg-green-500/10 text-green-700 dark:text-green-300'
+            ? 'bg-status-success-subtle text-status-success-foreground'
             : 'bg-muted/35 text-muted-foreground',
         )}>
         {capability.enabled ? <Check className="size-3" /> : <Lock className="size-3" />}

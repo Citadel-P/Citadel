@@ -12,12 +12,12 @@ const network = {
 } as NetworkView;
 
 it.each([
-  ['Running', false, false, 'bg-green-500'],
-  ['Paused', false, false, 'bg-orange-500'],
-  ['Exited', false, false, 'bg-gray-500'],
-  ['Running', true, false, 'bg-gray-400'],
-  ['Running', false, true, 'bg-gray-400'],
-  [undefined, false, false, 'bg-gray-400'],
+  ['Running', false, false, 'bg-status-success'],
+  ['Paused', false, false, 'bg-status-warning'],
+  ['Exited', false, false, 'bg-status-neutral'],
+  ['Running', true, false, 'bg-status-unknown'],
+  ['Running', false, true, 'bg-status-unknown'],
+  [undefined, false, false, 'bg-status-unknown'],
 ])('shows container state %s with stale entry=%s and network=%s', (state, isStale, networkStale, color) => {
   const { container } = render(
     <MemoryRouter>

@@ -118,8 +118,8 @@ export function ContainerHealth({ resource }: { resource: ContainerDetailsView }
                               typeof log.exitCode !== 'number'
                                 ? 'text-muted-foreground'
                                 : log.exitCode === 0
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-destructive'
+                                  ? 'text-status-success-foreground'
+                                  : 'text-status-danger-foreground'
                             }>
                             {typeof log.exitCode === 'number' ? `Exit ${log.exitCode}` : 'Exit unknown'}
                           </Badge>

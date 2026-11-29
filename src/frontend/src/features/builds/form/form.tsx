@@ -377,9 +377,11 @@ const BuildSecretsField = ({
                 />
               )}
               {!disabled && !isLoading && secretOptions.length === 0 ? (
-                <p className="text-xs text-amber-600">Create a Citadel secret before adding build secrets.</p>
+                <p className="text-xs text-status-warning-foreground">
+                  Create a Citadel secret before adding build secrets.
+                </p>
               ) : !disabled && secret.secretId && !hasSecretSelection ? (
-                <p className="text-xs text-amber-600">Selected secret is no longer available.</p>
+                <p className="text-xs text-status-warning-foreground">Selected secret is no longer available.</p>
               ) : (
                 <p className="text-xs text-muted-foreground">Secret value is resolved only when the run starts.</p>
               )}

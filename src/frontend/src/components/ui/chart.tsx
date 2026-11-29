@@ -141,7 +141,7 @@ function ChartTooltipContent({
 
     if (labelFormatter) {
       return (
-        <div className={cn('text-[11px] font-normal text-muted-foreground tabular-nums', labelClassName)}>
+        <div className={cn('text-2xs font-normal text-muted-foreground tabular-nums', labelClassName)}>
           {labelFormatter(value, payload)}
         </div>
       );
@@ -151,7 +151,7 @@ function ChartTooltipContent({
       return null;
     }
 
-    return <div className={cn('text-[11px] font-normal text-muted-foreground', labelClassName)}>{value}</div>;
+    return <div className={cn('text-2xs font-normal text-muted-foreground', labelClassName)}>{value}</div>;
   }, [label, labelFormatter, payload, hideLabel, labelClassName, config, labelKey]);
 
   if (!active || !payload?.length) {

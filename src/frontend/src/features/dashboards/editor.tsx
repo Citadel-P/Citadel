@@ -410,7 +410,9 @@ export default function Editor({
                 <ScopeField value={config.tags} change={(tags) => draft.change({ config: { ...config, tags } })} />
                 <div className="ms-auto flex items-center gap-2">
                   {dirty && (
-                    <Badge variant="outline" className="border-warning/30 bg-warning/10 text-warning">
+                    <Badge
+                      variant="outline"
+                      className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
                       Unsaved changes
                     </Badge>
                   )}

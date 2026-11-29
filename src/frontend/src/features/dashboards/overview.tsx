@@ -188,7 +188,7 @@ export function OverviewTiles({
               className={cn(
                 'dashboard-timeline-list',
                 tile.settings.kind === 'RecentActivity'
-                  ? 'px-5 py-2 [&_.dashboard-timeline-label]:text-[0.8125rem] [&_.dashboard-timeline-label]:font-normal'
+                  ? 'px-5 py-2 [&_.dashboard-timeline-label]:text-sm [&_.dashboard-timeline-label]:font-normal'
                   : 'px-4 py-3',
               )}>
               {contents(tile)}

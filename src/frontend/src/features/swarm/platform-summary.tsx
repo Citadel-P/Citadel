@@ -13,6 +13,7 @@ import {
 import { ArchiveRestore, Boxes, CircleDot, ListTodo, Network, RefreshCw, Server } from 'lucide-react';
 import { SwarmQuorumStatus } from './swarm-quorum-status';
 import { getServiceStates } from '@/features/platforms/platform-workload-status';
+import { categoryColors, resourceColor } from '@/components/custom/category-colors';
 
 export const SwarmPlatformSummary = ({
   platformId,
@@ -80,7 +81,7 @@ export const SwarmPlatformSummary = ({
       <div className="grid gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <PlatformResourceMetric
           icon={CircleDot}
-          iconClassName="text-emerald-500"
+          iconClassName={categoryColors.emerald.icon}
           label="Managers"
           value={overview?.managerCount ?? '-'}
           to={`/platforms/${platformId}/nodes`}
@@ -92,14 +93,14 @@ export const SwarmPlatformSummary = ({
         />
         <PlatformResourceMetric
           icon={Server}
-          iconClassName="text-cyan-500"
+          iconClassName={categoryColors.cyan.icon}
           label="Nodes"
           value={overview?.nodeCount ?? '-'}
           to={`/platforms/${platformId}/nodes`}
         />
         <PlatformResourceMetric
           icon={Boxes}
-          iconClassName="text-violet-500"
+          iconClassName={resourceColor('services').icon}
           label="Services"
           value={serviceStatusCounts.total}
           to={`/swarm-services?platformId=${platformId}`}
@@ -107,14 +108,14 @@ export const SwarmPlatformSummary = ({
         />
         <PlatformResourceMetric
           icon={ListTodo}
-          iconClassName="text-sky-500"
+          iconClassName={categoryColors.sky.icon}
           label="Running tasks"
           value={overview ? `${overview.runningTaskCount}/${overview.desiredTaskCount}` : '-'}
           to={`/platforms/${platformId}/tasks`}
         />
         <PlatformResourceMetric
           icon={Network}
-          iconClassName="text-cyan-500"
+          iconClassName={resourceColor('networks').icon}
           label="Networks"
           value={overview?.networkCount ?? networkCount}
           to={`/platforms/${platformId}/networks`}

@@ -576,9 +576,10 @@ const BuildBindingStatus = ({
   latestBuildRunId?: string | null;
 }) => {
   if (isLoading) return null;
-  if (!hasProjects) return <p className="text-xs text-amber-600">Create a build project before mapping services.</p>;
+  if (!hasProjects)
+    return <p className="text-xs text-status-warning-foreground">Create a build project before mapping services.</p>;
   if (buildProjectId && !project)
-    return <p className="text-xs text-amber-600">Selected build is no longer available.</p>;
+    return <p className="text-xs text-status-warning-foreground">Selected build is no longer available.</p>;
   if (!project)
     return <p className="text-xs text-muted-foreground">Select the build that produces this service image.</p>;
   if (hasSuccessfulImage) {
@@ -593,7 +594,7 @@ const BuildBindingStatus = ({
   }
   if (latestStatus) {
     return (
-      <p className="text-xs text-amber-600">
+      <p className="text-xs text-status-warning-foreground">
         Latest run {latestStatus}; this service can deploy after a successful run.
       </p>
     );

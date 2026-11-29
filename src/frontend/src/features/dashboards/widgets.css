@@ -15,7 +15,7 @@
   background: color-mix(in srgb, var(--widget-ink) 9%, var(--card));
 }
 .dashboard-card[data-widget='NeedsAttention'] {
-  --widget-ink: var(--warning);
+  --widget-ink: var(--status-warning-foreground);
 }
 .dashboard-card[data-widget='FleetSummary'] .dashboard-card-head {
   align-self: stretch;
@@ -80,7 +80,7 @@
   color: var(--color-violet-500);
 }
 .dashboard-measure-icon[data-measure='Alerts'] {
-  color: var(--warning);
+  color: var(--status-warning);
 }
 .dashboard-measure-link {
   margin-inline-start: auto;

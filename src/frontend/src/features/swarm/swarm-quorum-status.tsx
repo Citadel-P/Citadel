@@ -1,11 +1,12 @@
 import { SwarmQuorumState, SwarmQuorumView } from '@/api/generated/api.types';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { statusIndicatorClass } from '@/components/custom/status-tone';
 
 const stateStyles: Record<SwarmQuorumState, string> = {
-  [SwarmQuorumState.Healthy]: 'bg-emerald-500',
-  [SwarmQuorumState.Degraded]: 'bg-amber-500',
-  [SwarmQuorumState.Lost]: 'bg-rose-500',
+  [SwarmQuorumState.Healthy]: statusIndicatorClass.success,
+  [SwarmQuorumState.Degraded]: statusIndicatorClass.warning,
+  [SwarmQuorumState.Lost]: statusIndicatorClass.danger,
   [SwarmQuorumState.Unknown]: 'bg-muted-foreground',
 };
 

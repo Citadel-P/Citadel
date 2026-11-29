@@ -26,7 +26,7 @@ export const SidebarMenu = () => {
       {MenuItems.map((menu) => (
         <SidebarGroup key={menu.group} className="py-1">
           {menu.group && (
-            <SidebarGroupLabel className="h-6 text-[11px] font-medium text-muted-foreground">
+            <SidebarGroupLabel className="h-6 text-2xs font-medium text-muted-foreground">
               {menu.group}
             </SidebarGroupLabel>
           )}

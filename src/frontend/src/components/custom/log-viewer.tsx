@@ -109,18 +109,18 @@ LogRow.displayName = 'LogRow';
 const logSeverityConfig = {
   info: {
     Icon: Info,
-    iconClassName: 'text-info',
-    textClassName: 'text-info',
+    iconClassName: 'text-status-info',
+    textClassName: 'text-status-info-foreground',
   },
   success: {
     Icon: CircleCheck,
-    iconClassName: 'text-success',
-    textClassName: 'text-success',
+    iconClassName: 'text-status-success',
+    textClassName: 'text-status-success-foreground',
   },
   warning: {
     Icon: TriangleAlert,
-    iconClassName: 'text-warning',
-    textClassName: 'text-warning',
+    iconClassName: 'text-status-warning',
+    textClassName: 'text-status-warning-foreground',
   },
   error: {
     Icon: CircleX,
@@ -388,7 +388,7 @@ export const LogViewer = memo(
               <div style={{ height: virtual.paddingBottom }} aria-hidden />
             </>
           ) : (
-            <div className="text-zinc-600 italic">{emptyMessage}</div>
+            <div className="text-muted-foreground italic">{emptyMessage}</div>
           )}
         </div>
       </div>

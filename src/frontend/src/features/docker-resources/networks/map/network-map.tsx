@@ -264,7 +264,7 @@ export function FocusedMap({
                 />
               )}
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-y px-5 py-2 text-[11px] text-muted-foreground">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-y px-5 py-2 text-2xs text-muted-foreground">
               <span className="inline-flex items-center gap-2">
                 <span className="w-4 border-t border-muted-foreground/60" />
                 Network connection

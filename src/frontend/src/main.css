@@ -3,6 +3,16 @@
 @custom-variant dark (&:is(.dark *));
 @plugin "tailwindcss-animate";
 
+/*
+ * Design tokens
+ *
+ * - Default token values live once, in the `@layer base` :root/.dark blocks below.
+ * - Appearance presets (data-theme-color, data-font, data-radius, data-density,
+ *   data-content-layout) are unlayered, so they always override the defaults
+ *   regardless of selector specificity. Feature components never branch on a preset.
+ * - `@theme inline` maps tokens to Tailwind utilities (bg-*, text-*, border-*, ...).
+ *   Use those utilities instead of raw palette classes such as bg-green-500.
+ */
 @theme inline {
   --font-sans: var(--app-font-sans);
   --font-mono: var(--app-font-mono);
@@ -13,8 +23,15 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* Type scale. 2xs/3xs set only the size and inherit line-height; pair with leading-* when needed. */
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.6875rem;
   --text-sm: 0.8125rem;
   --text-sm--line-height: 1.25rem;
+  /* Card titles and key figures; inherits line-height like 2xs/3xs. */
+  --text-md: 0.9375rem;
+
   --layout-content-width: var(--content-max-width);
   --layout-header-height: 4rem;
   --layout-footer-height: 3.5625rem;
@@ -53,16 +70,6 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-  --color-info: var(--info);
-  --color-info-foreground: var(--info-foreground);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
-  --color-danger: var(--danger);
-  --color-danger-foreground: var(--danger-foreground);
-  --color-pending: var(--pending);
-  --color-pending-foreground: var(--pending-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-chart-1: var(--chart-1);
@@ -70,6 +77,61 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+
+  --color-code-surface: var(--code-surface);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /*
+   * Status tones: the shared language for resource and run states.
+   * bg-status-<tone> = indicator dot/fill, text-status-<tone> = status icon,
+   * badge = border-status-<tone>-border bg-status-<tone>-subtle text-status-<tone>-foreground,
+   * inline status text and alerts = text-status-<tone>-foreground.
+   * Map states to tones in components/custom/status-tone.ts, not in feature code.
+   */
+  --color-status-success: var(--status-success);
+  --color-status-success-subtle: var(--status-success-subtle);
+  --color-status-success-border: var(--status-success-border);
+  --color-status-success-foreground: var(--status-success-foreground);
+  --color-status-info: var(--status-info);
+  --color-status-info-subtle: var(--status-info-subtle);
+  --color-status-info-border: var(--status-info-border);
+  --color-status-info-foreground: var(--status-info-foreground);
+  --color-status-queued: var(--status-queued);
+  --color-status-queued-subtle: var(--status-queued-subtle);
+  --color-status-queued-border: var(--status-queued-border);
+  --color-status-queued-foreground: var(--status-queued-foreground);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-subtle: var(--status-warning-subtle);
+  --color-status-warning-border: var(--status-warning-border);
+  --color-status-warning-foreground: var(--status-warning-foreground);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-subtle: var(--status-danger-subtle);
+  --color-status-danger-border: var(--status-danger-border);
+  --color-status-danger-foreground: var(--status-danger-foreground);
+  --color-status-idle: var(--status-idle);
+  --color-status-idle-subtle: var(--status-idle-subtle);
+  --color-status-idle-border: var(--status-idle-border);
+  --color-status-idle-foreground: var(--status-idle-foreground);
+  --color-status-neutral: var(--status-neutral);
+  --color-status-neutral-subtle: var(--status-neutral-subtle);
+  --color-status-neutral-border: var(--status-neutral-border);
+  --color-status-neutral-foreground: var(--status-neutral-foreground);
+  --color-status-unknown: var(--status-unknown);
+  --color-status-unknown-subtle: var(--status-unknown-subtle);
+  --color-status-unknown-border: var(--status-unknown-border);
+  --color-status-unknown-foreground: var(--status-unknown-foreground);
+  --color-status-special: var(--status-special);
+  --color-status-special-subtle: var(--status-special-subtle);
+  --color-status-special-border: var(--status-special-border);
+  --color-status-special-foreground: var(--status-special-foreground);
 
   /* Keyframes */
   @keyframes wiggle {
@@ -128,42 +190,97 @@
 }
 
 @layer base {
+  /*
+   * Appearance presets (accent, font, radius, layout, density) are unlayered and set these on
+   * the root only, so every scoped subtree inherits the user's choice.
+   */
   :root {
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+
+    --app-font-sans: 'Geist Variable', system-ui, sans-serif;
+    --app-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+    --radius: 0rem;
+    --content-max-width: none;
+    --content-padding-x: 1.5rem;
+    --content-padding-y: 1.5rem;
+    --control-height: 2.25rem;
+    --table-row-height: 3.25rem;
+    --table-cell-padding-y: 0.5rem;
+    --surface-padding: 1.25rem;
+    --section-gap: 1.5rem;
+
+    --sidebar-width: 250px;
+    --sidebar-width-icon: 65px;
+    --sidebar-width-mobile: 18rem;
+  }
+
+  /* Light and dark values. `.light` and `.dark` also scope a subtree, e.g. side-by-side previews. */
+  :root,
+  .light {
+    /* Surfaces and text */
     --background: #ffffff;
     --foreground: #171717;
     --card: #ffffff;
     --card-foreground: #000000;
-    --primary: oklch(0.488 0.243 264.376);
-    --primary-foreground: #ffffff;
     --secondary: #e6e6e6;
     --secondary-foreground: #171717;
     --muted: #f5f5f5;
     --muted-foreground: #737373;
     --accent: #f5f5f5;
     --accent-foreground: #171717;
-    --destructive: #dc2626;
-    --destructive-foreground: #ffffff;
     --border: #e5e5e5;
     --input: #e5e5e5;
-    --ring: var(--primary);
-    --radius: 0.625rem;
 
-    --success: #15803d;
-    --success-foreground: #f8fafc;
-    --info: #2563eb;
-    --info-foreground: #f8fafc;
-    --warning: #b45309;
-    --warning-foreground: #fafaf9;
-    --danger: #ff0f0f;
+    /* Destructive actions (delete, remove, form errors). States use the status tones below. */
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
 
-    --chart-1: #2490ff;
+    /* Status tones (see @theme inline). Indicators keep at least 3:1 contrast with the background. */
+    --status-success: var(--color-green-600);
+    --status-success-subtle: var(--color-green-50);
+    --status-success-border: var(--color-green-300);
+    --status-success-foreground: var(--color-green-700);
+    --status-info: var(--color-blue-500);
+    --status-info-subtle: var(--color-blue-50);
+    --status-info-border: var(--color-blue-300);
+    --status-info-foreground: var(--color-blue-700);
+    --status-queued: var(--color-yellow-700);
+    --status-queued-subtle: var(--color-yellow-50);
+    --status-queued-border: var(--color-yellow-300);
+    --status-queued-foreground: var(--color-yellow-700);
+    --status-warning: var(--color-orange-600);
+    --status-warning-subtle: var(--color-orange-50);
+    --status-warning-border: var(--color-orange-300);
+    --status-warning-foreground: var(--color-orange-700);
+    --status-danger: var(--color-red-500);
+    --status-danger-subtle: var(--color-red-50);
+    --status-danger-border: var(--color-red-300);
+    --status-danger-foreground: var(--color-red-700);
+    --status-idle: var(--color-slate-500);
+    --status-idle-subtle: var(--color-slate-50);
+    --status-idle-border: var(--color-slate-300);
+    --status-idle-foreground: var(--color-slate-700);
+    --status-special: var(--color-violet-500);
+    --status-special-subtle: var(--color-violet-50);
+    --status-special-border: var(--color-violet-300);
+    --status-special-foreground: var(--color-violet-700);
+    --status-neutral: var(--color-gray-600);
+    --status-unknown: var(--color-gray-500);
+
+    /* Charts */
     --chart-2: #e76a4b;
     --chart-3: #16a34a;
+    --chart-4: #a855f7;
+    --chart-5: #f59e0b;
 
-    /* Sidebar Variables */
-    --sidebar-width: 250px;
-    --sidebar-width-icon: 65px;
-    --sidebar-width-mobile: 18rem;
+    /* Sidebar */
+    --sidebar: #fafafa;
+
+    /* Code, inspection and terminal panels */
+    --code-surface: var(--color-slate-50);
+    --terminal-background: #f7f8f9;
   }
 
   .dark {
@@ -171,29 +288,79 @@
     --foreground: #f2f2f2;
     --card: #1c1c1c;
     --card-foreground: #f2f2f2;
-    --primary: oklch(0.546 0.245 262.881);
-    --primary-foreground: #ffffff;
     --secondary: #333333;
     --secondary-foreground: #fafafa;
     --muted: #262626;
     --muted-foreground: #a3a3a3;
     --accent: #262626;
     --accent-foreground: #fafafa;
-    --destructive: #ff0033;
-    --destructive-foreground: #ffffff;
     --border: #262626;
     --input: #262626;
-    --ring: var(--primary);
-    --success: #22c55e;
-    --success-foreground: #f0fdf4;
-    --info: #3b82f6;
-    --info-foreground: #eff6ff;
-    --warning: #f97316;
-    --warning-foreground: #fff7ed;
-    --danger: #ff3333;
-    --chart-1: #cc0022;
+
+    --destructive: #ff0033;
+    --destructive-foreground: #ffffff;
+
+    --status-success: var(--color-green-500);
+    --status-queued: var(--color-yellow-500);
+    --status-warning: var(--color-orange-500);
+    --status-special: var(--color-violet-400);
+    --status-neutral: var(--color-gray-400);
+    --status-unknown: var(--color-gray-500);
+    --status-success-subtle: color-mix(in oklab, var(--color-green-950) 40%, transparent);
+    --status-success-border: var(--color-green-800);
+    --status-success-foreground: var(--color-green-300);
+    --status-info-subtle: color-mix(in oklab, var(--color-blue-950) 40%, transparent);
+    --status-info-border: var(--color-blue-800);
+    --status-info-foreground: var(--color-blue-300);
+    --status-queued-subtle: color-mix(in oklab, var(--color-yellow-950) 40%, transparent);
+    --status-queued-border: var(--color-yellow-800);
+    --status-queued-foreground: var(--color-yellow-300);
+    --status-warning-subtle: color-mix(in oklab, var(--color-orange-950) 40%, transparent);
+    --status-warning-border: var(--color-orange-800);
+    --status-warning-foreground: var(--color-orange-300);
+    --status-danger-subtle: color-mix(in oklab, var(--color-red-950) 40%, transparent);
+    --status-danger-border: var(--color-red-800);
+    --status-danger-foreground: var(--color-red-300);
+    --status-idle-subtle: color-mix(in oklab, var(--color-slate-950) 40%, transparent);
+    --status-idle-border: var(--color-slate-700);
+    --status-idle-foreground: var(--color-slate-300);
+    --status-special-subtle: color-mix(in oklab, var(--color-violet-950) 40%, transparent);
+    --status-special-border: var(--color-violet-800);
+    --status-special-foreground: var(--color-violet-300);
+
     --chart-2: #e23670;
     --chart-3: #4ade80;
+
+    --sidebar: #141414;
+    --code-surface: var(--color-zinc-950);
+    --terminal-background: #151b25;
+  }
+  /* Aliases resolve against the nearest scope's colors, so they are declared on every scope. */
+  :root,
+  .light,
+  .dark {
+    --popover: var(--background);
+    --popover-foreground: var(--foreground);
+    --surface: var(--card);
+    --surface-subtle: color-mix(in oklab, var(--muted) 55%, transparent);
+    --surface-hover: var(--accent);
+    --ring: var(--primary);
+    --chart-1: var(--primary);
+
+    --status-neutral-subtle: color-mix(in oklab, var(--muted) 40%, transparent);
+    --status-neutral-border: var(--border);
+    --status-neutral-foreground: var(--muted-foreground);
+    --status-unknown-subtle: var(--status-neutral-subtle);
+    --status-unknown-border: var(--status-neutral-border);
+    --status-unknown-foreground: var(--status-neutral-foreground);
+
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: var(--accent);
+    --sidebar-accent-foreground: var(--accent-foreground);
+    --sidebar-border: var(--border);
+    --sidebar-ring: var(--ring);
   }
 
   /* Global Styles & Resets */
@@ -302,52 +469,10 @@
 .xterm,
 .xterm-viewport {
   padding: 0px 0px 0px 8px;
-  background-color: #f7f8f9 !important;
+  background-color: var(--terminal-background) !important;
 }
 
-.dark .xterm,
-.dark .xterm-viewport {
-  background-color: #151b25 !important;
-}
-
-/* Appearance presets change tokens; feature components never branch on a preset. */
-:root {
-  --app-font-sans: 'Geist Variable', system-ui, sans-serif;
-  --app-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
-  --radius: 0rem;
-  --content-max-width: none;
-  --content-padding-x: 1.5rem;
-  --content-padding-y: 1.5rem;
-  --control-height: 2.25rem;
-  --table-row-height: 3.25rem;
-  --table-cell-padding-y: 0.5rem;
-  --surface-padding: 1.25rem;
-  --section-gap: 1.5rem;
-  --popover: var(--background);
-  --popover-foreground: var(--foreground);
-  --surface: var(--card);
-  --surface-subtle: color-mix(in oklab, var(--muted) 55%, transparent);
-  --surface-hover: var(--accent);
-  --danger: var(--destructive);
-  --danger-foreground: var(--destructive-foreground);
-  --pending: #7c3aed;
-  --pending-foreground: #ffffff;
-  --chart-1: var(--primary);
-  --chart-4: #a855f7;
-  --chart-5: #f59e0b;
-  --sidebar: #fafafa;
-  --sidebar-foreground: var(--foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-}
-.dark {
-  --sidebar: #141414;
-  --pending: #a78bfa;
-}
+/* Appearance presets: unlayered overrides of the default tokens above. */
 :root[data-font='inter'] {
   --app-font-sans: 'Inter Variable', system-ui, sans-serif;
 }
@@ -407,11 +532,23 @@
 :root[data-theme-color='indigo'] {
   --primary: oklch(0.511 0.262 276.966);
 }
+.dark[data-theme-color='indigo'] {
+  --primary: var(--color-indigo-400);
+  --primary-foreground: var(--color-indigo-950);
+}
 :root[data-theme-color='violet'] {
   --primary: oklch(0.541 0.281 293.009);
 }
+.dark[data-theme-color='violet'] {
+  --primary: var(--color-violet-400);
+  --primary-foreground: var(--color-violet-950);
+}
 :root[data-theme-color='emerald'] {
   --primary: oklch(0.508 0.118 165.612);
+}
+.dark[data-theme-color='emerald'] {
+  --primary: var(--color-emerald-400);
+  --primary-foreground: var(--color-emerald-950);
 }
 :root[data-theme-color='yellow'] {
   --primary: #8a6d00;
@@ -424,8 +561,16 @@
 :root[data-theme-color='orange'] {
   --primary: oklch(0.553 0.195 38.402);
 }
+.dark[data-theme-color='orange'] {
+  --primary: var(--color-orange-400);
+  --primary-foreground: var(--color-orange-950);
+}
 :root[data-theme-color='rose'] {
   --primary: oklch(0.514 0.222 16.935);
+}
+.dark[data-theme-color='rose'] {
+  --primary: var(--color-rose-400);
+  --primary-foreground: var(--color-rose-950);
 }
 @media (min-width: 1536px) {
   :root {
@@ -444,16 +589,6 @@
   margin-inline: auto;
   padding: var(--content-padding-y) var(--content-padding-x);
   min-height: calc(100dvh - var(--layout-header-height));
-}
-@theme inline {
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @media (hover: hover) and (pointer: fine) {

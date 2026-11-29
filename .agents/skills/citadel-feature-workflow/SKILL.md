@@ -68,8 +68,15 @@ inspect access or bindings.
   authoritative mutation response to cache is valid; preserve stale-read
   cancellation and disconnected-state behavior where needed. Error retry actions
   are separate from routine synchronization.
-- Reuse shared resource loading/error states, actions and appearance tokens.
-  Keep API/UI primitives independent of feature screens and app routing.
+- Reuse shared resource loading/error states and actions. Keep API/UI
+  primitives independent of feature screens and app routing.
+- Use design tokens, not hand-picked colors. Map a new resource, run or health
+  state to a tone in `components/custom/status-resolver.ts` and render it with
+  `StateIndicator`/`StateBadge`; follow the tone rules in `status-tone.ts`
+  (dots and icons use the indicator color, text and badges the foreground).
+  Colors that identify a kind of thing come from `category-colors.ts`; sizes
+  come from the type scale in `main.css`. For visual changes, compare light and
+  dark on the development-only `/design-system` page.
 
 ## Verify the integration
 

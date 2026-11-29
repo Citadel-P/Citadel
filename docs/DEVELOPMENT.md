@@ -151,6 +151,17 @@ gates, cancellation, actor isolation, draft identity/version and secret exclusio
 Mutation responses may update caches while disconnected, but must cancel stale
 reads first. Reconnect reconciliation belongs to the shared realtime flow.
 
+Design tokens live in `src/frontend/src/main.css`: surface colors, status
+tones, the type scale (Tailwind's sizes with `text-sm` at 13px, plus `text-3xs`,
+`text-2xs` and `text-md`) and density, radius and accent presets. Map states to tones in
+`components/custom/status-resolver.ts` and render them with `StateIndicator` or
+`StateBadge`; use `components/custom/category-colors.ts` for colors that
+identify a kind of thing. With `npm run dev`, open `/design-system` to see
+tokens and shared components in light and dark side by side under your current
+appearance settings; the page is excluded from production builds. The frontend
+architecture test rejects raw Tailwind palette classes outside the palette
+modules and fixed arbitrary font sizes.
+
 See [Architecture](ARCHITECTURE.md#frontend-and-generated-contracts) for boundaries;
 run affected component tests and the shared architecture test when dependencies
 change. Avoid adding separate polling or refresh-all behavior.

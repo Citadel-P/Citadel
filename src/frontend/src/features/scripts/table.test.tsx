@@ -58,8 +58,8 @@ describe('ScriptsTable', () => {
 
     const indicator = screen.getByRole('link', { name: 'Disabled script' }).previousElementSibling;
 
-    expect(indicator).toHaveClass('bg-gray-500');
-    expect(indicator).not.toHaveClass('bg-green-500');
+    expect(indicator).toHaveClass('bg-status-neutral');
+    expect(indicator).not.toHaveClass('bg-status-success');
     await user.hover(indicator!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Disabled');
   });
@@ -69,7 +69,7 @@ describe('ScriptsTable', () => {
 
     const indicator = screen.getByRole('link', { name: 'Enabled script' }).previousElementSibling;
 
-    expect(indicator).toHaveClass('bg-green-500');
+    expect(indicator).toHaveClass('bg-status-success');
     await user.hover(indicator!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Enabled');
   });

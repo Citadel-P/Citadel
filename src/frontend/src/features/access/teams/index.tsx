@@ -85,12 +85,12 @@ const columns = (
   {
     accessorKey: 'members',
     header: ({ column }) => <SortableCell cellName="Members" column={column} />,
-    cell: ({ row }) => <span className="text-[13px]">{row.original.totalMembers}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.totalMembers}</span>,
   },
   {
     accessorKey: 'roles',
     header: ({ column }) => <SortableCell cellName="Roles" column={column} />,
-    cell: ({ row }) => <span className="text-[13px]">{row.original.roles?.map((s) => s.name).join(' + ')}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.roles?.map((s) => s.name).join(' + ')}</span>,
   },
   {
     id: 'actions',

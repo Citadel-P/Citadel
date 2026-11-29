@@ -22,7 +22,7 @@ export const NodeInspect = ({ node }: { node: SwarmNodeInfoView }) => {
       ? serializeData(query.data.data, 'json')
       : '// No node inspection data available';
   return (
-    <div className="w-full flex-1 overflow-hidden rounded-md border bg-slate-50 dark:bg-zinc-950">
+    <div className="w-full flex-1 overflow-hidden rounded-md border bg-code-surface">
       <MonacoEditor
         value={value}
         language="json"

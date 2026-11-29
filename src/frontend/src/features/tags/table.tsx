@@ -85,13 +85,13 @@ const columns = (
   {
     accessorKey: 'color',
     header: ({ column }) => <SortableCell cellName="Color Name" column={column} />,
-    cell: ({ row }) => <span className="text-[13px]">{getTagColorLabel(row.original.color)}</span>,
+    cell: ({ row }) => <span className="text-sm">{getTagColorLabel(row.original.color)}</span>,
     sortFn: (rowA, rowB) => getTagColorLabel(rowA.original.color).localeCompare(getTagColorLabel(rowB.original.color)),
   },
   {
     accessorKey: 'usageCount',
     header: ({ column }) => <SortableCell cellName="Resources you can access" column={column} />,
-    cell: ({ row }) => <span className="text-[13px] tabular-nums">{row.original.usageCount}</span>,
+    cell: ({ row }) => <span className="text-sm tabular-nums">{row.original.usageCount}</span>,
     sortFn: (rowA, rowB) => Number(rowA.original.usageCount) - Number(rowB.original.usageCount),
   },
   {

@@ -104,14 +104,14 @@ describe('shared workload card', () => {
       within(screen.getByRole('option', { name: /wordpress-db-1/ }))
         .getByText('wordpress-db-1')
         .parentElement?.querySelector('svg'),
-    ).toHaveClass('text-emerald-600');
+    ).toHaveClass('text-status-success');
     await user.click(screen.getByRole('option', { name: /wordpress-wordpress-1/ }));
     expect(containerRead).toHaveBeenLastCalledWith('web-id', 'platform');
     expect(screen.getByRole('combobox')).toHaveTextContent('No check');
     view.rerender(<WorkloadHealthMembers members={[...members].reverse()} unavailable />);
     expect(containerRead).toHaveBeenLastCalledWith('web-id', 'platform');
     expect(screen.getByRole('combobox')).toHaveTextContent('Unknown');
-    expect(screen.getByRole('combobox').querySelector('svg')).toHaveClass('text-muted-foreground');
+    expect(screen.getByRole('combobox').querySelector('svg')).toHaveClass('text-status-unknown');
   });
 
   it('keeps partial coverage concise without repeating the aggregate summary in details', async () => {
@@ -139,7 +139,7 @@ describe('shared workload card', () => {
         </MemoryRouter>,
       );
       const trigger = screen.getByRole('button', { name: 'Health: Healthy' });
-      expect(trigger.querySelector('svg')).toHaveClass('text-emerald-600');
+      expect(trigger.querySelector('svg')).toHaveClass('text-status-success');
       fireEvent.mouseOver(trigger);
       expect(containerRead).not.toHaveBeenCalled();
       await userEvent.click(trigger);

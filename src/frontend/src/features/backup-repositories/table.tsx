@@ -16,6 +16,7 @@ import { type FC, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useRepositoryOperations, type RepositoryOperation } from './operations';
+import { categoryColors } from '@/components/custom/category-colors';
 
 type BackupRepositoryActions = Record<
   string,
@@ -127,8 +128,8 @@ export function RepositoryCard({
           className={cn(
             'flex h-10 w-10 items-center justify-center rounded-lg border shadow-sm',
             repository.type === BackupRepositoryType.S3Compatible
-              ? 'border-sky-500/15 bg-sky-500/10 text-sky-600'
-              : 'border-emerald-500/15 bg-emerald-500/10 text-emerald-600',
+              ? categoryColors.sky.chip
+              : categoryColors.emerald.chip,
           )}>
           <Icon className="h-4 w-4" />
         </div>

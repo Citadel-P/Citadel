@@ -143,7 +143,7 @@ export function LiveConnectionIndicator() {
       disabled={retryPending}
       onClick={handleRetry}
       aria-label={`${content.label}. Retry live updates`}
-      className="h-8 gap-1.5 border border-red-500/25 bg-red-500/10 px-2 text-xs font-normal text-red-700 hover:bg-red-500/15 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">
+      className="h-8 gap-1.5 border border-status-danger-border bg-status-danger-subtle px-2 text-xs font-normal text-status-danger-foreground hover:bg-status-danger-border/30 hover:text-status-danger-foreground">
       <Icon className="size-3.5" />
       <span className="hidden xl:inline">{retryPending ? 'Reconnecting...' : content.label}</span>
       {retryPending ? (
@@ -159,8 +159,8 @@ export function LiveConnectionIndicator() {
       className={cn(
         'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-normal',
         isOffline
-          ? 'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-400'
-          : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+          ? 'border-status-danger-border bg-status-danger-subtle text-status-danger-foreground'
+          : 'border-status-warning-border bg-status-warning-subtle text-status-warning-foreground',
       )}>
       <Icon className={cn('size-3.5', visibleState === 'reconnecting' && 'animate-spin')} />
       <span className="hidden xl:inline">{content.label}</span>

@@ -2,8 +2,9 @@ import { PlatformBackupSummary } from '@/api/generated/api.types';
 import { useRead } from '@/lib/hooks';
 import { useMemo } from 'react';
 import { WorkloadState } from './platform-workload-status';
+import { resourceColor } from '@/components/custom/category-colors';
 
-export const PLATFORM_BACKUP_ICON_CLASS_NAME = 'text-teal-500';
+export const PLATFORM_BACKUP_ICON_CLASS_NAME = resourceColor('backups').icon;
 
 export const usePlatformBackupSummaries = (platformIds: string[]) => {
   const platformIdsKey = platformIds.join(',');
@@ -25,22 +26,28 @@ export const usePlatformBackupSummaries = (platformIds: string[]) => {
 
 export const getBackupSourceStates = (summary?: PlatformBackupSummary): WorkloadState[] => [
   ...(Number(summary?.bindMountPolicyCount ?? 0) > 0
-    ? [{ label: 'Bind mount policies', value: summary?.bindMountPolicyCount, colorClassName: 'bg-teal-500' }]
+    ? [
+        {
+          label: 'Bind mount policies',
+          value: summary?.bindMountPolicyCount,
+          colorClassName: resourceColor('backups').fill,
+        },
+      ]
     : []),
   {
     label: 'Volume policies',
     value: summary?.dockerVolumePolicyCount,
-    colorClassName: 'bg-amber-500',
+    colorClassName: resourceColor('volumes').fill,
   },
   {
     label: 'Stack policies',
     value: summary?.stackPolicyCount,
-    colorClassName: 'bg-violet-500',
+    colorClassName: resourceColor('stacks').fill,
   },
   {
     label: 'Deployment policies',
     value: summary?.deploymentPolicyCount,
-    colorClassName: 'bg-sky-500',
+    colorClassName: resourceColor('deployments').fill,
   },
 ];
 

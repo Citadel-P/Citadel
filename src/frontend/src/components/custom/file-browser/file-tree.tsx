@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, GitCommit, Link2, Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BrowserEntry, LoadBrowserDirectory } from './file-browser.types';
+import { categoryColors } from '@/components/custom/category-colors';
 
 type FileTreeProps = {
   queryKey: readonly unknown[];
@@ -146,9 +147,9 @@ function FolderNode({
           )}
         </Button>
         {expanded ? (
-          <FolderOpen className="size-4 shrink-0 text-blue-500" />
+          <FolderOpen className={cn('size-4 shrink-0', categoryColors.blue.icon)} />
         ) : (
-          <Folder className="size-4 shrink-0 text-blue-500" />
+          <Folder className={cn('size-4 shrink-0', categoryColors.blue.icon)} />
         )}
         <button
           type="button"
@@ -239,7 +240,7 @@ function FileNode({
         {entry.name}
       </button>
       {highlighted && (
-        <span className="hidden shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground sm:inline">
+        <span className="hidden shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-3xs text-secondary-foreground sm:inline">
           Stack source
         </span>
       )}
@@ -319,7 +320,7 @@ function renderEntryIcon(type: BrowserEntry['type']) {
     case 'symlink':
       return <Link2 className="size-4 shrink-0 text-muted-foreground" />;
     case 'submodule':
-      return <GitCommit className="size-4 shrink-0 text-amber-500" />;
+      return <GitCommit className={cn('size-4 shrink-0', categoryColors.amber.icon)} />;
     default:
       return <File className="size-4 shrink-0 text-muted-foreground" />;
   }

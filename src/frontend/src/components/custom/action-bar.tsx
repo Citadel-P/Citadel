@@ -141,7 +141,7 @@ export const ActionButtons = ({ buttons }: ActionButtonsProps) => {
 
         const variantClasses =
           button.variant === 'danger'
-            ? 'text-background bg-danger enabled:hover:bg-danger/85 enabled:hover:text-background'
+            ? 'text-background bg-destructive enabled:hover:bg-destructive/85 enabled:hover:text-background'
             : 'text-foreground bg-background enabled:hover:bg-accent enabled:hover:text-accent-foreground';
 
         return (
@@ -174,7 +174,7 @@ const ActionBarButton = ({
     disabled={disabled}
     aria-label={ariaLabel}
     className={cn(
-      'inline-flex items-center border border-border px-2 py-2 text-xs font-medium enabled:hover:bg-foreground/5 enabled:hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60',
+      'inline-flex items-center border border-border px-2 py-2 text-xs font-medium enabled:hover:bg-foreground/5 enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-60',
       className,
     )}>
     <Icon className="mr-1 h-3 w-3" />

@@ -245,7 +245,11 @@ export function WebhookConfigField({
                 className="w-fit gap-2"
                 disabled={!canCopyListenerUrl}
                 onClick={() => copyUrl(listenerUrl)}>
-                {copiedUrl ? <CheckCheck className="size-3.5 text-green-500" /> : <Clipboard className="size-3.5" />}
+                {copiedUrl ? (
+                  <CheckCheck className="size-3.5 text-status-success" />
+                ) : (
+                  <Clipboard className="size-3.5" />
+                )}
                 Copy
               </Button>
             </div>

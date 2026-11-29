@@ -177,8 +177,8 @@ function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps
 
 function getTaskStreamIconClassName(state: ReturnType<typeof useStreamProgress>) {
   if (state.status === 'error') return 'text-destructive';
-  if (state.status === 'warning') return 'text-amber-500';
-  if (state.status === 'success') return 'text-success';
+  if (state.status === 'warning') return 'text-status-warning';
+  if (state.status === 'success') return 'text-status-success';
   return '';
 }
 
@@ -339,7 +339,7 @@ function EventSheetTitle({
             size="icon-xs"
             aria-label={isCopied ? `${eventLabel} link copied` : `Copy ${eventLabel} link`}
             onClick={() => copyLink(shareUrl)}>
-            {isCopied ? <Check className="text-success" /> : <Link2 />}
+            {isCopied ? <Check className="text-status-success" /> : <Link2 />}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{isCopied ? 'Link copied' : `Copy ${eventLabel} link`}</TooltipContent>

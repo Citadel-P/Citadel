@@ -1,15 +1,17 @@
 import { WorkloadStatusCounts } from '@/api/generated/api.types';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { resourceColor } from '@/components/custom/category-colors';
+import { statusIndicatorClass } from '@/components/custom/status-tone';
 
 export const PLATFORM_WORKLOAD_ICON_CLASS_NAMES = {
-  containers: 'text-emerald-500',
-  deployments: 'text-sky-500',
-  stacks: 'text-violet-500',
-  images: 'text-orange-500',
-  volumes: 'text-amber-500',
-  networks: 'text-cyan-500',
-  backups: 'text-teal-500',
+  containers: resourceColor('containers').icon,
+  deployments: resourceColor('deployments').icon,
+  stacks: resourceColor('stacks').icon,
+  images: resourceColor('images').icon,
+  volumes: resourceColor('volumes').icon,
+  networks: resourceColor('networks').icon,
+  backups: resourceColor('backups').icon,
 } as const;
 
 export type WorkloadState = {
@@ -47,7 +49,7 @@ export const WorkloadStatusBreakdown = ({
             <TooltipTrigger asChild>
               <span
                 aria-label={`${item.label}: ${item.value ?? 0}`}
-                className="inline-flex cursor-default items-center gap-1 text-[11px] text-muted-foreground">
+                className="inline-flex cursor-default items-center gap-1 text-2xs text-muted-foreground">
                 <span className={cn('h-1.5 w-1.5 rounded-full', item.colorClassName)} />
                 <span className="tabular-nums">{item.value ?? 0}</span>
               </span>
@@ -61,31 +63,31 @@ export const WorkloadStatusBreakdown = ({
 };
 
 export const getContainerStates = (counts: ContainerWorkloadStatusCounts): WorkloadState[] => [
-  state('Running', counts.running, 'bg-emerald-500'),
-  state('Stopped', counts.stopped, 'bg-rose-500'),
-  state('Paused', counts.paused, 'bg-amber-500'),
+  state('Running', counts.running, statusIndicatorClass.success),
+  state('Stopped', counts.stopped, statusIndicatorClass.neutral),
+  state('Paused', counts.paused, statusIndicatorClass.warning),
 ];
 
 const getAvailabilityStates = (counts?: WorkloadStatusCounts | null): WorkloadState[] => [
-  state('Healthy', counts?.healthy, 'bg-emerald-500'),
-  state('Degraded', counts?.degraded, 'bg-amber-500'),
-  state('Failed', counts?.failed, 'bg-rose-500', false),
-  state('Stopped', counts?.stopped, 'bg-neutral-400'),
-  state('In progress', counts?.inProgress, 'bg-sky-500', false),
-  state('Unknown', counts?.unknown, 'bg-muted-foreground', false),
+  state('Healthy', counts?.healthy, statusIndicatorClass.success),
+  state('Degraded', counts?.degraded, statusIndicatorClass.warning),
+  state('Failed', counts?.failed, statusIndicatorClass.danger, false),
+  state('Stopped', counts?.stopped, statusIndicatorClass.neutral),
+  state('In progress', counts?.inProgress, statusIndicatorClass.info, false),
+  state('Unknown', counts?.unknown, statusIndicatorClass.unknown, false),
 ];
 
 export const getDeploymentStates = getAvailabilityStates;
 export const getServiceStates = getAvailabilityStates;
 
 export const getStackStates = (counts?: WorkloadStatusCounts | null): WorkloadState[] => [
-  state('Healthy', counts?.healthy, 'bg-emerald-500'),
-  state('Degraded', counts?.degraded, 'bg-amber-500'),
-  state('Failed', counts?.failed, 'bg-rose-500', false),
-  state('Stopped', counts?.stopped, 'bg-neutral-400'),
-  state('Paused', counts?.paused, 'bg-yellow-500'),
-  state('In progress', counts?.inProgress, 'bg-sky-500', false),
-  state('Unknown', counts?.unknown, 'bg-muted-foreground', false),
+  state('Healthy', counts?.healthy, statusIndicatorClass.success),
+  state('Degraded', counts?.degraded, statusIndicatorClass.warning),
+  state('Failed', counts?.failed, statusIndicatorClass.danger, false),
+  state('Stopped', counts?.stopped, statusIndicatorClass.neutral),
+  state('Paused', counts?.paused, statusIndicatorClass.warning),
+  state('In progress', counts?.inProgress, statusIndicatorClass.info, false),
+  state('Unknown', counts?.unknown, statusIndicatorClass.unknown, false),
 ];
 
 const state = (

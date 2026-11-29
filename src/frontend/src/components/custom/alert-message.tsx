@@ -39,31 +39,30 @@ export const AlertMessage = ({
     success: {
       alertTitle: title,
       Icon: Check,
-      containerClass: 'border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/30',
-      iconClass: 'text-emerald-500',
-      closeClass:
-        'hover:bg-emerald-100/50 hover:text-emerald-600 dark:hover:bg-emerald-900/50 dark:hover:text-emerald-400',
+      containerClass: 'border-status-success-border bg-status-success-subtle',
+      iconClass: 'text-status-success',
+      closeClass: 'hover:bg-status-success-border/40 hover:text-status-success-foreground',
     },
     info: {
       alertTitle: title,
       Icon: InfoIcon,
-      containerClass: 'border-blue-200 bg-blue-50/50 dark:border-blue-900/50 dark:bg-blue-950/30',
-      iconClass: 'text-blue-500',
-      closeClass: 'hover:bg-blue-100/50 hover:text-blue-600 dark:hover:bg-blue-900/50 dark:hover:text-blue-400',
+      containerClass: 'border-status-info-border bg-status-info-subtle',
+      iconClass: 'text-status-info',
+      closeClass: 'hover:bg-status-info-border/40 hover:text-status-info-foreground',
     },
     warning: {
       alertTitle: title,
       Icon: AlertCircle,
-      containerClass: 'border-amber-200 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/30',
-      iconClass: 'text-amber-500',
-      closeClass: 'hover:bg-amber-100/50 hover:text-amber-600 dark:hover:bg-amber-900/50 dark:hover:text-amber-400',
+      containerClass: 'border-status-warning-border bg-status-warning-subtle',
+      iconClass: 'text-status-warning',
+      closeClass: 'hover:bg-status-warning-border/40 hover:text-status-warning-foreground',
     },
     error: {
       alertTitle: title,
       Icon: TriangleAlert,
-      containerClass: 'border-red-200 bg-red-50/50 dark:border-red-900/50 dark:bg-red-950/30',
-      iconClass: 'text-red-500',
-      closeClass: 'hover:bg-red-100/50 hover:text-red-600 dark:hover:bg-red-900/50 dark:hover:text-red-400',
+      containerClass: 'border-status-danger-border bg-status-danger-subtle',
+      iconClass: 'text-status-danger',
+      closeClass: 'hover:bg-status-danger-border/40 hover:text-status-danger-foreground',
     },
   };
 

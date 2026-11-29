@@ -145,7 +145,7 @@ it.each([
   };
   const view = renderCitadel(<ResourceBackupIndicator source={resource} coverage={snapshot} />);
   expect(screen.getByRole('button', { name: 'Backups: Automatic backups not configured' })).toHaveClass(
-    'text-amber-700',
+    'text-status-warning',
   );
   view.rerender(
     <ResourceBackupIndicator
@@ -158,7 +158,7 @@ it.each([
       }}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Backups: All volumes protected' })).toHaveClass('text-emerald-600');
+  expect(screen.getByRole('button', { name: 'Backups: All volumes protected' })).toHaveClass('text-status-success');
 });
 
 it('uses the server aggregate even when successful volumes are present', () => {
@@ -173,5 +173,5 @@ it('uses the server aggregate even when successful volumes are present', () => {
       }}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Backups: Automatic backups paused' })).toHaveClass('text-amber-700');
+  expect(screen.getByRole('button', { name: 'Backups: Automatic backups paused' })).toHaveClass('text-status-warning');
 });

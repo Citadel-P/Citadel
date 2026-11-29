@@ -192,7 +192,7 @@ it('extends the existing details section with saved workloads instead of adding 
   expect(screen.getByText('Workloads using this image')).toBeVisible();
   const runningContainer = screen.getByRole('link', { name: 'wordpress-db-1' });
   expect(runningContainer).toHaveAttribute('href', '/platforms/platform-1/containers/7e4173963de7');
-  expect(runningContainer.closest('td')!.querySelector('.rounded-full')).toHaveClass('bg-green-500');
+  expect(runningContainer.closest('td')!.querySelector('.rounded-full')).toHaveClass('bg-status-success');
   expect(screen.queryByText(/Containers using this image/)).not.toBeInTheDocument();
   expect(await screen.findByRole('link', { name: 'Saved deployment' })).toHaveAttribute(
     'href',

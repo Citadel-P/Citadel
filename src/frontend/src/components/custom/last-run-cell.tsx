@@ -17,11 +17,11 @@ export function LastRunCell({
   const label = status.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   const displayStatus = label.charAt(0).toUpperCase() + label.slice(1);
   const iconColor = isFailedRunStatus(status)
-    ? 'text-red-500'
+    ? 'text-status-danger'
     : status === 'Succeeded'
-      ? 'text-green-500'
+      ? 'text-status-success'
       : status === 'SucceededWithWarnings'
-        ? 'text-orange-500'
+        ? 'text-status-warning'
         : 'text-muted-foreground';
 
   return (

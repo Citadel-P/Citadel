@@ -510,7 +510,7 @@ const AgentPublicKeyField = ({
 }) => (
   <div className="flex max-w-full flex-col gap-3">
     <CopyableInput value={value} placeholder={placeholder} />
-    <div className="flex flex-col gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-muted-foreground">
+    <div className="flex flex-col gap-2 rounded-md border border-status-warning-border bg-status-warning-subtle p-3 text-xs text-muted-foreground">
       <div>
         Rotating this key changes how Citadel Core signs requests to regular Agents. Existing regular Agents must be
         restarted with the new public key before they can accept Core requests again.
@@ -555,7 +555,7 @@ const CopyableInput = ({ value, placeholder }: { value: string; placeholder?: st
         className="absolute left-92 top-1/2 -translate-y-1/2"
         onClick={() => value && copy(value)}
         disabled={!value}>
-        {isCopied ? <CheckCheck className="size-3 text-green-500" /> : <Clipboard className="size-3" />}
+        {isCopied ? <CheckCheck className="size-3 text-status-success" /> : <Clipboard className="size-3" />}
         <span className="sr-only">Copy value</span>
       </Button>
     </div>
@@ -580,7 +580,7 @@ const SetupCommandEditor = ({ value, filename, onCopy }: { value: string; filena
           void copy(value);
         }}
         disabled={!value}>
-        {isCopied ? <CheckCheck className="size-3 text-green-500" /> : <Clipboard className="size-3" />}
+        {isCopied ? <CheckCheck className="size-3 text-status-success" /> : <Clipboard className="size-3" />}
         <span className="sr-only">Copy docker command</span>
       </Button>
       <MonacoEditor

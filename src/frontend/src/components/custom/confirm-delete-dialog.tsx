@@ -67,7 +67,7 @@ export const ConfirmDeleteDialog = ({
             type="button"
             disabled={isPending}
             onClick={onConfirm}
-            className="ml-2 bg-danger hover:bg-danger/85 text-background font-medium rounded-sm text-sm inline-flex items-center px-2 py-2">
+            className="ml-2 bg-destructive hover:bg-destructive/85 text-background font-medium rounded-sm text-sm inline-flex items-center px-2 py-2">
             {confirmLabel}
             {isPending && <LoaderCircle className="ml-1 h-5 w-5 animate-spin" />}
           </button>

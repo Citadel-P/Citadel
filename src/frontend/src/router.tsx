@@ -19,6 +19,8 @@ const DashboardHome = lazy(() => import('./features/dashboards/home'));
 const Dashboard = lazy(() => import('./features/dashboards/board'));
 const License = lazy(() => import('@/features/license'));
 const InitialSetup = lazy(() => import('@/features/setup'));
+// Development-only design catalog; Vite drops this import and route from production builds.
+const DesignSystem = import.meta.env.DEV ? lazy(() => import('@/features/design-system')) : null;
 
 export const appRoutes = createRoutesFromElements(
   <Route
@@ -44,6 +46,7 @@ export const appRoutes = createRoutesFromElements(
           <Route path="dashboards/:id" element={<Dashboard />} />
           <Route path="profile" element={<Profile />} />
           <Route path="license" element={<License />} />
+          {DesignSystem && <Route path="design-system" element={<DesignSystem />} />}
           <Route path=":type/edit/:id" element={<ResourceForm mode="edit" />} />
           <Route path=":type/:tab/edit/:id" element={<ResourceForm mode="edit" />} />
 

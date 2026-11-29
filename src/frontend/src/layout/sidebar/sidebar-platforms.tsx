@@ -44,7 +44,7 @@ export function SidebarPlatforms() {
 
   return (
     <SidebarGroup className="py-1">
-      <SidebarGroupLabel className="h-6 text-[11px] font-medium text-muted-foreground">Platform</SidebarGroupLabel>
+      <SidebarGroupLabel className="h-6 text-2xs font-medium text-muted-foreground">Platform</SidebarGroupLabel>
       <SidebarMenu>
         <SidebarMenuItem>
           <DropdownMenu>

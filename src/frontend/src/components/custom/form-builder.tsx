@@ -213,7 +213,7 @@ function FieldShell({
       </div>
 
       <div className="relative">
-        {edited && <span className="absolute top-0 right-1 text-[10px] text-primary bg-background px-1">Edited</span>}
+        {edited && <span className="absolute top-0 right-1 text-3xs text-primary bg-background px-1">Edited</span>}
         <FormFieldAccessibilityContext.Provider
           value={{
             label,
@@ -379,7 +379,7 @@ export const FieldSwitch = ({
         className={cn(
           'text-sm transition-colors font-normal',
           disabled && 'opacity-60',
-          checked ? 'text-green-600/80' : 'text-muted-foreground',
+          checked ? 'text-status-success-foreground' : 'text-muted-foreground',
         )}>
         {checked ? 'On' : 'Off'}
       </Label>
@@ -642,7 +642,7 @@ export function ItemSelector({
               {hasGroups && index > 0 && <SelectSeparator className="mx-2 my-1" />}
               <SelectGroup className={hasGroups ? 'px-1 py-1' : undefined}>
                 {group && (
-                  <SelectLabel className="px-2 pb-1.5 pt-1 text-[11px] font-medium tracking-wide text-muted-foreground">
+                  <SelectLabel className="px-2 pb-1.5 pt-1 text-2xs font-medium tracking-wide text-muted-foreground">
                     {group}
                   </SelectLabel>
                 )}
@@ -909,7 +909,7 @@ const FormNavigationLink = ({
         <span className="sr-only">Needs attention</span>
       </span>
     ) : item.dirty ? (
-      <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/5 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+      <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/5 px-1.5 py-0.5 text-3xs font-medium text-foreground">
         Edited
       </span>
     ) : active ? (
@@ -931,9 +931,9 @@ const FormNavigationSelectItem = ({ item }: { item: FormNavigationItem }) => (
     />
     <span className="min-w-0 flex-1 truncate font-normal">{item.label}</span>
     {item.error ? (
-      <span className="text-[10px] text-destructive">Needs attention</span>
+      <span className="text-3xs text-destructive">Needs attention</span>
     ) : (
-      item.dirty && <span className="text-[10px] text-muted-foreground">Edited</span>
+      item.dirty && <span className="text-3xs text-muted-foreground">Edited</span>
     )}
   </SelectItem>
 );
@@ -1355,12 +1355,10 @@ export function FormShell<T>({
                   {sectionIndex > 0 && <SelectSeparator />}
                   <SelectGroup>
                     {section.title ? (
-                      <SelectLabel className="text-[10px] uppercase text-muted-foreground">{section.title}</SelectLabel>
+                      <SelectLabel className="text-3xs uppercase text-muted-foreground">{section.title}</SelectLabel>
                     ) : (
                       sectionIndex === 0 &&
-                      title && (
-                        <SelectLabel className="text-[10px] uppercase text-muted-foreground">{title}</SelectLabel>
-                      )
+                      title && <SelectLabel className="text-3xs uppercase text-muted-foreground">{title}</SelectLabel>
                     )}
                     {section.items.map((item) => (
                       <FormNavigationSelectItem key={`${section.key}:${item.id}`} item={item} />
@@ -1384,7 +1382,7 @@ export function FormShell<T>({
                 return (
                   <div key={section.key} className="flex flex-col gap-0.5">
                     {section.title && (
-                      <p className="px-3 pb-1.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <p className="px-3 pb-1.5 pt-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                         {section.title}
                       </p>
                     )}

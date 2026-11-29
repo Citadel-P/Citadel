@@ -121,16 +121,16 @@ it('shows shared backup status labels and colors, including unavailable coverage
     />,
   );
   expect(screen.getByRole('button', { name: 'Backups for scheduled-data: All volumes protected' })).toHaveClass(
-    'text-emerald-600',
+    'text-status-success',
   );
   expect(screen.getByRole('button', { name: 'Backups for unscheduled-data: Needs attention' })).toHaveClass(
-    'text-amber-700',
+    'text-status-warning',
   );
   expect(screen.getByRole('button', { name: 'Backups for failed-data: Backup failed' })).toHaveClass(
-    'text-destructive',
+    'text-status-danger',
   );
   expect(screen.getByRole('button', { name: 'Backups for unprotected-data: Volumes unprotected' })).toHaveClass(
-    'text-amber-700',
+    'text-status-warning',
   );
   expect(screen.getByRole('button', { name: 'Backups for unknown-data: Coverage unavailable' })).toHaveClass(
     'text-muted-foreground',

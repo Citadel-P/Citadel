@@ -574,10 +574,10 @@ it('groups jobs, keeps the full group health while filtering and reveals matchin
   const build = await screen.findByRole('button', { name: 'Build jobs' });
   expect(build).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('button', { name: 'Dispatch build work' })).not.toBeInTheDocument();
-  expect(within(build.closest('tr')!).getByText('Backing off')).toHaveClass('text-orange-700');
+  expect(within(build.closest('tr')!).getByText('Backing off')).toHaveClass('text-status-warning-foreground');
   await user.click(build);
   const child = screen.getByRole('button', { name: 'Dispatch build work' });
-  expect(within(child.closest('tr')!).getByText('Running')).toHaveClass('text-blue-700');
+  expect(within(child.closest('tr')!).getByText('Running')).toHaveClass('text-status-info-foreground');
   await user.click(child);
   await user.click(screen.getByText('Technical details'));
   expect(screen.getByText('Schedule')).toBeVisible();

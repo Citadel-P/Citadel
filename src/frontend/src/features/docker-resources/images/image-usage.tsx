@@ -53,7 +53,7 @@ function ImageUsageTable({ usage }: { usage: ImageUsageView }) {
       cell: ({ row }) => (
         <div className="space-y-1">
           <Timestamp value={row.original.observedAt} formatDateTime={formatDateTime} />
-          {row.original.isStale && <p className="text-warning">Inventory observation is stale.</p>}
+          {row.original.isStale && <p className="text-status-warning-foreground">Inventory observation is stale.</p>}
         </div>
       ),
     },
@@ -113,7 +113,7 @@ export function ImageUsageEntries({ usage }: { usage: ImageUsageView }) {
                 Observed <Timestamp value={entry.observedAt} formatDateTime={formatDateTime} className="text-inherit" />
               </p>
             )}
-            {entry.isStale && <p className="text-warning">Inventory observation is stale.</p>}
+            {entry.isStale && <p className="text-status-warning-foreground">Inventory observation is stale.</p>}
           </div>
         );
       })}

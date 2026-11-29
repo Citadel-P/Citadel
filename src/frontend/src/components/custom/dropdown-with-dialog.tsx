@@ -48,8 +48,8 @@ export const DropdownActions = ({ items }: DropdownActionsProps) => (
             onClick={action.onClick}
             disabled={action.disabled}
             className={cn(
-              'grow rounded-sm px-3 py-2 text-[12px] font-semibold text-foreground/70',
-              action.danger ? 'text-danger hover:text-danger!' : '',
+              'grow rounded-sm px-3 py-2 text-xs font-semibold text-foreground/70',
+              action.danger ? 'text-destructive hover:text-destructive!' : '',
             )}>
             {action.icon}
             <span>{action.label}</span>

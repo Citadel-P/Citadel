@@ -65,7 +65,7 @@ export function MemoryUsageCell({
           type="button"
           variant="ghost"
           className={cn(
-            'h-auto rounded-sm p-0 text-[13px] font-normal tabular-nums hover:bg-transparent dark:hover:bg-transparent',
+            'h-auto rounded-sm p-0 text-sm font-normal tabular-nums hover:bg-transparent dark:hover:bg-transparent',
             className,
           )}
           aria-label={`Memory breakdown: ${usage}`}

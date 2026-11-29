@@ -4,10 +4,10 @@ import { NetworkWorkloadKind } from '@/api/generated/api.types';
 import { WorkloadLink } from './workload-link';
 
 it.each([
-  [NetworkWorkloadKind.Deployment, 'Healthy', 'bg-green-500', 'deployments'],
-  [NetworkWorkloadKind.Stack, 'Stopped', 'bg-gray-500', 'stacks'],
-  [NetworkWorkloadKind.SwarmService, 'Degraded', 'bg-orange-500', 'swarm-services'],
-  [NetworkWorkloadKind.SwarmService, 'Unknown', 'bg-violet-400', 'swarm-services'],
+  [NetworkWorkloadKind.Deployment, 'Healthy', 'bg-status-success', 'deployments'],
+  [NetworkWorkloadKind.Stack, 'Stopped', 'bg-status-neutral', 'stacks'],
+  [NetworkWorkloadKind.SwarmService, 'Degraded', 'bg-status-warning', 'swarm-services'],
+  [NetworkWorkloadKind.SwarmService, 'Unknown', 'bg-status-unknown', 'swarm-services'],
 ])('shows %s status %s with its configuration link', (kind, status, color, path) => {
   const { container } = render(
     <MemoryRouter>

@@ -31,6 +31,7 @@ import { FieldInput, FieldTextArea, ItemSelector } from '@/components/custom/for
 import { useGitReposGroup } from './hooks/useGitReposGroup';
 import { CitadelIcons } from '@/lib/icons';
 import { IntegrationAddCard, IntegrationCard } from '@/components/custom/common';
+import { categoryColors } from '@/components/custom/category-colors';
 
 const EMPTY_ACCOUNT: GitAccountInput = {
   name: '',
@@ -76,11 +77,11 @@ const getAuthTypesForTransport = (transport: GitTransport): GitAuthType[] => {
 const getTransportColor = (transport: GitTransport) => {
   switch (transport) {
     case GitTransport.Ssh:
-      return 'bg-amber-600 border-amber-600/10';
+      return categoryColors.amber.tile;
     case GitTransport.Https:
-      return 'bg-blue-600 border-blue-600/10';
+      return categoryColors.blue.tile;
     case GitTransport.Http:
-      return 'bg-teal-600 border-teal-600/10';
+      return categoryColors.teal.tile;
   }
 };
 
@@ -152,7 +153,7 @@ function AccountCard({
       }
       footerLeft={
         <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-zinc-600">
+          <span className="text-xs font-medium text-muted-foreground">
             {transportLabel[account.transport]} · {authTypeLabel[account.authType]}
           </span>
         </div>

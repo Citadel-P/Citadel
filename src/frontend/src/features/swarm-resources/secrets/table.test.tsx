@@ -28,8 +28,8 @@ describe('SecretsTable', () => {
     });
 
     expect(screen.getAllByRole('checkbox')).toHaveLength(3);
-    expect(screen.getByRole('link', { name: 'Used secret' }).previousElementSibling).toHaveClass('bg-green-500');
-    expect(screen.getByRole('link', { name: 'Unused secret' }).previousElementSibling).toHaveClass('bg-gray-500');
+    expect(screen.getByRole('link', { name: 'Used secret' }).previousElementSibling).toHaveClass('bg-status-success');
+    expect(screen.getByRole('link', { name: 'Unused secret' }).previousElementSibling).toHaveClass('bg-status-neutral');
   });
 
   it('allows deletion only when the projection is current and unused', () => {

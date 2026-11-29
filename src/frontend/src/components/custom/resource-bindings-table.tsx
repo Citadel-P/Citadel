@@ -9,6 +9,7 @@ import { ActionData } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { KeyRound, Variable } from 'lucide-react';
 import { useMemo } from 'react';
+import { categoryColors } from '@/components/custom/category-colors';
 
 const EMPTY_ENTRIES: ResourceBindingView[] = [];
 const ENV_DELIVERY_MODE = 'EnvironmentVariable';
@@ -115,7 +116,7 @@ const KindBadge = ({ kind }: { kind: ResourceBindingKind }) => (
     variant="outline"
     className={
       `gap-1 border-0 p-1 px-2 ` +
-      (kind === ResourceBindingKind.Secret ? 'bg-amber-200/25 text-amber-500' : 'bg-green-200/25 text-green-500')
+      (kind === ResourceBindingKind.Secret ? categoryColors.amber.chip : categoryColors.emerald.chip)
     }>
     {kind === ResourceBindingKind.Secret ? 'Secret' : 'Variable'}
   </Badge>

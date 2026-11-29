@@ -89,7 +89,7 @@ export const OverflowCountBadge = ({
 
   return (
     <span
-      className={cn('rounded-sm bg-accent/60 px-1.5 py-0.5 text-[11px] text-muted-foreground', className)}
+      className={cn('rounded-sm bg-accent/60 px-1.5 py-0.5 text-2xs text-muted-foreground', className)}
       title={title}>
       +{count}
     </span>
@@ -703,12 +703,12 @@ export const UPDATE_BEHAVIOR_UI: Record<
   [UpdateBehavior.AutoDeploy]: {
     label: 'Auto',
     Icon: RefreshCcw,
-    className: 'text-success',
+    className: 'text-status-success',
   },
   [UpdateBehavior.Notify]: {
     label: 'Notify',
     Icon: Bell,
-    className: 'text-warning',
+    className: 'text-status-warning',
   },
 };
 
@@ -728,22 +728,22 @@ export const UPDATE_STATUS_UI: Record<
   [AutoUpdateStatus.UpToDate]: {
     label: 'Up to date',
     Icon: CircleCheck,
-    className: 'text-success',
+    className: 'text-status-success',
   },
   [AutoUpdateStatus.Failed]: {
     label: 'Failed',
     Icon: CircleX,
-    className: 'text-danger',
+    className: 'text-status-danger',
   },
   [AutoUpdateStatus.UpdateAvailable]: {
     label: 'Update Available',
     Icon: Info,
-    className: 'text-warning',
+    className: 'text-status-warning',
   },
   [AutoUpdateStatus.Updating]: {
     label: 'Updating...',
     Icon: RefreshCcwDot,
-    className: 'text-pending',
+    className: 'text-status-info',
   },
 };
 
@@ -789,9 +789,9 @@ export const UpdateAvailableNotice = ({
   if (dismissible && dismissed) return null;
 
   return (
-    <div className="flex items-center justify-between gap-4 rounded-md border border-amber-200 bg-amber-50/50 px-4 py-3">
+    <div className="flex items-center justify-between gap-4 rounded-md border border-status-warning-border bg-status-warning-subtle px-4 py-3">
       <div className="flex items-center gap-3 overflow-hidden">
-        <ArrowUpCircle className="h-4 w-4 shrink-0 text-amber-500" />
+        <ArrowUpCircle className="h-4 w-4 shrink-0 text-status-warning" />
         <div className="flex items-center gap-2 truncate text-sm text-muted-foreground">
           <span className="font-mono text-foreground/80">{title}</span>
           <span className="truncate">
@@ -812,7 +812,7 @@ export const UpdateAvailableNotice = ({
               ) : null}
               {currentLabel && nextLabel ? <ArrowRight className="h-3 w-3 text-muted-foreground" /> : null}
               {nextLabel ? (
-                <span className="text-xs font-medium text-amber-700" title={nextTitle ?? undefined}>
+                <span className="text-xs font-medium text-status-warning-foreground" title={nextTitle ?? undefined}>
                   {nextLabel}
                 </span>
               ) : null}
@@ -826,7 +826,7 @@ export const UpdateAvailableNotice = ({
         {dismissible ? (
           <button
             onClick={() => setDismissed(true)}
-            className="shrink-0 rounded-md p-1 text-slate-400 transition-colors hover:bg-amber-100/50 hover:text-slate-600"
+            className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-status-warning-border/40 hover:text-foreground"
             aria-label="Dismiss">
             <X className="h-4 w-4" />
           </button>
@@ -851,7 +851,7 @@ export const CPUCell = ({
     return <div className={cn('text-muted-foreground', className)}>0%</div>;
   }
   return (
-    <span className={cn('text-[13px]', className)}>
+    <span className={cn('text-sm', className)}>
       {stats?.cpuUsage ? toFixedNumber(stats?.cpuUsage as number, 'percent') : '0%'}
     </span>
   );
@@ -868,7 +868,11 @@ export const PlatformStatusCell = ({
 }) => {
   return (
     <div className="flex flex-row items-center gap-2">
-      <Server width={13} height={13} className={status === PlatformStatus.Online ? 'text-success' : 'text-danger'} />
+      <Server
+        width={13}
+        height={13}
+        className={status === PlatformStatus.Online ? 'text-status-success' : 'text-status-danger'}
+      />
       <Link to={`/platforms/edit/${id}`} className="table-link" title={name}>
         {name}
       </Link>
@@ -1213,7 +1217,9 @@ export function SelectField({
 
 export function UnmanagedResourceIcon({ title }: { title: string }) {
   return (
-    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-amber-500" title={title}>
+    <span
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-status-warning"
+      title={title}>
       <Unlink className="h-3 w-3" aria-label={title} />
     </span>
   );

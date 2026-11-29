@@ -117,7 +117,7 @@ export function ContainerHealthEvents({
                   x={x}
                   y={y}
                   textAnchor={payload.value === start ? 'start' : payload.value === now ? 'end' : 'middle'}
-                  className="fill-muted-foreground text-[10px]">
+                  className="fill-muted-foreground text-3xs">
                   <tspan x={x} dy="0.9em">
                     {tickTime(payload.value)}
                   </tspan>

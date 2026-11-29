@@ -1,6 +1,7 @@
 import { Lock } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { categoryColors } from '@/components/custom/category-colors';
 
 export type LicenseEdition = 'Team' | 'Enterprise';
 
@@ -12,8 +13,9 @@ export function LicenseFeatureIndicator({ edition, className }: { edition: Licen
       aria-label={requirement}
       title={requirement}
       className={cn(
-        'inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-amber-500/30 bg-amber-500/10 px-1.5',
-        'text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300',
+        'inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5',
+        categoryColors.amber.chip,
+        'text-3xs font-medium leading-none',
         className,
       )}>
       <Lock className="size-3" aria-hidden="true" />

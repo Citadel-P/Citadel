@@ -38,7 +38,7 @@ const update: ImageTagUpdate = {
 it('shows per-tag failure details on hover using the shared status icon', async () => {
   renderCitadel(<ImageUpdateStatus updates={[update]} />);
   const trigger = screen.getByRole('button', { name: 'Update status: Check failed' });
-  expect(trigger.querySelector('svg')).toHaveClass('text-danger');
+  expect(trigger.querySelector('svg')).toHaveClass('text-status-danger');
   expect(screen.queryByText(update.reason!)).not.toBeInTheDocument();
   fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
   const card = within(await openHoverCard());
@@ -87,7 +87,7 @@ it('shows every tag and avoids a green summary for mixed or stale observations',
   ];
   renderCitadel(<ImageUpdateStatus updates={updates} />);
   const trigger = screen.getByRole('button', { name: 'Update status: Mixed status (stale)' });
-  expect(trigger.querySelector('svg')).not.toHaveClass('text-success');
+  expect(trigger.querySelector('svg')).not.toHaveClass('text-status-success');
   fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
   act(() => trigger.focus());
   fireEvent.click(trigger);
