@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import Loader from '@/components/ui/loader';
 import { ErrorBoundary } from '@/components/custom/error-boundary';
 import { Outlet, useLocation } from 'react-router';
 import { useLayoutContext } from '../lib/context/layout-context';
@@ -11,6 +10,7 @@ import { LicenseReminder } from './license-reminder';
 import { Header } from './header';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { ActivityTaskSheet, AlertTaskSheet } from '@/features/alerters/alert-events/alert-task-sheet';
+import { ResourceSkeleton } from '@/pages/resource-skeleton';
 
 const LayoutPage = () => {
   const location = useLocation();
@@ -30,7 +30,7 @@ const LayoutPage = () => {
           <LicenseReminder />
           {location.pathname === '/' && <UpdateNotice />}
           <ErrorBoundary key={location.pathname}>
-            <Suspense fallback={<Loader />}>
+            <Suspense fallback={<ResourceSkeleton variant="detail" />}>
               <Outlet />
             </Suspense>
           </ErrorBoundary>

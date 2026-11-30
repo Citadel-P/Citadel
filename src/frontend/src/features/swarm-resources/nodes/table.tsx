@@ -4,7 +4,7 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { getSwarmNodeIndicatorValue, StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { getTaskName } from '@/lib/utils';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
@@ -62,7 +62,8 @@ export const NodesTable = ({
         id: 'select',
         header: ({ table }) => (
           <Checkbox
-            checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+            checked={pageSelectionState(table)}
+            disabled={!canSelectPageRows(table)}
             onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
             aria-label="Select all Nodes"
           />
@@ -167,7 +168,6 @@ export const NodesTable = ({
         enableRowSelection={(row) => isNodeRow(row)}
         enableSubRowSelection={false}
         onSelectionChange={(selected) => setSelectedResources(selected.filter(isNodeRow).map((row) => row.node))}
-        emptyState={{ title: 'No nodes found.', description: 'No nodes were returned by the Swarm manager.' }}
       />
       {editing && <NodeEditDialog resource={editing} open onOpenChange={(open) => !open && setEditing(null)} />}
     </>

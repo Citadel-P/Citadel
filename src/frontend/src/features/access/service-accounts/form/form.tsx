@@ -52,6 +52,7 @@ import { AlertTriangle, KeyRound, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { getTokenExpirationPresets, isValidTokenExpiration } from './token-expiration';
+import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 type ServiceAccountInput = CreateServiceAccountRequest;
 type ServiceAccountFormResource = Partial<ServiceAccountInput> &
@@ -556,7 +557,8 @@ const CredentialsPanel = ({
         id: 'select',
         header: ({ table }) => (
           <Checkbox
-            checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+            checked={pageSelectionState(table)}
+            disabled={!canSelectPageRows(table)}
             onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
             aria-label="Select all tokens"
           />

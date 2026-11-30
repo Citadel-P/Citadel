@@ -13,6 +13,7 @@ import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useOpenAlertEventSheet } from './alert-task-sheet';
+import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 const EMPTY_ROWS: AlertEventView[] = [];
 
@@ -57,7 +58,8 @@ const columns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

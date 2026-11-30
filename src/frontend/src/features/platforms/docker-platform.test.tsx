@@ -12,6 +12,10 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { DockerPlatform } from './docker-platform';
 
+/** Matches a workload status count rendered as visible text, e.g. "2 healthy". */
+const stateCount = (label: string, value: number) => (_: string, element: Element | null) =>
+  element?.tagName === 'SPAN' && element.textContent === `${value} ${label.toLowerCase()}`;
+
 const { useSwarmOverviewMock } = vi.hoisted(() => ({
   useSwarmOverviewMock: vi.fn(() => ({ overview: undefined as unknown })),
 }));
@@ -98,10 +102,10 @@ describe('DockerPlatform disk usage', () => {
     expect(screen.getByText('42.5 %')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Platform workloads' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Platform utilization' })).toBeVisible();
-    expect(screen.getAllByLabelText('Healthy: 2')).toHaveLength(2);
-    expect(screen.getAllByLabelText('Degraded: 1')).toHaveLength(2);
-    expect(screen.getAllByLabelText('Stopped: 1')).toHaveLength(2);
-    expect(screen.getByLabelText('Paused: 1')).toBeVisible();
+    expect(screen.getAllByText(stateCount('Healthy', 2))).toHaveLength(2);
+    expect(screen.getAllByText(stateCount('Degraded', 1))).toHaveLength(2);
+    expect(screen.getAllByText(stateCount('Stopped', 1))).toHaveLength(2);
+    expect(screen.getByText(stateCount('Paused', 1))).toBeVisible();
     expect(screen.getByRole('progressbar', { name: 'CPU usage' })).toHaveAttribute('aria-valuenow', '10');
     expect(screen.getByRole('progressbar', { name: 'RAM usage' })).toHaveAttribute('aria-valuenow', '20');
     expect(screen.getByRole('progressbar', { name: 'Disk usage' })).toHaveAttribute('aria-valuenow', '42.5');
@@ -234,10 +238,10 @@ describe('DockerPlatform disk usage', () => {
       'href',
       `/swarm-services?platformId=${platform.id}`,
     );
-    expect(within(servicesMetric).getByLabelText('Healthy: 1')).toBeVisible();
-    expect(within(servicesMetric).getByLabelText('Degraded: 1')).toBeVisible();
-    expect(within(servicesMetric).getByLabelText('Failed: 1')).toBeVisible();
-    expect(within(servicesMetric).getByLabelText('In progress: 1')).toBeVisible();
+    expect(within(servicesMetric).getByText(stateCount('Healthy', 1))).toBeVisible();
+    expect(within(servicesMetric).getByText(stateCount('Degraded', 1))).toBeVisible();
+    expect(within(servicesMetric).getByText(stateCount('Failed', 1))).toBeVisible();
+    expect(within(servicesMetric).getByText(stateCount('In progress', 1))).toBeVisible();
     expect(screen.getByRole('region', { name: 'Swarm workloads' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Connected manager utilization' })).toBeVisible();
   });

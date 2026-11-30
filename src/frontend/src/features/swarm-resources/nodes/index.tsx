@@ -7,6 +7,7 @@ import { ActionBar } from '@/components/custom/action-bar';
 import { NodeGroupActions } from './actions';
 
 export const NodeComponents: RegularResourceComponents<SwarmNodeListView> = {
+  emptyState: { title: 'No nodes found', description: 'The Swarm manager returned no nodes.' },
   Icon: CitadelIcons.Node,
   header: {
     title: 'Nodes',

@@ -42,6 +42,7 @@ export function JobGroupRows({
               onClick={() => setExpanded(!open)}>
               <ChevronRight aria-hidden="true" className={`size-4 shrink-0 ${open ? 'rotate-90' : ''}`} />
               <StateIndicator
+                decorative
                 kind="job"
                 value={group.state}
                 tooltip={`${stateLabel(group.state)} · ${group.summary}`}

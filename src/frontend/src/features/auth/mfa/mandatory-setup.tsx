@@ -1,4 +1,3 @@
-import Loader from '@/components/ui/loader';
 import { getPostLoginRedirect, REDIRECT_TO_KEY } from '@/features/auth/auth-route-guards';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useEffect, useState } from 'react';
@@ -6,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { useAuthContext } from '../auth-context';
 import { MfaAuthShell, RecoveryCodesPanel, TotpCodeForm, TotpSetupPanel } from './components';
 import { clearMfaFlowStep, hasMfaFlowStep } from './mfa-flow';
+import { AppLoadingScreen } from '@/components/custom/app-loading-screen';
 
 export default function MandatoryMfaSetup() {
   const navigate = useNavigate();
@@ -29,7 +29,7 @@ export default function MandatoryMfaSetup() {
 
   if (!hasPendingSetup) return null;
 
-  if (setup.isLoading) return <Loader />;
+  if (setup.isLoading) return <AppLoadingScreen />;
 
   if (!setup.data?.data) {
     return (

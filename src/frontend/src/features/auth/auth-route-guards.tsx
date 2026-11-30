@@ -1,4 +1,4 @@
-import Loader from '@/components/ui/loader';
+import { AppLoadingScreen } from '@/components/custom/app-loading-screen';
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { useAuthContext } from './auth-context';
@@ -21,7 +21,7 @@ export const RequireAuth = () => {
   }, [accessToken, isAuthenticated]);
 
   if (!isAuthReady) {
-    return <Loader />;
+    return <AppLoadingScreen />;
   }
 
   if (!isAuthenticated || !accessToken) {
@@ -37,7 +37,7 @@ export const RequireNoAuth = () => {
   const { isAuthenticated, isAuthReady } = useAuthContext();
 
   if (!isAuthReady) {
-    return <Loader />;
+    return <AppLoadingScreen />;
   }
 
   if (isAuthenticated) {

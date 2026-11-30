@@ -1,10 +1,11 @@
 import { AppContent } from '@/components/custom/app-content';
 import { LicenseCapabilityView, LicenseStatus } from '@/api/generated/api.types';
 import { ConfirmDeleteDialog } from '@/components/custom/confirm-delete-dialog';
+import { PageHeader } from '@/components/custom/page-header';
+import { Surface } from '@/components/custom/surface';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import Loader from '@/components/ui/loader';
 import { Textarea } from '@/components/ui/textarea';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { cn } from '@/lib/utils';
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ResourceSkeleton } from '@/pages/resource-skeleton';
 
 const ACTIVE_STATUSES = new Set<LicenseStatus>([
   LicenseStatus.Community,
@@ -79,61 +81,44 @@ export default function LicensePage() {
   };
 
   if (licenseQuery.isLoading || requestQuery.isLoading) {
-    return (
-      <AppContent>
-        <Loader />
-      </AppContent>
-    );
+    return <ResourceSkeleton variant="detail" />;
   }
 
   return (
     <>
-      <AppContent className="flex flex-col gap-4">
-        <header className="rounded-sm border bg-background p-4">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="flex size-10 items-center justify-center rounded-sm bg-primary/10 text-primary">
-                  <KeyRound className="size-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="truncate text-lg font-semibold text-foreground">License</h1>
-                    {license && <LicenseStatusBadge status={license.status} />}
-                  </div>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Offline license state and effective product capabilities for this Citadel instance.
-                  </p>
-                </div>
-              </div>
+      <AppContent className="flex flex-col gap-(--section-gap)">
+        <header className="flex flex-col gap-(--section-gap) rounded-lg border bg-card p-(--surface-padding) shadow-xs lg:flex-row lg:items-center lg:justify-between">
+          <PageHeader
+            title="License"
+            status={license && <LicenseStatusBadge status={license.status} />}
+            description="Offline license state and effective product capabilities for this Citadel instance."
+            icon={<KeyRound className="size-5" />}
+          />
+          {license && (
+            <div className="grid gap-3 text-sm sm:grid-cols-2 lg:min-w-[520px] lg:grid-cols-4">
+              <HeaderFact label="Edition" value={license.effectiveEdition} />
+              <HeaderFact label="Schema" value={license.licenseSchema ? String(license.licenseSchema) : '-'} />
+              <HeaderFact label="Instance" value={shortId(license.instanceId)} />
+              <HeaderFact label="Expires" value={license.expiresAt ? formatDate(license.expiresAt, 'exact') : '-'} />
+              <HeaderFact
+                label="Fingerprint"
+                value={license.fingerprint ? shortFingerprint(license.fingerprint) : '-'}
+              />
+              {license.replacedLicenseId ? <HeaderFact label="Replaces" value={license.replacedLicenseId} /> : null}
             </div>
-
-            {license && (
-              <div className="grid gap-3 text-sm sm:grid-cols-2 lg:min-w-[520px] lg:grid-cols-4">
-                <HeaderFact label="Edition" value={license.effectiveEdition} />
-                <HeaderFact label="Schema" value={license.licenseSchema ? String(license.licenseSchema) : '-'} />
-                <HeaderFact label="Instance" value={shortId(license.instanceId)} />
-                <HeaderFact label="Expires" value={license.expiresAt ? formatDate(license.expiresAt, 'exact') : '-'} />
-                <HeaderFact
-                  label="Fingerprint"
-                  value={license.fingerprint ? shortFingerprint(license.fingerprint) : '-'}
-                />
-                {license.replacedLicenseId ? <HeaderFact label="Replaces" value={license.replacedLicenseId} /> : null}
-              </div>
-            )}
-          </div>
+          )}
         </header>
 
         {license?.warnings?.length ? (
-          <Alert className="rounded-sm border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
+          <Alert className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
             <AlertTriangle className="size-4" />
             <AlertTitle>License needs attention</AlertTitle>
             <AlertDescription>{license.warnings.join(' ')}</AlertDescription>
           </Alert>
         ) : null}
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
-          <section className="rounded-sm border bg-background">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-(--section-gap) xl:grid-cols-[minmax(0,1fr)_420px]">
+          <Surface className="overflow-hidden p-0">
             <SectionHeader
               title="Capabilities"
               description="See which advanced features are available with your current Citadel edition."
@@ -143,10 +128,10 @@ export default function LicensePage() {
                 <CapabilityRow key={capability.capability} capability={capability} />
               ))}
             </div>
-          </section>
+          </Surface>
 
-          <aside className="space-y-4">
-            <section className="rounded-sm border bg-background">
+          <aside className="space-y-(--section-gap)">
+            <Surface className="overflow-hidden p-0">
               <SectionHeader
                 title="License Request"
                 description="Send this request to the license issuer when creating a client license."
@@ -169,9 +154,9 @@ export default function LicensePage() {
               <pre className="max-h-64 overflow-auto border-t bg-muted/30 p-3 text-xs leading-relaxed">
                 {requestJson || 'License request is not available.'}
               </pre>
-            </section>
+            </Surface>
 
-            <section className="rounded-sm border bg-background">
+            <Surface className="overflow-hidden p-0">
               <SectionHeader title="Install License" description="Paste the compact .citadel-license value." />
               <div className="space-y-3 border-t p-4">
                 <Textarea
@@ -207,7 +192,7 @@ export default function LicensePage() {
                   </Button>
                 </div>
               </div>
-            </section>
+            </Surface>
           </aside>
         </div>
       </AppContent>

@@ -41,6 +41,8 @@
   --animate-fade-out-down: fade-out-down 0.3s ease-out;
   --animate-fade-in-up: fade-in-up 0.3s ease-out;
   --animate-fade-out-up: fade-out-up 0.3s ease-out;
+  /* Waits briefly before appearing so fast loads do not flash a loading screen. */
+  --animate-delayed-fade-in: delayed-fade-in 0.3s ease-out 0.2s both;
 
   /* Shadows */
   --shadow-custom: 0px 0px 50px 0px rgb(82 63 105 / 15%);
@@ -166,6 +168,15 @@
     }
   }
 
+  @keyframes delayed-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
   @keyframes fade-in-up {
     0% {
       opacity: 0;
@@ -246,7 +257,7 @@
     --status-info-subtle: var(--color-blue-50);
     --status-info-border: var(--color-blue-300);
     --status-info-foreground: var(--color-blue-700);
-    --status-queued: var(--color-yellow-700);
+    --status-queued: oklch(65% 0.16 75.834);
     --status-queued-subtle: var(--color-yellow-50);
     --status-queued-border: var(--color-yellow-300);
     --status-queued-foreground: var(--color-yellow-700);

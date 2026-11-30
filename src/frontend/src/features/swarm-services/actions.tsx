@@ -1,3 +1,4 @@
+import { useActionMutation } from '@/lib/hooks';
 import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/duplicate-actions';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { Eye, Rocket, RefreshCw, Zap, Trash } from 'lucide-react';
@@ -5,7 +6,6 @@ import { useNavigate } from 'react-router';
 import { ManagedSwarmServiceView, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder, ActionConfig } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { toast } from 'sonner';
 
 const ids = (value: ManagedSwarmServiceView | ManagedSwarmServiceView[]) =>
@@ -68,10 +68,10 @@ const { dropdown, group, info } = createActionsBuilder<ManagedSwarmServiceView>(
     title: 'Check for Updates',
     mutateKey: 'checkSwarmServiceUpdates',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const service = Array.isArray(resources) ? resources[0] : resources;
       const multiple = Array.isArray(resources) && resources.length > 1;
-      const { mutateAsync, isPending } = useMutate('checkSwarmServiceUpdates');
+      const { mutateAsync, isPending } = useActionMutation('checkSwarmServiceUpdates', { title, resources });
       const disabledReason = getUpdateCheckDisabledReason(service, multiple);
       return {
         canExecute: disabledReason === undefined,

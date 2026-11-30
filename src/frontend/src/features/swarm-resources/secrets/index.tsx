@@ -6,6 +6,7 @@ import { SecretsTable } from './table';
 import { SecretDropdownActions, SecretGroupActions } from './actions';
 
 export const SecretComponents: RegularResourceComponents = {
+  emptyState: { title: 'No secrets found', description: 'The Swarm manager returned no secrets.' },
   Icon: KeyRound,
   header: {
     title: 'Secrets',

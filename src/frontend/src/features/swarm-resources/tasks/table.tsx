@@ -134,12 +134,5 @@ export const TasksTable = ({
     return result;
   }, [platformId, showNode, showService, taskContainers, taskContainersById, formatDateTime]);
 
-  return (
-    <DataTable
-      columns={columns}
-      data={items}
-      isLoading={isLoading}
-      emptyState={{ title: 'No tasks found.', description: 'No tasks were returned by the Swarm manager.' }}
-    />
-  );
+  return <DataTable columns={columns} data={items} isLoading={isLoading} />;
 };

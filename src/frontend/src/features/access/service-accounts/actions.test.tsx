@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
-  useMutate: () => ({ mutateAsync: mocks.mutateAsync, isPending: false }),
+  useActionMutation: () => ({ mutateAsync: mocks.mutateAsync, isPending: false }),
 }));
 
 describe('Service Account actions', () => {

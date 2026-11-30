@@ -9,6 +9,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { useAppContext } from '@/lib/context/app-context';
+import { useDocumentTitle } from '@/lib/hooks';
 import { useSegmentTitle } from '@/lib/atoms';
 import { capitalize } from '@/lib/utils';
 import { ReversePluralResourceMap } from '@/api/types';
@@ -114,8 +115,14 @@ export function useBreadcrumbItems() {
   }, [segments, platformId, type, resourceId, id, currentPlatform, segmentTitle]);
 }
 
+function documentTitleParts(crumbs: { title: string }[]) {
+  const titles = crumbs.map((crumb) => crumb.title);
+  return (titles.length > 2 && titles[0] === 'Platforms' ? titles.slice(1) : titles).reverse();
+}
+
 export function BreadcrumbTrail({ className, compact = false }: { className?: string; compact?: boolean }) {
   const crumbs = useBreadcrumbItems();
+  useDocumentTitle(...documentTitleParts(crumbs));
   const textClassName = compact
     ? 'hover:text-primary text-xs cursor-pointer max-w-40 truncate sm:max-w-64'
     : 'hover:text-primary text-xs cursor-pointer';

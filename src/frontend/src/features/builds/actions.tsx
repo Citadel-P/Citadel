@@ -2,7 +2,7 @@ import { useReconcileBuildProject, useReconcileBuildRun } from './cache';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { AuthorizedProject, QueueBuildTrigger } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { useMutate, useRead } from '@/lib/hooks';
+import { useActionMutation, useRead } from '@/lib/hooks';
 import { Copy, Pencil, Play, Trash2 } from 'lucide-react';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router';
@@ -59,10 +59,14 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
     type: 'command',
     icon: Play,
     requiredCapabilities: ['canExecute'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const { selected, multiSelect } = singleSelection(resources);
       const reconcile = useReconcileBuildRun();
-      const queueRun = useMutate('queueBuildRun', { onSuccess: (run, { id }) => reconcile(id, run.data.id) });
+      const queueRun = useActionMutation(
+        'queueBuildRun',
+        { title, resources },
+        { onSuccess: (run, { id }) => reconcile(id, run.data.id) },
+      );
       const navigate = useNavigate();
       const startPendingRef = useRef(false);
       const blocked = selected ? isBuildProjectActive(selected) : false;
@@ -82,8 +86,6 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
             } as any);
             navigate(`/builds/edit/${selected.id}?runId=${queuedRun.data.id}#runs`);
             toast.success(`Build run queued for "${selected.name}"`);
-          } catch {
-            /** Nope */
           } finally {
             startPendingRef.current = false;
           }
@@ -99,14 +101,15 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
     destructive: true,
     resourceType: 'Build',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
-      const archive = useMutate('archiveBuildProject');
       const reconcile = useReconcileBuildProject();
       return useRemoveResourceAction(selected, {
         type: 'Build',
         listPath: '/builds',
-        mutate: (item) => archive.mutateAsync({ id: item.id }),
+        title,
+        mutateKey: 'archiveBuildProject',
+        variables: (item) => ({ id: item.id }),
         onRemoved: () => reconcile(),
         message: (count, total) => `${count} of ${total} ${total === 1 ? 'build' : 'builds'} archived`,
       });

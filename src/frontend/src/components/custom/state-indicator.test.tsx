@@ -82,3 +82,14 @@ it.each([
   rerender(<StateIndicator kind="job" value={value} variant="badge" />);
   expect(screen.getByText(label)).toHaveClass(badge);
 });
+
+it('gives status dots and spinners an accessible name', () => {
+  const { rerender } = render(<StateIndicator value="Paused" kind="container" />);
+  expect(screen.getByRole('img', { name: 'Paused' })).toBeInTheDocument();
+  rerender(<StateIndicator value="Paused" kind="container" tooltip="Paused by an operator" />);
+  expect(screen.getByRole('img', { name: 'Paused by an operator' })).toBeInTheDocument();
+  rerender(<StateIndicator value="Paused" kind="container" isProcessing />);
+  expect(screen.getByRole('img', { name: 'Processing' })).toBeInTheDocument();
+  rerender(<StateIndicator value="Paused" kind="container" decorative />);
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+});

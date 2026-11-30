@@ -32,20 +32,8 @@ export const DeploymentComponents: RegularResourceComponents<DeploymentView> = {
     activeFilterParams: ['updates', 'backupStatus', 'health'],
   },
 
-  Content: ({ items, actions, isLoading, isFiltered }) => (
-    <DeploymentsTable
-      items={items}
-      actions={actions}
-      isLoading={isLoading}
-      emptyState={
-        isFiltered
-          ? {
-              title: 'No deployments match the current filters.',
-              description: 'Adjust the search and filters.',
-            }
-          : undefined
-      }
-    />
+  Content: ({ items, actions, isLoading }) => (
+    <DeploymentsTable items={items} actions={actions} isLoading={isLoading} />
   ),
   DropdownActions: DeploymentDropdownActions,
   GroupActions: ({ items }) => {

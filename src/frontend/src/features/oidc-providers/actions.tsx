@@ -1,7 +1,7 @@
+import { useActionMutation } from '@/lib/hooks';
+import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { OidcProviderView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { useSelectedResources } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
@@ -37,10 +37,10 @@ const { dropdown, group, info } = createActionsBuilder<OidcProviderView>()
     type: 'command',
     icon: RefreshCw,
     requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources[0] : resources;
       const multiSelect = Array.isArray(resources) && resources.length > 1;
-      const testDiscovery = useMutate('testOidcProviderDiscovery');
+      const testDiscovery = useActionMutation('testOidcProviderDiscovery', { title, resources });
 
       return {
         canExecute: !!selected && !multiSelect,
@@ -48,12 +48,8 @@ const { dropdown, group, info } = createActionsBuilder<OidcProviderView>()
         run: async () => {
           if (!selected || multiSelect) return;
 
-          try {
-            const result = await testDiscovery.mutateAsync({ id: selected.id } as any);
-            toast.success(`Discovery OK: ${result.data.issuer}`);
-          } catch {
-            toast.error(testDiscovery.validationErrors ?? 'Discovery failed');
-          }
+          const result = await testDiscovery.mutateAsync({ id: selected.id } as any);
+          toast.success(`Discovery OK: ${result.data.issuer}`);
         },
       };
     },
@@ -66,29 +62,18 @@ const { dropdown, group, info } = createActionsBuilder<OidcProviderView>()
     destructive: true,
     resourceType: 'OidcProvider',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const queryClient = useQueryClient();
-      const remove = useMutate('deleteOidcProvider');
-      const [, setSelectedResources] = useSelectedResources<OidcProviderView>('OidcProvider');
-
-      return {
-        canExecute: selected.length > 0,
-        isPending: remove.isPending,
-        run: async () => {
-          if (selected.length === 0) return;
-
-          try {
-            await Promise.all(selected.map((provider) => remove.mutateAsync({ id: provider.id } as any)));
-            await invalidateOidcProviderQueries(queryClient);
-            setSelectedResources([]);
-            toast.success(`${selected.length} ${selected.length === 1 ? 'provider' : 'providers'} deleted`);
-          } catch (error) {
-            toast.error(remove.validationErrors ?? 'Failed to delete selected providers');
-            throw error;
-          }
-        },
-      };
+      return useRemoveResourceAction(selected, {
+        type: 'OidcProvider',
+        title,
+        mutateKey: 'deleteOidcProvider',
+        variables: (item) => ({ id: item.id }),
+        onRemoved: () => invalidateOidcProviderQueries(queryClient),
+        message: (count) => `${count} ${count === 1 ? 'provider' : 'providers'} deleted`,
+        rejectOnFailure: true,
+      });
     },
   })
   .build();

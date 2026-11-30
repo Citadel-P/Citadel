@@ -38,7 +38,6 @@ import {
   LoaderCircle,
   LockKeyhole,
   ChevronDown,
-  Plus,
   RefreshCw,
   Scissors,
 } from 'lucide-react';
@@ -92,9 +91,6 @@ export function BackupRepositoriesSection() {
             <p className="text-xs text-muted-foreground">Encrypted destinations used by backup policies.</p>
           </div>
         </div>
-        <Button variant="outline" disabled={!canWrite} onClick={openAdd}>
-          <Plus className="h-3.5 w-3.5" /> Add Repository
-        </Button>
       </div>
 
       {isLoading ? (

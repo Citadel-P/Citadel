@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { canShowCachedResource, notifyRequestError, requestErrorMessage } from './request-error';
+import { canShowCachedResource, notifyRequestError, requestErrorMessage, responseError } from './request-error';
 
 describe('request failure feedback', () => {
   it('ignores deliberate cancellation without hiding timeouts or network failures', () => {
@@ -35,5 +35,34 @@ describe('request failure feedback', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads Core problem details from a failed streamed response', async () => {
+    const problem = new Response(
+      JSON.stringify({ title: 'Conflict', status: 409, detail: 'The deployment is already applying.' }),
+      {
+        status: 409,
+        headers: { 'Content-Type': 'application/problem+json' },
+      },
+    );
+    const error = await responseError(problem);
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('The deployment is already applying.');
+    expect(requestErrorMessage(error)).toBe('The deployment is already applying.');
+    expect(requestErrorMessage(error)).not.toContain('Check your connection');
+
+    expect((await responseError(new Response('Gateway timeout', { status: 504 }))).message).toBe('Gateway timeout');
+    expect((await responseError(new Response('', { status: 502 }))).message).toBe(
+      'The request failed with status 502.',
+    );
+  });
+
+  it('titles a failure with the action and replaces its progress toast', () => {
+    const notice = vi.spyOn(toast, 'error');
+    notifyRequestError(
+      { status: 500, error: { detail: 'Agent unreachable.' } },
+      { title: 'Resume failed for redis', id: 'run-1' },
+    );
+    expect(notice).toHaveBeenCalledWith('Resume failed for redis', { id: 'run-1', description: 'Agent unreachable.' });
   });
 });

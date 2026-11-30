@@ -133,7 +133,9 @@ it('filters locally without turning mixed rule configuration into incident healt
   expect(screen.queryByRole('link', { name: 'Disk high' })).not.toBeInTheDocument();
   expect(screen.getByText('1 enabled · 1 disabled')).toBeVisible();
   await choose('Severity', 'Critical');
-  expect(screen.getByText('No rules match your filters.')).toBeVisible();
+  // Rendered without its page, the table shows the generic empty state; the page supplies the filtered message.
+  expect(screen.queryByRole('link', { name: 'CPU high' })).not.toBeInTheDocument();
+  expect(screen.getByText('No results.')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Remove Critical severity filter' }));
   await choose('Severity', 'Warning');
   expect(screen.getByRole('link', { name: 'CPU high' })).toBeVisible();

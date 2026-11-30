@@ -119,6 +119,34 @@ describe('Resource breadcrumbs', () => {
     expect(screen.queryByText('Edit Stack')).not.toBeInTheDocument();
   });
 
+  it.each<[string, string, string | undefined, string]>([
+    ['/', '/', undefined, 'Home · Citadel'],
+    ['/registries', '/:type', undefined, 'Registries · Citadel'],
+    ['/stacks/add', '/:type/add', undefined, 'Add Stack · Stacks · Citadel'],
+    ['/platforms', '/platforms', undefined, 'Platforms · Citadel'],
+    ['/platforms/edit/platform-id', '/:type/edit/:id', 'Production', 'Production · Platforms · Citadel'],
+    [
+      '/platforms/platform-id/containers/container-id',
+      '/platforms/:platformId/:type/:resourceId',
+      '/wordpress',
+      'wordpress · Containers · Production · Citadel',
+    ],
+  ])('titles the browser tab on %s', (route, pattern, name, expected) => {
+    renderTrail(route, pattern, name);
+    expect(document.title).toBe(expected);
+  });
+
+  it('retitles the browser tab after a rename and while the next resource loads', async () => {
+    const { user } = renderTrail('/stacks/edit/stack-id', '/:type/edit/:id', 'wordpress');
+    expect(document.title).toBe('wordpress · Stacks · Citadel');
+
+    await user.click(screen.getByRole('button', { name: 'Publish saved rename' }));
+    expect(document.title).toBe('renamed-resource · Stacks · Citadel');
+
+    await user.click(screen.getByRole('link', { name: 'Open another stack' }));
+    expect(document.title).toBe('Stack · Stacks · Citadel');
+  });
+
   it('retains the action label for resource creation', () => {
     renderTrail('/stacks/add', '/:type/add');
     expect(screen.getByText('Add Stack')).toHaveAttribute('aria-current', 'page');

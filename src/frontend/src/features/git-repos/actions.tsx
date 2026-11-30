@@ -1,9 +1,9 @@
+import { useActionMutation } from '@/lib/hooks';
 import { AuthorizedGitRepositoryView } from '@/api/generated/api.types';
 import { Pencil, RefreshCw, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { ActionConfig, createActionsBuilder } from '@/components/custom/actions-builder';
 import { ResourceControlState } from '@/api/generated/api.types';
-import { useMutate } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -15,9 +15,9 @@ export const syncGitRepositoryAction: ActionConfig<AuthorizedGitRepositoryView, 
   type: 'command',
   icon: RefreshCw,
   requiredCapabilities: ['canExecute'],
-  useHandler: ({ resources }) => {
+  useHandler: ({ resources, title }) => {
     const queryClient = useQueryClient();
-    const { mutateAsync, isPending } = useMutate('syncGitRepository');
+    const { mutateAsync, isPending } = useActionMutation('syncGitRepository', { title, resources });
     const selected = Array.isArray(resources) ? resources[0] : resources;
     const multiSelect = Array.isArray(resources) && resources.length > 1;
     const canExecute = !!selected && !multiSelect && !isProcessing(selected);

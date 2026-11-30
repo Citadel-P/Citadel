@@ -1,6 +1,7 @@
 import { PageHeader } from '@/components/custom/page-header';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { SearchField } from '@/components/custom/search-field';
+import { humanizeResourceLabel, inSentence } from './resource-empty-state';
 import { Button } from '@/components/ui/button';
 import { ResourceTagFilter } from '@/features/tags/components';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
@@ -14,6 +15,7 @@ type ResourceHeaderProps = {
   icon?: React.ComponentType<{ className?: string }>;
   title?: string;
   subtitle?: string;
+  itemLabel?: string;
   showSearch?: boolean;
   showAdd?: boolean;
   showTagFilter?: boolean;
@@ -23,6 +25,8 @@ type ResourceHeaderProps = {
   Extra?: React.FC;
   Actions?: React.FC;
   onSearch: (query: string) => void;
+  /** Changing this resets the search field, e.g. after clearing filters. */
+  searchKey?: number;
   onAdd: () => void;
 };
 
@@ -33,6 +37,7 @@ export const ResourceHeader = ({
   icon,
   title,
   subtitle,
+  itemLabel,
   showSearch,
   showAdd,
   showTagFilter,
@@ -42,10 +47,12 @@ export const ResourceHeader = ({
   Extra,
   Actions,
   onSearch,
+  searchKey,
   onAdd,
 }: ResourceHeaderProps) => {
   const Icon = icon;
-  const defaultTitle = PluralResourceMap[type as ResourceType] ?? type;
+  const defaultTitle = humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type);
+  const searchLabel = inSentence(itemLabel ?? title ?? defaultTitle);
   return (
     <div className="space-y-(--section-gap)">
       <div className={cn(variant === 'card' && 'rounded-lg border bg-card p-(--surface-padding) shadow-xs')}>
@@ -79,7 +86,8 @@ export const ResourceHeader = ({
           className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs">
           {showSearch && (
             <SearchField
-              placeholder={`Search ${defaultTitle.toLowerCase()}…`}
+              key={searchKey}
+              placeholder={`Search ${searchLabel}…`}
               className="mb-0 w-full sm:w-72"
               onSearch={onSearch}
             />

@@ -6,6 +6,7 @@ import { ConfigsTable } from './table';
 import { ConfigDropdownActions, ConfigGroupActions } from './actions';
 
 export const ConfigComponents: RegularResourceComponents = {
+  emptyState: { title: 'No configs found', description: 'The Swarm manager returned no configs.' },
   Icon: FileCode2,
   header: {
     title: 'Configs',

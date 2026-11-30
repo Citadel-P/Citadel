@@ -1,10 +1,8 @@
+import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { TagView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { useSelectedResources } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash } from 'lucide-react';
-import { toast } from 'sonner';
 
 export type TagPageAction = { type: 'edit-tag'; tag: TagView };
 
@@ -51,29 +49,18 @@ const { dropdown, group } = createActionsBuilder<TagView>()
     destructive: true,
     resourceType: 'Tag',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const queryClient = useQueryClient();
-      const remove = useMutate('deleteTag');
-      const [, setSelectedResources] = useSelectedResources<TagView>('Tag');
-
-      return {
-        canExecute: selected.length > 0,
-        isPending: remove.isPending,
-        run: async () => {
-          if (selected.length === 0) return;
-
-          try {
-            await Promise.all(selected.map((tag) => remove.mutateAsync({ id: tag.id } as any)));
-            await invalidateTagQueries(queryClient);
-            setSelectedResources([]);
-            toast.success(`${selected.length} ${selected.length === 1 ? 'tag' : 'tags'} deleted`);
-          } catch (error) {
-            toast.error(remove.validationErrors ?? 'Failed to delete selected tags');
-            throw error;
-          }
-        },
-      };
+      return useRemoveResourceAction(selected, {
+        type: 'Tag',
+        title,
+        mutateKey: 'deleteTag',
+        variables: (item) => ({ id: item.id }),
+        onRemoved: () => invalidateTagQueries(queryClient),
+        message: (count) => `${count} ${count === 1 ? 'tag' : 'tags'} deleted`,
+        rejectOnFailure: true,
+      });
     },
   })
   .build();

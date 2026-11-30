@@ -1,7 +1,7 @@
-import { DataTable } from '@/components/ui/data-table';
+import { canSelectPageRows, DataTable, pageSelectionState } from '@/components/ui/data-table';
 import { RegistryStatus, AuthorizedRegistryView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Link } from 'react-router';
 import { Globe, InfoIcon } from 'lucide-react';
@@ -14,14 +14,8 @@ import { DockerIcon, GitHubIcon } from '@/lib/icons';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { TagChips } from '@/features/tags/components';
 
-const getNonDefaultRows = (rows: Row<StockFeatures, AuthorizedRegistryView>[]) =>
-  rows.filter((row) => !row.original.isDefault);
-
-const areAllNonDefaultRowsSelected = (rows: Row<StockFeatures, AuthorizedRegistryView>[]) =>
-  getNonDefaultRows(rows).every((row) => row.getIsSelected());
-
-const areSomeNonDefaultRowsSelected = (rows: Row<StockFeatures, AuthorizedRegistryView>[]) =>
-  getNonDefaultRows(rows).some((row) => row.getIsSelected());
+// The built-in default registry cannot be changed, so it is never selectable.
+const isSelectableRegistry = (registry: AuthorizedRegistryView) => !registry.isDefault;
 
 const providerIcons: Record<string, React.FC<{ className?: string }>> = {
   Custom: Globe,
@@ -48,21 +42,14 @@ const columns = (
 ): ColumnDef<StockFeatures, AuthorizedRegistryView>[] => [
   {
     id: 'select',
-    header: ({ table }) => {
-      const nonDefaultRows = getNonDefaultRows(table.getRowModel().rows);
-      const allNonDefaultRowsSelected = areAllNonDefaultRowsSelected(table.getRowModel().rows);
-      const someNonDefaultRowsSelected = areSomeNonDefaultRowsSelected(table.getRowModel().rows);
-
-      return (
-        <Checkbox
-          checked={allNonDefaultRowsSelected || (someNonDefaultRowsSelected && 'indeterminate')}
-          onCheckedChange={(value) => {
-            nonDefaultRows.forEach((row) => row.toggleSelected(!!value));
-          }}
-          aria-label="Select all"
-        />
-      );
-    },
+    header: ({ table }) => (
+      <Checkbox
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
+        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
+        aria-label="Select all"
+      />
+    ),
     cell: ({ row }) => {
       if (row.original.isDefault) {
         return <></>;
@@ -136,7 +123,15 @@ export const RegistriesTable = ({
   const [_, setSelectedResources] = useSelectedResources<AuthorizedRegistryView>('Registry');
   const cols = useMemo(() => columns(actions ?? {}), [actions]);
 
-  return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
+  return (
+    <DataTable
+      columns={cols}
+      data={items}
+      isLoading={isLoading}
+      enableRowSelection={isSelectableRegistry}
+      onSelectionChange={setSelectedResources}
+    />
+  );
 };
 
 const RegistryNameRow = ({ registry }: { registry: AuthorizedRegistryView }) => {

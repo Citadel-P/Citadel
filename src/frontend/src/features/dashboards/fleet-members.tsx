@@ -122,7 +122,7 @@ export function FleetMembers({
     <>
       <SheetHeader className="shrink-0 border-b pe-10">
         <SheetTitle className="flex items-center gap-2">
-          {state && <StateIndicator kind={indicator} value={state} />}
+          {state && <StateIndicator decorative kind={indicator} value={state} />}
           {title}
         </SheetTitle>
         <SheetDescription aria-live="polite">

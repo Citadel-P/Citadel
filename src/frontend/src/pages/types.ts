@@ -26,6 +26,9 @@ interface BaseResourceComponents<T = any> {
   /** Icon displayed in the page header */
   Icon?: React.ComponentType<{ className?: string }>;
 
+  /** Wording for the unfiltered empty list; search and filter results always use the shared message. */
+  emptyState?: { title?: string; description?: string };
+
   /** Dropdown actions for table rows */
   DropdownActions?: {
     [action: string]: DropdownActionComponent<T>;
@@ -210,6 +213,8 @@ interface HeaderOptions {
   title?: string;
   /** Override subtitle */
   subtitle?: string;
+  /** Plural name of the listed items when it differs from the title, e.g. "Backup Policies" on Backups. */
+  itemLabel?: string;
   /** Whether to show the search field. Defaults to true. */
   showSearch?: boolean;
   /** Whether to show the "Add" button. Defaults to true. */

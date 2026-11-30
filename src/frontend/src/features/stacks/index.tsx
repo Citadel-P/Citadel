@@ -32,21 +32,7 @@ export const StackComponents: RegularResourceComponents<StackView> = {
     activeFilterParams: ['updates', 'backupStatus', 'health'],
   },
 
-  Content: ({ items, actions, isLoading, isFiltered }) => (
-    <StacksTable
-      items={items}
-      actions={actions}
-      isLoading={isLoading}
-      emptyState={
-        isFiltered
-          ? {
-              title: 'No stacks match the current filters.',
-              description: 'Adjust the search and filters.',
-            }
-          : undefined
-      }
-    />
-  ),
+  Content: ({ items, actions, isLoading }) => <StacksTable items={items} actions={actions} isLoading={isLoading} />,
   DropdownActions: StackDropdownActions,
   GroupActions: ({ items }) => {
     return <ActionBar type="Stack" items={items} actions={Object.values(StackGroupActions)} />;

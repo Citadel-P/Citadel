@@ -300,7 +300,7 @@ it('filters fresh image updates from the URL, composes with search, and follows 
       },
     });
   });
-  expect(await screen.findByText('No images match the current filters.')).toBeVisible();
+  expect(await screen.findByText('No images match your search or filters')).toBeVisible();
   expect(filter).toHaveAttribute('aria-pressed', 'true');
   await user.click(filter);
   expect(link('ready-update')).toBeVisible();

@@ -123,3 +123,23 @@ describe('design tokens', () => {
     ).toEqual([]);
   });
 });
+
+it('sends action requests through the shared feedback hooks', () => {
+  const violations = sources(root)
+    .filter((file) => /(^|\/)actions\.tsx?$/.test(file) && /\buseMutate\(/.test(readFileSync(file, 'utf8')))
+    .map((file) => relative(root, file));
+  expect(violations).toEqual([]);
+});
+
+it('renders page titles through the shared heading', () => {
+  const allowed = new Set([
+    'components/custom/page-error.tsx',
+    'features/auth/auth-shell.tsx',
+    'features/tags/components.tsx',
+  ]);
+  const violations = sources(root)
+    .filter((file) => /<h1[\s>]/.test(readFileSync(file, 'utf8')))
+    .map((file) => relative(root, file).replaceAll('\\', '/'))
+    .filter((file) => !allowed.has(file));
+  expect(violations).toEqual([]);
+});

@@ -531,7 +531,7 @@ export function FleetTile({
               key={g.state}
               title={g.state + ' · ' + kindLabel(kind)}
               query={{ ...query, read: 'Members', state: g.state }}>
-              <StateIndicator kind={statusKind} value={g.state} />
+              <StateIndicator decorative kind={statusKind} value={g.state} />
               {g.state} <strong className="ms-auto tabular-nums">{g.count.toLocaleString()}</strong>{' '}
               <span className="dashboard-state-share">
                 {new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(

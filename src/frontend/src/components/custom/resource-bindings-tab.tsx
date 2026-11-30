@@ -1,3 +1,4 @@
+import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
   NewResourceBinding,
@@ -456,38 +457,21 @@ const createResourceBindingActions = ({
       destructive: true,
       resourceType: 'Binding',
       requiredCapabilities: ['canWrite'],
-      useHandler: ({ resources }) => {
+      useHandler: ({ resources, title }) => {
         const selected = Array.isArray(resources) ? resources : [resources];
         const queryClient = useQueryClient();
-        const remove = useMutate('deleteResourceBinding');
-        const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
-
-        return {
-          canExecute: !disabled && selected.length > 0,
-          isPending: remove.isPending,
-          run: async () => {
-            if (disabled || selected.length === 0) return;
-
-            try {
-              await Promise.all(
-                selected.map((entry) =>
-                  remove.mutateAsync({
-                    scope,
-                    resourceId,
-                    id: entry.id,
-                  } as any),
-                ),
-              );
-              await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
-              await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
-              setSelectedResources([]);
-              toast.success(`${selected.length} ${selected.length === 1 ? 'binding' : 'bindings'} deleted`);
-            } catch (error) {
-              toast.error(remove.validationErrors ?? 'Failed to delete resource bindings');
-              throw error;
-            }
+        return useRemoveResourceAction(disabled ? [] : selected, {
+          type: 'Binding',
+          title,
+          mutateKey: 'deleteResourceBinding',
+          variables: (entry) => ({ scope, resourceId, id: entry.id }),
+          onRemoved: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
+            await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
           },
-        };
+          message: (count) => `${count} ${count === 1 ? 'binding' : 'bindings'} deleted`,
+          rejectOnFailure: true,
+        });
       },
     })
     .build();

@@ -1,4 +1,4 @@
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { BackupCoverageStatus, VolumeView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
@@ -24,11 +24,9 @@ export const VolumesTable = ({
   items,
   actions,
   isLoading,
-  isFiltered,
 }: {
   items: VolumeView[];
   isLoading: boolean;
-  isFiltered?: boolean;
   actions: Record<
     string,
     React.FC<{ resource: VolumeView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
@@ -46,17 +44,7 @@ export const VolumesTable = ({
 
   return (
     <>
-      <DataTable
-        columns={cols}
-        data={items}
-        isLoading={isLoading}
-        onSelectionChange={setSelectedResources}
-        emptyState={
-          isFiltered
-            ? { title: 'No volumes match the current filters.', description: 'Adjust the search and filters.' }
-            : undefined
-        }
-      />
+      <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
       <VolumeBrowserSheet
         open={!!browsingVolume}
         onOpenChange={(open) => !open && setBrowsingVolume(null)}
@@ -80,7 +68,8 @@ const columns = (
     id: 'select',
     header: ({ table }) => (
       <Checkbox
-        checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+        checked={pageSelectionState(table)}
+        disabled={!canSelectPageRows(table)}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label="Select all"
       />

@@ -206,6 +206,7 @@ export function SupplementalTiles({ plan, ...options }: Options & { plan: Dashbo
                                   {row.name}
                                 </Link>
                                 <StateIndicator
+                                  decorative
                                   kind={kind === 'Platform' ? 'platform' : undefined}
                                   value={row.status}
                                 />
@@ -221,7 +222,7 @@ export function SupplementalTiles({ plan, ...options }: Options & { plan: Dashbo
                                       <div className="flex items-center justify-between gap-3 text-sm">
                                         <span className="text-muted-foreground">Workload state</span>
                                         <span className="flex items-center gap-2">
-                                          <StateIndicator value={row.status} />
+                                          <StateIndicator decorative value={row.status} />
                                           {row.status}
                                         </span>
                                       </div>

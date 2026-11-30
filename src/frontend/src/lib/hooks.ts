@@ -1,4 +1,5 @@
-import { notifyRequestError, requestErrorStatus } from '@/lib/request-error';
+import { ownsErrorFeedback, runWithProgress } from '@/lib/action-feedback';
+import { notifyRequestError, requestErrorStatus, responseError } from '@/lib/request-error';
 import { resources } from '@/api/generated/resources';
 import { invokeResource, resourceQueryKey } from '@/api/dispatch';
 import { resourceReadOptions } from '@/api/read-options';
@@ -87,6 +88,27 @@ export function useMutate<TResource extends KnownResourceName>(
   } as UseMutationResult<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>, unknown> & {
     validationErrors: ReturnType<typeof useGetValidationErrors>;
   };
+}
+
+type ActionMutationContext = { title: string; resources: unknown; successMessage?: string };
+
+export function useActionMutation<K extends KnownResourceName>(
+  key: K,
+  context: ActionMutationContext,
+  options?: Omit<NonNullable<Parameters<typeof useMutate<K>>[1]>, 'meta'>,
+) {
+  const { mutateAsync, isPending } = useMutate(key, { ...options, ...ownsErrorFeedback });
+  return {
+    isPending,
+    mutateAsync: (variables: UseMutateVariables<K>) => runWithProgress(context, () => mutateAsync(variables)),
+  };
+}
+
+export function useDocumentTitle(...parts: string[]) {
+  const title = [...parts, 'Citadel'].join(' · ');
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
 }
 
 export const useResourceParamType = (): { type: ResourceType; tab?: ResourceType } => {
@@ -201,6 +223,7 @@ export function useHTTPErrorHandler() {
     };
     const mutationUnsubscribe = client.getMutationCache().subscribe((event) => {
       if (event.type === 'updated' && event.action.type === 'error') {
+        if ((event.mutation.meta as { suppressErrorToast?: boolean } | undefined)?.suppressErrorToast) return;
         handleError(event.action.error);
       }
     });
@@ -340,10 +363,7 @@ const usePulledStream = (
       body: JSON.stringify(body),
     });
 
-    if (!response.ok) {
-      const responseText = await response.text().catch(() => '');
-      throw new Error(responseText || `Network response was not ok: ${response.status} ${response.statusText}`);
-    }
+    if (!response.ok) throw await responseError(response);
 
     const reader = response.body?.getReader();
     if (!reader) {

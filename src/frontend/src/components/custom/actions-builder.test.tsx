@@ -230,3 +230,119 @@ it('remounts toggle branches with different hooks and cleans up the previous bra
   expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   expect(cleanup).toHaveBeenCalledOnce();
 });
+
+describe('action progress feedback', () => {
+  it('shows progress for a slow command and replaces it with a titled failure', async () => {
+    const { toast } = await import('sonner');
+    const { http, HttpResponse, delay } = await import('msw');
+    const { server } = await import('@/test/server');
+    const { renderCitadel } = await import('@/test/render-citadel');
+    const { Play } = await import('lucide-react');
+    const loading = vi.spyOn(toast, 'loading');
+    const failure = vi.spyOn(toast, 'error');
+    server.use(
+      http.post('*/api/v1/deployments/start', async () => {
+        await delay(700);
+        return HttpResponse.json(
+          { title: 'Conflict', status: 409, detail: 'The deployment is already applying.' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        );
+      }),
+    );
+    const { info } = createActionsBuilder<{ id: string; name: string }>()
+      .addAction({
+        key: 'start',
+        type: 'command',
+        icon: Play,
+        mutateKey: 'startDeployments',
+        useVariables: (r) => ({ data: (Array.isArray(r) ? r : [r]).map((item) => item.id) }),
+      })
+      .build();
+    const Action = info.start;
+    const { user } = renderCitadel(<Action resource={{ id: 'd1', name: 'redis' }} />);
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    const { waitFor } = await import('@testing-library/react');
+    await waitFor(() =>
+      expect(loading).toHaveBeenCalledWith('Start in progress', expect.objectContaining({ description: 'redis' })),
+    );
+    const progressId = (loading.mock.calls[0][1] as { id: string }).id;
+    await waitFor(() =>
+      expect(failure).toHaveBeenCalledWith('Start failed for redis', {
+        id: progressId,
+        description: 'The deployment is already applying.',
+      }),
+    );
+    // The action owns its failure report; the global mutation handler stays quiet.
+    expect(failure).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('action outcome reporting', () => {
+  it('keeps a successful command successful when its follow-up fails', async () => {
+    const { toast } = await import('sonner');
+    const { http, HttpResponse } = await import('msw');
+    const { server } = await import('@/test/server');
+    const { renderCitadel } = await import('@/test/render-citadel');
+    const { waitFor } = await import('@testing-library/react');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const success = vi.spyOn(toast, 'success');
+    const warning = vi.spyOn(toast, 'warning');
+    const failure = vi.spyOn(toast, 'error');
+    failure.mockClear();
+    server.use(http.post('*/api/v1/deployments/start', () => new HttpResponse(null, { status: 204 })));
+    const { info } = createActionsBuilder<{ id: string; name: string }>()
+      .addAction({
+        key: 'start',
+        type: 'command',
+        icon: RefreshCw,
+        mutateKey: 'startDeployments',
+        confirm: true,
+        useVariables: (r) => ({ data: (Array.isArray(r) ? r : [r]).map((item) => item.id) }),
+        useSuccessHandler: () => () => {
+          throw new Error('navigation failed');
+        },
+      })
+      .build();
+    const { user } = renderCitadel(<info.start resource={{ id: 'd1', name: 'redis' }} />);
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    await user.type(screen.getByRole('textbox'), 'redis');
+    await user.click(screen.getAllByRole('button', { name: 'Start' }).at(-1)!);
+    await waitFor(() => expect(warning).toHaveBeenCalledOnce());
+    expect(success).toHaveBeenCalledWith('Start requested for redis', expect.anything());
+    expect(failure).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('does not keep the progress description on the success message', async () => {
+    const { http, HttpResponse, delay } = await import('msw');
+    const { server } = await import('@/test/server');
+    const { renderCitadel } = await import('@/test/render-citadel');
+    const { Toaster } = await import('sonner');
+    server.use(
+      http.post('*/api/v1/deployments/start', async () => {
+        await delay(900);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { info } = createActionsBuilder<{ id: string; name: string }>()
+      .addAction({
+        key: 'start',
+        type: 'command',
+        icon: RefreshCw,
+        mutateKey: 'startDeployments',
+        useVariables: (r) => ({ data: (Array.isArray(r) ? r : [r]).map((item) => item.id) }),
+      })
+      .build();
+    const { user } = renderCitadel(
+      <>
+        <info.start resource={{ id: 'd1', name: 'cache-01' }} />
+        <Toaster />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    expect(await screen.findByText('Start in progress', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText('cache-01')).toBeInTheDocument();
+    expect(await screen.findByText('Start requested for cache-01', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText('cache-01')).not.toBeInTheDocument();
+  });
+});

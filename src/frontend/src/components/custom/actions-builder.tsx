@@ -1,11 +1,11 @@
 import { notifyRequestError } from '@/lib/request-error';
+import { actionTargetName, runFollowUp } from '@/lib/action-feedback';
+import { useActionMutation } from '@/lib/hooks';
 import { LucideIcon } from 'lucide-react';
 import { ReactNode } from 'react';
-import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
 import { ActionButton, ActionWithDialog, GroupActionWithDialog } from '@/components/custom/action-with-dialog';
-import { useMutate } from '@/lib/hooks';
 import { capitalize } from '@/lib/utils';
 import { CapabilityKey, hasCapabilities } from '@/lib/resource-capabilities';
 import type { DropdownActionComponent, ButtonGroupComponent, ButtonActionComponent } from '@/pages/types';
@@ -33,7 +33,7 @@ export interface CommandAction<R, K extends KnownResourceName> {
   resourceType?: ResourceType;
   separatorBefore?: boolean;
   requiredCapabilities?: CapabilityKey[];
-  useHandler?: (ctx: { resources: R | R[] }) => {
+  useHandler?: (ctx: { resources: R | R[]; title: string }) => {
     run: () => void | Promise<void>;
     canExecute?: boolean;
     isPending?: boolean;
@@ -61,7 +61,7 @@ type ToggleConfig<R, K extends KnownResourceName> = {
   canExecute?: (r: R | R[]) => boolean;
   disabledReason?: (r: R | R[]) => string;
   useVariables?: (resources: R | R[]) => UseMutateVariables<K>;
-  useHandler?: (ctx: { resources: R | R[] }) => {
+  useHandler?: (ctx: { resources: R | R[]; title: string }) => {
     run: () => void | Promise<void>;
     canExecute?: boolean;
     isPending?: boolean;
@@ -278,7 +278,7 @@ function createExecutor<R extends BaseResource>(act: CommandAction<R, any>, titl
   if (useHandler) {
     return function useHandlerExecutor(resources: R | R[]) {
       const capabilitiesAllow = hasCapabilities(resources, requiredCapabilities);
-      const handler = useHandler({ resources });
+      const handler = useHandler({ resources, title });
       const canExecute = (handler.canExecute ?? true) && (act.canExecute?.(resources) ?? true) && capabilitiesAllow;
       return {
         run: async () => await handler.run(),
@@ -321,7 +321,11 @@ function useMutationLogic<R, K extends KnownResourceName>(
   capabilitiesAllow: boolean,
   invalidate?: string,
 ) {
-  const { mutateAsync, isPending } = useMutate(act.mutateKey || ('none' as any));
+  const { mutateAsync, isPending } = useActionMutation(act.mutateKey || ('none' as any), {
+    title,
+    resources,
+    successMessage: showToast ? `${title} requested for ${actionTargetName(resources)}` : undefined,
+  });
   const client = useQueryClient();
 
   const canExecute = act.mutateKey ? (act.canExecute ? act.canExecute(resources) : true) && capabilitiesAllow : false;
@@ -336,18 +340,11 @@ function useMutationLogic<R, K extends KnownResourceName>(
 
   const run = async () => {
     if (!act.mutateKey) return;
-    try {
-      await mutateAsync(vars);
-      if (invalidate) client.invalidateQueries({ queryKey: [invalidate] });
-      if (showToast) {
-        const name = Array.isArray(resources) ? `${resources.length} items` : (resources as any).name;
-        toast.success(`${title} requested for ${name}`);
-      }
+    await mutateAsync(vars as any);
+    await runFollowUp(title, resources, async () => {
+      if (invalidate) void client.invalidateQueries({ queryKey: [invalidate] });
       if (successCallback) await successCallback();
-    } catch (err) {
-      notifyRequestError(err);
-      throw err;
-    }
+    });
   };
 
   return {

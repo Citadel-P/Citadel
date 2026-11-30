@@ -26,7 +26,7 @@ vi.mock('@/features/license/use-license-entitlements', () => ({
 }));
 vi.mock('@/lib/hooks', () => ({
   useRead: () => ({ data: { data: mocks.report }, refetch: mocks.refetch, isFetching: false }),
-  useMutate: () => ({ mutateAsync: mocks.mutateAsync, isPending: false }),
+  useActionMutation: () => ({ mutateAsync: mocks.mutateAsync, isPending: false }),
 }));
 
 const stack = {
@@ -54,7 +54,7 @@ const report: StackDriftReport = {
 
 function Reconcile() {
   if (syncAction.type !== 'command' || !syncAction.useHandler) throw new Error('Expected reconcile handler');
-  const handler = syncAction.useHandler({ resources: stack });
+  const handler = syncAction.useHandler({ title: 'Reconcile drift', resources: stack });
   return (
     <button disabled={!handler.canExecute} onClick={handler.run}>
       Reconcile drift

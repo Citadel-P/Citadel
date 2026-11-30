@@ -5,7 +5,6 @@ import { useRemoveResourceAction } from '@/components/custom/useSettledResourceA
 import { BackupPolicyView, BackupQueueTrigger, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { Pencil, Play, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
@@ -69,15 +68,16 @@ const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
     destructive: true,
     resourceType: 'BackupPolicy',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const client = useQueryClient();
-      const archive = useMutate('archiveBackupPolicy');
       const reconcile = useReconcileBackupPolicy();
       return useRemoveResourceAction(selected, {
         type: 'BackupPolicy',
         listPath: '/backup-policies',
-        mutate: (item) => archive.mutateAsync({ id: item.id }),
+        title,
+        mutateKey: 'archiveBackupPolicy',
+        variables: (item) => ({ id: item.id }),
         onRemoved: () => Promise.all([reconcile(), invalidatePolicyCoverage(client)]),
         message: (count, total) => `${count} of ${total} ${total === 1 ? 'policy' : 'policies'} archived`,
       });

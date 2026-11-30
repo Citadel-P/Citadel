@@ -182,7 +182,7 @@ it('recovers the shared Platforms list after capacity rejection while another gr
         <output>
           {page ? 'page' : 'global'}: {platformsMessage?.[0]?.name}
         </output>
-        {page && <Platforms items={[]} actions={{}} isLoading={false} isFiltered />}
+        {page && <Platforms items={[]} actions={{}} isLoading={false} />}
       </>
     );
   }
@@ -464,7 +464,7 @@ it.each([false, true])(
           {error && <span>Read failed</span>}
           <output>{platformsMessage?.[0]?.name}</output>
           <button onClick={() => void refetch()}>Read list</button>
-          <Platforms items={[]} actions={{}} isLoading={false} isFiltered groupName={groupName} />
+          <Platforms items={[]} actions={{}} isLoading={false} groupName={groupName} />
         </>
       );
     }

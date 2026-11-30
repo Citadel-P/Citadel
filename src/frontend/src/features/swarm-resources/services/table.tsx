@@ -11,7 +11,7 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
 import { useSelectedResources } from '@/lib/atoms';
@@ -99,7 +99,8 @@ export const ServicesTable = ({
         id: 'select',
         header: ({ table }) => (
           <Checkbox
-            checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
+            checked={pageSelectionState(table)}
+            disabled={!canSelectPageRows(table)}
             onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
             aria-label="Select all Services"
           />
@@ -256,9 +257,7 @@ export const ServicesTable = ({
           ? (selected) => setSelectedResources(selected.filter(isServiceRow).map((row) => row.service))
           : undefined
       }
-      emptyState={
-        emptyState ?? { title: 'No services found.', description: 'No services were returned by the Swarm manager.' }
-      }
+      emptyState={emptyState}
     />
   );
 };

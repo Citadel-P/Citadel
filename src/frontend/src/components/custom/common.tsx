@@ -1121,9 +1121,7 @@ export function PagedDataTable<TData extends { id?: string | null }>({
   };
 
   const handlePageSizeChange = (value: string) => {
-    setQuery({
-      pageSize: Number(value),
-    });
+    setQuery({ page: 1, pageSize: Number(value) });
   };
 
   return (

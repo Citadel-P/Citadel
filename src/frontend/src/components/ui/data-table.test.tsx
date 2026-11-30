@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
-import { DataTable } from './data-table';
+import { canSelectPageRows, DataTable, pageSelectionState } from './data-table';
+import { PageEmptyStateProvider } from './empty-state';
 
 type TestRow = {
   id: string;
@@ -186,5 +187,68 @@ describe('DataTable saved expansion', () => {
       get.mockRestore();
       set.mockRestore();
     }
+  });
+});
+
+describe('DataTable empty state', () => {
+  const nameColumn: ColumnDef<StockFeatures, TestRow>[] = [{ accessorKey: 'name' }];
+  const page = { title: 'No platforms yet', action: <button type="button">Add Platform</button> };
+
+  it('uses the page default, lets an explicit empty state win, and keeps nested tables generic', () => {
+    const nested: ColumnDef<StockFeatures, TestRow>[] = [
+      { id: 'nested', cell: () => <DataTable columns={nameColumn} data={[]} isLoading={false} /> },
+    ];
+    const { rerender } = render(
+      <PageEmptyStateProvider value={page}>
+        <DataTable columns={nameColumn} data={[]} isLoading={false} />
+      </PageEmptyStateProvider>,
+    );
+    expect(screen.getByText('No platforms yet')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add Platform' })).toBeVisible();
+
+    rerender(
+      <PageEmptyStateProvider value={page}>
+        <DataTable columns={nameColumn} data={[]} isLoading={false} emptyState={{ title: 'No nodes found.' }} />
+      </PageEmptyStateProvider>,
+    );
+    expect(screen.getByText('No nodes found.')).toBeVisible();
+    expect(screen.queryByText('No platforms yet')).not.toBeInTheDocument();
+
+    rerender(
+      <PageEmptyStateProvider value={page}>
+        <DataTable columns={nested} data={[{ id: 'row', name: 'row' }]} isLoading={false} />
+      </PageEmptyStateProvider>,
+    );
+    expect(screen.getByText('No results.')).toBeVisible();
+    expect(screen.queryByText('No platforms yet')).not.toBeInTheDocument();
+  });
+});
+
+describe('DataTable select all', () => {
+  it('leaves Select all unchecked and disabled when no row can be selected', () => {
+    const selectColumns: ColumnDef<StockFeatures, TestRow>[] = [
+      {
+        id: 'select',
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            aria-label="Select all"
+            checked={pageSelectionState(table) === true}
+            disabled={!canSelectPageRows(table)}
+            readOnly
+          />
+        ),
+      },
+      { accessorKey: 'name' },
+    ];
+    const rows = [{ id: 'system', name: 'Docker Hub' }];
+    const { rerender } = render(
+      <DataTable columns={selectColumns} data={rows} isLoading={false} enableRowSelection={() => false} />,
+    );
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeDisabled();
+
+    rerender(<DataTable columns={selectColumns} data={rows} isLoading={false} />);
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeEnabled();
   });
 });

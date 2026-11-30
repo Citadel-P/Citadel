@@ -1,13 +1,15 @@
 import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
-import { ResourceType } from '@/api/types';
+import { PluralResourceMap, ResourceType } from '@/api/types';
+import { PageEmptyStateProvider } from '@/components/ui/empty-state';
 import TaskSheet from '@/components/custom/task-sheet';
 import { useSelectedResources } from '@/lib/atoms';
-import { useMemo, useState, useEffect } from 'react';
+import { useCallback, useMemo, useState, useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { RegularResourceComponents } from './types';
 import { ResourceHeader } from './resource-header';
+import { humanizeResourceLabel, resourceEmptyState } from './resource-empty-state';
 
 type RegularResourceViewProps<T = any> = {
   Components: RegularResourceComponents<T>;
@@ -20,9 +22,10 @@ const EMPTY_ITEMS: never[] = [];
 export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true }: RegularResourceViewProps<T>) => {
   const navigate = useNavigate();
   const platformId = useParams().platformId ?? '';
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const updatesFilter = searchParams.get('updates') === 'available';
   const [search, setSearch] = useState('');
+  const [searchKey, setSearchKey] = useState(0);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
 
   const {
@@ -52,6 +55,37 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
     (headerCfg.showPlatformFilter && Boolean(searchParams.get('platformId')?.trim())) ||
     (headerCfg.activeFilterParams?.some((parameter) => Boolean(searchParams.get(parameter)?.trim())) ?? false);
 
+  const filterParams = useMemo(
+    () => [
+      ...(headerCfg.showTagFilter ? ['tags'] : []),
+      ...(headerCfg.showPlatformFilter ? ['platformId'] : []),
+      ...(headerCfg.activeFilterParams ?? []),
+    ],
+    [headerCfg.showTagFilter, headerCfg.showPlatformFilter, headerCfg.activeFilterParams],
+  );
+  const clearFilters = useCallback(() => {
+    setSearch('');
+    setSearchKey((key) => key + 1);
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      [...filterParams, 'page', 'cursor'].forEach((parameter) => next.delete(parameter));
+      return next;
+    });
+  }, [filterParams, setSearchParams]);
+  const handleAdd = () => (AddDialog ? setAddDialogOpen(true) : navigate(headerCfg.addButtonUrl ?? './add'));
+  const isFiltered = Boolean(search.trim()) || hasActiveUrlFilters;
+  const emptyState = resourceEmptyState({
+    label:
+      headerCfg.itemLabel ?? headerCfg.title ?? humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type),
+    Icon: Components.Icon,
+    isFiltered,
+    onClearFilters: clearFilters,
+    unfiltered: Components.emptyState,
+    add: headerCfg.showAdd
+      ? { title: headerCfg.addButtonTitle ?? `Add ${type}`, disabled: !capabilities?.canWrite, onAdd: handleAdd }
+      : undefined,
+  });
+
   const Content = Components.Content;
   const hasItems = Array.isArray(items)
     ? items.length > 0
@@ -66,6 +100,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
           icon={Components.Icon}
           title={headerCfg.title}
           subtitle={headerCfg.subtitle}
+          itemLabel={headerCfg.itemLabel}
           variant={headerCfg.variant}
           Details={headerCfg.Details}
           showSearch={headerCfg.showSearch}
@@ -77,7 +112,8 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
           Extra={headerCfg.Extra}
           Actions={headerCfg.Actions}
           onSearch={setSearch}
-          onAdd={() => (AddDialog ? setAddDialogOpen(true) : navigate(headerCfg.addButtonUrl ?? './add'))}
+          searchKey={searchKey}
+          onAdd={handleAdd}
         />
         {AddDialog && <AddDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />}
 
@@ -93,15 +129,17 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
           />
         )}
         {showContent && (
-          <Content
-            key={Components.GroupActions ? String(updatesFilter) : undefined}
-            items={filtered}
-            realtimeGroup={realtimeGroup}
-            actions={Components.DropdownActions ?? {}}
-            isLoading={isLoading}
-            search={search}
-            isFiltered={Boolean(search.trim()) || hasActiveUrlFilters}
-          />
+          <PageEmptyStateProvider value={emptyState}>
+            <Content
+              key={Components.GroupActions ? String(updatesFilter) : undefined}
+              items={filtered}
+              realtimeGroup={realtimeGroup}
+              actions={Components.DropdownActions ?? {}}
+              isLoading={isLoading}
+              search={search}
+              isFiltered={isFiltered}
+            />
+          </PageEmptyStateProvider>
         )}
       </AppContent>
 
