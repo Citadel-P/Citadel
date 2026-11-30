@@ -248,8 +248,7 @@
     --destructive: #dc2626;
     --destructive-foreground: #ffffff;
 
-    /* Status tones (see @theme inline). Indicators aim for 3:1 contrast with the background;
-       queued uses yellow-600 (2.9:1) because darker yellows read as brown, and dots always carry a label. */
+    /* Status tones (see @theme inline). Indicators keep at least 3:1 contrast with the background. */
     --status-success: var(--color-green-600);
     --status-success-subtle: var(--color-green-50);
     --status-success-border: var(--color-green-300);
@@ -258,7 +257,7 @@
     --status-info-subtle: var(--color-blue-50);
     --status-info-border: var(--color-blue-300);
     --status-info-foreground: var(--color-blue-700);
-    --status-queued: var(--color-yellow-600);
+    --status-queued: oklch(65% 0.16 75.834);
     --status-queued-subtle: var(--color-yellow-50);
     --status-queued-border: var(--color-yellow-300);
     --status-queued-foreground: var(--color-yellow-700);

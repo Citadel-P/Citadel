@@ -24,6 +24,7 @@ export const StateIndicator = memo(
     tooltip,
     className,
     variant = 'dot',
+    decorative = false,
   }: {
     value: StateValue;
     isProcessing?: boolean;
@@ -32,9 +33,12 @@ export const StateIndicator = memo(
     tooltip?: ReactNode;
     className?: string;
     variant?: 'dot' | 'badge';
+    decorative?: boolean;
   }) => {
     const { tone, tooltip: defaultTooltip } = resolveStatus(value, enableLabel, kind);
     const colorClass = statusIndicatorClass[tone];
+    const naming = (label: string) =>
+      decorative ? ({ 'aria-hidden': true } as const) : ({ role: 'img', 'aria-label': label } as const);
     if (variant === 'badge') {
       const badgeKind: StateBadgeKind =
         kind === 'container' ||
@@ -59,12 +63,16 @@ export const StateIndicator = memo(
         />
       );
     }
-    if (isProcessing) return <LoaderCircle className={cn('mr-2 h-3 w-3 animate-spin', className)} />;
+    if (isProcessing)
+      return <LoaderCircle {...naming('Processing')} className={cn('mr-2 h-3 w-3 animate-spin', className)} />;
     return (
       <TooltipProvider delayDuration={200}>
         <Tooltip>
           <TooltipTrigger asChild>
-            <div className={cn(colorClass, 'mr-3 h-2 w-2 shrink-0 rounded-full', className)} />
+            <div
+              {...naming(typeof tooltip === 'string' ? tooltip : defaultTooltip)}
+              className={cn(colorClass, 'mr-3 h-2 w-2 shrink-0 rounded-full', className)}
+            />
           </TooltipTrigger>
           <TooltipContent>{tooltip ?? <span>{defaultTooltip}</span>}</TooltipContent>
         </Tooltip>

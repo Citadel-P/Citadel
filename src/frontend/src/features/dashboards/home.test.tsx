@@ -104,9 +104,7 @@ it('edits the Overview example in place as an administrator', async () => {
   server.use(http.post(api + '/dashboards', create), http.put(api + '/dashboards/example', save));
   const { user, router } = renderCitadelRoutes(appRoutes);
   await screen.findByRole('heading', { name: 'Overview' });
-  expect(
-    within(screen.getByRole('group', { name: 'Dashboard actions' })).getByRole('button', { name: 'Open menu' }),
-  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Delete' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Edit dashboard' }));
   await user.click(await screen.findByRole('button', { name: 'Edit name' }));
   await user.type(screen.getByLabelText('Dashboard name'), ' for operations');
@@ -162,9 +160,7 @@ it('deletes the selected dashboard at its displayed revision only after confirma
   );
   const { user, router } = renderCitadelRoutes(appRoutes, { route: '/dashboards/mine' });
   const openConfirmation = async () => {
-    const actions = await screen.findByRole('group', { name: 'Dashboard actions' });
-    await user.click(within(actions).getByRole('button', { name: 'Open menu' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Delete dashboard' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
     return within(await screen.findByRole('dialog', { name: 'Confirm Delete' }));
   };
   const first = await openConfirmation();

@@ -1,5 +1,5 @@
+import { useActionMutation } from '@/lib/hooks';
 import { BackupRepositoryStatus, ResourceControlState, type BackupRepositoryView } from '@/api/generated/api.types';
-import { useMutate } from '@/lib/hooks';
 import { useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useReconcileBackupRepository } from './cache';
 import { toast } from 'sonner';
@@ -47,10 +47,18 @@ export function useRepositoryOperations(repository: BackupRepositoryView | null 
     mutationKey: [...key, operation],
     onSuccess: (_: unknown, { id }: { id: string }) => reconcile(id),
   });
-  const validate = useMutate(operationKeys.validate, options('validate'));
-  const initialize = useMutate(operationKeys.initialize, options('initialize'));
-  const check = useMutate(operationKeys.check, options('check'));
-  const prune = useMutate(operationKeys.prune, options('prune'));
+  const validate = useActionMutation(
+    operationKeys.validate,
+    { title: 'Validate', resources: repository },
+    options('validate'),
+  );
+  const initialize = useActionMutation(
+    operationKeys.initialize,
+    { title: 'Initialize', resources: repository },
+    options('initialize'),
+  );
+  const check = useActionMutation(operationKeys.check, { title: 'Check', resources: repository }, options('check'));
+  const prune = useActionMutation(operationKeys.prune, { title: 'Prune', resources: repository }, options('prune'));
   const canRun = (operation: RepositoryOperation, locked = false) =>
     canOperateRepository(repository, operation, locked || !!pending);
   const run = async (operation: RepositoryOperation, locked = false) => {
@@ -62,7 +70,7 @@ export function useRepositoryOperations(repository: BackupRepositoryView | null 
       });
       toast.success(messages[operation]);
     } catch {
-      /* Shared mutation error feedback. */
+      return;
     }
   };
   return { canRun, run, pending };

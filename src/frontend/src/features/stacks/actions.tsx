@@ -6,7 +6,7 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
 import { ActionConfig } from '@/components/custom/actions-builder';
-import { useMutate, useRead } from '@/lib/hooks';
+import { useActionMutation, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -121,7 +121,7 @@ export const syncAction: ActionConfig<StackView, any> = {
   icon: RefreshCw,
   isVisible: isStandaloneStack,
   requiredCapabilities: ['canWrite'],
-  useHandler: ({ resources }) => {
+  useHandler: ({ resources, title }) => {
     const queryClient = useQueryClient();
     const selected = Array.isArray(resources) ? resources[0] : resources;
     const multiSelect = Array.isArray(resources) && resources.length > 1;
@@ -132,7 +132,7 @@ export const syncAction: ActionConfig<StackView, any> = {
       { stackId: selected?.id ?? '' },
       { enabled: false },
     );
-    const { mutateAsync, isPending } = useMutate('reconcileStack');
+    const { mutateAsync, isPending } = useActionMutation('reconcileStack', { title, resources });
     const { hasCapability } = useLicenseEntitlements();
     const licensed = hasCapability(LicenseCapability.OperationalGuardrails);
 
@@ -179,7 +179,7 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
   const queryClient = useQueryClient();
   const selected = Array.isArray(resources) ? resources[0] : resources;
   const multiSelect = Array.isArray(resources) && resources.length > 1;
-  const { mutateAsync, isPending } = useMutate('checkStackUpdates');
+  const { mutateAsync, isPending } = useActionMutation('checkStackUpdates', { title: 'Check for updates', resources });
   const disabledReason = multiSelect
     ? 'Select one stack to check for updates.'
     : getStackUpdateCheckDisabledReason(selected);

@@ -3,7 +3,7 @@ import { useRemoveResourceAction } from '@/components/custom/useSettledResourceA
 import { ScriptSummaryView, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { useMutate, useRead } from '@/lib/hooks';
+import { useRead } from '@/lib/hooks';
 import { Copy, Pencil, Play, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
@@ -90,14 +90,15 @@ const { dropdown, group, info } = createActionsBuilder<ScriptSummaryView>()
     destructive: true,
     resourceType: 'Script',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
-      const remove = useMutate('deleteScript');
       const reconcile = useReconcileScript();
       return useRemoveResourceAction(selected, {
         type: 'Script',
         listPath: '/scripts',
-        mutate: (item) => remove.mutateAsync({ id: item.id }),
+        title,
+        mutateKey: 'deleteScript',
+        variables: (item) => ({ id: item.id }),
         onRemoved: () => reconcile(),
         message: (count, total) => `${count} of ${total} ${total === 1 ? 'script' : 'scripts'} deleted`,
       });

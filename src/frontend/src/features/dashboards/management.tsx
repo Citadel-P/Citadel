@@ -8,7 +8,6 @@ import { DashboardDeleteDialog } from './delete-dialog';
 import { useCanManageSharing, useSharingDisabled, SharingDialog } from './sharing';
 import { CreateDashboardDialog } from './create';
 import { useCanManageDashboards } from './access';
-import { DropdownActions } from '@/components/custom/dropdown-with-dialog';
 
 export function DuplicateDashboard({ name, configuration }: { name: string; configuration: DashboardConfiguration }) {
   const [open, setOpen] = useState(false);
@@ -39,17 +38,9 @@ export function DashboardActions({ board }: { board: DashboardSummaryView }) {
         </Button>
       )}
       {board.canDelete && (
-        <DropdownActions
-          items={[
-            {
-              id: 'delete',
-              label: 'Delete dashboard',
-              icon: <Trash />,
-              danger: true,
-              onClick: () => setDeleting(true),
-            },
-          ]}
-        />
+        <Button variant="destructive" onClick={() => setDeleting(true)}>
+          <Trash /> Delete
+        </Button>
       )}
       {sharing && canShare && <SharingDialog board={sharing} close={() => setSharing(undefined)} />}
       {deleting && board.canDelete && (

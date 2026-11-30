@@ -114,6 +114,7 @@ export function ScheduleGroup({
                     {status && (
                       <div role="img" aria-label={resourceLabel} className="mr-3">
                         <StateIndicator
+                          decorative
                           className="mr-0"
                           value={s.purpose === 'Image' ? status === 'In use' : status}
                           tooltip={resourceLabel}

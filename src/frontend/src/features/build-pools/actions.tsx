@@ -1,3 +1,5 @@
+import { useActionMutation } from '@/lib/hooks';
+import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import {
   BuildAgentPoolProvider,
   BuildAgentPoolValidationStatus,
@@ -5,11 +7,9 @@ import {
   ResourceControlState,
 } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { useSelectedResources } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 export const invalidateBuildPoolQueries = async (queryClient: ReturnType<typeof useQueryClient>, id?: string) => {
@@ -51,10 +51,10 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedPool>()
     type: 'command',
     icon: RefreshCw,
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const { selected, multiSelect } = singleSelection(resources);
       const queryClient = useQueryClient();
-      const testPool = useMutate('testBuildAgentPool');
+      const testPool = useActionMutation('testBuildAgentPool', { title, resources });
       const isProcessing = selected?.controlState === ResourceControlState.Processing;
 
       return {
@@ -65,17 +65,13 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedPool>()
           if (!selected || multiSelect || isProcessing || selected.provider !== BuildAgentPoolProvider.SelfManagedVm)
             return;
 
-          try {
-            const result = await testPool.mutateAsync({ id: selected.id });
-            await invalidateBuildPoolQueries(queryClient, selected.id);
-            const message = result.data.lastValidationMessage ?? 'Build pool test completed';
-            if (result.data.lastValidationStatus === BuildAgentPoolValidationStatus.Ready) {
-              toast.success(message);
-            } else {
-              toast.error(message);
-            }
-          } catch {
-            toast.error(testPool.validationErrors ?? 'Build pool test failed');
+          const result = await testPool.mutateAsync({ id: selected.id });
+          await invalidateBuildPoolQueries(queryClient, selected.id);
+          const message = result.data.lastValidationMessage ?? 'Build pool test completed';
+          if (result.data.lastValidationStatus === BuildAgentPoolValidationStatus.Ready) {
+            toast.success(message);
+          } else {
+            toast.error(message);
           }
         },
       };
@@ -89,34 +85,18 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedPool>()
     destructive: true,
     resourceType: 'BuildAgentPool',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const queryClient = useQueryClient();
-      const archive = useMutate('archiveBuildAgentPool');
-      const [, setSelectedResources] = useSelectedResources<AuthorizedPool>('BuildAgentPool');
-      const location = useLocation();
-      const navigate = useNavigate();
-      const isCurrentResource = selected.some(
-        (pool) => location.pathname.replace(/\/$/, '') === `/build-pools/edit/${pool.id}`,
-      );
-
-      return {
-        canExecute: selected.length > 0,
-        isPending: archive.isPending,
-        run: async () => {
-          if (selected.length === 0) return;
-
-          try {
-            await Promise.all(selected.map((pool) => archive.mutateAsync({ id: pool.id } as any)));
-            if (isCurrentResource) navigate('/build-pools', { replace: true });
-            await queryClient.invalidateQueries({ queryKey: ['listBuildAgentPools'] });
-            setSelectedResources([]);
-            toast.success(`${selected.length} ${selected.length === 1 ? 'build pool' : 'build pools'} archived`);
-          } catch {
-            /** Nope */
-          }
-        },
-      };
+      return useRemoveResourceAction(selected, {
+        type: 'BuildAgentPool',
+        listPath: '/build-pools',
+        title,
+        mutateKey: 'archiveBuildAgentPool',
+        variables: (pool) => ({ id: pool.id }),
+        onRemoved: () => queryClient.invalidateQueries({ queryKey: ['listBuildAgentPools'] }),
+        message: (count) => `${count} ${count === 1 ? 'build pool' : 'build pools'} archived`,
+      });
     },
   })
   .build();

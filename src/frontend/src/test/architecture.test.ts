@@ -123,3 +123,10 @@ describe('design tokens', () => {
     ).toEqual([]);
   });
 });
+
+it('sends action requests through the shared feedback hooks', () => {
+  const violations = sources(root)
+    .filter((file) => /(^|\/)actions\.tsx?$/.test(file) && /\buseMutate\(/.test(readFileSync(file, 'utf8')))
+    .map((file) => relative(root, file));
+  expect(violations).toEqual([]);
+});

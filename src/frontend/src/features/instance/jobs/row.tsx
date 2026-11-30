@@ -84,7 +84,7 @@ export function JobRow({
             aria-controls={`job-${job.id}`}
             onClick={() => setOpen(!open)}>
             <ChevronRight aria-hidden="true" className={`size-4 shrink-0 ${open ? 'rotate-90' : ''}`} />
-            <StateIndicator kind="job" value={state} tooltip={stateLabel(state)} />
+            <StateIndicator decorative kind="job" value={state} tooltip={stateLabel(state)} />
             <span>{describeJob(job).name}</span>
           </Button>
           {job.activeOperations != null && (

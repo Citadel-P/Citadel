@@ -166,7 +166,14 @@ export const SwarmNodeAgentCoveragePanel = ({
                       ? 'bg-status-warning'
                       : 'bg-muted-foreground/40',
                 )}
-                aria-hidden="true"
+                role="img"
+                aria-label={
+                  node.dockerReachable && !node.projectionStale
+                    ? 'Docker reachable'
+                    : node.eligible
+                      ? 'Docker not reachable or out of date'
+                      : 'Not eligible'
+                }
               />
               <span className="truncate font-medium">{node.hostname || node.dockerNodeId.slice(0, 12)}</span>
               <span className="text-muted-foreground">{node.role}</span>

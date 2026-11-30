@@ -1,7 +1,7 @@
+import { useActionMutation } from '@/lib/hooks';
 import { ResourceControlState, StackImportKind, SwarmServiceOwnership } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { Eye, Layers3, PackagePlus, RefreshCw, Trash } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router';
@@ -111,10 +111,10 @@ const serviceActions = createActionsBuilder<SwarmServiceListView>()
     confirm: true,
     resourceType: 'Service',
     requiredCapabilities: [],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const { open } = useTaskSheet('SwarmService');
       const { platformId } = useParams<{ platformId: string }>();
-      const { mutateAsync, isPending } = useMutate('restartSwarmService');
+      const { mutateAsync, isPending } = useActionMutation('restartSwarmService', { title, resources });
       const selection = asSelection(resources);
       const service = selection[0];
       const canExecute = canRestart(service, selection.length, !!platformId);
@@ -150,10 +150,10 @@ const serviceActions = createActionsBuilder<SwarmServiceListView>()
     confirm: true,
     resourceType: 'Service',
     requiredCapabilities: [],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const { platformId } = useParams<{ platformId: string }>();
-      const managedMutation = useMutate('deleteSwarmServices');
-      const nativeMutation = useMutate('deleteSwarmInventoryServices');
+      const managedMutation = useActionMutation('deleteSwarmServices', { title, resources });
+      const nativeMutation = useActionMutation('deleteSwarmInventoryServices', { title, resources });
       const selection = asSelection(resources);
       const managed = selection.every(isManagedService);
       const native = selection.every((service) => !isManagedService(service));

@@ -1,3 +1,4 @@
+import { ownsErrorFeedback, runWithProgress } from '@/lib/action-feedback';
 import { notifyRequestError, requestErrorStatus, responseError } from '@/lib/request-error';
 import { resources } from '@/api/generated/resources';
 import { invokeResource, resourceQueryKey } from '@/api/dispatch';
@@ -86,6 +87,20 @@ export function useMutate<TResource extends KnownResourceName>(
     validationErrors,
   } as UseMutationResult<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>, unknown> & {
     validationErrors: ReturnType<typeof useGetValidationErrors>;
+  };
+}
+
+type ActionMutationContext = { title: string; resources: unknown; successMessage?: string };
+
+export function useActionMutation<K extends KnownResourceName>(
+  key: K,
+  context: ActionMutationContext,
+  options?: Omit<NonNullable<Parameters<typeof useMutate<K>>[1]>, 'meta'>,
+) {
+  const { mutateAsync, isPending } = useMutate(key, { ...options, ...ownsErrorFeedback });
+  return {
+    isPending,
+    mutateAsync: (variables: UseMutateVariables<K>) => runWithProgress(context, () => mutateAsync(variables)),
   };
 }
 

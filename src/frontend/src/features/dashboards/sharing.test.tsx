@@ -119,14 +119,9 @@ it('groups board actions and marks the current board in the switcher', async () 
   const { list } = setup(true, true);
   const { user } = openPage('/dashboards/board');
   const actions = await screen.findByRole('group', { name: 'Dashboard actions' });
-  for (const name of ['Edit dashboard', 'Set as home']) {
+  for (const name of ['Edit dashboard', 'Set as home', 'Delete']) {
     expect(await within(actions).findByRole('button', { name })).toBeVisible();
   }
-  // Deleting is a destructive, infrequent action, so it lives in the overflow menu.
-  expect(within(actions).queryByRole('button', { name: 'Delete' })).toBeNull();
-  await user.click(within(actions).getByRole('button', { name: 'Open menu' }));
-  expect(await screen.findByRole('menuitem', { name: 'Delete dashboard' })).toBeVisible();
-  await user.keyboard('{Escape}');
   expect(within(actions).queryByRole('button', { name: 'Duplicate' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Duplicate' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: board.name }));
@@ -150,7 +145,7 @@ it('keeps dashboard viewing available to a shared account and hides dashboard ch
   await user.click(link);
   expect(await screen.findByRole('heading', { name: 'On call' })).toBeVisible();
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-  for (const name of ['Edit dashboard', 'Duplicate', 'Sharing', 'Set as home', 'Delete', 'Open menu']) {
+  for (const name of ['Edit dashboard', 'Duplicate', 'Sharing', 'Set as home', 'Delete']) {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
   }
 });

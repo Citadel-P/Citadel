@@ -1,10 +1,8 @@
+import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ResourceBindingView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { useSelectedResources } from '@/lib/atoms';
-import { useMutate } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
 
 export type BindingPageAction =
   | { type: 'add-variable' }
@@ -57,29 +55,18 @@ const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
     destructive: true,
     resourceType: 'Binding',
     requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
+    useHandler: ({ resources, title }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const queryClient = useQueryClient();
-      const remove = useMutate('deleteGlobalResourceBinding');
-      const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
-
-      return {
-        canExecute: selected.length > 0,
-        isPending: remove.isPending,
-        run: async () => {
-          if (selected.length === 0) return;
-
-          try {
-            await Promise.all(selected.map((entry) => remove.mutateAsync({ id: entry.id } as any)));
-            await invalidateBindingQueries(queryClient);
-            setSelectedResources([]);
-            toast.success(`${selected.length} ${selected.length === 1 ? 'entry' : 'entries'} deleted`);
-          } catch (error) {
-            toast.error(remove.validationErrors ?? 'Failed to delete selected entries');
-            throw error;
-          }
-        },
-      };
+      return useRemoveResourceAction(selected, {
+        type: 'Binding',
+        title,
+        mutateKey: 'deleteGlobalResourceBinding',
+        variables: (item) => ({ id: item.id }),
+        onRemoved: () => invalidateBindingQueries(queryClient),
+        message: (count) => `${count} ${count === 1 ? 'entry' : 'entries'} deleted`,
+        rejectOnFailure: true,
+      });
     },
   })
   .build();
