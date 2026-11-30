@@ -96,6 +96,7 @@ export const ActivityComponents: RequiredComponents = {
     showSearch: false,
     showAdd: false,
     subtitle: 'View system activy logs across your resources.',
+    activeFilterParams: ['resourceType', 'eventType', 'resourceId'],
     Extra: SearchSection,
   },
   useData: function (): ResourceDataHookResult<any> {

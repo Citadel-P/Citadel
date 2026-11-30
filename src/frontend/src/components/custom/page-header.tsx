@@ -1,17 +1,21 @@
 import type { ReactNode } from 'react';
+import { PageTitle } from '@/features/tags/components';
+
 export function PageHeader({
   title,
+  status,
   description,
   icon,
   actions,
 }: {
   title: ReactNode;
+  status?: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-(--section-gap) sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex min-w-0 flex-col gap-(--section-gap) sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-start gap-3">
         {icon && (
           <span
@@ -21,7 +25,10 @@ export function PageHeader({
           </span>
         )}
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <PageTitle>{title}</PageTitle>
+            {status}
+          </div>
           {description && <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>}
         </div>
       </div>

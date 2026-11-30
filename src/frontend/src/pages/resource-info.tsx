@@ -1,5 +1,7 @@
 import { canShowCachedResource } from '@/lib/request-error';
 import { AppContent } from '@/components/custom/app-content';
+import { PageTitle } from '@/features/tags/components';
+import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { ResourceTabs } from '@/components/custom/resource-tabs';
@@ -41,44 +43,30 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
           ) : (
             resource && (
               <>
-                <header className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card shadow-xs lg:flex-row lg:items-center">
-                  <div className="flex min-w-0 flex-1 items-start gap-4 p-(--surface-padding)">
-                    <span
-                      aria-hidden="true"
-                      className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground">
-                      <Icon className="size-6" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight wrap-anywhere">
-                          {resource.name}
-                        </h1>
-                        {Header.Status ? (
-                          <Header.Status resource={resource} />
-                        ) : Header.Indicator ? (
-                          <Header.Indicator resource={resource} />
-                        ) : null}
-                        {Header.NameSuffix && <Header.NameSuffix resource={resource} />}
-                      </div>
-                      {showHeaderId && resource.id !== resource.name && (
-                        <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                          <span className="shrink-0">ID</span>
-                          <CopyToClipboard
-                            textToCopy={resource.id ?? '-'}
-                            textClassName="font-mono"
-                            groupClassName="[&_button]:visible [&_svg]:text-muted-foreground"
-                          />
-                        </div>
-                      )}
+                <ResourceDetailHeader
+                  icon={<Icon className="size-5" />}
+                  actionsLabel={`${type} actions`}
+                  actions={<Header.ActionButtons resource={resource} />}>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <PageTitle>{resource.name}</PageTitle>
+                    {Header.Status ? (
+                      <Header.Status resource={resource} />
+                    ) : Header.Indicator ? (
+                      <Header.Indicator resource={resource} />
+                    ) : null}
+                    {Header.NameSuffix && <Header.NameSuffix resource={resource} />}
+                  </div>
+                  {showHeaderId && resource.id !== resource.name && (
+                    <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                      <span className="shrink-0">ID</span>
+                      <CopyToClipboard
+                        textToCopy={resource.id ?? '-'}
+                        textClassName="font-mono"
+                        groupClassName="[&_button]:visible [&_svg]:text-muted-foreground"
+                      />
                     </div>
-                  </div>
-                  <div
-                    role="group"
-                    aria-label={`${type} actions`}
-                    className="flex min-w-0 flex-wrap items-center gap-3 border-t bg-muted/10 px-(--surface-padding) py-3 lg:max-w-[55%] lg:shrink-0 lg:justify-end lg:border-t-0 lg:bg-transparent lg:py-(--surface-padding)">
-                    <Header.ActionButtons resource={resource} />
-                  </div>
-                </header>
+                  )}
+                </ResourceDetailHeader>
                 {Components.SubHeader && <Components.SubHeader resource={resource} />}
                 <ResourceTabs
                   localKey={`${type}-info-${resourceId}`}

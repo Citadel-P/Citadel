@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useMutate, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Minus, Plus, Tag } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { getTagTextColor } from './tag-colors';
 import { toast } from 'sonner';
@@ -286,6 +286,10 @@ const tagResourceReads = {
   BackupPolicy: ['listBackupPolicies', 'getBackupPolicy', 'getBackupPolicyTags'],
   SwarmService: ['listManagedSwarmServices', 'getManagedSwarmService', 'getSwarmServiceTags'],
 } as const satisfies Record<EditableResourceType, readonly KnownResourceName[]>;
+
+export const PageTitle = ({ children }: { children: ReactNode }) => (
+  <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight wrap-anywhere">{children}</h1>
+);
 
 export const ResourceHeaderTagsEditor = ({
   resourceType,

@@ -104,6 +104,13 @@ export function useActionMutation<K extends KnownResourceName>(
   };
 }
 
+export function useDocumentTitle(...parts: string[]) {
+  const title = [...parts, 'Citadel'].join(' · ');
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+}
+
 export const useResourceParamType = (): { type: ResourceType; tab?: ResourceType } => {
   const { type, tab } = useParams();
 

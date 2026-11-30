@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import LogoIcon from '@/assets/logo.svg?react';
+import { useDocumentTitle } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
 export function AuthShell({
@@ -13,6 +14,8 @@ export function AuthShell({
   children: ReactNode;
   panelClassName?: string;
 }) {
+  useDocumentTitle(title);
+
   return (
     <main className="flex min-h-svh w-full items-center justify-center bg-muted/20 px-4 py-10 sm:px-6">
       <div className={cn('w-full max-w-104', panelClassName)}>

@@ -68,7 +68,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
     setSearchKey((key) => key + 1);
     setSearchParams((params) => {
       const next = new URLSearchParams(params);
-      filterParams.forEach((parameter) => next.delete(parameter));
+      [...filterParams, 'page', 'cursor'].forEach((parameter) => next.delete(parameter));
       return next;
     });
   }, [filterParams, setSearchParams]);

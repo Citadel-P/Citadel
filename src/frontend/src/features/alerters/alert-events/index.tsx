@@ -21,6 +21,7 @@ export const AlertEventComponents: RequiredComponents = {
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
     showAdd: false,
+    activeFilterParams: ['resourceType', 'alertType', 'resourceId', 'unresolvedOnly'],
     Extra: SearchSection,
   },
   Content: ({ actions }) => <AlertEventsContent actions={actions as any} />,

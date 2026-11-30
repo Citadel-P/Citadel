@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { AppContent } from '@/components/custom/app-content';
+import { PageTitle } from '@/features/tags/components';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { Surface } from '@/components/custom/surface';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ export default function DashboardHome() {
     <AppContent>
       <Surface className="flex flex-col items-center gap-3 py-12 text-center">
         <CitadelIcons.Dashboard aria-hidden="true" className="size-6 text-muted-foreground" />
-        <h1 className="text-lg font-semibold">Choose a home dashboard</h1>
+        <PageTitle>Choose a home dashboard</PageTitle>
         <p className="text-sm text-muted-foreground">Open a dashboard and select Set as home.</p>
         <Button asChild variant="outline">
           <Link to="/dashboards">Browse dashboards</Link>

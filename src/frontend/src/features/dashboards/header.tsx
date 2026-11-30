@@ -1,3 +1,4 @@
+import { PageTitle } from '@/features/tags/components';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -120,9 +121,9 @@ export function DashboardHeader({
         </ButtonGroup>
       }>
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="min-w-0 text-2xl font-semibold tracking-tight">
+        <PageTitle>
           <Picker name={name} id={id} />
-        </h1>
+        </PageTitle>
         {badge}
       </div>
       {description && (

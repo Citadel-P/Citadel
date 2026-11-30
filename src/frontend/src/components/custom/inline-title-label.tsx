@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { PageTitle } from '@/features/tags/components';
 
 export function InlineTitleLabel({
   value,
@@ -13,7 +14,7 @@ export function InlineTitleLabel({
 }) {
   return (
     <div className="group/title flex w-fit min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-2">
-      <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
+      <PageTitle>
         {!onEdit ? (
           value
         ) : (
@@ -24,7 +25,7 @@ export function InlineTitleLabel({
             {value}
           </button>
         )}
-      </h1>
+      </PageTitle>
 
       <div
         className={
