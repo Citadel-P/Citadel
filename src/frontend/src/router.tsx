@@ -2,7 +2,7 @@ import { createRoutesFromElements, Outlet, Route } from 'react-router';
 import Layout from '@/layout/layout';
 import NotFound from '@/pages/not-found';
 import { lazy, Suspense } from 'react';
-import Loader from './components/ui/loader';
+import { AppLoadingScreen } from './components/custom/app-loading-screen';
 import { RequireAuth, RequireNoAuth } from './features/auth/auth-route-guards';
 import { RequireSetup, RequireSetupComplete } from './features/setup/setup-route-guards';
 import { ResourceForm } from '@/pages/resource-form';
@@ -25,7 +25,7 @@ const DesignSystem = import.meta.env.DEV ? lazy(() => import('@/features/design-
 export const appRoutes = createRoutesFromElements(
   <Route
     element={
-      <Suspense fallback={<Loader />}>
+      <Suspense fallback={<AppLoadingScreen />}>
         <Outlet />
       </Suspense>
     }>

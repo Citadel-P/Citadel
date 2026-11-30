@@ -28,10 +28,28 @@ export function requestErrorMessage(error: unknown): string {
   return 'The request could not be completed. Check your connection and try again.';
 }
 
+type ProblemBody = { detail?: string; title?: string; errors?: Record<string, string[]>; type?: string };
+
+export async function responseError(response: Response): Promise<Error & { status: number; error?: ProblemBody }> {
+  const text = await response.text().catch(() => '');
+  let problem: ProblemBody | undefined;
+  try {
+    const parsed: unknown = text ? JSON.parse(text) : undefined;
+    problem = parsed && typeof parsed === 'object' ? (parsed as ProblemBody) : undefined;
+  } catch {
+    problem = undefined;
+  }
+  const error = Object.assign(new Error(''), { status: response.status, error: problem });
+  error.message = problem
+    ? requestErrorMessage(error)
+    : text.trim() || `The request failed with status ${response.status}.`;
+  return error;
+}
+
 // A mutation can reach both the cache subscriber and a confirmation handler.
 // Report the same rejection once without swallowing it or closing the dialog.
 const reported = new WeakSet<object>();
-export function notifyRequestError(error: unknown) {
+export function notifyRequestError(error: unknown, options?: { title?: string; id?: string | number }) {
   // Effect cleanup and navigation cancel requests deliberately; they are not connection failures.
   if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return;
   if (typeof error === 'object' && error !== null) {
@@ -39,5 +57,5 @@ export function notifyRequestError(error: unknown) {
     reported.add(error);
     setTimeout(() => reported.delete(error), 0);
   }
-  toast.error('Request failed', { description: requestErrorMessage(error) });
+  toast.error(options?.title ?? 'Request failed', { id: options?.id, description: requestErrorMessage(error) });
 }

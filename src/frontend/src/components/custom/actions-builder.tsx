@@ -306,6 +306,12 @@ function createExecutor<R extends BaseResource>(act: CommandAction<R, any>, titl
   };
 }
 
+function actionTargetName(resources: unknown): string {
+  const items = (Array.isArray(resources) ? resources : [resources]) as { name?: string | null }[];
+  if (items.length === 1) return items[0]?.name || '1 resource';
+  return `${items.length} resources`;
+}
+
 function useMutationLogic<R, K extends KnownResourceName>(
   act: {
     mutateKey?: K;
@@ -321,7 +327,9 @@ function useMutationLogic<R, K extends KnownResourceName>(
   capabilitiesAllow: boolean,
   invalidate?: string,
 ) {
-  const { mutateAsync, isPending } = useMutate(act.mutateKey || ('none' as any));
+  const { mutateAsync, isPending } = useMutate(act.mutateKey || ('none' as any), {
+    meta: { suppressErrorToast: true },
+  });
   const client = useQueryClient();
 
   const canExecute = act.mutateKey ? (act.canExecute ? act.canExecute(resources) : true) && capabilitiesAllow : false;
@@ -336,16 +344,19 @@ function useMutationLogic<R, K extends KnownResourceName>(
 
   const run = async () => {
     if (!act.mutateKey) return;
+    const name = actionTargetName(resources);
+    const toastId = `action-${act.mutateKey}-${Date.now()}`;
+    const progress = setTimeout(() => toast.loading(`${title} in progress`, { id: toastId, description: name }), 400);
     try {
       await mutateAsync(vars);
+      clearTimeout(progress);
       if (invalidate) client.invalidateQueries({ queryKey: [invalidate] });
-      if (showToast) {
-        const name = Array.isArray(resources) ? `${resources.length} items` : (resources as any).name;
-        toast.success(`${title} requested for ${name}`);
-      }
+      if (showToast) toast.success(`${title} requested for ${name}`, { id: toastId });
+      else toast.dismiss(toastId);
       if (successCallback) await successCallback();
     } catch (err) {
-      notifyRequestError(err);
+      clearTimeout(progress);
+      notifyRequestError(err, { title: `${title} failed for ${name}`, id: toastId });
       throw err;
     }
   };

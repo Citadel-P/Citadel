@@ -3,6 +3,12 @@
   font-family: var(--app-font-sans);
 }
 
+/* Keep toasts above the bulk action bar while it is open (Sonner sets the offsets inline). */
+body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
+  --offset-bottom: calc(var(--layout-footer-height) + 1rem) !important;
+  --mobile-offset-bottom: 7rem !important;
+}
+
 .citadel-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
   align-items: flex-start;
   gap: 10px;

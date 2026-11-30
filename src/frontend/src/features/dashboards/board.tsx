@@ -13,6 +13,7 @@ import { DashboardView } from './view-controls';
 import { supportedConfiguration } from './catalogue';
 import { DashboardActions, DuplicateDashboard } from './management';
 import { UnsupportedConfiguration } from './unsupported-configuration';
+import { DashboardSkeleton } from './skeleton';
 const Editor = lazy(() => import('./editor'));
 
 export default function DashboardBoard() {
@@ -32,7 +33,7 @@ export function SavedDashboard({ id, home = false }: { id: string | undefined; h
   }, [name, setSegmentTitle]);
   if (board.isError)
     return <ResourceReadError page error={board.error} refetch={board.refetch} isFetching={board.isFetching} />;
-  if (!saved) return <Loader />;
+  if (!saved) return <DashboardSkeleton />;
   const config = supportedConfiguration(saved.configuration) ? saved.configuration : undefined;
   const edit = editing && config && saved.summary.canEdit;
   const openEditor = config && saved.summary.canEdit ? () => setEditing(true) : undefined;

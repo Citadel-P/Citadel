@@ -1,6 +1,6 @@
 import { Unplug, Wrench } from 'lucide-react';
 import { ErrorPanel } from '@/components/custom/page-error';
-import Loader from '@/components/ui/loader';
+import { AppLoadingScreen } from '@/components/custom/app-loading-screen';
 import { Button } from '@/components/ui/button';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { getPostLoginRedirect, REDIRECT_TO_KEY } from '@/features/auth/auth-route-guards';
@@ -26,10 +26,10 @@ export function RequireSetup() {
   const { isSetupReady, requiresSetup, error, retry } = useSetupContext();
   const { isAuthenticated, isAuthReady } = useAuthContext();
 
-  if (!isSetupReady) return <Loader />;
+  if (!isSetupReady) return <AppLoadingScreen />;
   if (error) return <SetupUnavailable error={error} retry={retry} />;
   if (requiresSetup) return <Outlet />;
-  if (!isAuthReady) return <Loader />;
+  if (!isAuthReady) return <AppLoadingScreen />;
 
   const redirectTo = getPostLoginRedirect();
   if (isAuthenticated) return <Navigate to={redirectTo} replace />;
@@ -42,7 +42,7 @@ export function RequireSetupComplete() {
   const { isSetupReady, requiresSetup, error, retry } = useSetupContext();
   const location = useLocation();
 
-  if (!isSetupReady) return <Loader />;
+  if (!isSetupReady) return <AppLoadingScreen />;
   if (error) return <SetupUnavailable error={error} retry={retry} />;
 
   if (requiresSetup) {

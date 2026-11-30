@@ -2,12 +2,12 @@ import { requestErrorStatus } from '@/lib/request-error';
 import { PageError } from '@/components/custom/page-error';
 import { AppContent } from '@/components/custom/app-content';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
-import Loader from '@/components/ui/loader';
 import { useRead } from '@/lib/hooks';
 import type { ResourceType } from '@/api/types';
 import type { TabbedResourceComponents, RequiredComponents } from './types';
 import { RegularResourceView } from './regular-resource';
 import { TabbedResourceView } from './tabbed-resource';
+import { ResourceSkeleton } from './resource-skeleton';
 
 export type ResourceViewProps = {
   Components: RequiredComponents;
@@ -33,12 +33,7 @@ const ResourceContent = ({ Components, type, tab, showTaskSheet = Components.sho
 
 function AdministratorResource({ children }: { children: React.ReactNode }) {
   const profile = useRead('getCurrentProfile');
-  if (profile.isPending)
-    return (
-      <AppContent>
-        <Loader />
-      </AppContent>
-    );
+  if (profile.isPending) return <ResourceSkeleton variant="list" />;
   if (
     requestErrorStatus(profile.error) === 403 ||
     (profile.isSuccess && !profile.data.data.authorization.isAdministrator)

@@ -1,4 +1,4 @@
-import { notifyRequestError, requestErrorStatus } from '@/lib/request-error';
+import { notifyRequestError, requestErrorStatus, responseError } from '@/lib/request-error';
 import { resources } from '@/api/generated/resources';
 import { invokeResource, resourceQueryKey } from '@/api/dispatch';
 import { resourceReadOptions } from '@/api/read-options';
@@ -201,6 +201,7 @@ export function useHTTPErrorHandler() {
     };
     const mutationUnsubscribe = client.getMutationCache().subscribe((event) => {
       if (event.type === 'updated' && event.action.type === 'error') {
+        if ((event.mutation.meta as { suppressErrorToast?: boolean } | undefined)?.suppressErrorToast) return;
         handleError(event.action.error);
       }
     });
@@ -340,10 +341,7 @@ const usePulledStream = (
       body: JSON.stringify(body),
     });
 
-    if (!response.ok) {
-      const responseText = await response.text().catch(() => '');
-      throw new Error(responseText || `Network response was not ok: ${response.status} ${response.statusText}`);
-    }
+    if (!response.ok) throw await responseError(response);
 
     const reader = response.body?.getReader();
     if (!reader) {

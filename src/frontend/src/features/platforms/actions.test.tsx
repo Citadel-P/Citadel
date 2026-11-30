@@ -67,8 +67,13 @@ describe('Platform deletion navigation', () => {
       await user.click(dialog.getByRole('button', { name: 'Delete' }));
 
       await waitFor(() =>
-        expect(errorToast).toHaveBeenCalledWith('Request failed', { description: 'Deletion failed' }),
+        expect(errorToast).toHaveBeenCalledWith(
+          'Delete failed for edge-docker',
+          expect.objectContaining({ description: 'Deletion failed' }),
+        ),
       );
+      // The action reports its own failure; the global handler must not add a second toast.
+      expect(errorToast).toHaveBeenCalledTimes(1);
       expect(screen.getByRole('dialog')).toBeVisible();
       expect(dialog.getByRole('textbox')).toHaveValue(platform.name);
       await waitFor(() => expect(dialog.getByRole('button', { name: 'Delete' })).toBeEnabled());

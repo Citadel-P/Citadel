@@ -6,12 +6,12 @@ import { OverflowCountBadge } from '@/components/custom/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import Loader from '@/components/ui/loader';
 import { useRead } from '@/lib/hooks';
 import { CalendarClock, Mail, ShieldCheck, Users } from 'lucide-react';
 import { ReactNode, useId, useState } from 'react';
 import { ProfileForm } from './profile-form';
 import { getInitials, ProfileDateFormatter } from './utils';
+import { ResourceSkeleton } from '@/pages/resource-skeleton';
 
 export default function ProfilePage() {
   const profileQuery = useRead('getCurrentProfile');
@@ -22,11 +22,7 @@ export default function ProfilePage() {
   const formatDate = useProfileDateTimeFormatter();
 
   if (profileQuery.isLoading || preferencesQuery.isLoading) {
-    return (
-      <AppContent>
-        <Loader />
-      </AppContent>
-    );
+    return <ResourceSkeleton variant="form" />;
   }
 
   if (!profile) {

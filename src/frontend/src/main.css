@@ -41,6 +41,8 @@
   --animate-fade-out-down: fade-out-down 0.3s ease-out;
   --animate-fade-in-up: fade-in-up 0.3s ease-out;
   --animate-fade-out-up: fade-out-up 0.3s ease-out;
+  /* Waits briefly before appearing so fast loads do not flash a loading screen. */
+  --animate-delayed-fade-in: delayed-fade-in 0.3s ease-out 0.2s both;
 
   /* Shadows */
   --shadow-custom: 0px 0px 50px 0px rgb(82 63 105 / 15%);
@@ -163,6 +165,15 @@
     to {
       opacity: 0;
       transform: translateY(10px);
+    }
+  }
+
+  @keyframes delayed-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
     }
   }
 

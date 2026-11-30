@@ -3,16 +3,16 @@ import { AppContent } from '@/components/custom/app-content';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { Surface } from '@/components/custom/surface';
 import { Button } from '@/components/ui/button';
-import Loader from '@/components/ui/loader';
 import { useRead } from '@/lib/hooks';
 import { CitadelIcons } from '@/lib/icons';
 import { SavedDashboard } from './board';
+import { DashboardSkeleton } from './skeleton';
 
 export default function DashboardHome() {
   const home = useRead('getDashboardDefault', undefined, { staleTime: 0, refetchOnMount: 'always' });
   if (home.isError)
     return <ResourceReadError page error={home.error} refetch={home.refetch} isFetching={home.isFetching} />;
-  if (!home.isFetchedAfterMount || !home.data) return <Loader />;
+  if (!home.isFetchedAfterMount || !home.data) return <DashboardSkeleton />;
   const id = home.data.data.dashboardId;
   if (id) return <SavedDashboard key={id} id={id} home />;
   return (

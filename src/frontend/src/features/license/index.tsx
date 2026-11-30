@@ -4,7 +4,6 @@ import { ConfirmDeleteDialog } from '@/components/custom/confirm-delete-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import Loader from '@/components/ui/loader';
 import { Textarea } from '@/components/ui/textarea';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { cn } from '@/lib/utils';
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { ResourceSkeleton } from '@/pages/resource-skeleton';
 
 const ACTIVE_STATUSES = new Set<LicenseStatus>([
   LicenseStatus.Community,
@@ -79,11 +79,7 @@ export default function LicensePage() {
   };
 
   if (licenseQuery.isLoading || requestQuery.isLoading) {
-    return (
-      <AppContent>
-        <Loader />
-      </AppContent>
-    );
+    return <ResourceSkeleton variant="detail" />;
   }
 
   return (
