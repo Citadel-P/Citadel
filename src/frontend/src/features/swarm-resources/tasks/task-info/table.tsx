@@ -1,6 +1,7 @@
 import { StateBadge } from '@/components/custom/state-badge';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { imageReference } from '../../shared';
 import { SwarmTaskInfoView } from '../hooks/useTasksGroup';
 import { Link } from 'react-router';
 
@@ -40,7 +41,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
     header: 'Image',
     cell: ({ row }) => (
       <span className="block max-w-64 truncate" title={row.original.image || undefined}>
-        {row.original.image || '-'}
+        {imageReference(row.original.image) || '-'}
       </span>
     ),
   },

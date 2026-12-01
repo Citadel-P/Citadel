@@ -111,7 +111,7 @@ export function DashboardHeader({
     <ResourceDetailHeader
       icon={<CitadelIcons.Dashboard className="size-5" />}
       actions={
-        <ButtonGroup aria-label="Dashboard actions" className="flex-wrap">
+        <ButtonGroup aria-label="Dashboard actions" className="dashboard-actions flex-wrap">
           {edit && (
             <Button variant="outline" onClick={edit}>
               <Pencil /> Edit dashboard

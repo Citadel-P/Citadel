@@ -6,6 +6,8 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
 import { TaskInfoComponents } from '.';
+import { SwarmTaskInfoView } from '../hooks/useTasksGroup';
+import { TaskInfoTable } from './table';
 
 vi.mock('@/lib/monaco', () => ({
   MonacoEditor: ({ value }: { value: string }) => <pre>{value}</pre>,
@@ -194,6 +196,12 @@ describe('TaskInfoComponents', () => {
     expect(await screen.findByRole('tab', { name: 'Terminal' })).toBeEnabled();
     expect(await screen.findByText(`Terminal connected to ${dockerContainerId}`)).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Inspect' })).toBeDisabled();
+  });
+
+  it('shows the image without its digest and keeps the full reference in the title', () => {
+    const image = `caddy:2.8-alpine@sha256:${'a'.repeat(64)}`;
+    renderCitadel(<TaskInfoTable task={{ ...task(), image } as unknown as SwarmTaskInfoView} />);
+    expect(screen.getByText('caddy:2.8-alpine')).toHaveAttribute('title', image);
   });
 });
 
