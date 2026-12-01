@@ -1,10 +1,10 @@
+import { ByteSize } from '@/features/tags/components';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { BackupCoverageStatus, VolumeView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMemo, useState } from 'react';
-import { byteTransform } from '@/lib/bytes.helper';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -118,7 +118,7 @@ const columns = (
   {
     accessorKey: 'size',
     header: ({ column }) => <SortableCell cellName="Size" column={column} />,
-    cell: ({ row }) => <span className="">{byteTransform(row.original.usageData?.size, 2)}</span>,
+    cell: ({ row }) => <ByteSize value={row.original.usageData?.size} />,
     sortFn: (rowA, rowB) => {
       const sizeA = rowA.original.usageData?.size ?? 0;
       const sizeB = rowB.original.usageData?.size ?? 0;

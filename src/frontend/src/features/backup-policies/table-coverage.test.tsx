@@ -47,7 +47,7 @@ it('always displays the backup column even with an old hidden-column preference'
 it('places the dropdown in the resource header and updates when realtime coverage changes', async () => {
   const view = renderCitadel(<Table />);
   const header = screen.getByRole('region', { name: 'Deployments filters' });
-  await view.user.click(within(header).getByRole('button', { name: 'Backup Filter' }));
+  await view.user.click(within(header).getByRole('button', { name: 'Backup filter' }));
   await view.user.click(screen.getByRole('option', { name: 'Needs attention / partial coverage' }));
   expect(screen.getByText('Manual')).toBeVisible();
   expect(screen.queryByText('Scheduled')).not.toBeInTheDocument();
@@ -66,7 +66,7 @@ it('restores the URL filter and clears it without removing other filters', async
 });
 it('allows returning to all statuses from the dropdown', async () => {
   const view = renderCitadel(<Table />, { route: '/deployments?backupStatus=Warning' });
-  await view.user.click(screen.getByRole('button', { name: 'Backup Filter' }));
+  await view.user.click(screen.getByRole('button', { name: 'Backup filter' }));
   await view.user.click(screen.getByRole('button', { name: 'Clear backup filters' }));
   expect(screen.getByText('Scheduled')).toBeVisible();
   expect(screen.getByText('Manual')).toBeVisible();
@@ -79,7 +79,7 @@ it('ignores unknown backup status values', () => {
 
 it('adds statuses with OR matching and keeps the dropdown open for multiple selections', async () => {
   const view = renderCitadel(<Table />, { route: '/deployments?platformId=platform&tags=demo&overview=attention' });
-  await view.user.click(screen.getByRole('button', { name: 'Backup Filter' }));
+  await view.user.click(screen.getByRole('button', { name: 'Backup filter' }));
   await view.user.click(screen.getByRole('option', { name: 'Needs attention / partial coverage' }));
   expect(screen.queryByText('Broken')).not.toBeInTheDocument();
   await view.user.click(screen.getByRole('option', { name: 'Backup failed' }));
@@ -94,7 +94,7 @@ it('adds statuses with OR matching and keeps the dropdown open for multiple sele
     screen.getByRole('button', { name: 'Remove Needs attention / partial coverage backup filter' }),
   );
   expect(screen.queryByText('Manual')).not.toBeInTheDocument();
-  await view.user.click(screen.getByRole('button', { name: 'Backup Filter' }));
+  await view.user.click(screen.getByRole('button', { name: 'Backup filter' }));
   expect(screen.getByText('Broken')).toBeVisible();
   await view.user.click(screen.getByRole('button', { name: 'Clear backup filters' }));
   expect(screen.getByText('Scheduled')).toBeVisible();

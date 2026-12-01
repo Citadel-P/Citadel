@@ -133,7 +133,7 @@ const columns = (
   },
   {
     id: 'lastRun',
-    header: ({ column }) => <SortableCell cellName="Last Run" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     cell: ({ row }) => {
       const run = latestRuns.get(row.original.id);
       const isProjectProcessing = isBuildProjectProcessing(row.original);

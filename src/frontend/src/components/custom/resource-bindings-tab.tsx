@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
@@ -90,11 +91,11 @@ export const ResourceBindingSummary = ({
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-xs text-muted-foreground">
             <Variable className="size-3" />
-            {isLoading ? '-' : variableCount} effective variables
+            {isLoading ? <EmptyValue /> : variableCount} effective variables
           </span>
           <span className="inline-flex items-center gap-1 rounded-sm border border-dashed px-2 py-1 text-xs text-muted-foreground">
             <KeyRound className="size-3" />
-            {isLoading ? '-' : secretCount} effective secrets
+            {isLoading ? <EmptyValue /> : secretCount} effective secrets
           </span>
           <Button type="button" variant="outline" size="sm" onClick={openEnvironmentTab}>
             Open Bindings

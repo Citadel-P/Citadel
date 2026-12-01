@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useId, useState } from 'react';
 import { ChevronDown, Info, RefreshCw } from 'lucide-react';
 import { ActivityResourceType } from '@/api/generated/api.types';
@@ -112,7 +113,7 @@ function UpdateInfo() {
             <h3 className="font-medium">Database</h3>
             <DatabaseStatusBadge status={status} />
           </div>
-          <p className="mt-2 font-mono text-muted-foreground">PostgreSQL {status?.databaseVersion ?? '—'}</p>
+          <p className="mt-2 font-mono text-muted-foreground">PostgreSQL {status?.databaseVersion ?? <EmptyValue />}</p>
           {status?.databaseVersion && !status.databaseManaged && status.operation?.component !== 'Database' && (
             <p className="mt-2 text-muted-foreground">
               {status.databaseUpdateReason ?? 'Could not verify database update eligibility.'}

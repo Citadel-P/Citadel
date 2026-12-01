@@ -1289,7 +1289,9 @@ export const StackForm = ({
           defineField({
             label: 'Stack Source',
             key: 'stackSource',
-            description: 'Select where the stack configuration is managed.',
+            description: currentStackSource
+              ? 'The stack source is fixed once chosen.'
+              : 'Select where the stack configuration is managed.',
             required: true,
             disabled: !!currentStackSource,
             validate: (v) => (!v ? 'Source is required' : null),

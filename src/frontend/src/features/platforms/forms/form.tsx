@@ -191,6 +191,7 @@ export const PlatformForm = ({
               defineField({
                 key: 'type',
                 label: 'Platform Type',
+                disabled: isEdit,
                 required: true,
                 description:
                   mode === 'edit'
@@ -237,8 +238,11 @@ export const PlatformForm = ({
               defineField({
                 key: 'connectorType',
                 label: 'Connector',
+                disabled: isEdit,
                 required: true,
-                description: 'Choose how Citadel Core reaches this platform.',
+                description: isEdit
+                  ? 'The connector is fixed after creation.'
+                  : 'Choose how Citadel Core reaches this platform.',
                 validate: (value) =>
                   isLocalConnectorDisabled && value === PlatformConnectorType.Local
                     ? 'A Local platform is already configured.'

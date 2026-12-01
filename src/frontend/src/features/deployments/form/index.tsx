@@ -78,8 +78,10 @@ export const DeploymentFormComponents: RequiredFormComponents = {
             tags={resource.tags}
             disabled={!hasCapability(resource, 'canWrite')}
           />
-          <DuplicateDeploymentConfigButton deployment={resource} />
-          <DeploymentActions.checkUpdates resource={resource} />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <DuplicateDeploymentConfigButton deployment={resource} />
+            <DeploymentActions.checkUpdates resource={resource} />
+          </div>
         </div>
       ),
     },

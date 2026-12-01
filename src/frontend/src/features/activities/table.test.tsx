@@ -205,7 +205,7 @@ describe('ActivitiesTable', () => {
       'href',
       `/backup-policies/edit/${activity.resourceId}`,
     );
-    expect(screen.getByText('Backup Run Completed')).toBeVisible();
+    expect(screen.getByText(activityStatus === 'Failure' ? 'Backup Run Failed' : 'Backup Run Completed')).toBeVisible();
     expect(screen.queryByText(summary)).not.toBeInTheDocument();
   });
 

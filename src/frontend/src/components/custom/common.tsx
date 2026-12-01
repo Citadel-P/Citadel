@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import {
   ActivityResourceType,
@@ -338,7 +339,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           aria-invalid={accessibility?.invalid || undefined}
           data-placeholder={selectedItem ? undefined : ''}
           className={cn(
-            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background shadow-xs border',
+            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background disabled:bg-muted shadow-xs border',
             className,
           )}>
           <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
@@ -658,7 +659,7 @@ export const DockerNetworksCell = ({
   networks?: Record<string, string>;
   platformId?: string;
 }) => {
-  if (!networks || Object.keys(networks).length === 0) return null;
+  if (!networks || Object.keys(networks).length === 0) return <EmptyValue />;
 
   return (
     <div className="text-foreground gap-2 flex flex-wrap items-center">
@@ -673,7 +674,7 @@ export const DockerNetworksCell = ({
 };
 
 export const DockerVolumesCell = ({ volumes, platformId }: { volumes?: string[]; platformId?: string }) => {
-  if (!volumes || volumes.length === 0) return null;
+  if (!volumes || volumes.length === 0) return <EmptyValue />;
 
   return (
     <div className="text-foreground gap-2 flex flex-wrap items-center">
@@ -848,10 +849,10 @@ export const CPUCell = ({
   className?: string;
 }) => {
   if (state !== ContainerStateStatus.Running) {
-    return <div className={cn('text-muted-foreground', className)}>—</div>;
+    return <EmptyValue className={className} />;
   }
   return (
-    <span className={cn('text-sm', className)}>
+    <span className={cn('inline-block min-w-14 text-sm', className)}>
       {stats?.cpuUsage ? toFixedNumber(stats?.cpuUsage as number, 'percent') : '0%'}
     </span>
   );

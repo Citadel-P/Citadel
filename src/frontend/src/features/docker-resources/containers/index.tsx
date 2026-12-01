@@ -1,3 +1,5 @@
+import { ToggleFilter } from '@/components/custom/toggle-filter';
+import { Unlink } from 'lucide-react';
 import { withContainerGroupHealth } from './group-health';
 import { ContainerHealthFilter, useContainerHealthFilter, useHealthClock } from './health';
 import { BackupStatusFilter, useBackupStatusFilter } from '@/features/backup-policies/table-coverage';
@@ -6,8 +8,6 @@ import { CitadelIcons } from '@/lib/icons';
 import { ContainersTable } from './table';
 import { ContainerColumnsButton, containerColumnsAtom } from './table-columns';
 import { useAtomValue } from 'jotai';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
 import { useContainersGroup } from './hooks/useContainersGroup';
 import { ContainerDropdownActions, ContainerGroupActions } from './actions';
@@ -91,19 +91,5 @@ const UnmanagedContainersFilter = () => {
       { replace: true },
     );
   };
-  return (
-    <div className="inline-flex h-9 items-center gap-2 rounded-sm border bg-background px-2.5 text-xs text-muted-foreground">
-      <Switch
-        id="unmanaged-containers-only"
-        checked={checked}
-        onCheckedChange={handleCheckedChange}
-        aria-label="Show unmanaged containers only"
-      />
-      <Label
-        htmlFor="unmanaged-containers-only"
-        className={`whitespace-nowrap text-xs font-normal ${checked ? 'text-foreground' : ''}`}>
-        Unmanaged only
-      </Label>
-    </div>
-  );
+  return <ToggleFilter icon={Unlink} label="Unmanaged only" pressed={checked} onChange={handleCheckedChange} />;
 };

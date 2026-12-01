@@ -77,7 +77,7 @@ const columns = (
   },
   {
     accessorKey: 'type',
-    header: ({ column }) => <SortableCell cellName="Alert Type" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Alert type" column={column} />,
     cell: ({ row }) => <AlertTypeCell event={row.original} />,
     sortFn: (rowA, rowB) => rowA.original.type.localeCompare(rowB.original.type),
   },

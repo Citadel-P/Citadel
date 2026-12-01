@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ArrowRight, ExternalLink, RefreshCw } from 'lucide-react';
 import type { UpdateStatusView } from '@/api/generated/api.types';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -109,7 +110,7 @@ export function DatabaseUpdateAvailability({ data }: { data?: UpdateStatusView }
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <span>PostgreSQL {data?.databaseVersion ?? '—'}</span>
+        <span>PostgreSQL {data?.databaseVersion ?? <EmptyValue />}</span>
         {data?.databaseAvailable && (
           <>
             <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />

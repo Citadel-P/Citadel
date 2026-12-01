@@ -36,7 +36,7 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
   })
   .addAction({
     key: 'duplicate',
-    title: 'Duplicate configuration',
+    title: 'Duplicate',
     type: 'command',
     icon: Copy,
     requiredCapabilities: ['canRead'],

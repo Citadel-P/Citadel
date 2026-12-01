@@ -15,7 +15,7 @@ describe('platform backup summary', () => {
   it('counts bind policies separately from Docker volumes', () => {
     const summary = createSummary({ policyCount: 2, enabledPolicyCount: 2, bindMountPolicyCount: 2 });
     expect(getBackupMetric(summary, false).detailTitle).toBe('0 volume, 2 bind mount, 0 stack, 0 deployment');
-    expect(getBackupSourceStates(summary)[0]).toMatchObject({ label: 'Bind mount policies', value: 2 });
+    expect(getBackupSourceStates(summary)[0]).toMatchObject({ label: 'Bind mount', value: 2 });
   });
 
   it('reports policy health and source types without treating backups as volume-only', () => {
@@ -31,13 +31,13 @@ describe('platform backup summary', () => {
 
     expect(getBackupMetric(summary, false)).toMatchObject({
       value: 4,
-      detail: '1 needs attention',
-      detailTitle: '1 volume, 2 stack, 1 deployment',
+      detail: '1 issue',
+      detailTitle: '1 policy needs attention, 1 volume, 2 stack, 1 deployment',
     });
     expect(getBackupSourceStates(summary).map((state) => [state.label, state.value])).toEqual([
-      ['Volume policies', 1],
-      ['Stack policies', 2],
-      ['Deployment policies', 1],
+      ['Volume', 1],
+      ['Stack', 2],
+      ['Deployment', 1],
     ]);
   });
 });

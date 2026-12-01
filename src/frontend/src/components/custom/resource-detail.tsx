@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import type { ComponentType, ReactNode } from 'react';
 import { ChevronDown, Tags } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -122,7 +123,9 @@ export function DetailMetadata({ items, title = 'Labels' }: { items?: Record<str
             key={key}
             className="grid min-w-0 gap-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-6">
             <dt className="text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">{key}</dt>
-            <dd className="min-w-0 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">{value || '—'}</dd>
+            <dd className="min-w-0 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
+              {value || <EmptyValue />}
+            </dd>
           </div>
         ))}
       </dl>

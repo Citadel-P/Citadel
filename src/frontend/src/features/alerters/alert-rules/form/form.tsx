@@ -152,7 +152,10 @@ export const AlertRuleForm = ({
               defineField({
                 key: 'type',
                 label: 'Alert Type',
-                description: 'The type of event that triggers this alert.',
+                description:
+                  mode === 'edit'
+                    ? 'The event that triggers this alert. It is fixed after creation.'
+                    : 'The type of event that triggers this alert.',
                 required: true,
                 disabled: mode === 'edit',
                 render: (value, set) => (
@@ -211,6 +214,7 @@ export const AlertRuleForm = ({
               defineField({
                 key: 'severity',
                 label: 'Severity',
+                disabled: advancedFieldsDisabled,
                 description: 'How critical this alert is.',
                 required: true,
                 render: (val, set) => (
@@ -268,6 +272,7 @@ export const AlertRuleForm = ({
                     defineField<AlertRuleFormInput, 'threshold'>({
                       key: 'threshold',
                       label: 'Threshold',
+                      disabled: advancedFieldsDisabled,
                       required: true,
                       description: 'The percentage that must be exceeded to trigger the alert.',
                       validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),
@@ -286,6 +291,7 @@ export const AlertRuleForm = ({
                     defineField<AlertRuleFormInput, 'requiredMatches'>({
                       key: 'requiredMatches',
                       label: 'Required Matches',
+                      disabled: advancedFieldsDisabled,
                       required: true,
                       description: 'Number of consecutive matches before the alert fires.',
                       validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),

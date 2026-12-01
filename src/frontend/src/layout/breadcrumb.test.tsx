@@ -60,6 +60,7 @@ describe('Resource breadcrumbs', () => {
     ['/platforms/edit/platform-id', '/:type/edit/:id', 'Production', ['Platforms', 'Production']],
     ['/backup-policies/edit/policy-id', '/:type/edit/:id', 'nightly', ['Backups', 'nightly']],
     ['/git-repos/edit/repo-id', '/:type/edit/:id', 'storefront', ['Repositories', 'storefront']],
+    ['/builds/edit/build-id', '/:type/edit/:id', 'web', ['Build Projects', 'web']],
     [
       '/access/service-accounts/edit/account-id',
       '/:type/:tab/edit/:id',

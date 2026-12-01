@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { imageReference } from '../shared';
 import { SwarmTaskView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -106,14 +107,14 @@ export const NodesTable = ({
         id: 'service',
         header: 'Service',
         cell: ({ row }) => {
-          if (isNodeRow(row.original)) return '-';
+          if (isNodeRow(row.original)) return <EmptyValue />;
           const task = row.original.task;
           return task.serviceId ? (
             <Link className="table-link" to={`/platforms/${platformId}/services/${task.serviceId}`}>
               {task.serviceName || task.serviceId.slice(0, 12)}
             </Link>
           ) : (
-            '-'
+            <EmptyValue />
           );
         },
       },
@@ -123,7 +124,7 @@ export const NodesTable = ({
         header: 'Image',
         cell: ({ row }) =>
           isNodeRow(row.original) ? (
-            '-'
+            <EmptyValue />
           ) : (
             <span className="block max-w-64 truncate" title={row.original.task.image}>
               {imageReference(row.original.task.image)}
@@ -134,13 +135,14 @@ export const NodesTable = ({
         id: 'engine',
         accessorFn: (row) => (isNodeRow(row) ? row.node.engineVersion : ''),
         header: ({ column }) => <SortableCell cellName="Engine" column={column} />,
-        cell: ({ row }) => (isNodeRow(row.original) ? row.original.node.engineVersion || '-' : '-'),
+        cell: ({ row }) =>
+          isNodeRow(row.original) ? row.original.node.engineVersion || <EmptyValue /> : <EmptyValue />,
       },
       {
         id: 'address',
         accessorFn: (row) => (isNodeRow(row) ? row.node.address : ''),
         header: ({ column }) => <SortableCell cellName="Address" column={column} />,
-        cell: ({ row }) => (isNodeRow(row.original) ? row.original.node.address || '-' : '-'),
+        cell: ({ row }) => (isNodeRow(row.original) ? row.original.node.address || <EmptyValue /> : <EmptyValue />),
       },
       {
         id: 'actions',

@@ -22,7 +22,7 @@ stale observations cannot produce **Healthy**. Intentionally scaling a replicate
 Service to zero shows **Not running**; a global Service with no observed capacity
 has unknown coverage. Pending edits do not change the applied replica baseline.
 
-Updates arrive automatically. **Health Filter** can match multiple categories in
+Updates arrive automatically. The **Health** filter can match multiple categories in
 a mixed Service. Hiding **Health** in **Columns** also hides and pauses its filter.
 Large detail lists show up to 200 containers, with failures first; counts still
 cover all current tasks. Health does not change Apply completion or rollout rules.
@@ -108,7 +108,7 @@ require Platform write access for both configuration and execution. Review the
 source preview and discovery warnings. Tmpfs, nested mounts, system/runtime paths,
 and writable layers remain excluded. See [Backups](/resources/backups).
 
-Use **Backup Filter** to find resources by coverage status. Open the **Backup**
+Use the **Backup** filter to find resources by coverage status. Open the **Backup**
 shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.

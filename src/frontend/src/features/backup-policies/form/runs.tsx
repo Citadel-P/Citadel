@@ -1,3 +1,4 @@
+import { ByteSize, EmptyValue } from '@/features/tags/components';
 import { formatActivityEvent } from '@/lib/utils';
 import { useSearchParams } from 'react-router';
 import {
@@ -26,7 +27,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTaskSheet } from '@/lib/atoms';
-import { byteTransform } from '@/lib/bytes.helper';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useReconcileBackupPolicy } from '../cache';
@@ -326,8 +326,12 @@ const runColumns = (
     accessorKey: 'bytesAdded',
     header: ({ column }) => <SortableCell cellName="Added" column={column} />,
     cell: ({ row }) => (
-      <span className="text-sm tabular-nums">
-        {Number(row.original.bytesAdded ?? 0) > 0 ? byteTransform(row.original.bytesAdded, 2) : '-'}
+      <span className="text-sm">
+        {Number(row.original.bytesAdded ?? 0) > 0 ? (
+          <ByteSize value={Number(row.original.bytesAdded)} />
+        ) : (
+          <EmptyValue />
+        )}
       </span>
     ),
     sortFn: (rowA, rowB) => Number(rowA.original.bytesAdded ?? 0) - Number(rowB.original.bytesAdded ?? 0),
@@ -420,7 +424,7 @@ const restoreRunColumns = (
       row.original.completedAt ? (
         <Timestamp value={row.original.completedAt} formatDateTime={formatDateTime} />
       ) : (
-        <span className="text-sm text-muted-foreground">-</span>
+        <EmptyValue className="text-sm" />
       ),
     sortFn: (rowA, rowB) =>
       String(rowA.original.completedAt ?? '').localeCompare(String(rowB.original.completedAt ?? '')),
@@ -667,7 +671,7 @@ export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onCl
 }
 
 function BackupRunItemsSummary({ items }: { items: BackupRunItemView[] }) {
-  if (!items.length) return <span className="text-muted-foreground text-sm">-</span>;
+  if (!items.length) return <EmptyValue className="text-sm" />;
 
   const label = items.length === 1 ? formatBackupRunItem(items[0]) : `${items.length} sources`;
 

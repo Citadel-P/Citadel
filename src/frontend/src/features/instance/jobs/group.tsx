@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { JobStatusView, JobsSnapshotView } from '@/api/generated/api.types';
+import { JobStateView, type JobStatusView, type JobsSnapshotView } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
@@ -55,7 +55,14 @@ export function JobGroupRows({
               <span className="ml-auto hidden text-xs font-normal text-muted-foreground sm:inline">
                 {group.summary}
               </span>
-              <StateBadge kind="job" value={group.state} label={stateLabel(group.state)} className="ml-auto sm:ml-2" />
+              {group.state !== JobStateView.Waiting && (
+                <StateBadge
+                  kind="job"
+                  value={group.state}
+                  label={stateLabel(group.state)}
+                  className="ml-auto sm:ml-2"
+                />
+              )}
             </Button>
             <p className="px-3 pb-2 text-xs text-muted-foreground sm:hidden">
               {group.summary}

@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { AppContent } from '@/components/custom/app-content';
 import { LicenseCapabilityView, LicenseStatus } from '@/api/generated/api.types';
 import { ConfirmDeleteDialog } from '@/components/custom/confirm-delete-dialog';
@@ -21,7 +22,6 @@ import {
   KeyRound,
   Loader2,
   Lock,
-  RotateCcw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -95,14 +95,20 @@ export default function LicensePage() {
             icon={<KeyRound className="size-5" />}
           />
           {license && (
-            <div className="grid gap-3 text-sm sm:grid-cols-2 lg:min-w-[520px] lg:grid-cols-4">
+            <div className="grid gap-3 text-sm sm:grid-cols-2 lg:min-w-[520px] lg:grid-cols-3 xl:min-w-[640px] xl:grid-cols-5">
               <HeaderFact label="Edition" value={license.effectiveEdition} />
-              <HeaderFact label="Schema" value={license.licenseSchema ? String(license.licenseSchema) : '-'} />
+              <HeaderFact
+                label="Schema"
+                value={license.licenseSchema ? String(license.licenseSchema) : <EmptyValue />}
+              />
               <HeaderFact label="Instance" value={shortId(license.instanceId)} />
-              <HeaderFact label="Expires" value={license.expiresAt ? formatDate(license.expiresAt, 'exact') : '-'} />
+              <HeaderFact
+                label="Expires"
+                value={license.expiresAt ? formatDate(license.expiresAt, 'exact') : <EmptyValue />}
+              />
               <HeaderFact
                 label="Fingerprint"
-                value={license.fingerprint ? shortFingerprint(license.fingerprint) : '-'}
+                value={license.fingerprint ? shortFingerprint(license.fingerprint) : <EmptyValue />}
               />
               {license.replacedLicenseId ? <HeaderFact label="Replaces" value={license.replacedLicenseId} /> : null}
             </div>
@@ -174,7 +180,7 @@ export default function LicensePage() {
                     {installLicense.isPending ? (
                       <Loader2 className="size-4 animate-spin" />
                     ) : (
-                      <RotateCcw className="size-4" />
+                      <KeyRound className="size-4" />
                     )}
                     Install
                   </Button>
@@ -270,11 +276,11 @@ function CapabilityRow({ capability }: { capability: LicenseCapabilityView }) {
   );
 }
 
-function HeaderFact({ label, value }: { label: string; value: string }) {
+function HeaderFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0 border-l pl-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate font-medium text-foreground" title={value}>
+      <div className="mt-1 truncate font-medium text-foreground" title={typeof value === 'string' ? value : undefined}>
         {value}
       </div>
     </div>

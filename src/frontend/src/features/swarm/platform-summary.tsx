@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { PlatformBackupSummary, WorkloadStatusCounts, ProblemDetails } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
 import Loader from '@/components/ui/loader';
@@ -83,7 +84,7 @@ export const SwarmPlatformSummary = ({
           icon={CircleDot}
           iconClassName={categoryColors.emerald.icon}
           label="Managers"
-          value={overview?.managerCount ?? '-'}
+          value={overview?.managerCount ?? <EmptyValue />}
           to={`/platforms/${platformId}/nodes`}
           detail={
             overview?.quorum ? (
@@ -95,7 +96,7 @@ export const SwarmPlatformSummary = ({
           icon={Server}
           iconClassName={categoryColors.cyan.icon}
           label="Nodes"
-          value={overview?.nodeCount ?? '-'}
+          value={overview?.nodeCount ?? <EmptyValue />}
           to={`/platforms/${platformId}/nodes`}
         />
         <PlatformResourceMetric
@@ -110,7 +111,7 @@ export const SwarmPlatformSummary = ({
           icon={ListTodo}
           iconClassName={categoryColors.sky.icon}
           label="Running tasks"
-          value={overview ? `${overview.runningTaskCount}/${overview.desiredTaskCount}` : '-'}
+          value={overview ? `${overview.runningTaskCount}/${overview.desiredTaskCount}` : <EmptyValue />}
           to={`/platforms/${platformId}/tasks`}
         />
         <PlatformResourceMetric

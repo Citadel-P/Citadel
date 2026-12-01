@@ -92,7 +92,7 @@ it('keeps the active filter and page while a committed change refreshes the cata
   expect(await screen.findByRole('link', { name: 'Nightly cleanup' })).toHaveAttribute('href', '/scripts/edit/first');
   expect(screen.getByText('Europe/Paris')).toBeVisible();
   expect(screen.getByText('Disabled')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Resource Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Resource filter' }));
   await user.click(screen.getByRole('option', { name: 'Script' }));
   await user.keyboard('{Escape}');
   await user.click(await screen.findByRole('link', { name: 'Go to next page' }));
@@ -231,7 +231,7 @@ it('groups both Stack purposes together and keeps their resource links and times
   const { user } = renderCitadel(<InstanceSchedules />);
   const group = await screen.findByRole('button', { name: 'Stack schedules' });
   expect(group).toHaveAttribute('aria-expanded', 'false');
-  await user.click(screen.getByRole('button', { name: 'Resource Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Resource filter' }));
   await user.click(screen.getByRole('option', { name: 'Stack' }));
   await user.keyboard('{Escape}');
   expect(await screen.findByText('Reconcile Git changes')).toBeVisible();

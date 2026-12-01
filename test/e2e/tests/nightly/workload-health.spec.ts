@@ -90,8 +90,10 @@ test('a deployment without a probe opens disabled health details from its contai
       .toBe('NoCheck');
     await page.goto(`/deployments/edit/${deploymentId}/#container`);
     await page.getByRole('tab', { name: 'Container', exact: true }).click();
+    await expect(
+      page.getByRole('table').getByTitle('No check', { exact: true }),
+    ).toHaveText('-');
     await page
-      .getByRole('table')
       .getByRole('button', { name: 'Health: No check', exact: true })
       .click();
     await page.getByRole('button', { name: 'View details' }).click();

@@ -416,7 +416,7 @@ describe('SwarmServiceFormComponents', () => {
     const taskRow = taskLink.closest('tr');
     expect(taskRow).not.toBeNull();
     expect(await within(taskRow!).findByText(/^10(?:[.,])00\s*%$/)).toBeVisible();
-    expect(await within(taskRow!).findByText('128 B / 512 B')).toBeVisible();
+    expect(await within(taskRow!).findByRole('button', { name: 'Memory breakdown: 128 B / 512 B' })).toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: 'Stats' }));
     expect(await screen.findByText('CPU Usage')).toBeVisible();

@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { SwarmConfigView } from '@/api/generated/api.types';
 import { Timestamp } from '@/components/custom/timestamp';
 import { DataTable } from '@/components/ui/data-table';
@@ -12,7 +13,7 @@ export const ConfigInfoTable = ({ config }: { config: SwarmConfigView }) => {
       {
         accessorKey: 'templatingDriver',
         header: 'Templating driver',
-        cell: ({ row }) => row.original.templatingDriver ?? '-',
+        cell: ({ row }) => row.original.templatingDriver ?? <EmptyValue />,
       },
       { accessorKey: 'versionIndex', header: 'Version' },
       {

@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useMutate, useRead } from '@/lib/hooks';
+import { byteTransform } from '@/lib/bytes.helper';
+import { cn } from '@/lib/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Plus, Tag, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -124,7 +126,7 @@ export const TagNameFilter = ({
         </Button>
       )}
       <ResourceFilterDropdown
-        label="Tag Filter"
+        label="Tag"
         icon={Tag}
         disabled={isLoading}
         open={open}
@@ -231,7 +233,7 @@ export const TagChips = ({ tags, max = 3 }: { tags?: ResourcesTagsTagSummary[] |
   const hiddenCount = Math.max((tags?.length ?? 0) - visibleTags.length, 0);
 
   if (!tags || tags.length === 0) {
-    return <span className="text-muted-foreground text-sm">-</span>;
+    return <EmptyValue className="text-sm" />;
   }
 
   return (
@@ -293,6 +295,42 @@ const tagResourceReads = {
   BackupPolicy: ['listBackupPolicies', 'getBackupPolicy', 'getBackupPolicyTags'],
   SwarmService: ['listManagedSwarmServices', 'getManagedSwarmService', 'getSwarmServiceTags'],
 } as const satisfies Record<EditableResourceType, readonly KnownResourceName[]>;
+
+export const EmptyValue = ({
+  className,
+  centered = false,
+  title,
+}: {
+  className?: string;
+  centered?: boolean;
+  title?: string;
+}) => (
+  <span
+    className={cn('text-muted-foreground', centered && 'inline-flex size-4 items-center justify-center', className)}
+    title={title}>
+    -
+  </span>
+);
+
+export const ByteSize = ({ value }: { value: number | null | undefined }) => {
+  if (value == null || !Number.isFinite(value) || value < 0) return <EmptyValue />;
+  const [amount, unit] = String(byteTransform(value, 2)).split(' ');
+  return (
+    <span>
+      {amount} <span className="text-muted-foreground">{unit}</span>
+    </span>
+  );
+};
+
+export const ByteUsage = ({ used, limit }: { used: number | null | undefined; limit: number | null | undefined }) => (
+  <span className="inline-block min-w-40 text-left">
+    <ByteSize value={used} />
+    <span className="text-muted-foreground">
+      {' / '}
+      <ByteSize value={limit} />
+    </span>
+  </span>
+);
 
 export const PageTitle = ({ children }: { children: ReactNode }) => (
   <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight wrap-anywhere">{children}</h1>

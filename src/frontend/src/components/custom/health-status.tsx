@@ -1,6 +1,8 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useEffect, useState } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, HeartCrack } from 'lucide-react';
 import { ContainerHealthStatus as Status, type ContainerHealthView } from '@/api/generated/api.types';
+import { cn } from '@/lib/utils';
 import { StateBadge } from './state-badge';
 import { statusIconClass, type StatusTone } from './status-tone';
 
@@ -54,9 +56,26 @@ export function healthStatusTone(status: `${Status}` | 'Partial'): StatusTone {
 export function healthTone(status: `${Status}` | 'Partial') {
   return statusIconClass[healthStatusTone(status)];
 }
+export function HealthIcon({ status, className }: { status: `${Status}` | 'Partial'; className?: string }) {
+  const Icon = status === Status.Unhealthy ? HeartCrack : Activity;
+  return <Icon className={cn('size-4', healthTone(status), className)} aria-hidden="true" />;
+}
+export function healthPlaceholder(status: `${Status}` | 'Partial', label = healthLabels[status]) {
+  return healthStatusTone(status) === 'neutral' ? (
+    <span className="inline-flex">
+      <EmptyValue centered title={label} />
+      <span className="sr-only">{label}</span>
+    </span>
+  ) : undefined;
+}
 export function HealthLabel({ status }: { status: `${Status}` | 'Partial' }) {
   return (
-    <StateBadge value={status} kind="health" label={healthLabels[status]} indicator={<Activity aria-hidden="true" />} />
+    <StateBadge
+      value={status}
+      kind="health"
+      label={healthLabels[status]}
+      indicator={status === Status.Unhealthy ? <HeartCrack aria-hidden="true" /> : <Activity aria-hidden="true" />}
+    />
   );
 }
 export const healthTime = (value?: string | number | null) =>

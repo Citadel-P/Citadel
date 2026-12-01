@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { type DateTimeFormatter, parseCitadelDate } from '@/lib/date-time';
 import { cn } from '@/lib/utils';
 
@@ -14,7 +15,7 @@ export function Timestamp({
   const displayed = formatDateTime(value);
   const date = parseCitadelDate(value);
 
-  if (!date) return <span className={cn('text-sm text-muted-foreground', className)}>-</span>;
+  if (!date) return <EmptyValue className={cn('text-sm', className)} />;
 
   return (
     <time

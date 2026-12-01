@@ -91,6 +91,8 @@ export type FieldChange<T> = (partial: Partial<T> | ((prev: Partial<T>) => Parti
 interface FieldShellProps {
   label: string;
   labelSuffix?: React.ReactNode;
+  card?: boolean;
+  hideLabel?: boolean;
   required?: boolean;
   description?: React.ReactElement | string;
   requiredLicense?: LicenseEdition;
@@ -175,6 +177,8 @@ export function defineSection<T>(config: SectionConfig<T>): SectionConfig<T> {
 function FieldShell({
   label,
   labelSuffix,
+  card = false,
+  hideLabel = false,
   required,
   description,
   requiredLicense,
@@ -189,28 +193,42 @@ function FieldShell({
   const descriptionId = description ? `${accessibilityId}-description` : undefined;
   const errorId = showError ? `${accessibilityId}-error` : undefined;
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
+  const descriptionNode =
+    typeof description === 'string' ? (
+      <p id={descriptionId} className="text-sm text-muted-foreground">
+        {description}
+      </p>
+    ) : (
+      description && <div id={descriptionId}>{description}</div>
+    );
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="flex items-start justify-between gap-3">
+      <div
+        className={cn(
+          'flex items-start justify-between gap-3',
+          card &&
+            '-mx-(--surface-padding) -mt-(--surface-padding) mb-1.5 rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
+        )}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="block font-medium text-sm">
-              {label}
-              {required && <span className="text-destructive ml-1">*</span>}
-            </label>
+            {!hideLabel && (
+              <label
+                className={cn(
+                  'block text-sm',
+                  card ? 'font-semibold tracking-tight text-foreground/90' : 'font-medium',
+                )}>
+                {label}
+                {required && <span className="text-destructive ml-1">*</span>}
+              </label>
+            )}
             {labelSuffix}
           </div>
-          {typeof description === 'string' ? (
-            <p id={descriptionId} className="text-sm text-muted-foreground">
-              {description}
-            </p>
-          ) : (
-            description && <div id={descriptionId}>{description}</div>
-          )}
+          {!card && descriptionNode}
         </div>
         {requiredLicense && <LicenseFeatureIndicator edition={requiredLicense} className="mt-0.5" />}
       </div>
+      {card && descriptionNode}
 
       <div className="relative">
         {edited && <span className="absolute top-0 right-1 text-3xs text-primary bg-background px-1">Edited</span>}
@@ -801,6 +819,12 @@ type FormNavigationSection = {
   key: string;
   title?: string;
   items: FormNavigationItem[];
+};
+
+const soleField = <T,>({ items, label, title, description }: GroupFieldConfig<T>) => {
+  const [only] = items;
+  if (items.length !== 1 || only.kind !== 'field' || title || description) return undefined;
+  return only.field.label === label ? only.field : undefined;
 };
 
 const fieldIdentity = <T,>(field: FieldConfig<T>) => field.id ?? (field.key as string);
@@ -1470,7 +1494,8 @@ export function FormShell<T>({
                           onChange={getFieldHandler(key)}
                           label={f.label}
                           labelSuffix={f.labelSuffix}
-                          required={f.required}
+                          card
+                          required={f.required && !fieldDisabled}
                           description={f.description}
                           requiredLicense={f.requiredLicense}
                           edited={!!edited}
@@ -1512,7 +1537,7 @@ export function FormShell<T>({
                                   onChange={getFieldHandler(key)}
                                   label={f.label}
                                   labelSuffix={f.labelSuffix}
-                                  required={f.required}
+                                  required={f.required && !fieldDisabled}
                                   description={f.description}
                                   requiredLicense={f.requiredLicense}
                                   edited={!!edited}
@@ -1530,6 +1555,8 @@ export function FormShell<T>({
 
                   // Group
                   const group = item;
+                  const sole = soleField(group);
+                  const soleDisabled = sole && (sole.ignoreFormDisabled ? sole.disabled : disabled || sole.disabled);
                   return (
                     <section
                       id={group.id}
@@ -1542,6 +1569,7 @@ export function FormShell<T>({
                               {(group.title || group.label) && (
                                 <h3 className="text-sm font-semibold tracking-tight text-foreground/90">
                                   {group.title || group.label}
+                                  {sole?.required && !soleDisabled && <span className="ml-1 text-destructive">*</span>}
                                 </h3>
                               )}
                               {typeof group.description === 'string' ? (
@@ -1581,7 +1609,8 @@ export function FormShell<T>({
                                   onChange={getFieldHandler(key)}
                                   label={f.label}
                                   labelSuffix={f.labelSuffix}
-                                  required={f.required}
+                                  hideLabel={f === sole}
+                                  required={f.required && !fieldDisabled}
                                   description={f.description}
                                   requiredLicense={f.requiredLicense}
                                   edited={!!edited}
@@ -1624,7 +1653,7 @@ export function FormShell<T>({
                                         onChange={getFieldHandler(key)}
                                         label={f.label}
                                         labelSuffix={f.labelSuffix}
-                                        required={f.required}
+                                        required={f.required && !fieldDisabled}
                                         description={f.description}
                                         requiredLicense={f.requiredLicense}
                                         edited={!!edited}

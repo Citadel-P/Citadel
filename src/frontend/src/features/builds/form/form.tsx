@@ -752,6 +752,7 @@ export const BuildForm = ({
                     defineField<BuildInput, 'buildAgentPoolId'>({
                       key: 'buildAgentPoolId',
                       label: 'Build pool',
+                      disabled: !elasticBuildExecutionEnabled,
                       description: 'External builder pool that will run this build.',
                       required: true,
                       validate: (value) =>

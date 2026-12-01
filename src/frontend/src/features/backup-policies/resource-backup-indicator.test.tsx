@@ -44,6 +44,21 @@ it.each([
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
+it('tells a failed backup from one needing attention by shape as well as color', () => {
+  const shapeFor = (status: Status) => {
+    const { container, unmount } = renderCitadel(
+      <ResourceBackupIndicator
+        source={source}
+        coverage={{ ...coverage, status, volumes: [{ ...coverage.volumes[0], status }] }}
+      />,
+    );
+    const shape = container.querySelector('svg')?.innerHTML;
+    unmount();
+    return shape;
+  };
+  expect(shapeFor(Status.Failed)).not.toBe(shapeFor(Status.Warning));
+});
+
 it('opens on hover without stealing focus and allows moving into the card', async () => {
   const { user } = renderCitadel(<ResourceBackupIndicator source={source} coverage={coverage} />);
   const trigger = screen.getByRole('button', { name: 'Backups: Volumes unprotected' });

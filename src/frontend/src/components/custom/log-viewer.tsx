@@ -338,9 +338,9 @@ export const LogViewer = memo(
     }, [filteredLogs.length, autoScroll, isAtBottom, wrapLines, showTimestamps]);
 
     return (
-      <div className="relative flex flex-col h-full border rounded-md overflow-hidden">
+      <div className="flex h-full flex-row-reverse overflow-hidden rounded-md border">
         {(enableTimestamps || availableContainers.length > 0 || allowWrap || onClear) && (
-          <div className="absolute top-2 right-2 flex flex-col gap-2 z-10">
+          <div className="flex shrink-0 flex-col gap-2 p-2">
             {enableTimestamps && (
               <QuickAction
                 label="Timestamps"
@@ -373,10 +373,7 @@ export const LogViewer = memo(
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className={cn(
-            'p-4 max-h-150 rounded-sm text-xs inline-block w-full overflow-auto bg-transparent',
-            className,
-          )}>
+          className={cn('min-w-0 flex-1 p-4 max-h-150 rounded-sm text-xs overflow-auto bg-transparent', className)}>
           {renderedLogs.length > 0 ? (
             <>
               {/* Top spacer */}

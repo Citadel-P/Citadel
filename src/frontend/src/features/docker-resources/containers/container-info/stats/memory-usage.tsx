@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { memoryBreakdown } from '@/lib/memory-stats';
 import { useId, useMemo, type ReactNode } from 'react';
 import dayjs from 'dayjs';
@@ -104,7 +105,9 @@ const MemoryUsage = ({
             {summary.map(([label, value]) => (
               <div key={label}>
                 <dt className="text-2xs text-muted-foreground">{label}</dt>
-                <dd className="font-mono text-base font-semibold">{value == null ? '—' : byteTransform(value, 2)}</dd>
+                <dd className="font-mono text-base font-semibold">
+                  {value == null ? <EmptyValue /> : byteTransform(value, 2)}
+                </dd>
               </div>
             ))}
           </dl>
@@ -128,11 +131,15 @@ const MemoryUsage = ({
             </div>
           }>
           {summary.map(([label, value]) => (
-            <StatsSummaryItem key={label} label={label} value={value == null ? '-' : byteTransform(value, 2)} />
+            <StatsSummaryItem
+              key={label}
+              label={label}
+              value={value == null ? <EmptyValue /> : byteTransform(value, 2)}
+            />
           ))}
           <StatsSummaryItem
             label="Limit"
-            value={latest?.memoryLimit == null ? '-' : byteTransform(latest.memoryLimit, 2)}
+            value={latest?.memoryLimit == null ? <EmptyValue /> : byteTransform(latest.memoryLimit, 2)}
           />
         </StatsPanelHeader>
       )}

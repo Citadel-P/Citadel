@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { WorkloadServiceHealthCard, WorkloadTaskHealthCard } from '@/features/workload-health/service-card';
 import type { HealthResource } from '@/features/workload-health/health';
 import {
@@ -149,14 +150,14 @@ export const ServicesTable = ({
         id: 'node',
         header: 'Node',
         cell: ({ row }) => {
-          if (isServiceRow(row.original)) return '-';
+          if (isServiceRow(row.original)) return <EmptyValue />;
           const task = row.original.task;
           return task.nodeId ? (
             <Link className="table-link" to={`/platforms/${platformId}/nodes/${task.nodeId}`}>
               {task.nodeHostname || task.nodeId.slice(0, 12)}
             </Link>
           ) : (
-            '-'
+            <EmptyValue />
           );
         },
       },
@@ -185,11 +186,11 @@ export const ServicesTable = ({
         cell: ({ row }) => {
           if (isServiceRow(row.original)) {
             const stats = serviceStatsById.get(row.original.service.id);
-            return stats ? <CPUCell state={ContainerStateStatus.Running} stats={stats} /> : '-';
+            return stats ? <CPUCell state={ContainerStateStatus.Running} stats={stats} /> : <EmptyValue />;
           }
 
           const container = taskContainersById.get(row.original.task.id);
-          return container ? <CPUCell state={container.state} stats={container.containerStat} /> : '-';
+          return container ? <CPUCell state={container.state} stats={container.containerStat} /> : <EmptyValue />;
         },
       },
       {
@@ -198,11 +199,15 @@ export const ServicesTable = ({
         cell: ({ row }) => {
           if (isServiceRow(row.original)) {
             const stats = serviceStatsById.get(row.original.service.id);
-            return stats ? <MemoryUsageCell state={ContainerStateStatus.Running} stats={stats} /> : '-';
+            return stats ? <MemoryUsageCell state={ContainerStateStatus.Running} stats={stats} /> : <EmptyValue />;
           }
 
           const container = taskContainersById.get(row.original.task.id);
-          return container ? <MemoryUsageCell state={container.state} stats={container.containerStat} /> : '-';
+          return container ? (
+            <MemoryUsageCell state={container.state} stats={container.containerStat} />
+          ) : (
+            <EmptyValue />
+          );
         },
       },
       {
@@ -216,7 +221,7 @@ export const ServicesTable = ({
               {row.original.service.ownershipDiagnostic ? ' (orphaned)' : ''}
             </span>
           ) : (
-            '-'
+            <EmptyValue />
           ),
       },
       {

@@ -92,7 +92,8 @@ export const ResourceHeader = ({
               onSearch={onSearch}
             />
           )}
-          <div className={cn('flex min-w-0 flex-wrap items-center gap-2', showSearch && 'sm:ml-auto')}>
+          <div
+            className={cn('flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto', !showSearch && 'w-full sm:w-auto')}>
             {showTagFilter && <ResourceTagFilter />}
             {showPlatformFilter && <ResourcePlatformFilter />}
             {Extra && <Extra />}

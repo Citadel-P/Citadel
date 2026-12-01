@@ -1,8 +1,7 @@
 import { Activity } from 'lucide-react';
 import { ContainerHealthStatus as Status } from '@/api/generated/api.types';
 import { HealthCard } from '@/components/custom/health-card';
-import { healthStatusTone } from '@/components/custom/health-status';
-import { cn } from '@/lib/utils';
+import { HealthIcon, healthPlaceholder } from '@/components/custom/health-status';
 import { StateBadge } from '@/components/custom/state-badge';
 import { WorkloadHealthMembers } from '@/features/workload-health/card';
 import { healthLabels, healthTone } from './health';
@@ -19,12 +18,8 @@ export function ContainerGroupHealthCell({ name, summary }: { name: string; summ
       resourceName={name}
       triggerLabel={`Stack health: ${label}`}
       triggerClassName={tone}
-      trigger={
-        <Activity
-          className={cn('size-4', tone, healthStatusTone(status) === 'neutral' && 'opacity-60')}
-          aria-hidden="true"
-        />
-      }
+      trigger={<HealthIcon status={status} />}
+      placeholder={healthPlaceholder(status, label)}
       status={<StateBadge kind="health" value={status} label={label} indicator={<Activity aria-hidden="true" />} />}
       renderDetails={() => (
         <WorkloadHealthMembers members={summary?.members ?? []} unavailable={status === Status.Unknown} />

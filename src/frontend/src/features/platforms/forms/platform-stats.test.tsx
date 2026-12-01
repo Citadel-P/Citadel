@@ -443,9 +443,9 @@ describe('platform disk statistics', () => {
     expect(screen.getByRole('link', { name: /Containers/ }).querySelector('svg')).toHaveClass('text-emerald-500');
     expect(screen.getByRole('link', { name: /Deployments/ }).querySelector('svg')).toHaveClass('text-sky-500');
     expect(screen.getByRole('link', { name: /Backups/ })).toHaveAttribute('href', '/backup-policies');
-    expect(screen.getByText(stateCount('Volume policies', 1))).toBeVisible();
-    expect(screen.getByText(stateCount('Stack policies', 1))).toBeVisible();
-    expect(screen.getByText(stateCount('Deployment policies', 1))).toBeVisible();
+    expect(screen.getByText(stateCount('Volume', 1))).toBeVisible();
+    expect(screen.getByText(stateCount('Stack', 1))).toBeVisible();
+    expect(screen.getByText(stateCount('Deployment', 1))).toBeVisible();
     expect(screen.getByRole('link', { name: /Stacks/ }).querySelector('svg')).toHaveClass('text-violet-500');
     expect(screen.getByRole('link', { name: /Images/ }).querySelector('svg')).toHaveClass('text-orange-500');
     expect(screen.getByRole('link', { name: /Volumes/ }).querySelector('svg')).toHaveClass('text-amber-500');

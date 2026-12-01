@@ -8,7 +8,7 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { useAlertPage } from '@/features/alerters/alert-events/hooks/useAlertEventsList';
 import { useAppContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
-import { cn, formatActivityEvent } from '@/lib/utils';
+import { cn, formatActivityTitle } from '@/lib/utils';
 import { TimelineItem } from './timeline';
 import { CitadelIcons } from '@/lib/icons';
 import { useResolvedTagFilter } from '@/features/tags/components';
@@ -37,7 +37,7 @@ function recentRows(
         format={format}
         key={row.id}
         type={row.resourceType}
-        title={backups ? row.resourceName : formatActivityEvent(row.eventType)}
+        title={backups ? row.resourceName : formatActivityTitle(row)}
         resourceName={backups ? undefined : row.resourceName}
         onOpen={() => open(row.id)}
         compact={!backups}

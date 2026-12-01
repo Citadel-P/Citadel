@@ -11,6 +11,8 @@ import {
 import { HealthCard } from '@/components/custom/health-card';
 import {
   currentHealth,
+  healthPlaceholder,
+  HealthIcon,
   HealthLabel,
   healthLabels,
   healthTone,
@@ -77,7 +79,8 @@ export function WorkloadHealthCard({
       triggerLabel={`Health: ${healthLabels[status]}`}
       triggerVariant={triggerVariant}
       triggerClassName={tone}
-      trigger={<Activity className={`size-4 ${tone}`} aria-hidden="true" />}
+      trigger={<HealthIcon status={status} />}
+      placeholder={triggerVariant === 'icon' ? undefined : healthPlaceholder(status)}
       status={<HealthLabel status={status} />}
       summary={
         <WorkloadHealthSummary
@@ -285,7 +288,8 @@ export function WorkloadMemberHealthCard({
       resourceName={member.name}
       triggerLabel={`Health: ${healthLabels[status]}`}
       triggerClassName={tone}
-      trigger={<Activity className={`size-4 ${tone}`} aria-hidden="true" />}
+      trigger={<HealthIcon status={status} />}
+      placeholder={healthPlaceholder(status)}
       status={<HealthLabel status={status} />}
       summary={
         <div className="space-y-2 text-sm">

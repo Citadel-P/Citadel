@@ -274,7 +274,9 @@ function GitAccountsSection() {
           />
         ))}
 
-        <IntegrationAddCard label="Add New Account" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        {accounts.length === 0 && (
+          <IntegrationAddCard label="Add New Account" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -460,7 +462,7 @@ export const GitRepoComponents: RequiredComponents = {
     <ActionBar type="GitRepository" items={items} actions={Object.values(GitRepoGroupActions)} />
   ),
   header: {
-    title: 'Git Repositories',
+    title: 'Repositories',
     subtitle: 'Manage your Git repository and account configurations.',
     showSearch: true,
     showAdd: true,

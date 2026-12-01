@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
 import { StatsChartRange, useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { useStatsRange } from '@/hooks/useStatsRange';
@@ -405,10 +406,10 @@ export const DiskUsageChart = ({
           formatter: (value) => formatPercent(Number(value)),
         },
       ]}>
-      <StatsSummaryItem label="Usage" value={current ? formatPercent(current.usagePercent) : '-'} />
-      <StatsSummaryItem label="Used" value={current ? byteTransform(current.usedBytes, 2) : '-'} />
-      <StatsSummaryItem label="Total" value={current ? byteTransform(current.totalBytes, 2) : '-'} />
-      <StatsSummaryItem label="Available" value={current ? byteTransform(current.availableBytes, 2) : '-'} />
+      <StatsSummaryItem label="Usage" value={current ? formatPercent(current.usagePercent) : <EmptyValue />} />
+      <StatsSummaryItem label="Used" value={current ? byteTransform(current.usedBytes, 2) : <EmptyValue />} />
+      <StatsSummaryItem label="Total" value={current ? byteTransform(current.totalBytes, 2) : <EmptyValue />} />
+      <StatsSummaryItem label="Available" value={current ? byteTransform(current.availableBytes, 2) : <EmptyValue />} />
     </StatsChartCard>
   );
 };

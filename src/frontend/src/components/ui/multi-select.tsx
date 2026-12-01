@@ -627,6 +627,7 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                 responsiveSettings.compactMode && 'min-h-8 text-sm',
                 screenSize === 'mobile' && 'min-h-12 text-base',
                 disabled && 'opacity-50 cursor-not-allowed',
+                'disabled:bg-muted',
                 className,
               )}
               style={{

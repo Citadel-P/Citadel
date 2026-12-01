@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -59,7 +60,7 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
         <Detail label="Mode" value={resource.mode} />
         <Detail label="Replicas" value={`${resource.runningTaskCount}/${resource.desiredTaskCount}`} />
-        <Detail label="Image" value={imageReference(resource.image) || '-'} title={resource.image} />
+        <Detail label="Image" value={imageReference(resource.image) || <EmptyValue />} title={resource.image} />
         <Detail label="Ports" value={displayList(resource.ports)} title={displayList(resource.ports)} />
       </div>
       <div className="flex flex-col gap-2">

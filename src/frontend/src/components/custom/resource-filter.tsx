@@ -61,6 +61,7 @@ export function ResourceFilterDropdown({
           type="button"
           variant="outline"
           className="h-(--control-height) shrink-0 rounded-sm px-2.5"
+          aria-label={`${label} filter`}
           disabled={disabled}>
           <Icon className="size-3.5" />
           {label}
@@ -109,7 +110,7 @@ export function ResourceMultiFilter({
         );
       })}
       <ResourceFilterDropdown
-        label={`${label} Filter`}
+        label={label}
         icon={Icon}
         searchPlaceholder={`Search ${label.toLowerCase()}s…`}
         emptyMessage={`No matching ${label.toLowerCase()}s.`}

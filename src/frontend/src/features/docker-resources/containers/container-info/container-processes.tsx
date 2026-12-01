@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ListTree } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -44,7 +45,7 @@ export function ContainerProcessList({ resourceId }: { resourceId: string }) {
               <TableRow key={index}>
                 {data.titles.map((_, column) => (
                   <TableCell key={column} className="font-mono text-xs whitespace-nowrap">
-                    {row[column] ?? '—'}
+                    {row[column] ?? <EmptyValue />}
                   </TableCell>
                 ))}
               </TableRow>

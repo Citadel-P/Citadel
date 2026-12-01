@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { memo, ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -59,7 +60,7 @@ import {
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { formatActivityEvent, serializeData } from '@/lib/utils';
+import { formatActivityEvent, formatActivityTitle, serializeData } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -195,7 +196,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
     <div className="p-2">
       <SheetHeader>
         <EventSheetTitle
-          title={formatActivityEvent(activity.eventType)}
+          title={formatActivityTitle(activity)}
           eventId={activity.id}
           routePrefix="activities"
           eventLabel="activity"
@@ -972,12 +973,12 @@ function KeyValueBlock({ label, value }: { label: string; value: string | string
               ))}
             </ul>
           ) : (
-            <span>-</span>
+            <EmptyValue />
           )
         ) : value ? (
           <span>{value}</span>
         ) : (
-          <span>-</span>
+          <EmptyValue />
         )}
       </div>
     </div>
@@ -1612,7 +1613,7 @@ function BackupRunItemsList({ items }: { items: BackupRunItemView[] }) {
         <div key={item.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs">
           <span className="truncate font-medium">{item.volumeName}</span>
           <span className="text-muted-foreground tabular-nums">
-            {Number(item.bytesAdded ?? 0) > 0 ? byteTransform(item.bytesAdded, 2) : '-'}
+            {Number(item.bytesAdded ?? 0) > 0 ? byteTransform(item.bytesAdded, 2) : <EmptyValue />}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <StateIndicator value={item.status} isProcessing={item.status === BackupRunItemStatus.Running} />

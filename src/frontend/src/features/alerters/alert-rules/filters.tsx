@@ -75,7 +75,7 @@ export function AlertRuleFilters({ items }: { items: AlertRuleListItem[] }) {
             );
           })}
           <ResourceFilterDropdown
-            label={`${label} Filter`}
+            label={label}
             icon={Icon}
             searchPlaceholder={`Search ${label.toLowerCase()}…`}
             emptyMessage="No matching options.">

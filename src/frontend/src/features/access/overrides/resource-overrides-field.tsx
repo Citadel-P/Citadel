@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import {
   ResourceType,
   PlatformType,
@@ -517,7 +518,9 @@ export const ResourceOverridesField = ({
                           />
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">{row.permissionLevel ? 'No capabilities' : '—'}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {row.permissionLevel ? 'No capabilities' : <EmptyValue />}
+                        </p>
                       )}
                     </TableCell>
                     <ResourceActionsCell
@@ -648,7 +651,9 @@ export const ResourceOverridesField = ({
                                 disabled={isResourcesLoading}
                               />
                             ) : (
-                              <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : '—'}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {currentLevel ? 'No capabilities' : <EmptyValue />}
+                              </p>
                             )}
                           </TableCell>
                         </TableRow>

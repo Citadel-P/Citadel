@@ -1,3 +1,4 @@
+import { ByteUsage, EmptyValue } from '@/features/tags/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ContainerStateStatus, type ContainerStatView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
@@ -46,11 +47,11 @@ export function MemoryUsageCell({
   };
 
   if (state !== ContainerStateStatus.Running) {
-    return <div className={cn('text-muted-foreground', className)}>—</div>;
+    return <EmptyValue className={className} />;
   }
   const breakdown = stats ? memoryBreakdown(stats) : undefined;
   const format = (value: number | null | undefined) =>
-    value != null && Number.isFinite(value) && value >= 0 ? byteTransform(value, 2) : '—';
+    value != null && Number.isFinite(value) && value >= 0 ? byteTransform(value, 2) : '-';
   const usage = `${format(stats?.memoryActive)} / ${format(stats?.memoryLimit)}`;
   const rows = [
     ['Memory excluding file cache', breakdown?.nonCache, 'bg-chart-1'],
@@ -65,7 +66,7 @@ export function MemoryUsageCell({
           type="button"
           variant="ghost"
           className={cn(
-            'h-auto rounded-sm p-0 text-sm font-normal tabular-nums hover:bg-transparent dark:hover:bg-transparent',
+            'h-auto rounded-sm p-0 text-sm font-normal hover:bg-transparent dark:hover:bg-transparent',
             className,
           )}
           aria-label={`Memory breakdown: ${usage}`}
@@ -95,7 +96,7 @@ export function MemoryUsageCell({
               content.current?.focus();
             }
           }}>
-          {usage}
+          <ByteUsage used={stats?.memoryActive} limit={stats?.memoryLimit} />
         </Button>
       </PopoverAnchor>
       <PopoverContent

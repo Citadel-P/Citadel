@@ -1,4 +1,5 @@
-import { SquareStack } from 'lucide-react';
+import { ToggleFilter } from '@/components/custom/toggle-filter';
+import { BellRing, SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { ActionBar } from '@/components/custom/action-bar';
@@ -8,8 +9,6 @@ import { useAlertEventsList } from './hooks/useAlertEventsList';
 import { AlertResourceType, AlertType, LookupResourceType } from '@/api/generated/api.types';
 import { useAlertEventQuery } from '@/lib/atoms';
 import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } from '@/components/custom/common';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { CitadelIcons } from '@/lib/icons';
 import { formatActivityEvent } from '@/lib/utils';
 
@@ -18,7 +17,7 @@ const EMPTY_ALERT_EVENTS: never[] = [];
 export const AlertEventComponents: RequiredComponents = {
   Icon: CitadelIcons.Alert,
   header: {
-    title: 'Alert Events',
+    title: 'Alerts',
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
     showAdd: false,
@@ -101,21 +100,22 @@ function SearchSection() {
     });
   };
 
-  const handleUnresolvedOnlyChange = (checked: boolean | string) => {
+  const handleUnresolvedOnlyChange = (unresolvedOnly: boolean) => {
     setQuery({
-      unresolvedOnly: checked === true,
+      unresolvedOnly,
       page: 1,
     });
   };
 
   return (
     <FilterBar>
-      <div className="inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground sm:w-auto xl:min-w-fit">
-        <Switch checked={query.unresolvedOnly} onCheckedChange={handleUnresolvedOnlyChange} id="unresolvedOnly" />
-        <Label htmlFor="unresolvedOnly" className={`font-normal ${query.unresolvedOnly ? 'text-foreground' : ''}`}>
-          Unresolved only
-        </Label>
-      </div>
+      <ToggleFilter
+        icon={BellRing}
+        label="Unresolved only"
+        pressed={query.unresolvedOnly ?? false}
+        onChange={handleUnresolvedOnlyChange}
+        className="w-full sm:w-auto"
+      />
       <SelectField
         value={query.resourceType}
         options={resourceOptions}

@@ -11,7 +11,7 @@ makes that port reachable through the Docker host.
 
 Search by network, driver, subnet, Node, or known workload name. Use **Driver**,
 **Scope**, and **Usage** filters to narrow the list, and **Columns** to choose
-visible details. Turn off **Show system networks** to hide Docker's built-in networks.
+visible details. Select **Hide system networks** to leave out Docker's built-in networks.
 
 Select a network to see its addresses, connected containers, and configured
 workloads. **Configured workloads** are saved references, not proof of an active

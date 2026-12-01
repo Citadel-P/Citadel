@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { RegistryView } from '@/api/generated/api.types';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Link } from 'lucide-react';
@@ -7,7 +8,7 @@ export function RegistryDisplay({
 }: {
   registry: Pick<RegistryView, 'name' | 'registryHost' | 'type'> | undefined;
 }) {
-  if (!registry) return <></>;
+  if (!registry) return <EmptyValue />;
   return (
     <div className="flex flex-wrap gap-2">
       {registry.name == '' ? (

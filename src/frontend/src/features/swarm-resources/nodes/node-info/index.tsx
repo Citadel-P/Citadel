@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import { DockerLabelsSection } from '@/components/custom/common';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
@@ -33,8 +34,8 @@ export const NodeInfoComponents: RequiredSwarmInfoComponents<SwarmNodeInfoView> 
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
         <Detail label="Role" value={resource.role} />
         <Detail label="Availability" value={resource.availability} />
-        <Detail label="Engine" value={resource.engineVersion || '-'} />
-        <Detail label="Address" value={resource.address || '-'} />
+        <Detail label="Engine" value={resource.engineVersion || <EmptyValue />} />
+        <Detail label="Address" value={resource.address || <EmptyValue />} />
       </div>
       <div className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Tasks</h2>

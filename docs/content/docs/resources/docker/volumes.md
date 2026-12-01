@@ -7,7 +7,7 @@ Open a **Platform**, then **Volumes** to see Docker-managed storage. Named volum
 persist independently of a container. Bind mounts instead use paths on the host;
 they are not available in the volume browser.
 
-A shield beside the name identifies Citadel system storage. Use **Backup Filter**
+A shield beside the name identifies Citadel system storage. Use the **Backup** filter
 to find volumes by backup status.
 
 ## Create and attach a volume

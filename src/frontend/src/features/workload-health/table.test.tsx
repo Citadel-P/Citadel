@@ -36,10 +36,10 @@ describe('health columns', () => {
       </Provider>,
     );
     expect(screen.getByLabelText('count')).toHaveTextContent('0');
-    expect(screen.getByRole('button', { name: 'Health Filter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Health filter' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Columns' }));
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Health' }));
-    expect(screen.queryByRole('button', { name: 'Health Filter' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Health filter' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('count')).toHaveTextContent('1');
     expect(screen.getByLabelText('selection')).toHaveTextContent('Unhealthy');
   });

@@ -17,7 +17,7 @@ import { ActionData } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { ContentCard } from '@/components/custom/content-card';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { TagDot } from '@/features/tags/components';
+import { EmptyValue, TagDot } from '@/features/tags/components';
 import { tagTint } from '@/features/tags/tag-colors';
 import { OverflowCountBadge } from '@/components/custom/common';
 import { byteTransform } from '@/lib/bytes.helper';
@@ -405,10 +405,10 @@ const WorkloadMetric = ({
       <div className="flex min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
         {to ? (
           <Link to={to} className="tabular-nums text-md font-medium text-foreground hover:underline">
-            {total ?? '-'}
+            {total ?? <EmptyValue />}
           </Link>
         ) : (
-          <span className="tabular-nums text-md font-medium text-foreground">{total ?? '-'}</span>
+          <span className="tabular-nums text-md font-medium text-foreground">{total ?? <EmptyValue />}</span>
         )}
         {states.length > 0 && <WorkloadStatusBreakdown states={states} showSeparator={false} />}
       </div>

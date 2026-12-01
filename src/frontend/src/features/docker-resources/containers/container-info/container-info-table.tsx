@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ContainerNetworkAction } from '@/features/docker-resources/networks/container-network-action';
 import { BindMountBackupLinks, VolumeBackupLinks } from '@/features/backup-policies/volume-backup-links';
 import {
@@ -132,7 +133,9 @@ const getColumns = (
     {
       accessorKey: 'ports',
       header: () => <span>Ports</span>,
-      cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} />,
+      cell: ({ row }) => (
+        <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} empty={<EmptyValue />} />
+      ),
     },
     ...(showHealth ? [{ id: 'health', header: 'Health', cell: ContainerHealthCell, enableSorting: false }] : []),
     {

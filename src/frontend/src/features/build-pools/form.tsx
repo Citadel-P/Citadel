@@ -363,6 +363,7 @@ function BuildPoolForm({
                 key: 'providerSpec',
                 dirtyKey: 'providerSpec.provider',
                 label: 'Type',
+                disabled: provider === BuildAgentPoolProvider.AwsEc2,
                 required: true,
                 description: 'Self-managed VM pools use pre-provisioned hosts. AWS EC2 provisioning is not supported.',
                 render: () => (

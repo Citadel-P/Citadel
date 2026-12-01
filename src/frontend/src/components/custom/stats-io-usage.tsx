@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useId, useMemo, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
@@ -141,7 +142,7 @@ export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { k
           <StatsSummaryItem
             key={field.counter}
             label={field.label}
-            value={usage.totals[index] == null ? '-' : byteTransform(usage.totals[index], 2)}
+            value={usage.totals[index] == null ? <EmptyValue /> : byteTransform(usage.totals[index], 2)}
           />
         ))}
       </StatsPanelHeader>

@@ -654,6 +654,7 @@ export function BackupPolicyForm({
               defineField<BackupPolicyFormValue, 'backupRepositoryId'>({
                 key: 'backupRepositoryId',
                 label: 'Repository',
+                disabled: isSourceLocked(resource),
                 required: true,
                 description: 'Backup repository where snapshots are stored.',
                 validate: (value) => (!value ? 'Backup repository is required' : repositoryCompatibilityMessage),

@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import {
   RoleView,
   RoleType,
@@ -553,7 +554,7 @@ const PermissionMatrixRow = ({
             disabled={disabled}
           />
         ) : (
-          <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : '—'}</p>
+          <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : <EmptyValue />}</p>
         )}
       </TableCell>
     </TableRow>

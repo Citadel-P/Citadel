@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { StateBadge } from '@/components/custom/state-badge';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
@@ -18,7 +19,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
           {row.original.serviceName || row.original.serviceId}
         </Link>
       ) : (
-        '-'
+        <EmptyValue />
       ),
   },
   {
@@ -33,7 +34,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
           {row.original.nodeHostname || row.original.nodeId}
         </Link>
       ) : (
-        '-'
+        <EmptyValue />
       ),
   },
   {
@@ -41,14 +42,14 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
     header: 'Image',
     cell: ({ row }) => (
       <span className="block max-w-64 truncate" title={row.original.image || undefined}>
-        {imageReference(row.original.image) || '-'}
+        {imageReference(row.original.image) || <EmptyValue />}
       </span>
     ),
   },
   {
     accessorKey: 'slot',
     header: 'Slot',
-    cell: ({ row }) => row.original.slot ?? '-',
+    cell: ({ row }) => row.original.slot ?? <EmptyValue />,
   },
   {
     accessorKey: 'desiredState',
@@ -60,7 +61,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
     header: 'Message',
     cell: ({ row }) => (
       <span className="block max-w-64 truncate" title={row.original.statusMessage ?? undefined}>
-        {row.original.statusMessage ?? '-'}
+        {row.original.statusMessage ?? <EmptyValue />}
       </span>
     ),
   },
@@ -69,7 +70,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
     header: 'Error',
     cell: ({ row }) => (
       <span className="block max-w-64 truncate text-destructive" title={row.original.error ?? undefined}>
-        {row.original.error ?? '-'}
+        {row.original.error ?? <EmptyValue />}
       </span>
     ),
   },

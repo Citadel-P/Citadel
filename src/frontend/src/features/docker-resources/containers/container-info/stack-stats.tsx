@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import MemoryUsage from './stats/memory-usage';
 import { appendLiveStatBucket, averageStatBuckets } from '@/lib/stats-buckets';
 import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
@@ -353,7 +354,7 @@ const StackMetricCard = ({
           <StatsSummaryItem
             key={field.key}
             label={field.label}
-            value={latest?.[field.key] != null ? field.formatter(Number(latest[field.key])) : '-'}
+            value={latest?.[field.key] != null ? field.formatter(Number(latest[field.key])) : <EmptyValue />}
           />
         ))}
       </StatsPanelHeader>

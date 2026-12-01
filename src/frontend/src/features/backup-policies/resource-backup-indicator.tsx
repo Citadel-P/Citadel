@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import { Shield, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { backupSummaryStatus, backupConfigurationIssue } from './coverage';
 import { ResourceBackupSummary, ResourceBackupSource } from './resource-backup-summary';
@@ -18,7 +18,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
     return { ...neutral, label: hasBindMounts ? 'No eligible storage targets' : 'No eligible volumes' };
   }
   if (aggregate === Status.Failed) {
-    return { Icon: ShieldAlert, className: 'text-status-danger', label: 'Backup failed' };
+    return { Icon: ShieldX, className: 'text-status-danger', label: 'Backup failed' };
   }
   if (
     aggregate === Status.Warning &&

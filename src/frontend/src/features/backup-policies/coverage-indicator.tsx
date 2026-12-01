@@ -2,7 +2,7 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { BackupCoverageStatus } from '@/api/generated/api.types';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { CircleHelp, ShieldCheck, ShieldOff, ShieldAlert } from 'lucide-react';
+import { CircleHelp, ShieldCheck, ShieldOff, ShieldAlert, ShieldX } from 'lucide-react';
 import { Coverage, backupConfigurationIssue } from './coverage';
 
 export function CoverageIndicator({
@@ -38,7 +38,7 @@ export function CoverageIndicator({
           }
         : state === BackupCoverageStatus.Failed
           ? {
-              Icon: ShieldAlert,
+              Icon: ShieldX,
               label: 'Failed',
               description: `A backup of this ${kind} failed. Review the policy runs.`,
               color: 'text-destructive',

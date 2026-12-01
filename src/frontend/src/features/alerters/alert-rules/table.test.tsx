@@ -120,15 +120,16 @@ it('filters locally without turning mixed rule configuration into incident healt
     }),
   ];
   const { user, rerender } = renderCitadel(<FilteredTable items={items} />);
+  expect(screen.getAllByText('-')).toHaveLength(2);
   await user.click(screen.getByRole('button', { name: 'Platform rules' }));
   expect(screen.getByText('≥ 0% for 3 matches · 60s cooldown')).toBeVisible();
   const choose = async (filter: string, value: string) => {
-    await user.click(screen.getByRole('button', { name: `${filter} Filter` }));
+    await user.click(screen.getByRole('button', { name: `${filter} filter` }));
     await user.click(screen.getByRole('option', { name: value }));
     await user.keyboard('{Escape}');
   };
-  expect(screen.queryByRole('button', { name: 'Status Filter' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Resource Filter' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Status filter' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Resource filter' })).not.toBeInTheDocument();
   await choose('Channel', 'Operations');
   expect(screen.queryByRole('link', { name: 'Disk high' })).not.toBeInTheDocument();
   expect(screen.getByText('1 enabled · 1 disabled')).toBeVisible();
@@ -189,7 +190,7 @@ it('limits parent selection to filtered children and preserves it through snapsh
     </>
   );
   const { user, rerender } = renderCitadel(view(items));
-  await user.click(screen.getByRole('button', { name: 'Severity Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Severity filter' }));
   await user.click(screen.getByRole('option', { name: 'Warning' }));
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('checkbox', { name: 'Select Platform rules' }));
@@ -221,8 +222,8 @@ it('places only severity and channel filters beside Add Rule in the shared toolb
   const toolbar = screen.getByRole('region', { name: 'Alert Rules filters' });
   const add = within(toolbar).getByRole('button', { name: 'Add Rule' });
   expect(add).toBeDisabled();
-  expect(within(toolbar).getByRole('button', { name: 'Severity Filter' })).toBeVisible();
-  expect(within(toolbar).getByRole('button', { name: 'Channel Filter' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Status Filter' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Resource Filter' })).not.toBeInTheDocument();
+  expect(within(toolbar).getByRole('button', { name: 'Severity filter' })).toBeVisible();
+  expect(within(toolbar).getByRole('button', { name: 'Channel filter' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Status filter' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Resource filter' })).not.toBeInTheDocument();
 });

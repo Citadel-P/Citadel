@@ -19,7 +19,7 @@ import { formatId } from '@/lib/utils';
 import { PlatformStatusCell, UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { truncate } from '@/lib/truncate';
-import { TagChips } from '@/features/tags/components';
+import { EmptyValue, TagChips } from '@/features/tags/components';
 
 export const DeploymentsTable = ({
   items,
@@ -89,7 +89,7 @@ const columns = (
     accessorKey: 'image',
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => {
-      if (!row.original.imageName) return null;
+      if (!row.original.imageName) return <EmptyValue />;
       return (
         <div className="flex flex-row items-center gap-2">
           <HardDrive width={13} height={13} className="text-foreground/80" />
@@ -106,7 +106,7 @@ const columns = (
   },
   {
     accessorKey: 'updateStatus',
-    header: ({ column }) => <SortableCell cellName="Update Status" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ({ row }) => <DeploymentUpdateStatusCell deployment={row.original} />,
     sortFn: (rowA, rowB) =>
       (rowA.original.autoUpdateState?.status ?? AutoUpdateStatus.Unknown)! <
@@ -215,6 +215,8 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
                     className="text-xs text-inherit"
                   />
                 </>
+              ) : status === AutoUpdateStatus.UpToDate ? (
+                'Not checked since deployment'
               ) : (
                 'No update check recorded'
               )}

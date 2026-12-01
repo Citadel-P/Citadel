@@ -43,3 +43,8 @@ it('ignores malformed bindings without hiding valid published ports', () => {
   );
   expect(screen.getByRole('button', { name: '8080' })).toBeVisible();
 });
+
+it('shows the given placeholder when no port is published', () => {
+  const { container } = render(<PortsDisplay ports={{}} empty={<span>none</span>} />);
+  expect(container).toHaveTextContent('none');
+});

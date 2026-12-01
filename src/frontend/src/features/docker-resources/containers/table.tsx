@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { memoryBreakdown } from '@/lib/memory-stats';
 import { healthOrder } from '@/components/custom/health-status';
 import type { ContainerGroupHealth, ContainerHealthItem } from './group-health';
@@ -116,7 +117,7 @@ export const ContainersTable = ({
   );
 };
 
-const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '—');
+const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '-');
 
 const getSelectionSignature = (resource: ContainerActionResource): string => {
   if (isContainerStackGroup(resource)) {
@@ -187,7 +188,7 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="Image" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) || !row.original.imageView ? (
-          <span className="text-muted-foreground">—</span>
+          <EmptyValue />
         ) : (
           <ImageName image={row.original.imageView} />
         ),
@@ -209,13 +210,13 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="ID" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
-          <span className="text-muted-foreground">—</span>
+          <EmptyValue />
         ) : (
           <CopyToClipboard
             textToCopy={row.original.containerId}
             transform={() => row.original.containerId?.slice(0, 12)}
             groupClassName="rowid"
-            textClassName="text-sm tabular-nums text-muted-foreground"
+            textClassName="text-sm text-muted-foreground"
           />
         ),
     },
@@ -247,7 +248,7 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="CPU" column={column} />,
       cell: ({ row }) => (
         <CPUCell
-          className="text-sm tabular-nums"
+          className="text-sm"
           state={row.original.state}
           stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
         />
@@ -261,7 +262,7 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="Memory" column={column} />,
       cell: ({ row }) => (
         <MemoryUsageCell
-          className="text-sm tabular-nums"
+          className="text-sm"
           state={row.original.state}
           stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
         />
@@ -282,7 +283,7 @@ const columns = (
             {formatPublishedPorts(countPublishedPorts(row.original))}
           </span>
         ) : (
-          <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm tabular-nums" />
+          <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm" empty={<EmptyValue />} />
         ),
     },
     {

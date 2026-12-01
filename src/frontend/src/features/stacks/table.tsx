@@ -26,7 +26,7 @@ import { truncate } from '@/lib/truncate';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { formatId } from '@/lib/utils';
 import { FileText, GitBranch } from 'lucide-react';
-import { TagChips } from '@/features/tags/components';
+import { EmptyValue, TagChips } from '@/features/tags/components';
 import {
   getLatestStackUpdateCheckTime,
   getStackGitUpdateState,
@@ -116,7 +116,7 @@ const columns = (
   },
   {
     accessorKey: 'updateStatus',
-    header: ({ column }) => <SortableCell cellName="Update Status" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ({ row }) => <StackUpdateStatusCell stack={row.original} />,
     sortFn: (rowA, rowB) => getStackUpdateStatus(rowA.original).localeCompare(getStackUpdateStatus(rowB.original)),
   },
@@ -258,11 +258,11 @@ const StackGitUpdateStateRow = ({ stack, state }: { stack: StackView; state: Rec
     <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
       <span className="text-muted-foreground text-xs">Repository</span>
       <span className="truncate" title={source?.gitRepositoryName ?? undefined}>
-        {source?.gitRepositoryName ?? '-'}
+        {source?.gitRepositoryName ?? <EmptyValue />}
       </span>
       <span className="text-muted-foreground text-xs">Branch</span>
       <span className="truncate" title={source?.branch ?? undefined}>
-        {source?.branch ?? '-'}
+        {source?.branch ?? <EmptyValue />}
       </span>
       <span className="text-muted-foreground text-xs">Current</span>
       <span className="font-mono text-xs text-foreground/80 truncate" title={state.currentCommitSha}>

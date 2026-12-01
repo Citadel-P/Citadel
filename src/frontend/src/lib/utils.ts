@@ -120,6 +120,9 @@ export const formatActivityEvent = (event: string) => {
   }
 };
 
+export const formatActivityTitle = ({ eventType, status }: { eventType: string; status: string }) =>
+  formatActivityEvent(status === 'Failure' ? eventType.replace(/Completed$/, 'Failed') : eventType);
+
 const environmentNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const environmentReferencePattern = /\$\{([^}]+)\}/g;
 

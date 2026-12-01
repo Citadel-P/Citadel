@@ -27,7 +27,7 @@ An observed exit alone does not mean the Deployment was intentionally stopped.
 Citadel uses recorded stop requests to distinguish intentional inactivity from
 unexpected exits; restarting the container supersedes the previous stop intent.
 
-Use **Health Filter** to find failures or missing coverage. Hiding **Health** in
+Use the **Health** filter to find failures or missing coverage. Hiding **Health** in
 **Columns** also hides and pauses its filter, preserving your selection.
 
 ## Run one container
@@ -328,7 +328,7 @@ The protected count covers listed storage targets, not all application state.
 
 For backup setup and restore behavior, see [Backups](/resources/backups).
 
-Use **Backup Filter** to find resources by coverage status. Open the **Backup**
+Use the **Backup** filter to find resources by coverage status. Open the **Backup**
 shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.

@@ -75,7 +75,7 @@ export function ImageUpdateStatus({
           {(update.localConfigDigest || update.remoteConfigDigest || update.remoteManifestDigest) && (
             <Collapsible>
               <CollapsibleTrigger asChild>
-                <Button variant="ghost" size="sm" className="group h-auto gap-2 px-0 py-1 font-normal">
+                <Button variant="ghost" size="sm" className="group h-auto gap-2 px-0 py-1 font-normal has-[>svg]:px-0">
                   Technical details
                   <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
                 </Button>
@@ -133,7 +133,11 @@ export function ImageUpdateStatus({
           type="button"
           variant="ghost"
           size={compact ? 'icon' : 'sm'}
-          className={compact ? 'size-6' : 'h-auto gap-2 px-0 py-1 font-normal'}
+          className={
+            compact
+              ? 'size-6'
+              : 'h-auto gap-2 px-0 py-1 font-normal has-[>svg]:px-0 hover:bg-transparent dark:hover:bg-transparent'
+          }
           aria-label={`Update status: ${label}`}
           aria-expanded={open}
           aria-controls={open ? contentId : undefined}

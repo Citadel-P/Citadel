@@ -135,11 +135,11 @@ it('keeps separate filters and columns without overview counters', async () => {
   renderCitadel(<View />, { route: '/containers?overview=stopped' });
   const toolbar = within(screen.getByRole('region', { name: 'Containers filters' }));
   expect(toolbar.queryByRole('button', { name: 'Filters' })).not.toBeInTheDocument();
-  expect(toolbar.getByRole('switch', { name: 'Show unmanaged containers only' })).toBeVisible();
+  expect(toolbar.getByRole('button', { name: 'Unmanaged only' })).toBeVisible();
   expect(toolbar.getByRole('button', { name: 'Columns' })).toBeVisible();
-  expect(toolbar.getByRole('button', { name: 'Health Filter' })).toBeVisible();
+  expect(toolbar.getByRole('button', { name: 'Health filter' })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Health' })).toBeVisible();
-  expect(toolbar.getByRole('button', { name: 'Backup Filter' })).toBeVisible();
+  expect(toolbar.getByRole('button', { name: 'Backup filter' })).toBeVisible();
   expect(screen.queryByRole('columnheader', { name: 'ID' })).not.toBeInTheDocument();
   expect(screen.getByRole('columnheader', { name: 'Image' })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Backup' })).toBeVisible();
@@ -153,10 +153,10 @@ it('keeps separate filters and columns without overview counters', async () => {
 
 it('combines health and backup filters, keeps active chips visible, and preserves unrelated query parameters', async () => {
   const { user } = renderCitadel(<View />, { route: '/containers?tags=prod&overview=running' });
-  await user.click(screen.getByRole('button', { name: 'Health Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Health filter' }));
   await user.click(screen.getByRole('option', { name: 'Unhealthy' }));
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Backup Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Backup filter' }));
   await user.click(screen.getByRole('option', { name: 'Backup failed' }));
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('link', { name: 'wordpress-web' })).not.toBeInTheDocument();
@@ -174,7 +174,7 @@ it('combines health and backup filters, keeps active chips visible, and preserve
 it('toggles multiple options without closing the filter menu and supports search and ownership', async () => {
   data.items[1].stackId = 'managed-stack';
   const { user } = renderCitadel(<View />);
-  await user.click(screen.getByRole('button', { name: 'Health Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Health filter' }));
   await user.click(screen.getByRole('option', { name: 'Healthy' }));
   await user.click(screen.getByRole('option', { name: 'Unhealthy' }));
   expect(screen.getAllByRole('link', { name: /^wordpress-(web|db)$/ })).toHaveLength(2);
@@ -182,9 +182,9 @@ it('toggles multiple options without closing the filter menu and supports search
   expect(screen.getByRole('option', { name: 'Starting' })).toBeVisible();
   expect(screen.queryByRole('option', { name: 'Unavailable' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('switch', { name: 'Show unmanaged containers only' }));
+  await user.click(screen.getByRole('button', { name: 'Unmanaged only' }));
   expect(screen.queryByRole('link', { name: 'wordpress-db' })).not.toBeInTheDocument();
-  expect(screen.getByRole('switch', { name: 'Show unmanaged containers only' })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Unmanaged only', pressed: true })).toBeVisible();
 });
 
 it('remembers optional health and image visibility and keeps Backup available', async () => {
@@ -203,14 +203,14 @@ it('remembers optional health and image visibility and keeps Backup available', 
   await waitFor(() => expect(screen.getByRole('columnheader', { name: 'ID' })).toBeVisible());
   expect(screen.queryByRole('columnheader', { name: 'CPU' })).not.toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Health' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Health Filter' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Health filter' })).not.toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Image' })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'wordpress:latest' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Columns' }));
   await user.click(screen.getByRole('menuitemcheckbox', { name: 'Health' }));
   await user.keyboard('{Escape}');
   expect(screen.getByRole('columnheader', { name: 'Health' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Health Filter' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Health filter' })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Backup' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Columns' }));
   await user.click(screen.getByRole('menuitemcheckbox', { name: 'Image' }));
@@ -231,7 +231,7 @@ it('pauses health filtering while its column is hidden and restores the selectio
   localStorage.setItem('containers-columns', JSON.stringify({ health: false }));
   const { user } = renderCitadel(<View />, { route: '/containers?health=Unhealthy&tags=prod' });
   await waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Health' })).not.toBeInTheDocument());
-  expect(screen.queryByRole('button', { name: 'Health Filter' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Health filter' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('link', { name: /^wordpress-(web|db)$/ })).toHaveLength(2);
   await user.click(screen.getByRole('button', { name: 'Columns' }));
   await user.click(screen.getByRole('menuitemcheckbox', { name: 'Health' }));
@@ -259,7 +259,7 @@ it('shows full stack health when health and search filters hide a failing member
     }),
   );
   const { user, rerender } = renderCitadel(<View />);
-  await user.click(screen.getByRole('button', { name: 'Health Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Health filter' }));
   await user.click(screen.getByRole('option', { name: 'Healthy' }));
   await user.keyboard('{Escape}');
   await user.type(screen.getByPlaceholderText('Search containers…'), 'wordpress-web');

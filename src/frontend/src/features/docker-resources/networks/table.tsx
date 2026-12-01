@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { NetworkView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -146,7 +147,9 @@ const columns = (
     id: 'driver',
     accessorFn: (network) => `${network.driver} / ${network.scope}`,
     header: ({ column }) => <SortableCell cellName="Driver / scope" column={column} />,
-    cell: ({ row }) => <span>{[row.original.driver, row.original.scope].filter(Boolean).join(' / ') || '—'}</span>,
+    cell: ({ row }) => (
+      <span>{[row.original.driver, row.original.scope].filter(Boolean).join(' / ') || <EmptyValue />}</span>
+    ),
   },
   {
     id: 'subnets',
@@ -164,7 +167,7 @@ const columns = (
     accessorFn: (network) => networkProperties(network).join(', '),
     header: ({ column }) => <SortableCell cellName="Properties" column={column} />,
     cell: ({ row }) => (
-      <span className="text-muted-foreground">{networkProperties(row.original).join(' · ') || '—'}</span>
+      <span className="text-muted-foreground">{networkProperties(row.original).join(' · ') || <EmptyValue />}</span>
     ),
   },
   {
@@ -183,7 +186,7 @@ const columns = (
     id: 'ipamDriver',
     accessorFn: (network) => network.ipam?.driver ?? '',
     header: ({ column }) => <SortableCell cellName="IPAM driver" column={column} />,
-    cell: ({ row }) => <span>{row.original.ipam?.driver || '—'}</span>,
+    cell: ({ row }) => <span>{row.original.ipam?.driver || <EmptyValue />}</span>,
   },
   {
     id: 'created',
@@ -205,7 +208,7 @@ const columns = (
 
 const AddressValues = ({ values }: { values: string[] }) => (
   <div className="space-y-1 font-mono text-xs">
-    {values.length ? values.map((value) => <div key={value}>{value}</div>) : '—'}
+    {values.length ? values.map((value) => <div key={value}>{value}</div>) : <EmptyValue />}
   </div>
 );
 

@@ -1,8 +1,8 @@
+import { EmptyValue } from '@/features/tags/components';
 import { Activity } from 'lucide-react';
 import { ContainerHealthStatus, type ContainerView } from '@/api/generated/api.types';
 import { HealthCard } from '@/components/custom/health-card';
-import { healthStatusTone } from '@/components/custom/health-status';
-import { cn } from '@/lib/utils';
+import { HealthIcon, healthPlaceholder } from '@/components/custom/health-status';
 import { toContainerDetailsView, type ContainerDetailsView } from '../hooks/useContainerInfoGroup';
 import {
   ContainerHealthSummary,
@@ -33,19 +33,17 @@ export function ContainerHealthCard({
       triggerClassName={tone}
       trigger={
         iconOnly ? (
-          <Activity
-            className={cn('size-4', tone, healthStatusTone(status) === 'neutral' && 'opacity-60')}
-            aria-hidden="true"
-          />
+          <HealthIcon status={status} />
         ) : status === ContainerHealthStatus.NotRunning ? (
           <>
             <Activity className={`size-4 ${tone}`} aria-hidden="true" />
-            <span>—</span>
+            <EmptyValue />
           </>
         ) : (
           <HealthLabel status={status} />
         )
       }
+      placeholder={iconOnly ? healthPlaceholder(status) : undefined}
       status={<HealthLabel status={status} />}
       summary={<ContainerHealthSummary container={resource} />}
       initiallyOpen={initiallyOpen}

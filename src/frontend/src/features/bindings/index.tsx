@@ -220,7 +220,9 @@ function SecretProvidersSection() {
           />
         ))}
 
-        {!isLoading && <IntegrationAddCard label="Create Vault Provider" disabled={!canWrite} onClick={openAdd} />}
+        {!isLoading && providers.length === 0 && (
+          <IntegrationAddCard label="Create Vault Provider" disabled={!canWrite} onClick={openAdd} />
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>

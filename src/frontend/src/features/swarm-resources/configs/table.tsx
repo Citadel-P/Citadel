@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { SwarmConfigView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -67,7 +68,7 @@ export const ConfigsTable = ({
       {
         accessorKey: 'templatingDriver',
         header: ({ column }) => <SortableCell cellName="Templating" column={column} />,
-        cell: ({ row }) => row.original.templatingDriver ?? '-',
+        cell: ({ row }) => row.original.templatingDriver ?? <EmptyValue />,
       },
       { id: 'services', header: 'Used by', cell: ({ row }) => displayList(row.original.serviceNames) },
       {

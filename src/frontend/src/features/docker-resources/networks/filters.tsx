@@ -1,11 +1,10 @@
+import { ToggleFilter } from '@/components/custom/toggle-filter';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { Cable, Globe, Network, type LucideIcon } from 'lucide-react';
+import { EyeOff, Cable, Globe, Network, type LucideIcon } from 'lucide-react';
 import type { NetworkView } from '@/api/generated/api.types';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 
 const drivers = ['bridge', 'overlay', 'macvlan', 'ipvlan', 'host', 'null'] as const;
@@ -134,24 +133,19 @@ export function NetworkFilters() {
       <NetworkCategoryFilter name="driver" label="Driver" icon={Network} />
       <NetworkCategoryFilter name="scope" label="Scope" icon={Globe} />
       <NetworkCategoryFilter name="usage" label="Usage" icon={Cable} />
-      <div className="inline-flex h-9 items-center gap-2 rounded-sm border bg-background px-2.5 text-xs text-muted-foreground">
-        <Switch
-          id="show-system-networks"
-          checked={!filters.hideSystem}
-          aria-label="Show system networks"
-          onCheckedChange={(checked) =>
-            setParams((current) => {
-              const next = new URLSearchParams(current);
-              if (checked) next.delete('system');
-              else next.set('system', 'hide');
-              return next;
-            })
-          }
-        />
-        <Label htmlFor="show-system-networks" className="whitespace-nowrap text-xs font-normal">
-          Show system networks
-        </Label>
-      </div>
+      <ToggleFilter
+        icon={EyeOff}
+        label="Hide system networks"
+        pressed={filters.hideSystem}
+        onChange={(hide) =>
+          setParams((current) => {
+            const next = new URLSearchParams(current);
+            if (hide) next.set('system', 'hide');
+            else next.delete('system');
+            return next;
+          })
+        }
+      />
       {!!active && (
         <Button
           variant="ghost"

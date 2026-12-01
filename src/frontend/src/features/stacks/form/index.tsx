@@ -85,7 +85,7 @@ import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
+import { EmptyValue, ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
 import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
@@ -120,8 +120,10 @@ export const StackFormComponents: RequiredFormComponents = {
             tags={resource.tags}
             disabled={!hasCapability(resource, 'canWrite')}
           />
-          <DuplicateStackConfigButton stack={resource} />
-          <StackActions.checkUpdates resource={resource} />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <DuplicateStackConfigButton stack={resource} />
+            <StackActions.checkUpdates resource={resource} />
+          </div>
         </div>
       ),
     },
@@ -736,11 +738,11 @@ const StackReleaseSourceDetails = ({ release }: { release: StackReleaseView }) =
           icon={<Calendar className="size-3.5" />}
           value={<Timestamp value={release.createdAt} formatDateTime={formatDateTime} className="text-inherit" />}
         />
-        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.gitRepositoryName ?? '-'} />
-        <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.branch ?? '-'} />
+        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.gitRepositoryName ?? <EmptyValue />} />
+        <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.branch ?? <EmptyValue />} />
         <ReleaseMetaItem
           icon={<GitCommitHorizontal className="size-3.5" />}
-          value={source.resolvedCommitSha ? formatId(source.resolvedCommitSha) : '-'}
+          value={source.resolvedCommitSha ? formatId(source.resolvedCommitSha) : <EmptyValue />}
           title={source.resolvedCommitSha}
         />
       </div>
@@ -778,7 +780,7 @@ const SourcePathRow = ({ icon, paths }: { icon: ReactNode; paths: string[] }) =>
         ))}
       </div>
     ) : (
-      <span className="text-muted-foreground">-</span>
+      <EmptyValue />
     )}
   </div>
 );
@@ -1194,7 +1196,7 @@ const getStackContainerColumns = (platformId?: string): ColumnDef<StockFeatures,
   {
     accessorKey: 'ports',
     header: () => <span>Ports</span>,
-    cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} />,
+    cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} empty={<EmptyValue />} />,
   },
   {
     id: 'health',
@@ -1204,7 +1206,7 @@ const getStackContainerColumns = (platformId?: string): ColumnDef<StockFeatures,
   },
   {
     accessorKey: 'cpu',
-    header: () => <span>Cpu</span>,
+    header: () => <span>CPU</span>,
     cell: ({ row }) => <CPUCell state={row.original.state} stats={row.original.containerStat} />,
   },
   {

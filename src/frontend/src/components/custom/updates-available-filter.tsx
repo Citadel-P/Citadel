@@ -1,5 +1,4 @@
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { ToggleFilter } from './toggle-filter';
 import { ListFilter } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
@@ -30,17 +29,11 @@ export const UpdatesAvailableFilter = () => {
   const { updatesAvailableOnly, setUpdatesAvailableOnly } = useUpdatesAvailableFilter();
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      aria-pressed={updatesAvailableOnly}
-      className={cn(
-        'h-(--control-height) shrink-0 rounded-sm px-2.5',
-        updatesAvailableOnly && 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15',
-      )}
-      onClick={() => setUpdatesAvailableOnly(!updatesAvailableOnly)}>
-      <ListFilter className="size-3.5" />
-      Updates available
-    </Button>
+    <ToggleFilter
+      icon={ListFilter}
+      label="Updates available"
+      pressed={updatesAvailableOnly}
+      onChange={setUpdatesAvailableOnly}
+    />
   );
 };

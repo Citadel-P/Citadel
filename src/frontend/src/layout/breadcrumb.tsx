@@ -14,7 +14,11 @@ import { useSegmentTitle } from '@/lib/atoms';
 import { capitalize, cn } from '@/lib/utils';
 import { ReversePluralResourceMap } from '@/api/types';
 
-const segmentTitles: Record<string, string> = { 'backup-policies': 'Backups', 'git-repos': 'Repositories' };
+const segmentTitles: Record<string, string> = {
+  'backup-policies': 'Backups',
+  builds: 'Build Projects',
+  'git-repos': 'Repositories',
+};
 
 const titleizeSegment = (segment: string) =>
   segmentTitles[segment] ??
