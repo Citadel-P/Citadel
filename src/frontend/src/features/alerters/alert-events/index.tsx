@@ -11,6 +11,7 @@ import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } f
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { CitadelIcons } from '@/lib/icons';
+import { formatActivityEvent } from '@/lib/utils';
 
 const EMPTY_ALERT_EVENTS: never[] = [];
 
@@ -139,7 +140,7 @@ function SearchSection() {
         )}
       <SelectField
         value={query.alertType}
-        options={alertTypeOptions}
+        options={alertTypeOptions.map((value) => ({ value, label: formatActivityEvent(value) }))}
         onChange={handleAlertTypeChange}
         placeholder="All Alerts"
         allLabel="All Alerts"

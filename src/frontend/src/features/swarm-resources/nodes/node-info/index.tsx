@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { DockerLabelsSection } from '@/components/custom/common';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { getSwarmNodeIndicatorValue, StateIndicator } from '@/components/custom/state-indicator';
@@ -19,6 +20,7 @@ const NodeActionButtons = ({ resource }: { resource: SwarmNodeInfoView }) => (
 
 export const NodeInfoComponents: RequiredSwarmInfoComponents<SwarmNodeInfoView> = {
   Header: {
+    Icon: CitadelIcons.Node,
     Indicator: ({ resource }) => (
       <StateIndicator variant="badge" value={getSwarmNodeIndicatorValue(resource)} kind="swarmNode" />
     ),
@@ -26,9 +28,9 @@ export const NodeInfoComponents: RequiredSwarmInfoComponents<SwarmNodeInfoView> 
     ActionButtons: NodeActionButtons,
   },
   SubHeader: ({ resource }) => (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-(--section-gap)">
       <StaleWarning resource={resource} />
-      <div className="grid grid-cols-2 gap-x-6 gap-y-2 border-b border-border/60 pb-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
         <Detail label="Role" value={resource.role} />
         <Detail label="Availability" value={resource.availability} />
         <Detail label="Engine" value={resource.engineVersion || '-'} />

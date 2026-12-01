@@ -123,6 +123,7 @@ export const createContainerActions = <T extends BaseContainerResource>(
   const startAction: CommandAction<T, 'startContainers'> = {
     key: 'start',
     type: 'command',
+    emphasized: true,
     icon: Play,
     mutateKey: 'startContainers',
     useVariables: (r) => ({ data: useVariables(r, 'start') }),

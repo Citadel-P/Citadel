@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { DockerLabelsSection, Section } from '@/components/custom/common';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredSwarmInfoComponents } from '@/pages/types';
@@ -25,6 +26,7 @@ export const ConfigInspect = ({ resource }: { resource: SwarmConfigInfoView }) =
 
 export const ConfigInfoComponents: RequiredSwarmInfoComponents<SwarmConfigInfoView> = {
   Header: {
+    Icon: CitadelIcons.Config,
     Indicator: ({ resource }) => <StateIndicator variant="badge" value={resource.inUse} />,
     NameSuffix: StaleBadge,
     ActionButtons: ({ resource }) => (

@@ -38,7 +38,7 @@ export function SidebarUtilities() {
   if (!menus.length) return null;
 
   return (
-    <SidebarGroup className="shrink-0 border-t border-sidebar-border py-2" aria-label="Utilities">
+    <SidebarGroup className="shrink-0 border-t border-sidebar-border px-4 py-2" aria-label="Utilities">
       <SidebarMenu>
         {menus.map((menu) => {
           const active = menu.children.some((item) => isSidebarRouteActive(pathname, item.route));
@@ -47,13 +47,16 @@ export function SidebarUtilities() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <SidebarMenuButton aria-label={menu.label} tooltip={menu.label} isActive={active}>
-                    <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5">
+                    <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5 [&>svg]:stroke-[1.75]">
                       {menu.icon}
                     </span>
                     <span data-sidebar-label className="flex-1 truncate">
                       {menu.label}
                     </span>
-                    <ChevronRight className="size-3.5 group-data-[collapsible=icon]:hidden" aria-hidden="true" />
+                    <ChevronRight
+                      className="size-3.5 text-muted-foreground group-data-[collapsible=icon]:hidden"
+                      aria-hidden="true"
+                    />
                   </SidebarMenuButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent

@@ -57,6 +57,7 @@ const { dropdown, group, info } = createActionsBuilder<ScriptSummaryView>()
   .addAction({
     key: 'run',
     type: 'command',
+    emphasized: true,
     icon: Play,
     requiredCapabilities: ['canExecute'],
     useHandler: ({ resources }) => {

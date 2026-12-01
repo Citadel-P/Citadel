@@ -8,12 +8,13 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { TagChips } from '@/features/tags/components';
 import { useSelectedResources } from '@/lib/atoms';
+import { AppContext } from '@/lib/context/app-context';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { ActionData } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { GitBranch, Server } from 'lucide-react';
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { Link } from 'react-router';
 import { isActiveBuildRun, isBuildProjectActive } from './build-run-state';
 
@@ -37,6 +38,16 @@ export function BuildsTable({
   const cols = useMemo(() => columns(actions ?? {}, latestRuns, formatDateTime), [actions, latestRuns, formatDateTime]);
 
   return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
+}
+
+function RunnerName({ platformId, snapshot }: { platformId?: string | null; snapshot?: string | null }) {
+  const platforms = useContext(AppContext)?.platforms;
+  const name = platforms?.find((platform) => platform.id === platformId)?.name ?? snapshot ?? platformId ?? '-';
+  return (
+    <span className="truncate" title={name}>
+      {name}
+    </span>
+  );
 }
 
 const columns = (
@@ -89,15 +100,17 @@ const columns = (
     cell: ({ row }) => {
       const run = latestRuns.get(row.original.id);
       const isPoolBuild = row.original.builderKind === BuildProjectBuilderKind.BuildAgentPool;
-      const label = isPoolBuild
-        ? row.original.buildAgentPoolId
-        : (run?.platformSnapshot?.name ?? row.original.platformId);
+      const label = isPoolBuild ? row.original.buildAgentPoolId : (run?.platformSnapshot?.name ?? undefined);
       return (
         <span className="inline-flex min-w-0 max-w-72 items-center gap-2 text-sm">
           <Server className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate" title={label ?? undefined}>
-            {isPoolBuild ? 'Build pool' : (label ?? '-')}
-          </span>
+          {isPoolBuild ? (
+            <span className="truncate" title={label ?? undefined}>
+              Build pool
+            </span>
+          ) : (
+            <RunnerName platformId={row.original.platformId} snapshot={label} />
+          )}
         </span>
       );
     },

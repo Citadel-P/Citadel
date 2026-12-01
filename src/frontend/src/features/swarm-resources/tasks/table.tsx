@@ -1,3 +1,4 @@
+import { imageReference } from '../shared';
 import { ContainerView, SwarmTaskView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { CPUCell, MemoryUsageCell } from '@/components/custom/common';
@@ -99,7 +100,7 @@ export const TasksTable = ({
         header: 'Image',
         cell: ({ row }) => (
           <span className="block max-w-64 truncate" title={row.original.image}>
-            {row.original.image}
+            {imageReference(row.original.image)}
           </span>
         ),
       },

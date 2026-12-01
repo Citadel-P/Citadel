@@ -138,7 +138,7 @@ export const SwarmNodeAgentCoveragePanel = ({
             <Timestamp
               value={coverage.lastMembershipReconciliationAtUtc}
               formatDateTime={formatDateTime}
-              className="text-inherit"
+              className="text-xs text-inherit"
             />
           </span>
         )}

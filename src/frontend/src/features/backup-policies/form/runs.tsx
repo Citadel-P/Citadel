@@ -1,3 +1,4 @@
+import { formatActivityEvent } from '@/lib/utils';
 import { useSearchParams } from 'react-router';
 import {
   BackupSourceSpec,
@@ -263,14 +264,24 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
 
   return (
     <div className="flex flex-col gap-4">
-      <DataTable columns={columns} data={runs ?? []} isLoading={isLoading && !runs} />
+      <DataTable
+        columns={columns}
+        data={runs ?? []}
+        isLoading={isLoading && !runs}
+        emptyState={{ title: 'No backup runs yet' }}
+      />
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-sm font-medium">Restore runs</h3>
           <span className="text-xs text-muted-foreground">{visibleRestoreRuns.length} recent</span>
         </div>
-        <DataTable columns={restoreColumns} data={visibleRestoreRuns} isLoading={isRestoreLoading && !restoreRuns} />
+        <DataTable
+          columns={restoreColumns}
+          data={visibleRestoreRuns}
+          isLoading={isRestoreLoading && !restoreRuns}
+          emptyState={{ title: 'No restore runs yet' }}
+        />
       </div>
 
       {allowRestore && restoreRun && (
@@ -324,7 +335,7 @@ const runColumns = (
   {
     accessorKey: 'snapshotAvailability',
     header: ({ column }) => <SortableCell cellName="Snapshot" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.snapshotAvailability}</span>,
+    cell: ({ row }) => <span className="text-sm">{formatActivityEvent(row.original.snapshotAvailability)}</span>,
     sortFn: (rowA, rowB) => rowA.original.snapshotAvailability.localeCompare(rowB.original.snapshotAvailability),
   },
   {

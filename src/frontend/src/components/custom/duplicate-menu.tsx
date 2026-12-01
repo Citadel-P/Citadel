@@ -35,8 +35,8 @@ export function DuplicateMenu({
   if (submenu) {
     return (
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={disabled} className="gap-2 px-3 py-2 text-sm font-normal">
-          <Copy className="size-4" aria-hidden="true" />
+        <DropdownMenuSubTrigger disabled={disabled} className="gap-3 px-3 py-2 text-sm font-normal">
+          <Copy className="size-4 text-muted-foreground" aria-hidden="true" />
           Duplicate
         </DropdownMenuSubTrigger>
         <DropdownMenuPortal>

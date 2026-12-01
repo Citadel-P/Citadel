@@ -5,15 +5,19 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
-import { LoaderCircle, Minus, Plus, Tag } from 'lucide-react';
+import { LoaderCircle, Plus, Tag, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { getTagTextColor } from './tag-colors';
+import { tagTint } from './tag-colors';
 import { toast } from 'sonner';
 import { OverflowCountBadge } from '@/components/custom/common';
 import { KnownResourceName } from '@/api/types';
 
 const TAG_QUERY_KEY = 'tags';
+
+export const TagDot = ({ color }: { color: string }) => (
+  <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+);
 
 export const useResourceTagFilter = (active = true) => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -106,7 +110,8 @@ export const TagNameFilter = ({
           <ResourceFilterChip
             key={name}
             className="max-w-40"
-            style={tag ? { backgroundColor: tag.color, color: getTagTextColor(tag.color) } : undefined}
+            style={tag ? tagTint(tag.color) : undefined}
+            icon={tag && <TagDot color={tag.color} />}
             label={`Remove ${label} tag filter`}
             onClick={() => removeTag(key)}>
             {label}
@@ -171,18 +176,19 @@ export const ResourceTagSelector = ({
   const isDisabled = disabled || isLoading || tags.length === 0;
 
   return (
-    <div className="flex min-w-0 max-w-100 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 max-w-lg flex-wrap items-center gap-2">
       {selectedTags.map((tag) => (
         <button
           key={tag.id}
           type="button"
           className="inline-flex h-8 max-w-36 items-center gap-1.5 rounded-sm border border-border px-2 text-xs font-medium shadow-xs"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+          style={tagTint(tag.color)}
           title={`Remove ${tag.name} tag`}
           disabled={disabled}
           onClick={() => removeTag(tag.id)}>
-          <Minus className="size-3 shrink-0" />
+          <TagDot color={tag.color} />
           <span className="truncate">{tag.name}</span>
+          <X aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         </button>
       ))}
       <Popover open={open} onOpenChange={setOpen}>
@@ -233,9 +239,10 @@ export const TagChips = ({ tags, max = 3 }: { tags?: ResourcesTagsTagSummary[] |
       {visibleTags.map((tag) => (
         <span
           key={tag.id}
-          className="inline-flex max-w-32 items-center gap-1 rounded-sm bg-muted/40 px-2 py-1 text-sm text-foreground"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+          className="inline-flex h-6 max-w-32 items-center gap-1.5 rounded-sm border px-2 text-xs font-medium text-foreground"
+          style={tagTint(tag.color)}
           title={tag.name}>
+          <TagDot color={tag.color} />
           <span className="truncate">{tag.name}</span>
         </span>
       ))}
@@ -359,12 +366,13 @@ export const ResourceHeaderTagsEditor = ({
           key={tag.id}
           type="button"
           className="inline-flex h-8 max-w-36 items-center gap-1.5 rounded-sm border border-border px-2 text-xs font-medium shadow-xs"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+          style={tagTint(tag.color)}
           title={`Remove ${tag.name} tag`}
           disabled={isDisabled}
           onClick={() => removeTag(tag.id)}>
-          <Minus className="size-3 shrink-0" />
+          <TagDot color={tag.color} />
           <span className="truncate">{tag.name}</span>
+          <X aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         </button>
       ))}
       <Popover open={open} onOpenChange={setOpen}>

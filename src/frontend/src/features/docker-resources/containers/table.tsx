@@ -116,6 +116,8 @@ export const ContainersTable = ({
   );
 };
 
+const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '—');
+
 const getSelectionSignature = (resource: ContainerActionResource): string => {
   if (isContainerStackGroup(resource)) {
     return `${resource.id}:${resource.containers.map(getSelectionSignature).sort().join(',')}`;
@@ -276,7 +278,9 @@ const columns = (
       header: () => <span>Ports</span>,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
-          <span className="text-sm text-muted-foreground">{countPublishedPorts(row.original)} ports</span>
+          <span className="text-sm text-muted-foreground">
+            {formatPublishedPorts(countPublishedPorts(row.original))}
+          </span>
         ) : (
           <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm tabular-nums" />
         ),

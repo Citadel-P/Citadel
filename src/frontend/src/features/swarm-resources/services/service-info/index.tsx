@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredSwarmInfoComponents } from '@/pages/types';
@@ -5,6 +6,7 @@ import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import {
   Detail,
   displayList,
+  imageReference,
   getServiceAvailability,
   isServiceUpdatePaused,
   StaleBadge,
@@ -22,6 +24,7 @@ const { view: _view, adopt, importStack, ...groupedServiceInfoActions } = Servic
 
 export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfoView> = {
   Header: {
+    Icon: CitadelIcons.Service,
     Indicator: ({ resource }) => {
       const availability = getServiceAvailability(resource);
       return <StateIndicator variant="badge" value={availability.status} tooltip={availability.tooltip} />;
@@ -41,7 +44,7 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
     ),
   },
   SubHeader: ({ resource }) => (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-(--section-gap)">
       <StaleWarning resource={resource} />
       {isServiceUpdatePaused(resource.updateState) && (
         <AlertMessage title="Service update paused" type="warning">
@@ -53,10 +56,10 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
           {resource.ownershipDiagnostic}
         </AlertMessage>
       )}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-2 border-b border-border/60 pb-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
         <Detail label="Mode" value={resource.mode} />
         <Detail label="Replicas" value={`${resource.runningTaskCount}/${resource.desiredTaskCount}`} />
-        <Detail label="Image" value={resource.image || '-'} title={resource.image} />
+        <Detail label="Image" value={imageReference(resource.image) || '-'} title={resource.image} />
         <Detail label="Ports" value={displayList(resource.ports)} title={displayList(resource.ports)} />
       </div>
       <div className="flex flex-col gap-2">
@@ -74,6 +77,7 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
           platformId={resource.platformId}
           resourceId={resource.id}
           resource="service"
+          tasks={resource.tasks}
           capabilities={resource.capabilities}
         />
       ),

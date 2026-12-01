@@ -405,6 +405,8 @@
     --sidebar-scrollbar-thumb: color-mix(in oklab, var(--foreground) 30%, transparent);
     scrollbar-width: thin;
     scrollbar-color: var(--sidebar-scrollbar-thumb) transparent;
+    padding-bottom: 1rem;
+    mask-image: linear-gradient(to bottom, black calc(100% - 1rem), transparent);
   }
   .sidebar-scroll-area::-webkit-scrollbar {
     background-color: transparent;

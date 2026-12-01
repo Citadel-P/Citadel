@@ -36,6 +36,7 @@ const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
   .addAction({
     key: 'run',
     type: 'command',
+    emphasized: true,
     icon: Play,
     requiredCapabilities: ['canExecute'],
     useHandler: ({ resources }) => {

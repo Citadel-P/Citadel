@@ -78,7 +78,7 @@ export const SwarmPlatformSummary = ({
           {refreshProblem?.detail ?? 'Unable to refresh inventory. Check the Swarm manager connection and try again.'}
         </AlertMessage>
       )}
-      <div className="grid gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-xs lg:grid-cols-3 xl:grid-cols-6">
         <PlatformResourceMetric
           icon={CircleDot}
           iconClassName={categoryColors.emerald.icon}

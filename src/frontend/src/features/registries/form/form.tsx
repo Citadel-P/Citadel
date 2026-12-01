@@ -32,8 +32,8 @@ import { registrySettings, registryUpdate } from './values';
 const registryInfo = {
   DockerHub: {
     icon: DockerIcon,
-    label: 'DockerHub',
-    description: 'Private DockerHub registry',
+    label: 'Docker Hub',
+    description: 'Private Docker Hub registry',
   },
   GitHub: {
     icon: GitHubIcon,
@@ -67,7 +67,7 @@ const RegistryKindSelector = ({ value, onChange, disabled }: any) => {
 
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>
           {selected ? (
             <div className="flex items-center gap-2">
@@ -347,13 +347,13 @@ export const RegistryForm = ({
       ...(provider === RegistryKind.DockerHub
         ? {
             DockerHub: defineSection<RegistryInput>({
-              title: 'DockerHub',
+              title: 'Docker Hub',
               items: [
                 defineField({
                   key: 'configuration.userName',
                   label: 'Username',
                   required: true,
-                  validate: (v) => (!v || v.length < 3 ? 'DockerHub Username too short' : null),
+                  validate: (v) => (!v || v.length < 3 ? 'Docker Hub username too short' : null),
                   render: (value, set) => (
                     <FieldInput
                       value={value ?? ''}

@@ -338,7 +338,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           aria-invalid={accessibility?.invalid || undefined}
           data-placeholder={selectedItem ? undefined : ''}
           className={cn(
-            'flex justify-between gap-2 w-full max-w-100 font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background shadow-xs border',
+            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background shadow-xs border',
             className,
           )}>
           <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
@@ -350,7 +350,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
 
       <PopoverContent
         align={align}
-        className="w-full max-w-100 p-0 bg-background"
+        className="w-full max-w-lg p-0 bg-background"
         style={contentWidth ? { width: `${contentWidth}px` } : undefined}>
         <Command shouldFilter={false} defaultValue={selectedItem?.name ?? '__none__'}>
           <CommandInput
@@ -501,7 +501,7 @@ export function MultiResourceSelectorField<T extends { id: string; name: string 
         read.isLoading && providedItems === undefined ? 'Loading...' : (placeholder ?? `Select ${resourceName}...`)
       }
       disabled={disabled || (read.isLoading && providedItems === undefined)}
-      maxWidth="400px"
+      maxWidth="32rem"
       className={cn(
         'flex justify-between w-full text-sm bg-background font-normal hover:bg-background shadow-xs border',
         className,
@@ -562,7 +562,7 @@ export const IdSearchMultiSelectField = ({
   emptyIndicator: string;
 }) => {
   return (
-    <div className="max-w-100">
+    <div className="max-w-lg">
       <MultiSelect
         options={options}
         defaultValue={(value ?? []).map(String)}
@@ -848,7 +848,7 @@ export const CPUCell = ({
   className?: string;
 }) => {
   if (state !== ContainerStateStatus.Running) {
-    return <div className={cn('text-muted-foreground', className)}>0%</div>;
+    return <div className={cn('text-muted-foreground', className)}>—</div>;
   }
   return (
     <span className={cn('text-sm', className)}>

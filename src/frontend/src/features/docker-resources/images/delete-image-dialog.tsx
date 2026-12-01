@@ -66,7 +66,7 @@ export function DeleteImageButton({ resources, detail = false }: { resources: Im
         title="Delete"
         icon={<Trash className="h-4 w-4" />}
         iconPosition="left"
-        variant="destructive"
+        variant="destructive-outline"
         disabled={!!reason}
         disabledReason={reason}
         onClick={() => setOpen(true)}

@@ -48,7 +48,7 @@ export function SavedDashboard({ id, home = false }: { id: string | undefined; h
           badge={
             <>
               <Badge variant="outline">{audiences[saved.summary.visibility]}</Badge>
-              {home && <span className="ml-2">Home dashboard</span>}
+              {home && <Badge variant="outline">Home dashboard</Badge>}
             </>
           }
           edit={openEditor}>

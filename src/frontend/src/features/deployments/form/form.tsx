@@ -551,7 +551,7 @@ export const DeploymentForm = ({
                         }),
                         defineField<DeploymentInput, 'spec.image.imageTag'>({
                           key: 'spec.image.imageTag',
-                          label: ' ',
+                          label: 'Image',
                           required: true,
                           description: 'Enter the image reference.',
                           render: (val, set) => {

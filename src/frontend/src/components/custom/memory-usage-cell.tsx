@@ -46,7 +46,7 @@ export function MemoryUsageCell({
   };
 
   if (state !== ContainerStateStatus.Running) {
-    return <div className={cn('text-muted-foreground', className)}>0B / 0B</div>;
+    return <div className={cn('text-muted-foreground', className)}>—</div>;
   }
   const breakdown = stats ? memoryBreakdown(stats) : undefined;
   const format = (value: number | null | undefined) =>

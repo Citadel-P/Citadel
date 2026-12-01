@@ -243,7 +243,7 @@ export function UpdateCheckSettings() {
                       ? 'Select at most 100 Agents.'
                       : null,
                 render: (value, set) => (
-                  <div className="max-w-100">
+                  <div className="max-w-lg">
                     <span id="scheduled-agent-selection" className="sr-only">
                       Scheduled Agents
                     </span>
@@ -294,7 +294,7 @@ export function UpdateCheckSettings() {
                     value={value}
                     disabled={scheduleDisabled}
                     onChange={(timeZone) => set({ timeZone })}
-                    className="w-full min-w-0 max-w-100"
+                    className="w-full min-w-0 max-w-lg"
                   />
                 ),
               }),

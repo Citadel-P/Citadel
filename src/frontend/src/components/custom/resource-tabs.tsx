@@ -61,7 +61,7 @@ export const ResourceTabs = <T extends RequiredFormFields>({
 
   return (
     <Tabs value={effectiveActiveTab} onValueChange={handleTabChange}>
-      <div ref={sentinelRef} aria-hidden className="h-px" />
+      <div ref={sentinelRef} aria-hidden className="-mb-2 h-px" />
       <div
         className={cn(
           'flex items-center gap-2 sticky top-0 right-0 left-0 z-30 min-w-0 overflow-hidden rounded-lg border bg-card transition-shadow duration-200',

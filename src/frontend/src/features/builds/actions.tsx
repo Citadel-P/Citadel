@@ -57,6 +57,7 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
   .addAction({
     key: 'build',
     type: 'command',
+    emphasized: true,
     icon: Play,
     requiredCapabilities: ['canExecute'],
     useHandler: ({ resources, title }) => {

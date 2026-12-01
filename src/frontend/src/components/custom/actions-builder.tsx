@@ -27,6 +27,7 @@ export interface CommandAction<R, K extends KnownResourceName> {
   confirm?: boolean;
   confirmationDescription?: ReactNode;
   destructive?: boolean;
+  emphasized?: boolean;
   invalidate?: KnownResourceName;
   variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
   useVariables?: (resources: R[] | R) => UseMutateVariables<K>;
@@ -70,6 +71,7 @@ type ToggleConfig<R, K extends KnownResourceName> = {
   onSuccess?: (ctx: { resources: R | R[] }) => (() => void) | void;
   invalidate?: KnownResourceName;
   destructive?: boolean;
+  emphasized?: boolean;
   resourceType?: ResourceType;
   requiredCapabilities?: CapabilityKey[];
 };
@@ -193,7 +195,8 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
 
   const Info: ButtonActionComponent<R> = ({ resource }) => {
     const { run, isPending, canExecute, disabledReason } = useExecutor(resource);
-    const variant = act.variant || (act.destructive ? 'destructive' : 'outline');
+    const variant =
+      act.variant || (act.destructive ? 'destructive' : act.emphasized && canExecute ? 'default' : 'outline');
     if (act.confirm || act.destructive) {
       return (
         <ActionWithDialog

@@ -9,6 +9,7 @@ import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } f
 import TaskSheet from '@/components/custom/task-sheet';
 import { Link } from 'react-router';
 import { CitadelIcons } from '@/lib/icons';
+import { formatActivityEvent } from '@/lib/utils';
 import { useRead } from '@/lib/hooks';
 
 const activityEventPrefixes = {
@@ -95,7 +96,7 @@ export const ActivityComponents: RequiredComponents = {
   header: {
     showSearch: false,
     showAdd: false,
-    subtitle: 'View system activy logs across your resources.',
+    subtitle: 'Review what happened across your resources.',
     activeFilterParams: ['resourceType', 'eventType', 'resourceId'],
     Extra: SearchSection,
   },
@@ -143,7 +144,13 @@ function SearchSection() {
 
   const resourceOptions = useMemo(() => getActivityResourceOptions(isAdministrator), [isAdministrator]);
 
-  const eventOptions = useMemo(() => getActivityEventOptions(query.resourceType), [query.resourceType]);
+  const eventOptions = useMemo(
+    () =>
+      getActivityEventOptions(query.resourceType).map((event) =>
+        typeof event === 'string' ? { value: event, label: formatActivityEvent(event) } : event,
+      ),
+    [query.resourceType],
+  );
 
   const lookupTarget = query.resourceType === 'All' ? undefined : activityLookupTargets[query.resourceType];
   const handleResourceTypeChange = (value: string) => {

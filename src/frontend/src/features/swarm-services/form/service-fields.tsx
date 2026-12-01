@@ -43,7 +43,7 @@ export const ServicePortsField = ({
             value={port.targetPort}
             disabled={disabled}
             placeholder="Target"
-            className="w-100"
+            className="w-full max-w-lg"
             onChange={(event) => update(index, { targetPort: Number(event.target.value) })}
           />
           <Input
@@ -54,7 +54,7 @@ export const ServicePortsField = ({
             value={port.publishedPort ?? ''}
             disabled={disabled}
             placeholder="Published"
-            className="w-100"
+            className="w-full max-w-lg"
             onChange={(event) =>
               update(index, { publishedPort: event.target.value ? Number(event.target.value) : null })
             }
@@ -137,7 +137,7 @@ export const ServiceMountsField = ({
             value={mount.source}
             disabled={disabled}
             placeholder="Source"
-            className="bg-background w-100"
+            className="w-full max-w-lg bg-background"
             onChange={(event) => update(index, { source: event.target.value })}
           />
           <Input
@@ -145,7 +145,7 @@ export const ServiceMountsField = ({
             value={mount.target}
             disabled={disabled}
             placeholder="/container/path"
-            className="bg-background w-100"
+            className="w-full max-w-lg bg-background"
             onChange={(event) => update(index, { target: event.target.value })}
           />
           <Select value={mount.kind} disabled={disabled} onValueChange={(kind: MountKind) => update(index, { kind })}>
@@ -250,14 +250,14 @@ export const ServiceReferencesField = ({
             allowClear={false}
             isItemDisabled={(resource) => selected.has(resource.id) && resource.id !== readId(reference)}
             disabled={disabled}
-            className="min-h-10 w-full min-w-0 max-w-100 sm:flex-1"
+            className="min-h-10 w-full min-w-0 max-w-lg sm:flex-1"
             placeholder={`Select ${kind}`}
             searchPlaceholder={`Search ${kind}s...`}
             onSelect={(resource) => resource && updateResource(index, resource.id)}
           />
           <div className="flex w-full min-w-0 items-center gap-2 sm:flex-1">
             <Input
-              className="min-w-0 max-w-100 flex-1"
+              className="min-w-0 max-w-lg flex-1"
               aria-label={`${kind} target ${index + 1}`}
               value={reference.targetName}
               disabled={disabled}

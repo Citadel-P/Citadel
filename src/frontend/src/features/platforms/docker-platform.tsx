@@ -17,7 +17,8 @@ import { ActionData } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { ContentCard } from '@/components/custom/content-card';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { getTagTextColor } from '@/features/tags/tag-colors';
+import { TagDot } from '@/features/tags/components';
+import { tagTint } from '@/features/tags/tag-colors';
 import { OverflowCountBadge } from '@/components/custom/common';
 import { byteTransform } from '@/lib/bytes.helper';
 import {
@@ -171,10 +172,16 @@ const DockerPlatformCard = ({
             </div>
 
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
-                {descriptor?.operatingSystem} v{platform.serverVersion}
-              </span>
-              <span className="hidden h-3 w-px bg-border sm:block" />
+              {(descriptor?.operatingSystem || platform.serverVersion) && (
+                <>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">
+                    {[descriptor?.operatingSystem, platform.serverVersion && `Docker ${platform.serverVersion}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  <span className="hidden h-3 w-px bg-border sm:block" />
+                </>
+              )}
               <span className="inline-flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground">
                 <PlugZap className="h-3.5 w-3.5" /> {getConnectorLabel(platform.connectorType, platform.agentVersion)}
               </span>
@@ -210,16 +217,16 @@ const DockerPlatformCard = ({
               ) : (
                 <>
                   <Link to={`/platforms/${platform.id}/containers`} className="hover:text-foreground hover:underline">
-                    {descriptor?.containerCount ?? '-'} containers
+                    {formatCount(descriptor?.containerCount, 'container')}
                   </Link>
                   <Link to={`/platforms/${platform.id}/images`} className="hover:text-foreground hover:underline">
-                    {platform.imageCount ?? '-'} images
+                    {formatCount(platform.imageCount, 'image')}
                   </Link>
                   <Link to={`/platforms/${platform.id}/volumes`} className="hover:text-foreground hover:underline">
-                    {platform.volumeCount ?? '-'} volumes
+                    {formatCount(platform.volumeCount, 'volume')}
                   </Link>
                   <Link to={`/platforms/${platform.id}/networks`} className="hover:text-foreground hover:underline">
-                    {platform.networkCount ?? '-'} networks
+                    {formatCount(platform.networkCount, 'network')}
                   </Link>
                 </>
               )}
@@ -277,7 +284,7 @@ const DockerPlatformCard = ({
 
           <section
             aria-label={isSwarm ? 'Connected manager utilization' : 'Platform utilization'}
-            className="col-span-full grid min-w-0 grid-cols-1 gap-1.5 border-t pt-3 sm:grid-cols-3 2xl:col-span-1 2xl:col-start-4 2xl:row-start-1 2xl:grid-cols-1 2xl:border-l 2xl:border-t-0 2xl:pl-5 2xl:pt-0">
+            className="col-span-full grid min-w-0 grid-cols-1 gap-x-6 gap-y-1.5 border-t pt-3 sm:grid-cols-3 2xl:col-span-1 2xl:col-start-4 2xl:row-start-1 2xl:grid-cols-1 2xl:border-l 2xl:border-t-0 2xl:pl-5 2xl:pt-0">
             <UsageMetric
               icon={Cpu}
               label="CPU"
@@ -385,7 +392,7 @@ const WorkloadMetric = ({
   );
 
   return (
-    <div className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-sm px-1 py-1.5">
+    <div className="flex min-w-0 flex-col items-start gap-1 py-1.5">
       {to ? (
         <Link
           to={to}
@@ -395,7 +402,7 @@ const WorkloadMetric = ({
       ) : (
         <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">{labelContent}</span>
       )}
-      <div className="flex min-w-0 items-center justify-center gap-1.5">
+      <div className="flex min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
         {to ? (
           <Link to={to} className="tabular-nums text-md font-medium text-foreground hover:underline">
             {total ?? '-'}
@@ -403,7 +410,7 @@ const WorkloadMetric = ({
         ) : (
           <span className="tabular-nums text-md font-medium text-foreground">{total ?? '-'}</span>
         )}
-        {states.length > 0 && <WorkloadStatusBreakdown states={states} />}
+        {states.length > 0 && <WorkloadStatusBreakdown states={states} showSeparator={false} />}
       </div>
     </div>
   );
@@ -414,7 +421,7 @@ const CompactTagSummary = ({ tags }: { tags?: ResourcesTagsTagSummary[] | null }
   const hiddenCount = Math.max((tags?.length ?? 0) - visibleTags.length, 0);
 
   if (!tags || tags.length === 0) {
-    return <span className="text-xs text-muted-foreground">-</span>;
+    return null;
   }
 
   return (
@@ -424,9 +431,10 @@ const CompactTagSummary = ({ tags }: { tags?: ResourcesTagsTagSummary[] | null }
           {visibleTags.map((tag) => (
             <span
               key={tag.id}
-              className="inline-flex min-w-0 max-w-24 items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs font-medium"
-              style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+              className="inline-flex min-w-0 max-w-28 items-center gap-1 rounded-sm border px-1.5 py-0.5 text-2xs font-medium text-foreground"
+              style={tagTint(tag.color)}
               title={tag.name}>
+              <TagDot color={tag.color} />
               <span className="truncate">{tag.name}</span>
             </span>
           ))}
@@ -450,11 +458,11 @@ const CompactTagSummary = ({ tags }: { tags?: ResourcesTagsTagSummary[] | null }
 
 const getConnectorLabel = (connectorType: PlatformConnectorType, agentVersion?: string | null) => {
   if (connectorType === PlatformConnectorType.Agent) {
-    return <span>agent v{agentVersion ?? '-'}</span>;
+    return <span>{agentVersion ? `Agent v${agentVersion}` : 'Agent'}</span>;
   }
 
   if (connectorType === PlatformConnectorType.EdgeAgent) {
-    return <span>edge agent v{agentVersion ?? '-'}</span>;
+    return <span>{agentVersion ? `Edge Agent v${agentVersion}` : 'Edge Agent, not connected yet'}</span>;
   }
 
   return 'Local';

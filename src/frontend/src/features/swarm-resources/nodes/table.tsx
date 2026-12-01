@@ -1,3 +1,4 @@
+import { imageReference } from '../shared';
 import { SwarmTaskView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -125,7 +126,7 @@ export const NodesTable = ({
             '-'
           ) : (
             <span className="block max-w-64 truncate" title={row.original.task.image}>
-              {row.original.task.image}
+              {imageReference(row.original.task.image)}
             </span>
           ),
       },

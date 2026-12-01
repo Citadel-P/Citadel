@@ -30,7 +30,7 @@ export const ConfigInfoTable = ({ config }: { config: SwarmConfigView }) => {
   );
 
   return (
-    <div className="rounded-sm border p-1 shadow-xs">
+    <div>
       <DataTable columns={columns} data={[config]} isLoading={false} />
     </div>
   );

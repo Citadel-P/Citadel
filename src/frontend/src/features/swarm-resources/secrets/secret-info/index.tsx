@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { DockerLabelsSection, Section } from '@/components/custom/common';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredSwarmInfoComponents } from '@/pages/types';
@@ -25,6 +26,7 @@ export const SecretInspect = ({ resource }: { resource: SwarmSecretInfoView }) =
 
 export const SecretInfoComponents: RequiredSwarmInfoComponents<SwarmSecretInfoView> = {
   Header: {
+    Icon: CitadelIcons.Secret,
     Indicator: ({ resource }) => <StateIndicator variant="badge" value={resource.inUse} />,
     NameSuffix: StaleBadge,
     ActionButtons: ({ resource }) => (

@@ -1,3 +1,4 @@
+import { formatActivityEvent } from '@/lib/utils';
 import {
   AlertResourceType,
   AlertResourceScope,
@@ -52,6 +53,8 @@ type AlertRuleFormResource = AlertRuleFormInput & {
 };
 
 type AlertRuleFormInput = AlertRuleInput | PatchAlertRuleInput;
+
+const alertTypeOptions = Object.fromEntries(Object.values(AlertType).map((type) => [type, formatActivityEvent(type)]));
 
 export const AlertRuleForm = ({
   mode,
@@ -154,7 +157,7 @@ export const AlertRuleForm = ({
                 disabled: mode === 'edit',
                 render: (value, set) => (
                   <ItemSelector
-                    collection={AlertType}
+                    collection={alertTypeOptions}
                     value={value}
                     disabled={mode === 'edit'}
                     onChange={(v: AlertType) =>
@@ -594,7 +597,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
     <div className="space-y-3">
       <Button
         variant="outline"
-        className="w-full max-w-100 flex flex-row gap-2"
+        className="w-full max-w-lg flex flex-row gap-2"
         disabled={disabled}
         onClick={handleDialogOpen}>
         <Plus className="h-3 w-3" /> Add Window

@@ -642,7 +642,7 @@ const PlatformTypeSelector = ({
 
   return (
     <Select value={value} onValueChange={(next) => onChange(next as PlatformType)} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>{selected.label}</SelectValue>
       </SelectTrigger>
 
@@ -682,7 +682,7 @@ const ConnectorTypeSelector = ({
         onChange(next as PlatformConnectorType);
       }}
       disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>
           <div className="flex items-center gap-2">
             <SelectedIcon className="size-4" />

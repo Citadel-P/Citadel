@@ -19,6 +19,7 @@ export const OidcProviderComponents: RequiredComponents<OidcProviderView> = {
     subtitle: 'Manage external OpenID Connect sign-in providers.',
     showSearch: true,
     showAdd: true,
+    addButtonTitle: 'Add OIDC Provider',
   },
   DropdownActions: OidcProviderDropdownActions,
   GroupActions: ({ items }) => (

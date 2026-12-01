@@ -58,6 +58,8 @@ describe('Resource breadcrumbs', () => {
     ['/stacks/edit/stack-id', '/:type/edit/:id', 'wordpress', ['Stacks', 'wordpress']],
     ['/registries/edit/registry-id', '/:type/edit/:id', 'Docker Hub', ['Registries', 'Docker Hub']],
     ['/platforms/edit/platform-id', '/:type/edit/:id', 'Production', ['Platforms', 'Production']],
+    ['/backup-policies/edit/policy-id', '/:type/edit/:id', 'nightly', ['Backups', 'nightly']],
+    ['/git-repos/edit/repo-id', '/:type/edit/:id', 'storefront', ['Repositories', 'storefront']],
     [
       '/access/service-accounts/edit/account-id',
       '/:type/:tab/edit/:id',

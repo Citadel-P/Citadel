@@ -53,7 +53,7 @@ it('shows the same working-set usage in the stats tab and Memory column without 
 it('does not show a stopped container’s last usage as current memory', () => {
   render(<MemoryUsageCell state={ContainerStateStatus.Exited} stats={sample} />);
   expect(screen.queryByText('94 MB / 1 GB')).not.toBeInTheDocument();
-  expect(screen.getByText('0B / 0B')).toBeVisible();
+  expect(screen.getByText('—')).toBeVisible();
 });
 
 it('preserves a saved breakdown preference and falls back to working set for an invalid preference', () => {

@@ -68,4 +68,9 @@ export const getTagColorOption = (color: string | null | undefined): TagColorOpt
 
 export const getTagColorLabel = (color: string | null | undefined) => getTagColorOption(color)?.label ?? 'Custom';
 
+export const tagTint = (color: string) => ({
+  backgroundColor: `color-mix(in oklab, ${color} 14%, var(--card))`,
+  borderColor: `color-mix(in oklab, ${color} 45%, var(--card))`,
+});
+
 export const getTagTextColor = (color: string | null | undefined) => getTagColorOption(color)?.textColor ?? '#ffffff';

@@ -58,6 +58,6 @@ it.each([null, undefined, -1, 200 * 1024 ** 2])('does not invent a breakdown for
 
 it('does not present stale readings for stopped containers', () => {
   renderCitadel(<MemoryUsageCell state={ContainerStateStatus.Exited} stats={stats} />);
-  expect(screen.getByText('0B / 0B')).toBeVisible();
+  expect(screen.getByText('—')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });

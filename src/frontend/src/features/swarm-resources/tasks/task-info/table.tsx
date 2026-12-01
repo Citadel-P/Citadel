@@ -75,7 +75,7 @@ const columns: ColumnDef<StockFeatures, SwarmTaskInfoView>[] = [
 ];
 
 export const TaskInfoTable = ({ task }: { task: SwarmTaskInfoView }) => (
-  <div className="rounded-sm border p-1 shadow-xs">
+  <div>
     <DataTable columns={columns} data={[task]} isLoading={false} />
   </div>
 );

@@ -438,7 +438,7 @@ const GhostIconButton = ({ children, ...props }: React.ComponentProps<typeof But
   <Button
     size="icon-sm"
     variant="ghost"
-    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 inline-flex hover:bg-transparent"
+    className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 inline-flex hover:bg-transparent"
     {...props}>
     {children}
   </Button>

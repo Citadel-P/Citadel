@@ -143,7 +143,7 @@ export function InstanceSettingsForm() {
                     const change = (value: unknown) => set({ [field.key]: value } as Partial<InstanceFormValue>);
                     if (managed)
                       return withDatabaseSnapshot(
-                        <output aria-label={field.label} className="block max-w-100 break-words text-sm font-medium">
+                        <output aria-label={field.label} className="block max-w-lg break-words text-sm font-medium">
                           {typeof effective === 'boolean'
                             ? effective
                               ? 'Enabled'
@@ -167,7 +167,7 @@ export function InstanceSettingsForm() {
                     if (field.choices)
                       return (
                         <Select value={String(value)} disabled={disabled} onValueChange={change}>
-                          <SelectTrigger className="w-full max-w-100" aria-label={field.label}>
+                          <SelectTrigger className="w-full max-w-lg" aria-label={field.label}>
                             <SelectValue placeholder={String(value)} />
                           </SelectTrigger>
                           <SelectContent>
@@ -182,7 +182,7 @@ export function InstanceSettingsForm() {
                     return withDatabaseSnapshot(
                       <FieldInput
                         id={field.key}
-                        className="w-full max-w-100"
+                        className="w-full max-w-lg"
                         value={value}
                         disabled={disabled}
                         type={field.minimum === undefined ? 'text' : 'number'}

@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { ChevronDown, Tags } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { truncate } from '@/lib/truncate';
+import { cn } from '@/lib/utils';
 import { CopyToClipboard } from './copy-to-clipboard';
 
 export function DetailSection({
@@ -97,7 +98,11 @@ export function DetailFacts({
       {facts.map(({ label, value }) => (
         <div key={label} className="min-w-0">
           <dt className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</dt>
-          <dd className="min-w-0 text-sm font-medium leading-relaxed [overflow-wrap:anywhere]">
+          <dd
+            className={cn(
+              'min-w-0 text-sm font-medium leading-relaxed [overflow-wrap:anywhere]',
+              layout === 'stack' && 'flex min-h-6 flex-wrap items-center gap-x-2',
+            )}>
             {value ?? 'Not available'}
           </dd>
         </div>

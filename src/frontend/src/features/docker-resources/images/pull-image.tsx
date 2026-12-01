@@ -69,7 +69,7 @@ export default function PullImageForm({
   };
 
   return (
-    <div className="mb-1">
+    <div className={embedded || open ? 'mb-1' : '-mt-(--section-gap)'}>
       <div
         className={cn(
           'grid transition-all duration-300 ease-in-out',
@@ -104,7 +104,7 @@ export default function PullImageForm({
                   value={image}
                   readOnly={!!sourceImageId}
                   onChange={(e) => setImage(e.target.value)}
-                  className="text-sm w-full max-w-100"
+                  className="text-sm w-full max-w-lg"
                 />
               </div>
 

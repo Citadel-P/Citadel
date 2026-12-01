@@ -33,10 +33,12 @@ const NodeResourceCell = ({ resource }: { resource: NodeScopedResource }) => {
 
   return (
     <div className="flex items-center whitespace-nowrap">
-      <StateIndicator
-        value={!resource.isStale}
-        tooltip={resource.isStale ? resource.staleReason || 'Node observation is stale' : 'Fresh Node observation'}
-      />
+      {(label !== '-' || resource.isStale) && (
+        <StateIndicator
+          value={!resource.isStale}
+          tooltip={resource.isStale ? resource.staleReason || 'Node observation is stale' : 'Fresh Node observation'}
+        />
+      )}
       <span
         className={isLinked ? 'table-link cursor-pointer' : undefined}
         title={label}

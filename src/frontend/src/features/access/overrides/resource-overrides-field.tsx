@@ -407,7 +407,7 @@ export const ResourceOverridesField = ({
     <div className="space-y-3">
       <Button
         variant="outline"
-        className="w-full max-w-100 flex flex-row gap-2"
+        className="w-full max-w-lg flex flex-row gap-2"
         disabled={!canExpandAccess}
         aria-describedby={!canExpandAccess ? 'resource-overrides-license' : undefined}
         onClick={() => openDialogWithDraft(effectiveSelectedType)}>

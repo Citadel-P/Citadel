@@ -21,6 +21,7 @@ export const deployAction: ActionConfig<DeploymentView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
+    emphasized: true,
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -59,6 +60,7 @@ export const deployAction: ActionConfig<DeploymentView, any> = {
 export const startAction: ActionConfig<DeploymentView, 'startDeployments'> = {
   key: 'start',
   type: 'command',
+  emphasized: true,
   icon: Play,
   mutateKey: 'startDeployments',
   useVariables,

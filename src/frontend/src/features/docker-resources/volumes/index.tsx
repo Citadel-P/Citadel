@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { sortByName } from '@/lib/utils';
 import { CitadelIcons } from '@/lib/icons';
 import { VolumesTable } from './table';
 import { RegularResourceComponents, RequiredFormComponents, ResourceDataHookResult } from '@/pages/types';
@@ -13,6 +15,7 @@ export const VolumeComponents: RegularResourceComponents = {
   Icon: CitadelIcons.Volume,
   Content: VolumesTable,
   header: {
+    subtitle: 'Persistent data stored on this platform and its backup coverage.',
     showSearch: true,
     showAdd: true,
     activeFilterParams: ['backupStatus'],
@@ -25,7 +28,8 @@ export const VolumeComponents: RegularResourceComponents = {
 
   useData: function (platformId: string): ResourceDataHookResult<any> {
     const { volumes, capabilities, isLoading, error, refetch, isFetching } = useVolumesGroup(platformId);
-    const items = useBackupStatusFilter(volumes?.volumes ?? EMPTY_VOLUMES);
+    const sorted = useMemo(() => sortByName(volumes?.volumes ?? EMPTY_VOLUMES), [volumes?.volumes]);
+    const items = useBackupStatusFilter(sorted);
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
   filterItems: (items, search) => {

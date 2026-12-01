@@ -246,7 +246,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                   'Role assigned to new auto-provisioned users. Without a role, new users can sign in but have no resource access until a role is assigned.',
                 disabled: !autoProvisionUsers,
                 render: (value, set) => (
-                  <div className="max-w-100">
+                  <div className="max-w-lg">
                     <MultiSelect
                       options={roleOptions}
                       defaultValue={value ? [value] : []}

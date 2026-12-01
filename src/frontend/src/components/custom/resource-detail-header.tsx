@@ -19,7 +19,9 @@ export function ResourceDetailHeader({
           className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground">
           {icon}
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1 [&_[data-slot=button]]:flex-none [&_span:has(>[data-slot=button])]:flex-none">
+          {children}
+        </div>
       </div>
       <div
         role={actionsLabel ? 'group' : undefined}

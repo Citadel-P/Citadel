@@ -17,7 +17,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
 }));
 
 vi.mock('@/components/custom/log-viewer', () => ({
-  LogViewer: ({ logs }: { logs: string[] }) => <div>{logs.join('\n')}</div>,
+  LogViewer: ({ logs }: { logs: { message: string }[] }) => <div>{logs.map((log) => log.message).join('\n')}</div>,
 }));
 
 const platformId = '019f0000-0000-7000-8000-000000000010';
@@ -97,5 +97,49 @@ describe('SwarmLogs', () => {
       { platformId, resourceId: 'service-1', query: { tail: 100 } },
       { enabled: false },
     );
+  });
+
+  const capabilities = {
+    canRead: true,
+    canWrite: false,
+    canExecute: false,
+    canViewLogs: true,
+    canInspect: false,
+    canOpenTerminal: false,
+    canPull: false,
+    canManageNodeAgents: false,
+  };
+  const line =
+    '2026-12-01T10:15:10Z com.docker.swarm.node.id=n1,com.docker.swarm.service.id=s1,com.docker.swarm.task.id=t1 ready';
+
+  it.each([
+    ['service', '[gateway.1] ready'],
+    ['task', 'ready'],
+  ] as const)('keeps Docker identifiers out of %s log lines', (resource, expected) => {
+    useReadMock.mockReturnValue({ data: { data: { lines: [line], truncated: false } }, error: undefined });
+    renderCitadel(
+      <AppContext.Provider value={appContext(PlatformStatus.Online)}>
+        <SwarmLogs
+          platformId={platformId}
+          resourceId="resource-1"
+          resource={resource}
+          tasks={[{ id: 't1', name: 'gateway.1' }]}
+          capabilities={capabilities}
+        />
+      </AppContext.Provider>,
+    );
+
+    expect(screen.getByText(expected, { exact: true })).toBeVisible();
+    expect(screen.queryByText(/com\.docker\.swarm/)).not.toBeInTheDocument();
+  });
+
+  it.each(['service', 'task'] as const)('leaves a bracketed prefix written by the app in %s logs', (resource) => {
+    useReadMock.mockReturnValue({ data: { data: { lines: ['[INFO] started'], truncated: false } }, error: undefined });
+    renderCitadel(
+      <AppContext.Provider value={appContext(PlatformStatus.Online)}>
+        <SwarmLogs platformId={platformId} resourceId="r" resource={resource} capabilities={capabilities} />
+      </AppContext.Provider>,
+    );
+    expect(screen.getByText('[INFO] started')).toBeVisible();
   });
 });

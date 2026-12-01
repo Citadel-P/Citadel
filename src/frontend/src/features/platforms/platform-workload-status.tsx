@@ -42,10 +42,10 @@ export const WorkloadStatusBreakdown = ({
   return (
     <>
       {showSeparator && <span className="h-3 w-px shrink-0 bg-border" />}
-      <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         {visibleStates.map((item) => (
-          <span key={item.label} className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
-            <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', item.colorClassName)} />
+          <span key={item.label} className="inline-flex items-baseline gap-1 text-2xs text-muted-foreground">
+            <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', item.colorClassName)} />
             <span className="tabular-nums text-foreground">{item.value}</span> {item.label.toLowerCase()}
           </span>
         ))}

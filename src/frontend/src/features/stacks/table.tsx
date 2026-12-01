@@ -212,7 +212,7 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
   const { label } = UPDATE_STATUS_UI[status];
 
   if (status === AutoUpdateStatus.Unknown) {
-    return <span className="text-muted-foreground text-sm">{'<none>'}</span>;
+    return <span className="text-muted-foreground text-sm">Not checked</span>;
   }
 
   const updatedAt = getLatestStackUpdateCheckTime(stack);

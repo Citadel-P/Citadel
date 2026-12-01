@@ -207,17 +207,19 @@ const PlatformResourceSummaryContent = ({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="space-y-4">
+      <div className="overflow-hidden rounded-lg border bg-card shadow-xs">
         <div
           className={cn(
-            'grid gap-px overflow-hidden rounded-lg border bg-border shadow-xs sm:grid-cols-2 lg:grid-cols-4',
-            platform.type === PlatformType.DockerSwarm ? 'xl:grid-cols-5' : 'xl:grid-cols-7',
+            'grid grid-cols-2 gap-px bg-border lg:grid-cols-4 [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1',
+            platform.type === PlatformType.DockerSwarm
+              ? 'lg:[&>:last-child]:col-span-4 xl:grid-cols-5'
+              : 'xl:grid-cols-7',
           )}>
           {resourceMetrics.map((metric) => (
             <PlatformResourceMetric key={metric.label} {...metric} />
           ))}
         </div>
-        <div className="grid gap-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-2 xl:grid-cols-5">
+        <div className="flex flex-wrap gap-x-8 gap-y-2 border-t bg-muted/15 px-4 py-2.5">
           <SystemMetric icon={Cpu} label="CPU" value={`${platform.cpuCount ?? '-'} cores`} />
           <SystemMetric icon={MemoryStick} label="Memory" value={byteTransform(platform.memTotal, 2)} />
           <SystemMetric
@@ -226,7 +228,7 @@ const PlatformResourceSummaryContent = ({
             value={
               currentDisk
                 ? `${byteTransform(currentDisk.usedBytes, 2)} / ${byteTransform(currentDisk.totalBytes, 2)}`
-                : '-'
+                : 'Not available'
             }
             title={
               currentDisk
@@ -534,7 +536,7 @@ export const PlatformResourceMetric = ({
   detailTitle,
 }: ResourceMetric) => {
   const content = (
-    <div className="flex min-w-0 items-start gap-3">
+    <div className="flex min-w-0 items-start gap-2.5">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent/60">
         <Icon className={cn('h-4 w-4 text-muted-foreground', iconClassName)} />
       </span>
@@ -543,15 +545,16 @@ export const PlatformResourceMetric = ({
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="truncate text-xl font-semibold tabular-nums text-foreground">{value}</span>
           {detail !== undefined && (
-            <>
-              <span className="h-3 w-px shrink-0 bg-border" />
-              <span className="truncate text-xs font-medium tabular-nums text-muted-foreground" title={detailTitle}>
-                {detail}
-              </span>
-            </>
+            <span className="text-xs leading-tight tabular-nums text-muted-foreground" title={detailTitle}>
+              {detail}
+            </span>
           )}
-          {states && <WorkloadStatusBreakdown states={states} />}
         </div>
+        {states && (
+          <div className="mt-1">
+            <WorkloadStatusBreakdown states={states} showSeparator={false} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -576,11 +579,11 @@ export type ResourceMetric = {
   detailTitle?: string;
 };
 
-const formatStorageUsage = (value: number | string | null | undefined): string => {
-  if (value == null) return 'N/A';
+const formatStorageUsage = (value: number | string | null | undefined): string | undefined => {
+  if (value == null) return undefined;
 
   const bytes = Number(value);
-  return Number.isFinite(bytes) && bytes >= 0 ? byteTransform(bytes, 1) : 'N/A';
+  return Number.isFinite(bytes) && bytes >= 0 ? byteTransform(bytes, 1) : undefined;
 };
 
 export const formatPlatformConnector = (platform: PlatformView): string => {
@@ -601,12 +604,10 @@ const SystemMetric = ({
   value: React.ReactNode;
   title?: string;
 }) => (
-  <div className="min-w-0 space-y-2" title={title}>
-    <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-      <Icon className="size-3.5 shrink-0" />
-      <span>{label}</span>
-    </div>
-    <div className="text-sm font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">{value}</div>
+  <div className="flex min-w-0 items-center gap-2 text-xs" title={title}>
+    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+    <span className="text-muted-foreground">{label}</span>
+    <span className="font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">{value}</span>
   </div>
 );
 

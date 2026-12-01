@@ -254,7 +254,12 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   return (
     <div className="p-2">
       <SheetHeader>
-        <EventSheetTitle title={event.type} eventId={event.id} routePrefix="alerts" eventLabel="alert" />
+        <EventSheetTitle
+          title={formatActivityEvent(event.type)}
+          eventId={event.id}
+          routePrefix="alerts"
+          eventLabel="alert"
+        />
         <SheetDescription asChild>
           <div className="flex flex-col gap-3">
             <TargetCell

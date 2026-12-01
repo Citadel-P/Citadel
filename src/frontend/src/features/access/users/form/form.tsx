@@ -237,7 +237,7 @@ export const UserForm = ({
                   return null;
                 },
                 render: (value, set) => (
-                  <div className="space-y-2 max-w-100">
+                  <div className="space-y-2 max-w-lg">
                     <FieldInput
                       type="password"
                       value={value ?? ''}
@@ -307,7 +307,7 @@ export const UserForm = ({
                 label: 'Roles',
                 description: 'Assign roles directly to this user to define what they can access and manage.',
                 render: (value, set) => (
-                  <div className="max-w-100">
+                  <div className="max-w-lg">
                     <MultiSelect
                       options={roleOptions}
                       defaultValue={extractIds(value)}

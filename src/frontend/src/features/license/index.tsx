@@ -180,7 +180,7 @@ export default function LicensePage() {
                   </Button>
                   <Button
                     type="button"
-                    variant="destructive"
+                    variant="destructive-outline"
                     disabled={removeLicense.isPending || !license?.licenseId}
                     onClick={() => setConfirmRemoveOpen(true)}>
                     {removeLicense.isPending ? (

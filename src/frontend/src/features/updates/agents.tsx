@@ -39,7 +39,7 @@ export function AgentUpdates({
           <span className="text-sm" id="manual-agent-selection">
             Agents to update now
           </span>
-          <div className="max-w-100">
+          <div className="max-w-lg">
             <MultiSelect
               aria-labelledby="manual-agent-selection"
               options={agentOptions(state.targets, false)}

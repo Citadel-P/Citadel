@@ -44,7 +44,9 @@ export function SidebarPlatforms() {
 
   return (
     <SidebarGroup className="py-1">
-      <SidebarGroupLabel className="h-6 text-2xs font-medium text-muted-foreground">Platform</SidebarGroupLabel>
+      <SidebarGroupLabel className="h-6 text-2xs font-normal tracking-normal text-muted-foreground">
+        Platform
+      </SidebarGroupLabel>
       <SidebarMenu>
         <SidebarMenuItem>
           <DropdownMenu>
@@ -52,8 +54,8 @@ export function SidebarPlatforms() {
               <SidebarMenuButton
                 aria-label={selected ? `Switch platform: ${selected.name}` : 'Select platform'}
                 tooltip={selected?.name ?? 'Select platform'}
-                className={`border border-sidebar-border ${selected ? 'pr-9' : ''}`}>
-                <Server aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                className={`bg-foreground/[0.04] ${selected ? 'pr-9' : ''}`}>
+                <Server aria-hidden="true" className="size-3.5 shrink-0 stroke-[1.75]" />
                 <span data-sidebar-label className="min-w-0 flex-1 truncate">
                   {selected?.name ?? 'Select platform'}
                 </span>

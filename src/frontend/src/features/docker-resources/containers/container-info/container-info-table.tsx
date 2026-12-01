@@ -137,7 +137,7 @@ const getColumns = (
     ...(showHealth ? [{ id: 'health', header: 'Health', cell: ContainerHealthCell, enableSorting: false }] : []),
     {
       accessorKey: 'cpu',
-      header: () => <span>Cpu</span>,
+      header: () => <span>CPU</span>,
       cell: ({ row }) => <CPUCell state={row.original.state} stats={row.original.containerStat} />,
     },
     {

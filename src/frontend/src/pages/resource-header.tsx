@@ -65,7 +65,7 @@ export const ResourceHeader = ({
               <>
                 {showAdd && (
                   <Button type="button" onClick={onAdd} disabled={addDisabled}>
-                    <Plus className="h-3 w-3" /> {addButtonTitle ?? `Add ${type}`}
+                    <Plus className="h-3 w-3" /> {addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`}
                   </Button>
                 )}
                 {Actions && <Actions />}
@@ -92,7 +92,7 @@ export const ResourceHeader = ({
               onSearch={onSearch}
             />
           )}
-          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
+          <div className={cn('flex min-w-0 flex-wrap items-center gap-2', showSearch && 'sm:ml-auto')}>
             {showTagFilter && <ResourceTagFilter />}
             {showPlatformFilter && <ResourcePlatformFilter />}
             {Extra && <Extra />}

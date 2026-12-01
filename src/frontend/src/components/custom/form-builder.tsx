@@ -191,7 +191,7 @@ function FieldShell({
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +311,7 @@ export const FieldInput = ({
         }
       }}
       placeholder={placeholder}
-      className={cn('max-w-100 max-h-9', className)}
+      className={cn('max-w-lg max-h-9', className)}
     />
   );
 };
@@ -415,7 +415,7 @@ export const FieldSelect = <TValue extends string>({
         aria-label={accessibility?.label}
         aria-describedby={accessibility?.describedBy}
         aria-invalid={accessibility?.invalid || undefined}
-        className={cn('w-full max-w-100', className)}>
+        className={cn('w-full max-w-lg', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent className="bg-background">
@@ -450,7 +450,7 @@ export const FieldSlider = ({
   const accessibility = useFormFieldAccessibility();
 
   return (
-    <div className="flex items-center gap-4 max-w-100">
+    <div className="flex items-center gap-4 max-w-lg">
       <Slider
         min={min}
         max={max}
@@ -490,7 +490,7 @@ export function PortMappingField({
           const [hostPort, containerPort] = hasMapping ? value.split(':') : ['', value];
 
           return (
-            <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-100 max-h-9">
+            <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-lg max-h-9">
               <div className="flex flex-1 w-full">
                 <Input
                   placeholder="Host port"
@@ -542,7 +542,7 @@ export function InputGroupField({
   return (
     <div className="col-span-2 ">
       <div className="space-y-2 flex flex-col gap-2">
-        <div className={cn('flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-100 max-h-9', className)}>
+        <div className={cn('flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-lg max-h-9', className)}>
           <div className="flex flex-1 w-full">
             <span className="flex z-10 items-center justify-center w-20 shadow-xs shrink-0 bg-accent/60 border-l rounded-l-sm border-y border-border text-xs">
               {prefixPlaceholder}
@@ -617,7 +617,7 @@ export function ItemSelector({
           }
           aria-invalid={accessibility?.invalid || undefined}
           className={cn(
-            'w-full max-w-100',
+            'w-full max-w-lg',
             hasGroups &&
               'bg-background hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
             className,
@@ -679,7 +679,7 @@ export function ItemSelector({
         </SelectContent>
       </Select>
       {showDescriptionBelow && (
-        <p id={descriptionId} className="max-w-100 text-xs leading-relaxed text-muted-foreground">
+        <p id={descriptionId} className="max-w-lg text-xs leading-relaxed text-muted-foreground">
           {selected.description}
         </p>
       )}
@@ -1462,7 +1462,7 @@ export function FormShell<T>({
                         disabled={fieldDisabled}
                         className={cn(
                           'relative min-w-0 border bg-card rounded-lg p-(--surface-padding) scroll-mt-22 xl:scroll-mt-20 shadow-xs',
-                          fieldDisabled && 'pointer-events-none opacity-60',
+                          fieldDisabled && 'pointer-events-none',
                         )}>
                         <SmartField
                           render={f.render}
@@ -1504,7 +1504,7 @@ export function FormShell<T>({
                                 disabled={fieldDisabled}
                                 className={cn(
                                   'relative pb-0 last:pb-0 flex-1',
-                                  fieldDisabled && 'pointer-events-none opacity-60',
+                                  fieldDisabled && 'pointer-events-none',
                                 )}>
                                 <SmartField
                                   render={f.render}
@@ -1572,8 +1572,8 @@ export function FormShell<T>({
                                 key={identity}
                                 disabled={fieldDisabled}
                                 className={cn(
-                                  `relative min-w-0 pb-6 last:pb-0 ${group.direction === 'horizontal' ? 'flex-1' : 'block border-b last:border-b-0'}`,
-                                  fieldDisabled && 'pointer-events-none opacity-60',
+                                  `relative min-w-0 pb-5 last:pb-0 ${group.direction === 'horizontal' ? 'flex-1' : 'block border-b last:border-b-0'}`,
+                                  fieldDisabled && 'pointer-events-none',
                                 )}>
                                 <SmartField
                                   render={f.render}
@@ -1616,7 +1616,7 @@ export function FormShell<T>({
                                       disabled={fieldDisabled}
                                       className={cn(
                                         'pb-1 last:pb-1 last:flex-1 scroll-mt-22 xl:scroll-mt-20',
-                                        fieldDisabled && 'pointer-events-none opacity-60',
+                                        fieldDisabled && 'pointer-events-none',
                                       )}>
                                       <SmartField
                                         render={f.render}

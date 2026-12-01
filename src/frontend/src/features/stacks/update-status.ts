@@ -1,3 +1,4 @@
+import { parseCitadelDate } from '@/lib/date-time';
 import {
   AutoUpdateStatus,
   ImageUpdateState,
@@ -116,7 +117,7 @@ export const getLatestStackUpdateCheckTime = (stack: StackView): number | undefi
   ];
 
   return candidates
-    .map((value) => (value ? new Date(value).getTime() : Number.NaN))
+    .map((value) => parseCitadelDate(value)?.getTime() ?? Number.NaN)
     .filter((value) => !Number.isNaN(value))
     .sort((a, b) => b - a)[0];
 };

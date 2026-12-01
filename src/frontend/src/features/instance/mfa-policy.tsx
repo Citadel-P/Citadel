@@ -25,7 +25,7 @@ export function MfaPolicyControl({
           value={value}
           onValueChange={(value) => onChange(value as MfaPolicy)}
           disabled={disabled || minimum === MfaPolicy.RequiredForAllUsers}>
-          <SelectTrigger id={`${id}-mfa`} className="w-full max-w-100" aria-describedby={`${id}-mfa-description`}>
+          <SelectTrigger id={`${id}-mfa`} className="w-full max-w-lg" aria-describedby={`${id}-mfa-description`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

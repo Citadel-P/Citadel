@@ -1326,7 +1326,7 @@ export const StackForm = ({
                       description: 'Repository that contains the Compose project for this stack.',
                       validate: (v) => (!v ? 'Repository is required' : null),
                       render: (value, set) => (
-                        <div className="flex w-full max-w-100 items-center gap-2">
+                        <div className="flex w-full max-w-lg items-center gap-2">
                           <ResourceSelectorField
                             sourceType={LookupResourceType.Stack}
                             targetType={LookupResourceType.GitRepository}

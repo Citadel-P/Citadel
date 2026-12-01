@@ -1,4 +1,4 @@
-import { forwardRef, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ComponentProps, forwardRef, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -18,10 +18,14 @@ import { ResourceType } from '@/api/types';
 import { useConfirmByName, useDialogHotkeys } from '@/lib/hooks';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 
+type ButtonVariant = ComponentProps<typeof Button>['variant'];
+
+const triggerVariant = (variant: ButtonVariant) => (variant === 'destructive' ? 'destructive-outline' : variant);
+
 export const ActionButton = forwardRef<
   HTMLButtonElement,
   {
-    variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
+    variant?: ButtonVariant;
     size?: 'default' | 'sm' | 'lg' | 'icon' | null | undefined;
     title: string;
     icon: ReactNode;
@@ -57,7 +61,8 @@ export const ActionButton = forwardRef<
         size={size}
         variant={variant || 'secondary'}
         className={cn(
-          'flex flex-1 shrink-0 items-center justify-between gap-2 rounded-sm text-xs max-w-47.5',
+          'flex flex-1 shrink-0 items-center gap-2 rounded-sm text-xs max-w-47.5',
+          iconPosition === 'left' ? 'justify-center' : 'justify-between',
           className,
         )}
         onClick={onClick}
@@ -90,7 +95,7 @@ export const ActionButton = forwardRef<
 export const ConfirmButton = forwardRef<
   HTMLButtonElement,
   {
-    variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
+    variant?: ButtonVariant;
     size?: 'default' | 'sm' | 'lg' | 'icon' | null | undefined;
     title: string;
     icon: ReactNode;
@@ -107,21 +112,22 @@ export const ConfirmButton = forwardRef<
       size={size}
       title={title}
       icon={icon}
+      iconPosition="left"
       disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.(e);
       }}
       loading={loading}
-      className={className}
+      className={cn('max-w-none sm:min-w-28 sm:flex-none', className)}
     />
   );
 });
 
 const ActionSelectionList = ({ items }: { items: { id: string; name: string }[] }) => (
-  <ul className="p-4 bg-accent text-sm list-disc list-inside max-h-75 overflow-y-auto">
+  <ul className="max-h-60 divide-y overflow-y-auto rounded-md border text-sm">
     {items.map((item) => (
-      <li key={item.id} className="break-all">
+      <li key={item.id} className="px-3 py-2 break-all">
         {item.name}
       </li>
     ))}
@@ -154,7 +160,7 @@ export const ActionWithDialog = ({
   onClick?: () => void | Promise<unknown>;
   additional?: ReactNode;
   targetClassName?: string;
-  variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
+  variant?: ButtonVariant;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   renderTrigger?: boolean;
@@ -204,7 +210,7 @@ export const ActionWithDialog = ({
             disabledReason={disabledReason}
             onClick={() => setOpen(true)}
             loading={isLoading}
-            variant={variant}
+            variant={triggerVariant(variant)}
           />
         </DialogTrigger>
       )}
@@ -213,13 +219,13 @@ export const ActionWithDialog = ({
           event.preventDefault();
           inputRef.current?.focus();
         }}>
-        <DialogHeader>
+        <DialogHeader className="text-left">
           <DialogTitle>Confirm {title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <div className="flex flex-col gap-4 my-4">
+        <div className="flex flex-col gap-4">
           {items && <ActionSelectionList items={items} />}
-          <p className="break-all">
+          <p className="wrap-anywhere whitespace-normal">
             Please enter{' '}
             <button
               type="button"
@@ -306,7 +312,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
   onClick?: () => void | Promise<unknown>;
   additional?: ReactNode;
   targetClassName?: string;
-  variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
+  variant?: ButtonVariant;
   description?: ReactNode;
 }) => {
   const [open, setOpen] = useState(false);
@@ -344,7 +350,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
           disabledReason={disabledReason}
           onClick={() => setOpen(true)}
           loading={isLoading}
-          variant={variant}
+          variant={triggerVariant(variant)}
         />
       </DialogTrigger>
       <DialogContent
@@ -352,13 +358,13 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
           event.preventDefault();
           inputRef.current?.focus();
         }}>
-        <DialogHeader>
-          <DialogTitle>Group Execute - {title}</DialogTitle>
+        <DialogHeader className="text-left">
+          <DialogTitle>Confirm {title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <div className="flex flex-col gap-4 my-4 whitespace-nowrap overflow-x-auto">
+        <div className="-mx-1 flex flex-col gap-4 overflow-x-auto px-1 whitespace-nowrap">
           <ActionSelectionList items={selected} />
-          <p className="break-all">
+          <p className="wrap-anywhere whitespace-normal">
             Please enter{' '}
             <button
               type="button"
@@ -374,7 +380,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
             <br />
             <span className="text-xs text-muted-foreground">You may click the name in bold to copy it</span>
           </p>
-          <div className="p-1">
+          <div className="pb-1">
             <Input
               ref={inputRef}
               value={input}

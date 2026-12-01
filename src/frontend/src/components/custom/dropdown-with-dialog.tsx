@@ -188,12 +188,12 @@ const ActionDialog = ({
           event.preventDefault();
           inputRef.current?.focus();
         }}>
-        <DialogHeader>
+        <DialogHeader className="text-left">
           <DialogTitle>Confirm {title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <div className="flex flex-col gap-4 my-4">
-          <p className="break-all">
+        <div className="flex flex-col gap-4">
+          <p className="wrap-anywhere">
             Please enter{' '}
             <button
               type="button"

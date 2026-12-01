@@ -20,7 +20,7 @@ import { StockFeatures, CellContext, ColumnDef, Row } from '@tanstack/react-tabl
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { Link, useParams } from 'react-router';
-import { getServiceAvailability, isServiceUpdatePaused, swarmOwnershipLabel } from '../shared';
+import { getServiceAvailability, imageReference, isServiceUpdatePaused, swarmOwnershipLabel } from '../shared';
 import { SwarmServiceListView } from './hooks/useServicesGroup';
 import { CPUCell, MemoryUsageCell, UnmanagedResourceIcon } from '@/components/custom/common';
 import { getServiceViewRoute } from './actions';
@@ -168,7 +168,7 @@ export const ServicesTable = ({
           const image = isServiceRow(row.original) ? row.original.service.image : row.original.task.image;
           return (
             <span className="block max-w-72 truncate" title={image}>
-              {image}
+              {imageReference(image)}
             </span>
           );
         },

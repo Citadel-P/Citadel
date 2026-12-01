@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredSwarmInfoComponents } from '@/pages/types';
 import { NoResourceActions, StaleBadge, StaleWarning, SwarmLogs } from '../../shared';
@@ -12,6 +13,7 @@ const canOpenTaskTerminal = (resource: SwarmTaskInfoView) =>
 
 export const TaskInfoComponents: RequiredSwarmInfoComponents<SwarmTaskInfoView> = {
   Header: {
+    Icon: CitadelIcons.Task,
     Indicator: ({ resource }) => <StateIndicator variant="badge" value={resource.state} kind="swarmTask" />,
     NameSuffix: StaleBadge,
     ActionButtons: NoResourceActions,

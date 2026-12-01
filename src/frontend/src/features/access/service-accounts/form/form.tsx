@@ -303,7 +303,7 @@ export const ServiceAccountForm = ({
                 key: 'roleIds',
                 label: 'Roles',
                 render: (value, set) => (
-                  <div className="max-w-100 space-y-2">
+                  <div className="max-w-lg space-y-2">
                     <MultiSelect
                       options={roleOptions}
                       defaultValue={extractIds(value)}

@@ -820,7 +820,7 @@ export function BackupPolicyForm({
                     value={value ?? 'UTC'}
                     disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
                     onChange={(timeZone) => set({ timeZone })}
-                    className="w-100"
+                    className="w-full max-w-lg"
                   />
                 ),
               }),

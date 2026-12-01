@@ -182,6 +182,11 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
 .dashboard-card[data-roomy='true'] .dashboard-state-donut {
   width: clamp(5rem, 29cqw, 8rem);
 }
+@container (max-width: 21rem) {
+  .dashboard-state-donut > div:last-child > span {
+    display: none;
+  }
+}
 .dashboard-state-ring {
   mask-image: radial-gradient(circle closest-side, transparent 68%, black 69% 98%, transparent 100%);
 }

@@ -606,7 +606,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           No rollback targets yet. Deploy a new successful version to make the previous release available here.
         </div>
       ) : (
-        <div className="rounded-sm border p-1 shadow-xs">
+        <div>
           <DataTable columns={columns} data={releases} isLoading={isLoading} />
         </div>
       )}

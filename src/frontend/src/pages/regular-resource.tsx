@@ -82,7 +82,11 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
     onClearFilters: clearFilters,
     unfiltered: Components.emptyState,
     add: headerCfg.showAdd
-      ? { title: headerCfg.addButtonTitle ?? `Add ${type}`, disabled: !capabilities?.canWrite, onAdd: handleAdd }
+      ? {
+          title: headerCfg.addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`,
+          disabled: !capabilities?.canWrite,
+          onAdd: handleAdd,
+        }
       : undefined,
   });
 

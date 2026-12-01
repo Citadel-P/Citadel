@@ -59,6 +59,7 @@ export const deployAction: ActionConfig<StackView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
+    emphasized: true,
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -105,6 +106,7 @@ export const deployAction: ActionConfig<StackView, any> = {
 export const startAction: ActionConfig<StackView, 'startStacks'> = {
   key: 'start',
   type: 'command',
+  emphasized: true,
   icon: Play,
   isVisible: isStandaloneStack,
   mutateKey: 'startStacks',

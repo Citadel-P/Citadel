@@ -38,7 +38,7 @@ export function DashboardActions({ board }: { board: DashboardSummaryView }) {
         </Button>
       )}
       {board.canDelete && (
-        <Button variant="destructive" onClick={() => setDeleting(true)}>
+        <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
           <Trash /> Delete
         </Button>
       )}

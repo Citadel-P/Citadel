@@ -1,3 +1,4 @@
+import { parseCitadelDate } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
@@ -180,11 +181,11 @@ const DeploymentNameRow = ({ deployment }: { deployment: DeploymentView }) => {
 const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
   const state = deployment.autoUpdateState;
-  if (!state) return <span className="text-muted-foreground text-sm">{'<none>'}</span>;
+  if (!state) return <span className="text-muted-foreground text-sm">Not checked</span>;
   const status = state.status;
   const { label } = UPDATE_STATUS_UI[status];
   if (state.status === AutoUpdateStatus.Unknown) {
-    return <span className="text-muted-foreground text-sm">{'<none>'}</span>;
+    return <span className="text-muted-foreground text-sm">Not checked</span>;
   }
   const trigger = (
     <div className="flex items-center gap-2">
@@ -205,7 +206,18 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
           <div className="space-y-1">
             <h4 className="text-sm font-medium leading-none text-foreground">{deployment.imageName}</h4>
             <p className="text-xs text-muted-foreground">
-              Checked <Timestamp value={state.lastCheckedAt} formatDateTime={formatDateTime} className="text-inherit" />
+              {parseCitadelDate(state.lastCheckedAt) ? (
+                <>
+                  Checked{' '}
+                  <Timestamp
+                    value={state.lastCheckedAt}
+                    formatDateTime={formatDateTime}
+                    className="text-xs text-inherit"
+                  />
+                </>
+              ) : (
+                'No update check recorded'
+              )}
             </p>
           </div>
           <UpdateStatusIcon updateStatus={status} />
