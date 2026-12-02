@@ -1,5 +1,5 @@
-import { ToggleFilter } from '@/components/custom/toggle-filter';
-import { BellRing, SquareStack } from 'lucide-react';
+import { SwitchFilter } from '@/features/tags/components';
+import { SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { ActionBar } from '@/components/custom/action-bar';
@@ -17,6 +17,7 @@ const EMPTY_ALERT_EVENTS: never[] = [];
 export const AlertEventComponents: RequiredComponents = {
   Icon: CitadelIcons.Alert,
   header: {
+    joined: true,
     title: 'Alerts',
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
@@ -100,20 +101,20 @@ function SearchSection() {
     });
   };
 
-  const handleUnresolvedOnlyChange = (unresolvedOnly: boolean) => {
+  const handleUnresolvedOnlyChange = (checked: boolean | string) => {
     setQuery({
-      unresolvedOnly,
+      unresolvedOnly: checked === true,
       page: 1,
     });
   };
 
   return (
     <FilterBar>
-      <ToggleFilter
-        icon={BellRing}
+      <SwitchFilter
+        id="unresolvedOnly"
         label="Unresolved only"
-        pressed={query.unresolvedOnly ?? false}
-        onChange={handleUnresolvedOnlyChange}
+        checked={query.unresolvedOnly ?? false}
+        onCheckedChange={handleUnresolvedOnlyChange}
         className="w-full sm:w-auto"
       />
       <SelectField

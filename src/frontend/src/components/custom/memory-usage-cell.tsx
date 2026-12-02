@@ -1,4 +1,4 @@
-import { ByteUsage, EmptyValue } from '@/features/tags/components';
+import { ByteSize, ByteUsage, EmptyValue } from '@/features/tags/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ContainerStateStatus, type ContainerStatView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
@@ -10,10 +10,12 @@ import { cn } from '@/lib/utils';
 export function MemoryUsageCell({
   state,
   stats,
+  hostMemory,
   className,
 }: {
   state: ContainerStateStatus;
   stats?: Partial<ContainerStatView> | null;
+  hostMemory?: number;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -52,7 +54,10 @@ export function MemoryUsageCell({
   const breakdown = stats ? memoryBreakdown(stats) : undefined;
   const format = (value: number | null | undefined) =>
     value != null && Number.isFinite(value) && value >= 0 ? byteTransform(value, 2) : '-';
-  const usage = `${format(stats?.memoryActive)} / ${format(stats?.memoryLimit)}`;
+  const unlimited = !!hostMemory && (stats?.memoryLimit ?? 0) >= hostMemory;
+  const usage = unlimited
+    ? `${format(stats?.memoryActive)}, no limit`
+    : `${format(stats?.memoryActive)} / ${format(stats?.memoryLimit)}`;
   const rows = [
     ['Memory excluding file cache', breakdown?.nonCache, 'bg-chart-1'],
     ['Active file cache', breakdown?.activeCache, 'bg-chart-2'],
@@ -96,7 +101,11 @@ export function MemoryUsageCell({
               content.current?.focus();
             }
           }}>
-          <ByteUsage used={stats?.memoryActive} limit={stats?.memoryLimit} />
+          {unlimited ? (
+            <ByteSize value={stats?.memoryActive} />
+          ) : (
+            <ByteUsage used={stats?.memoryActive} limit={stats?.memoryLimit} />
+          )}
         </Button>
       </PopoverAnchor>
       <PopoverContent
@@ -146,7 +155,7 @@ export function MemoryUsageCell({
             ))}
             <div className="flex justify-between gap-4 border-t pt-2">
               <dt>Memory limit</dt>
-              <dd className="tabular-nums">{format(stats?.memoryLimit)}</dd>
+              <dd className="tabular-nums">{unlimited ? 'No limit' : format(stats?.memoryLimit)}</dd>
             </div>
           </dl>
           {breakdown?.nonCache == null && (

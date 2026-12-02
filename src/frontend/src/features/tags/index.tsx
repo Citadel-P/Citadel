@@ -13,6 +13,7 @@ export const TagComponents: RequiredComponents<TagView> = {
   Icon: CitadelIcons.Tag,
   Content: ({ items, actions, isLoading }) => <TagsTable items={items} actions={actions} isLoading={isLoading} />,
   header: {
+    joined: true,
     subtitle: 'Create and maintain global tags used to organize resources.',
     showSearch: true,
     showAdd: true,

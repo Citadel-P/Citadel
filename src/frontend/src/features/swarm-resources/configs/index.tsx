@@ -9,6 +9,7 @@ export const ConfigComponents: RegularResourceComponents = {
   emptyState: { title: 'No configs found', description: 'The Swarm manager returned no configs.' },
   Icon: FileCode2,
   header: {
+    joined: true,
     title: 'Configs',
     subtitle: 'Swarm config metadata and service references.',
     showAdd: true,

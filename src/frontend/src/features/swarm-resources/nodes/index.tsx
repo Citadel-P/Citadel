@@ -10,6 +10,7 @@ export const NodeComponents: RegularResourceComponents<SwarmNodeListView> = {
   emptyState: { title: 'No nodes found', description: 'The Swarm manager returned no nodes.' },
   Icon: CitadelIcons.Node,
   header: {
+    joined: true,
     title: 'Nodes',
     subtitle: 'Docker Swarm node inventory and task placement.',
     showAdd: false,

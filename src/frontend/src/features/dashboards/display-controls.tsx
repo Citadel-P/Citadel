@@ -1,5 +1,8 @@
-import { TagNameFilter, useResolvedTagFilter } from '@/features/tags/components';
+import { TagPicker, useResolvedTagFilter } from '@/features/tags/components';
+import { useRead } from '@/lib/hooks';
+import type { TagView } from '@/api/generated/api.types';
 import type { ComponentType } from 'react';
+import { Clock } from 'lucide-react';
 import { StatsRangePicker } from '@/components/custom/stats-range-picker';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 export const chartPalette = {
@@ -48,11 +51,16 @@ export function Choice<T extends string>({
 }
 export function RangeField({ value, change }: { value: number; change: (v: number) => void }) {
   return (
-    <div className="flex items-center gap-2 text-sm">
-      Chart range
+    <div className="flex items-center gap-2">
+      <span aria-hidden="true" className="text-xs font-medium text-muted-foreground">
+        Chart range:
+      </span>
       <StatsRangePicker
         showLabel={false}
         includeCalendarDays={false}
+        label="Chart range"
+        icon={<Clock className="size-4 text-muted-foreground" />}
+        triggerClassName="h-(--control-height) w-auto gap-2 rounded-sm px-3 text-sm font-medium shadow-xs hover:bg-accent"
         range={{
           selection: { kind: 'relative', minutes: value },
           setSelection: (next) => {
@@ -64,7 +72,35 @@ export function RangeField({ value, change }: { value: number; change: (v: numbe
   );
 }
 
-export function ScopeField({ value, change }: { value: string[]; change: (tags: string[]) => void }) {
+const NO_TAGS: TagView[] = [];
+
+export function ScopeField({
+  value,
+  change,
+  label,
+}: {
+  value: string[];
+  change: (tags: string[]) => void;
+  label?: string;
+}) {
   const { selection } = useResolvedTagFilter(value);
-  return <TagNameFilter selection={selection} setSelectedTagNames={change} />;
+  const { data, isLoading } = useRead('listTags');
+  const tags = data?.data.tags ?? NO_TAGS;
+  const selected = [...selection].map(([key, name]) => {
+    const tag = tags.find((item) => item.normalizedName === key);
+    return { key, name: tag?.name ?? (name || 'Empty tag'), color: tag?.color };
+  });
+  return (
+    <TagPicker
+      label={label}
+      selected={selected}
+      available={tags.filter((tag) => !selection.has(tag.normalizedName))}
+      onAdd={(tag) => change([...selection.values(), tag.name])}
+      onRemove={(key) => change([...selection].filter(([k]) => k !== key).map(([, name]) => name))}
+      addDisabled={isLoading}
+      busy={isLoading}
+      addLabel="Add tag filter"
+      removeLabel={(name) => `Remove ${name} tag filter`}
+    />
+  );
 }

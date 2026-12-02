@@ -200,8 +200,8 @@ export const IntegrationAddCard = ({
     onClick={disabled ? undefined : onClick}
     disabled={disabled}
     className={cn(
-      'flex h-35 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-(--surface-padding) text-muted-foreground hover:text-foreground',
-      disabled && 'hover:cursor-not-allowed opacity-70',
+      'flex h-35 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card/60 p-(--surface-padding) text-muted-foreground transition-colors',
+      disabled ? 'hover:cursor-not-allowed opacity-70' : 'hover:border-ring/50 hover:bg-card hover:text-foreground',
     )}>
     <Plus className="h-5 w-5" />
     <span className="text-sm font-medium">{label}</span>
@@ -1217,7 +1217,7 @@ export function SelectField({
 export function UnmanagedResourceIcon({ title }: { title: string }) {
   return (
     <span
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-status-warning"
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground"
       title={title}>
       <Unlink className="h-3 w-3" aria-label={title} />
     </span>

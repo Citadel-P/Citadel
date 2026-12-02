@@ -77,13 +77,17 @@ export const ContainersTable = ({
   const visibleColumns = useAtomValue(containerColumnsAtom);
   const cols = useMemo(
     () =>
-      columns(actions ?? {}, currentPlatform?.type).filter((column) => {
+      columns(
+        actions ?? {},
+        currentPlatform?.type,
+        currentPlatform?.type === PlatformType.DockerSwarm ? undefined : currentPlatform?.memTotal,
+      ).filter((column) => {
         const id = column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '');
         return (
           !['containerId', 'image', 'health', 'CPU', 'memory', 'ports'].includes(id) || visibleColumns[id] !== false
         );
       }),
-    [actions, currentPlatform?.type, visibleColumns],
+    [actions, currentPlatform?.type, currentPlatform?.memTotal, visibleColumns],
   );
   const getSubRows = useCallback(
     (row: ContainerTableRow) => (isContainerStackGroup(row) ? row.containers : undefined),
@@ -104,18 +108,30 @@ export const ContainersTable = ({
 
   return (
     <DataTable
+      columnClassNames={NUMERIC_COLUMNS}
       expansionStorageKey={currentPlatform?.id ? `containers-expanded:${currentPlatform.id}` : undefined}
       columns={cols}
       data={rows}
       isLoading={isLoading}
       getSubRows={getSubRows}
       getRowClassName={(row) =>
-        row.depth > 0 ? 'bg-muted/30 even:bg-muted/30 hover:bg-muted/50 data-[state=selected]:bg-muted/60' : undefined
+        cn(
+          row.depth > 0 && 'bg-muted/30 even:bg-muted/30 hover:bg-muted/50 data-[state=selected]:bg-muted/60',
+          !isContainerStackGroup(row.original) && isStopped(row.original.state) && STOPPED_ROW,
+        )
       }
       onSelectionChange={handleSelectionChange}
     />
   );
 };
+
+const STOPPED_ROW = '[&>td:not(:first-child):not(:nth-child(2)):not(:last-child)]:opacity-50';
+const isStopped = (state: ContainerStateStatus) =>
+  [ContainerStateStatus.Created, ContainerStateStatus.Exited, ContainerStateStatus.Dead].includes(state);
+
+const NUMERIC =
+  'text-right tabular-nums [&_button]:[text-align:inherit] [&>div]:flex-row-reverse [&>div_svg]:mr-2 [&>div_svg]:ml-0';
+const NUMERIC_COLUMNS = { CPU: NUMERIC, memory: NUMERIC };
 
 const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '-');
 
@@ -141,6 +157,7 @@ const columns = (
     React.FC<{ resource: ContainerActionResource; onAction?: (actionKey: string, actionData?: ActionData) => void }>
   >,
   platformType?: PlatformType,
+  hostMemory?: number,
 ): ColumnDef<StockFeatures, ContainerTableRow>[] => {
   const containerBackupColumn = backupColumn<ContainerTableRow>((row) =>
     isContainerStackGroup(row)
@@ -263,6 +280,7 @@ const columns = (
       cell: ({ row }) => (
         <MemoryUsageCell
           className="text-sm"
+          hostMemory={hostMemory}
           state={row.original.state}
           stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
         />

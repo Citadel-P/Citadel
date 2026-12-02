@@ -3,6 +3,15 @@ import { cleanup } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { server } from './server';
 
+vi.mock('@tanstack/react-virtual', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-virtual')>();
+  return {
+    ...actual,
+    useVirtualizer: (options: Parameters<typeof actual.useVirtualizer>[0]) =>
+      actual.useVirtualizer({ ...options, observeElementRect: (_, update) => update({ width: 800, height: 600 }) }),
+  };
+});
+
 document.queryCommandSupported ??= () => false;
 
 class ResizeObserverStub implements ResizeObserver {

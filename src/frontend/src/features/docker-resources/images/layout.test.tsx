@@ -274,9 +274,9 @@ it('filters fresh image updates from the URL, composes with search, and follows 
   for (const name of ['current', 'stale-result', 'stale-image', 'failed', 'unchecked'])
     expect(link(name)).not.toBeInTheDocument();
   const toolbar = within(screen.getByRole('region', { name: 'Images filters' }));
-  const filter = toolbar.getByRole('button', { name: 'Updates available' });
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
-  expect(filter.nextElementSibling).toBe(toolbar.getByRole('button', { name: 'Pull Image' }));
+  const filter = toolbar.getByRole('switch', { name: 'Updates available' });
+  expect(filter).toBeChecked();
+  expect(filter.parentElement?.nextElementSibling).toBe(toolbar.getByRole('button', { name: 'Pull Image' }));
   expect(toolbar.getByRole('button', { name: 'Pull Image' }).nextElementSibling).toBe(
     toolbar.getByRole('button', { name: 'Columns' }),
   );
@@ -284,7 +284,7 @@ it('filters fresh image updates from the URL, composes with search, and follows 
   expect(link('current')).toBeVisible();
   expect(screen.getByLabelText('Location')).toHaveTextContent('?view=compact');
   await user.click(screen.getByRole('button', { name: 'Back' }));
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  expect(filter).toBeChecked();
   expect(link('current')).not.toBeInTheDocument();
   const search = screen.getByPlaceholderText('Search images…');
   await user.type(search, 'mixed');
@@ -301,7 +301,7 @@ it('filters fresh image updates from the URL, composes with search, and follows 
     });
   });
   expect(await screen.findByText('No images match your search or filters')).toBeVisible();
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  expect(filter).toBeChecked();
   await user.click(filter);
   expect(link('ready-update')).toBeVisible();
   expect(requests).toHaveBeenCalledTimes(1);

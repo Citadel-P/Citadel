@@ -11,6 +11,7 @@ export const ServiceComponents: RegularResourceComponents<SwarmServiceListView> 
   emptyState: { title: 'No services found', description: 'The Swarm manager returned no services.' },
   Icon: Boxes,
   header: {
+    joined: true,
     title: 'Services',
     subtitle: 'Swarm services and current replica state.',
     showAdd: false,

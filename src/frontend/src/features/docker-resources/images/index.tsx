@@ -33,6 +33,7 @@ export const ImageComponents: RegularResourceComponents<ImageView> = {
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
   header: {
+    joined: true,
     subtitle: 'Images stored on this platform and the workloads that use them.',
     showAdd: false,
     showSearch: true,

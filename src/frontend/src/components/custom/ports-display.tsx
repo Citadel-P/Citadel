@@ -52,7 +52,7 @@ export function PortsDisplay({
               <span className="truncate">{port.hostPort}</span>
             </button>
           ))}
-          <OverflowCountBadge count={hiddenCount} title={`${hiddenCount} more ports`} />
+          <OverflowCountBadge className="bg-transparent px-0" count={hiddenCount} title={`${hiddenCount} more ports`} />
         </div>
       </HoverCardTrigger>
       <HoverCardContent className="flex w-fit max-w-100 flex-col gap-3 bg-background p-3 text-xs">

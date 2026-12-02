@@ -407,7 +407,11 @@ export default function Editor({
                   value={config.rangeMinutes}
                   change={(rangeMinutes) => draft.change({ config: { ...config, rangeMinutes } })}
                 />
-                <ScopeField value={config.tags} change={(tags) => draft.change({ config: { ...config, tags } })} />
+                <ScopeField
+                  label="Tags:"
+                  value={config.tags}
+                  change={(tags) => draft.change({ config: { ...config, tags } })}
+                />
                 <div className="ms-auto flex items-center gap-2">
                   {dirty && (
                     <Badge

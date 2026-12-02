@@ -69,14 +69,14 @@ export default function PullImageForm({
   };
 
   return (
-    <div className={embedded || open ? 'mb-1' : '-mt-(--section-gap)'}>
+    <div className={embedded || open ? 'pt-3' : undefined}>
       <div
         className={cn(
           'grid transition-all duration-300 ease-in-out',
           embedded || open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 invisible',
         )}>
         <div className="overflow-hidden">
-          <div className="rounded-sm border p-1 px-2 bg-background">
+          <div className="border-t pt-1">
             <form onSubmit={submit} className="sm:flex flex flex-col gap-5 p-2">
               <div className="flex flex-col items-baseline">
                 <div className="font-semibold text-sm">Pull Image</div>

@@ -98,16 +98,16 @@ describe.each(['alerts', 'activities'] as const)('the %s list', (list) => {
   });
 });
 
-it('treats Unresolved only as a filter', async () => {
+it('treats the Unresolved only switch as a filter', async () => {
   const { user } = renderList('alerts');
   expect(await screen.findByText('No alerts yet')).toBeVisible();
 
-  await user.click(screen.getByRole('button', { name: 'Unresolved only' }));
+  await user.click(screen.getByRole('switch', { name: 'Unresolved only' }));
 
   expect(await screen.findByText('No alerts match your search or filters')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(await screen.findByText('No alerts yet')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Unresolved only' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('switch', { name: 'Unresolved only' })).not.toBeChecked();
 });
 
 it('returns to the first page when the page size changes', async () => {

@@ -18,6 +18,7 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyView> = {
     </div>
   ),
   header: {
+    joined: true,
     title: 'Backups',
     itemLabel: 'Backup Policies',
     subtitle: 'Manage backup policies and encrypted repositories.',

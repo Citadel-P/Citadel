@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
@@ -30,6 +31,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
 
   const {
     items,
+    total,
     capabilities,
     isLoading = false,
     error,
@@ -95,10 +97,16 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
     ? items.length > 0
     : Boolean((items as { items?: unknown[] } | undefined)?.items?.length);
   const showContent = !error || (hasItems && canShowCachedResource(error));
+  const joined = !!headerCfg.joined && !error;
 
   return (
     <div className="flex-col justify-between relative">
-      <AppContent className="flex flex-col gap-(--section-gap)">
+      <AppContent
+        className={cn(
+          'flex flex-col gap-(--section-gap)',
+          joined &&
+            '[&_[data-slot=table-container]]:rounded-t-none [&_[data-slot=table-container]]:border-t-0 [&_[data-slot=table-container]]:shadow-xs [&_[data-slot=table-header]_tr]:bg-sidebar!',
+        )}>
         <ResourceHeader
           type={type}
           icon={Components.Icon}
@@ -106,6 +114,10 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
           subtitle={headerCfg.subtitle}
           itemLabel={headerCfg.itemLabel}
           variant={headerCfg.variant}
+          joined={joined}
+          Panel={joined ? Components.SubHeader : undefined}
+          count={headerCfg.showSearch && !isLoading && Array.isArray(items) ? filtered.length : undefined}
+          total={total ?? items?.length}
           Details={headerCfg.Details}
           showSearch={headerCfg.showSearch}
           showAdd={headerCfg.showAdd}
@@ -121,7 +133,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
         />
         {AddDialog && <AddDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />}
 
-        {Components.SubHeader && <Components.SubHeader />}
+        {Components.SubHeader && !joined && <Components.SubHeader />}
 
         {!!error && (
           <ResourceReadError

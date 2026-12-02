@@ -15,6 +15,7 @@ export const VolumeComponents: RegularResourceComponents = {
   Icon: CitadelIcons.Volume,
   Content: VolumesTable,
   header: {
+    joined: true,
     subtitle: 'Persistent data stored on this platform and its backup coverage.',
     showSearch: true,
     showAdd: true,

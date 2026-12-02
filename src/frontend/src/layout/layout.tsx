@@ -26,7 +26,7 @@ const LayoutPage = () => {
         <Header />
         <AlertTaskSheet />
         <ActivityTaskSheet />
-        <div id="main-scroll-container" className="min-h-0 grow overflow-auto bg-muted/15">
+        <div id="main-scroll-container" className="min-h-0 grow overflow-auto bg-sidebar">
           <LicenseReminder />
           {location.pathname === '/' && <UpdateNotice />}
           <ErrorBoundary key={location.pathname}>

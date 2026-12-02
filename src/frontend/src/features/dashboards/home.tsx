@@ -15,7 +15,7 @@ export default function DashboardHome() {
     return <ResourceReadError page error={home.error} refetch={home.refetch} isFetching={home.isFetching} />;
   if (!home.isFetchedAfterMount || !home.data) return <DashboardSkeleton />;
   const id = home.data.data.dashboardId;
-  if (id) return <SavedDashboard key={id} id={id} home />;
+  if (id) return <SavedDashboard key={id} id={id} />;
   return (
     <AppContent>
       <Surface className="flex flex-col items-center gap-3 py-12 text-center">

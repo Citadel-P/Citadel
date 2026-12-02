@@ -1,5 +1,4 @@
-import { ToggleFilter } from './toggle-filter';
-import { ListFilter } from 'lucide-react';
+import { SwitchFilter } from '@/features/tags/components';
 import { useSearchParams } from 'react-router';
 
 const UPDATE_FILTER_KEY = 'updates';
@@ -29,11 +28,11 @@ export const UpdatesAvailableFilter = () => {
   const { updatesAvailableOnly, setUpdatesAvailableOnly } = useUpdatesAvailableFilter();
 
   return (
-    <ToggleFilter
-      icon={ListFilter}
+    <SwitchFilter
+      id="updates-available-only"
       label="Updates available"
-      pressed={updatesAvailableOnly}
-      onChange={setUpdatesAvailableOnly}
+      checked={updatesAvailableOnly}
+      onCheckedChange={setUpdatesAvailableOnly}
     />
   );
 };

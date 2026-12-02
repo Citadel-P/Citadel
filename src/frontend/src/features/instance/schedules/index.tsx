@@ -1,8 +1,7 @@
+import { SwitchFilter } from '@/features/tags/components';
 import { useState } from 'react';
 import { Layers } from 'lucide-react';
 import { ResourceMultiFilter } from '@/components/custom/resource-filter';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { SearchField } from '@/components/custom/search-field';
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -41,12 +40,12 @@ export function InstanceSchedules() {
         className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs">
         <SearchField placeholder="Search schedules by name…" className="mb-0 w-full sm:w-72" onSearch={setName} />
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
-          <div className="inline-flex h-9 items-center gap-2 rounded-sm border bg-background px-2.5">
-            <Switch id="schedule-attention" checked={attentionOnly} onCheckedChange={setAttentionOnly} />
-            <Label htmlFor="schedule-attention" className="text-xs font-normal">
-              Needs attention
-            </Label>
-          </div>
+          <SwitchFilter
+            id="schedule-attention"
+            label="Needs attention"
+            checked={attentionOnly}
+            onCheckedChange={setAttentionOnly}
+          />
           <ResourceMultiFilter
             label="Resource"
             icon={Layers}

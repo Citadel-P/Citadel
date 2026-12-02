@@ -135,7 +135,7 @@ it('keeps separate filters and columns without overview counters', async () => {
   renderCitadel(<View />, { route: '/containers?overview=stopped' });
   const toolbar = within(screen.getByRole('region', { name: 'Containers filters' }));
   expect(toolbar.queryByRole('button', { name: 'Filters' })).not.toBeInTheDocument();
-  expect(toolbar.getByRole('button', { name: 'Unmanaged only' })).toBeVisible();
+  expect(toolbar.getByRole('switch', { name: 'Show unmanaged containers only' })).toBeVisible();
   expect(toolbar.getByRole('button', { name: 'Columns' })).toBeVisible();
   expect(toolbar.getByRole('button', { name: 'Health filter' })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Health' })).toBeVisible();
@@ -182,9 +182,9 @@ it('toggles multiple options without closing the filter menu and supports search
   expect(screen.getByRole('option', { name: 'Starting' })).toBeVisible();
   expect(screen.queryByRole('option', { name: 'Unavailable' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Unmanaged only' }));
+  await user.click(screen.getByRole('switch', { name: 'Show unmanaged containers only' }));
   expect(screen.queryByRole('link', { name: 'wordpress-db' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Unmanaged only', pressed: true })).toBeVisible();
+  expect(screen.getByRole('switch', { name: 'Show unmanaged containers only' })).toBeChecked();
 });
 
 it('remembers optional health and image visibility and keeps Backup available', async () => {
@@ -259,11 +259,14 @@ it('shows full stack health when health and search filters hide a failing member
     }),
   );
   const { user, rerender } = renderCitadel(<View />);
+  const filters = within(screen.getByRole('region', { name: 'Containers filters' }));
+  expect(await filters.findByText('2 containers')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Health filter' }));
   await user.click(screen.getByRole('option', { name: 'Healthy' }));
   await user.keyboard('{Escape}');
   await user.type(screen.getByPlaceholderText('Search containers…'), 'wordpress-web');
-  await waitFor(() => expect(screen.getByText('1 container')).toBeVisible());
+  await waitFor(() => expect(within(screen.getByRole('table')).getByText('1 container')).toBeVisible());
+  expect(filters.getByText('1 of 2 containers')).toBeVisible();
   const trigger = screen.getByRole('button', { name: 'Stack health: Unhealthy' });
   expect(trigger.textContent).toBe('');
   await user.hover(trigger);
@@ -280,7 +283,7 @@ it('shows full stack health when health and search filters hide a failing member
   await user.click(screen.getByRole('option', { name: /wordpress-db/ }));
   await waitFor(() => expect(reads).toEqual([webId, dbId]));
   expect(await details.findByRole('region', { name: 'Current health' })).toHaveTextContent('Unhealthy');
-  expect(screen.getByText('1 container')).toBeVisible();
+  expect(within(screen.getByRole('table', { hidden: true })).getByText('1 container')).toBeVisible();
   await user.click(details.getByRole('button', { name: 'Close' }));
   expect(trigger).toHaveFocus();
   await user.keyboard('{Escape}');

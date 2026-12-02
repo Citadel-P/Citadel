@@ -93,7 +93,7 @@ it.each([
     });
     expect(screen.getByText('api-one')).toBeVisible();
     expect(screen.queryByText('api-two')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Updates available' }));
+    await user.click(screen.getByRole('switch', { name: 'Updates available' }));
     expect(screen.getByText('api-two')).toBeVisible();
     expect(screen.getByLabelText('Location')).toHaveTextContent('?tags=prod');
     await user.click(screen.getByRole('button', { name: 'Back' }));
@@ -104,7 +104,7 @@ it.each([
     expect(screen.getByText('api-two')).toBeVisible();
     await user.type(screen.getByPlaceholderText(`Search ${type.toLowerCase()}s…`), 'one');
     await waitFor(() => expect(screen.queryByText('api-two')).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Updates available' }));
+    await user.click(screen.getByRole('switch', { name: 'Updates available' }));
     expect(screen.getByText('api-one')).toBeVisible();
     expect(screen.queryByText('api-two')).not.toBeInTheDocument();
   },

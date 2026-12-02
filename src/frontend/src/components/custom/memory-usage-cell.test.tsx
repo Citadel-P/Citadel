@@ -61,3 +61,12 @@ it('does not present stale readings for stopped containers', () => {
   expect(screen.getByText('-')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
+
+it.each([
+  [512 * 1024 ** 2, 'Memory breakdown: 100 MB, no limit', '100 MB'],
+  [16 * 1024 ** 3, 'Memory breakdown: 100 MB / 512 MB', '100 MB / 512 MB'],
+])('shows a limit only when it is below the host memory (host %i bytes)', (hostMemory, name, text) => {
+  renderCitadel(<MemoryUsageCell state={ContainerStateStatus.Running} stats={stats} hostMemory={hostMemory} />);
+
+  expect(screen.getByRole('button', { name })).toHaveTextContent(new RegExp(`^${text}$`));
+});

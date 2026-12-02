@@ -14,6 +14,7 @@ export const BackupRepositoryComponents: RequiredComponents<BackupRepositoryView
     <BackupRepositoriesTable items={items} actions={actions} isLoading={isLoading} />
   ),
   header: {
+    joined: true,
     title: 'Backup Repositories',
     subtitle: 'Configure encrypted destinations used by backup policies and maintenance operations.',
     showSearch: true,

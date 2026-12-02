@@ -17,19 +17,19 @@ describe('UpdatesAvailableFilter', () => {
       </>,
       { route: '/deployments?tags=prod&platformId=platform-1&view=compact' },
     );
-    const button = screen.getByRole('button', { name: 'Updates available' });
+    const button = screen.getByRole('switch', { name: 'Updates available' });
 
-    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(button).not.toBeChecked();
     await user.click(button);
 
-    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(button).toBeChecked());
     expect(screen.getByLabelText('Current location')).toHaveTextContent(
       '/deployments?tags=prod&platformId=platform-1&view=compact&updates=available',
     );
 
     await user.click(button);
 
-    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
+    await waitFor(() => expect(button).not.toBeChecked());
     expect(screen.getByLabelText('Current location')).toHaveTextContent(
       '/deployments?tags=prod&platformId=platform-1&view=compact',
     );

@@ -1,7 +1,7 @@
-import { ToggleFilter } from '@/components/custom/toggle-filter';
+import { SwitchFilter } from '@/features/tags/components';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { EyeOff, Cable, Globe, Network, type LucideIcon } from 'lucide-react';
+import { Cable, Globe, Network, type LucideIcon } from 'lucide-react';
 import type { NetworkView } from '@/api/generated/api.types';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
@@ -130,22 +130,23 @@ export function NetworkFilters() {
   const active = filters.driver.length || filters.scope.length || filters.usage.length || filters.hideSystem;
   return (
     <>
-      <NetworkCategoryFilter name="driver" label="Driver" icon={Network} />
-      <NetworkCategoryFilter name="scope" label="Scope" icon={Globe} />
-      <NetworkCategoryFilter name="usage" label="Usage" icon={Cable} />
-      <ToggleFilter
-        icon={EyeOff}
-        label="Hide system networks"
-        pressed={filters.hideSystem}
-        onChange={(hide) =>
+      <SwitchFilter
+        id="show-system-networks"
+        label="Show system networks"
+        checked={!filters.hideSystem}
+        onCheckedChange={(checked) =>
           setParams((current) => {
             const next = new URLSearchParams(current);
-            if (hide) next.set('system', 'hide');
-            else next.delete('system');
+            if (checked) next.delete('system');
+            else next.set('system', 'hide');
             return next;
           })
         }
       />
+      <NetworkCategoryFilter name="driver" label="Driver" icon={Network} />
+      <NetworkCategoryFilter name="scope" label="Scope" icon={Globe} />
+      <NetworkCategoryFilter name="usage" label="Usage" icon={Cable} />
+
       {!!active && (
         <Button
           variant="ghost"

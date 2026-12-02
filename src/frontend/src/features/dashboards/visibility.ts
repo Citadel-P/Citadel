@@ -5,3 +5,9 @@ export const audiences = {
   [DashboardVisibility.Restricted]: 'Restricted',
   [DashboardVisibility.Private]: 'Private',
 };
+
+export const shortAudiences = {
+  [DashboardVisibility.InstanceShared]: 'Instance',
+  [DashboardVisibility.Restricted]: 'Restricted',
+  [DashboardVisibility.Private]: 'Private',
+};

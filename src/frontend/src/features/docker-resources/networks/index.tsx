@@ -26,6 +26,7 @@ export const NetworkComponents: RequiredComponents = {
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
   header: {
+    joined: true,
     subtitle: 'Docker networks on this platform and the containers connected to them.',
     showSearch: true,
     showAdd: true,

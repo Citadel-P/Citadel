@@ -8,9 +8,15 @@ import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { cn } from '@/lib/utils';
 import { Plus } from 'lucide-react';
 
+const singular = (label: string) => label.replace(/ies$/, 'y').replace(/s$/, '');
+
 type ResourceHeaderProps = {
   type: string;
   variant?: 'plain' | 'card';
+  joined?: boolean;
+  Panel?: React.FC;
+  count?: number;
+  total?: number;
   Details?: React.FC;
   icon?: React.ComponentType<{ className?: string }>;
   title?: string;
@@ -33,6 +39,10 @@ type ResourceHeaderProps = {
 export const ResourceHeader = ({
   type,
   variant,
+  joined = false,
+  Panel,
+  count,
+  total,
   Details,
   icon,
   title,
@@ -52,7 +62,8 @@ export const ResourceHeader = ({
 }: ResourceHeaderProps) => {
   const Icon = icon;
   const defaultTitle = humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type);
-  const searchLabel = inSentence(itemLabel ?? title ?? defaultTitle);
+  const countLabel = itemLabel ?? title ?? defaultTitle;
+  const searchLabel = inSentence(countLabel);
   return (
     <div className="space-y-(--section-gap)">
       <div className={cn(variant === 'card' && 'rounded-lg border bg-card p-(--surface-padding) shadow-xs')}>
@@ -83,7 +94,10 @@ export const ResourceHeader = ({
         <div
           role="region"
           aria-label={`${title ?? defaultTitle} filters`}
-          className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs">
+          className={cn(
+            'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs',
+            joined && 'relative -mb-(--section-gap) rounded-b-none border-b-muted',
+          )}>
           {showSearch && (
             <SearchField
               key={searchKey}
@@ -92,12 +106,23 @@ export const ResourceHeader = ({
               onSearch={onSearch}
             />
           )}
+          {count !== undefined && (
+            <span aria-live="polite" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+              {total !== undefined && total !== count ? `${count} of ${total}` : count}{' '}
+              {inSentence((total ?? count) === 1 ? singular(countLabel) : countLabel)}
+            </span>
+          )}
           <div
             className={cn('flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto', !showSearch && 'w-full sm:w-auto')}>
             {showTagFilter && <ResourceTagFilter />}
             {showPlatformFilter && <ResourcePlatformFilter />}
             {Extra && <Extra />}
           </div>
+          {Panel && (
+            <div className="-mt-2 basis-full">
+              <Panel />
+            </div>
+          )}
         </div>
       )}
     </div>

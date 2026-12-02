@@ -1,5 +1,4 @@
-import { ToggleFilter } from '@/components/custom/toggle-filter';
-import { Unlink } from 'lucide-react';
+import { SwitchFilter } from '@/features/tags/components';
 import { withContainerGroupHealth } from './group-health';
 import { ContainerHealthFilter, useContainerHealthFilter, useHealthClock } from './health';
 import { BackupStatusFilter, useBackupStatusFilter } from '@/features/backup-policies/table-coverage';
@@ -34,23 +33,37 @@ export const ContainerComponents: RegularResourceComponents = {
     const unmanagedOnly = searchParams.get('unmanaged') === 'true';
     const containers = containersInfo?.containers ?? EMPTY_CONTAINERS;
     const healthNow = useHealthClock();
-    const items = useMemo(() => {
-      const visibleContainers = withContainerGroupHealth(filterVisibleContainers(containers), healthNow).map((c) => ({
-        ...c,
-        stackBackupCoverage: c.stackId ? containersInfo?.stackBackupCoverage?.[c.stackId] : undefined,
-      }));
-      return unmanagedOnly ? visibleContainers.filter(isUnmanagedContainer) : visibleContainers;
-    }, [containers, containersInfo?.stackBackupCoverage, unmanagedOnly, healthNow]);
+    const visibleContainers = useMemo(
+      () =>
+        withContainerGroupHealth(filterVisibleContainers(containers), healthNow).map((c) => ({
+          ...c,
+          stackBackupCoverage: c.stackId ? containersInfo?.stackBackupCoverage?.[c.stackId] : undefined,
+        })),
+      [containers, containersInfo?.stackBackupCoverage, healthNow],
+    );
+    const items = useMemo(
+      () => (unmanagedOnly ? visibleContainers.filter(isUnmanagedContainer) : visibleContainers),
+      [visibleContainers, unmanagedOnly],
+    );
 
     const visibleColumns = useAtomValue(containerColumnsAtom);
     const filteredItems = useContainerHealthFilter(useBackupStatusFilter(items), visibleColumns.health !== false);
-    return { error, refetch, isFetching, items: filteredItems, isLoading, capabilities };
+    return {
+      error,
+      refetch,
+      isFetching,
+      items: filteredItems,
+      total: visibleContainers.length,
+      isLoading,
+      capabilities,
+    };
   },
   header: {
     subtitle: 'Monitor container state, resource usage, and workload operations.',
     activeFilterParams: ['unmanaged', 'backupStatus', 'health'],
     showAdd: false,
     showSearch: true,
+    joined: true,
     Extra: () => {
       const visibleColumns = useAtomValue(containerColumnsAtom);
       return (
@@ -91,5 +104,13 @@ const UnmanagedContainersFilter = () => {
       { replace: true },
     );
   };
-  return <ToggleFilter icon={Unlink} label="Unmanaged only" pressed={checked} onChange={handleCheckedChange} />;
+  return (
+    <SwitchFilter
+      id="unmanaged-containers-only"
+      label="Unmanaged only"
+      ariaLabel="Show unmanaged containers only"
+      checked={checked}
+      onCheckedChange={handleCheckedChange}
+    />
+  );
 };

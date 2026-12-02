@@ -94,6 +94,7 @@ export const ActivityComponents: RequiredComponents = {
     );
   },
   header: {
+    joined: true,
     showSearch: false,
     showAdd: false,
     subtitle: 'Review what happened across your resources.',
