@@ -115,7 +115,7 @@ export function GlobalSearch() {
         description="Find resources you can access"
         shouldFilter={false}
         overlayClassName="bg-black/35 backdrop-blur-[2px] dark:bg-black/55"
-        className="top-[42%] border-border/80 bg-background shadow-2xl supports-[backdrop-filter]:bg-background sm:max-w-xl">
+        className="top-[42%] border-border/80 shadow-2xl sm:max-w-xl">
         <CommandInput value={query} onValueChange={setQuery} placeholder="Search resources..." />
         <CommandList className="max-h-[min(65vh,32rem)]">
           {!hasSearchQuery ? (
@@ -176,7 +176,7 @@ export function GlobalSearch() {
             : null}
 
           {hasSearchQuery && queryIsSettled && search.isFetching && groups ? (
-            <div className="sticky bottom-0 flex h-7 items-center justify-center gap-2 border-t bg-popover/95 text-xs text-muted-foreground">
+            <div className="sticky bottom-0 flex h-7 items-center justify-center gap-2 border-t bg-secondary text-xs text-muted-foreground">
               <LoaderCircle className="size-3 animate-spin" />
               Updating
             </div>

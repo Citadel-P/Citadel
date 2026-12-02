@@ -413,7 +413,7 @@ export const AlertRuleForm = ({
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 xl:grow">
       {!hasAdvancedAlerting ? (
         <AlertMessage type="info" title="Advanced alerting">
           <LicensedFeatureDescription requiredLicense="Team">

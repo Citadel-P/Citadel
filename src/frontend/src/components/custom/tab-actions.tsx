@@ -19,9 +19,7 @@ export function TabsWithActions(props: ComponentProps<typeof Tabs>) {
 
 export function TabActionsScope({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
-  return (
-    <TabActionsContext.Provider value={{ target, setTarget }}>{children}</TabActionsContext.Provider>
-  );
+  return <TabActionsContext.Provider value={{ target, setTarget }}>{children}</TabActionsContext.Provider>;
 }
 
 export function TabActionsSlot({ className }: { className?: string }) {

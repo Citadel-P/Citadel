@@ -37,7 +37,7 @@ export function InstanceSchedules() {
       <div
         role="region"
         aria-label="Schedule filters"
-        className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs">
+        className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-sidebar p-3">
         <SearchField placeholder="Search schedules by name…" className="mb-0 w-full sm:w-72" onSearch={setName} />
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
           <SwitchFilter

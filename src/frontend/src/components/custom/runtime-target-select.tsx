@@ -20,7 +20,7 @@ export const RuntimeTargetSelect = ({
   onValueChange: (value: string) => void;
 }) => (
   <Select value={value} onValueChange={onValueChange}>
-    <SelectTrigger aria-label={ariaLabel} className="h-8 min-w-42 rounded-sm bg-background shadow-xs">
+    <SelectTrigger aria-label={ariaLabel} className="h-8 min-w-42 rounded-sm">
       <SelectValue placeholder={placeholder} />
     </SelectTrigger>
     <SelectContent>

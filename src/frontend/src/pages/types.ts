@@ -57,8 +57,6 @@ export interface RegularResourceComponents<T = any> extends BaseResourceComponen
  * Defines the components needed to render a tabbed resource page.
  */
 export interface TabbedResourceComponents<T = any> extends BaseResourceComponents<T> {
-  /** Tab bar styling, independent of the page header. Defaults to plain. */
-  tabsVariant?: 'plain' | 'bordered';
   /** Persistent controls at the right of the resource tab bar. */
   TabActions?: React.FC;
   /** Tabs configuration */
@@ -90,7 +88,6 @@ export interface RequiredFormComponents<T = any> {
       canEditDescription?: boolean;
       showDescription?: boolean;
       alignActions?: 'center' | 'start';
-      className?: string;
       Indicator: React.FC<{ resource: T }>;
       Tags?: React.FC<{ resource: T }>;
       ActionButtons: React.FC<{ resource: T }>;
@@ -101,7 +98,6 @@ export interface RequiredFormComponents<T = any> {
     SubHeader?: React.FC<{ resource: T }>;
     /** Persistent controls at the right of the resource tab bar. */
     TabActions?: React.FC<{ resource: T }>;
-    tabsVariant?: ResourceTabsVariant;
     /** Tabs configuration */
     Tabs: ResourceTabElement<T>[];
     /** Main Data hook for this workload */
@@ -116,7 +112,6 @@ export interface RequiredDockerInfoComponents<T = any> {
   /** Configuration for header  */
   Header: {
     Icon?: React.ComponentType<{ className?: string }>;
-    className?: string;
     Status?: React.FC<{ resource: T }>;
     Indicator?: React.FC<{ resource: T }>;
     NameSuffix?: React.FC<{ resource: T }>;
@@ -126,7 +121,6 @@ export interface RequiredDockerInfoComponents<T = any> {
   SubHeader?: React.FC<{ resource: T }>;
   /** Optional content rendered below the overview and any resource tabs. */
   Footer?: React.FC<{ resource: T }>;
-  tabsVariant?: ResourceTabsVariant;
   /** Tabs configuration for tabbed resources */
   Tabs?: ResourceTabElement<T>[];
   /** Data hook for this resource */
@@ -165,6 +159,7 @@ export interface TabHeaderOptions {
 export interface TabElement<T> {
   /** Tab label shown in the UI */
   label: string;
+  Icon?: React.ComponentType<{ className?: string }>;
   /** Optional richer label renderer. The plain label remains the route and tab value. */
   Label?: React.FC;
   /** Optional route segment used when a tab is represented in the URL */
@@ -190,13 +185,10 @@ export type ResourceTabContentProps<T> = {
   metadataChanged?: boolean;
 };
 
-export type ResourceTabsVariant = 'bar' | 'card' | 'underline';
-
 export interface ResourceTabElement<T> {
   /** Tab label shown in the UI */
   label: string;
-  /** Optional richer label renderer. The plain label remains the tab value. */
-  Label?: React.FC;
+  Icon?: React.ComponentType<{ className?: string }>;
   /** Optional route segment used when a tab is represented in the URL */
   slug?: string;
   /** Wether this tab is disabled */

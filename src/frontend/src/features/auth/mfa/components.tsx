@@ -64,7 +64,7 @@ export function TotpSetupPanel({ secret, otpAuthUri }: { secret: string; otpAuth
 
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(otpAuthUri, { margin: 1, width: 192 })
+    QRCode.toDataURL(otpAuthUri, { margin: 4, width: 192 })
       .then((value) => {
         if (!cancelled) setQrDataUrl(value);
       })
@@ -77,7 +77,7 @@ export function TotpSetupPanel({ secret, otpAuthUri }: { secret: string; otpAuth
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-center rounded-sm border bg-white p-4">
+      <div className="flex justify-center rounded-sm border bg-sidebar p-4">
         {qrDataUrl ? (
           <img src={qrDataUrl} alt="Authenticator QR code" className="h-48 w-48" />
         ) : (

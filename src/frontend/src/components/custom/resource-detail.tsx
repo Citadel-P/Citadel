@@ -33,7 +33,6 @@ export function DetailSection({
   children,
   collapse,
   actions,
-  className,
 }: {
   title: string;
   description?: string;
@@ -41,10 +40,9 @@ export function DetailSection({
   children: ReactNode;
   collapse?: { open: boolean; onOpenChange: (open: boolean) => void };
   actions?: ReactNode;
-  className?: string;
 }) {
   const descriptionId = useId();
-  const sectionClassName = cn('min-w-0 overflow-hidden rounded-lg border bg-card shadow-xs', className);
+  const sectionClassName = 'min-w-0 overflow-hidden rounded-lg border bg-sidebar';
   if (collapse) {
     return (
       <Collapsible asChild open={collapse.open} onOpenChange={collapse.onOpenChange}>

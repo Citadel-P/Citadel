@@ -358,7 +358,7 @@ export const ServiceAccountForm = ({
   );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 xl:flex xl:grow xl:flex-col">
       {hasAdmin && (
         <Alert variant="destructive">
           <AlertTriangle />

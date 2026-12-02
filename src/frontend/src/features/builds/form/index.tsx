@@ -1,3 +1,4 @@
+import { Activity, History, SlidersHorizontal } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AuthorizedProject, BuildRunStatus } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
@@ -62,6 +63,7 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource, metadataChanged }) => (
           <BuildForm
             mode="edit"
@@ -73,10 +75,12 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
       },
       {
         label: 'Runs',
+        Icon: History,
         Content: ({ resource }) => <BuildRunsTab resource={resource as AuthorizedProject} />,
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => (
           <ActivitiesTab resourceId={(resource as AuthorizedProject).id} resourceType="Build" />
         ),

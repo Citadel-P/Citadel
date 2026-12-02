@@ -190,7 +190,6 @@ export const ContainerOverview = ({ container }: { container?: ContainerDetailsV
       title="Container overview"
       description="Runtime usage, image, and resource connections."
       icon={Info}
-      className="bg-sidebar shadow-none"
       collapse={{ open: overviewOpen !== false, onOpenChange: setOverviewOpen }}>
       {isLoading ? (
         <>

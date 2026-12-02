@@ -66,7 +66,7 @@ export const ResourceHeader = ({
   const searchLabel = inSentence(countLabel);
   return (
     <div className="space-y-(--section-gap)">
-      <div className={cn(variant === 'card' && 'rounded-lg border bg-card p-(--surface-padding) shadow-xs')}>
+      <div className={cn(variant === 'card' && 'rounded-lg border bg-sidebar p-(--surface-padding)')}>
         <PageHeader
           title={title ?? defaultTitle}
           description={subtitle}
@@ -95,14 +95,14 @@ export const ResourceHeader = ({
           role="region"
           aria-label={`${title ?? defaultTitle} filters`}
           className={cn(
-            'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border p-3',
-            joined ? 'relative -mb-(--section-gap) rounded-b-none border-border bg-sidebar' : 'bg-card shadow-xs',
+            'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-sidebar p-3',
+            joined && 'relative -mb-(--section-gap) rounded-b-none',
           )}>
           {showSearch && (
             <SearchField
               key={searchKey}
               placeholder={`Search ${searchLabel}…`}
-              className={cn('mb-0 w-full sm:w-72', joined && '[&_input]:bg-transparent [&_input]:shadow-none')}
+              className="mb-0 w-full sm:w-72"
               onSearch={onSearch}
             />
           )}

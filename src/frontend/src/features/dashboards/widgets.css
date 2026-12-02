@@ -12,7 +12,7 @@
   height: 1.65rem;
   border-radius: var(--radius);
   color: var(--widget-ink);
-  background: color-mix(in srgb, var(--widget-ink) 9%, var(--card));
+  background: color-mix(in srgb, var(--widget-ink) 9%, var(--sidebar));
 }
 .dashboard-card[data-widget='NeedsAttention'] {
   --widget-ink: var(--status-warning-foreground);
@@ -61,7 +61,7 @@
   font-size: 0.65rem;
 }
 .dashboard-measure-value {
-  color: var(--card-foreground);
+  color: var(--foreground);
   font-size: clamp(1.1rem, 2.7cqw, 1.65rem);
   line-height: 1.22;
   letter-spacing: -0.03em;
@@ -74,7 +74,7 @@
   height: 2.2rem;
   border-radius: var(--radius);
   color: var(--primary);
-  background: color-mix(in srgb, currentColor 9%, var(--card));
+  background: color-mix(in srgb, currentColor 9%, var(--sidebar));
 }
 .dashboard-measure-icon[data-measure='Workloads'] {
   color: var(--color-violet-500);
@@ -111,7 +111,6 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
   .dashboard-card[data-widget='FleetSummary']:has(.dashboard-measures) {
     border: 0;
     background: transparent;
-    box-shadow: none;
   }
   .dashboard-card[data-widget='FleetSummary']:has(.dashboard-measures) .dashboard-card-head {
     padding: 0 0 0.5rem;
@@ -136,7 +135,7 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
     padding: 0.6rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    background: var(--card);
+    background: var(--sidebar);
   }
   .dashboard-measure-reading {
     flex-direction: column-reverse;
@@ -150,9 +149,6 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
   }
 }
 
-.dashboard-card[data-widget='Metrics'] {
-  background: linear-gradient(152deg, color-mix(in srgb, var(--widget-ink) 4%, var(--card)), var(--card) 56%);
-}
 .dashboard-reading {
   min-width: 0;
   padding-block: 0.2rem;
@@ -218,7 +214,7 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
 }
 .dashboard-attention-filter {
   border-color: transparent;
-  background: color-mix(in srgb, var(--muted) 65%, var(--card));
+  background: color-mix(in srgb, var(--muted) 65%, var(--sidebar));
 }
 .dashboard-attention-empty {
   display: flex;
@@ -259,7 +255,7 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
   min-height: 2.5rem;
   border-top: 1px solid var(--border);
   border-radius: 0;
-  background: color-mix(in srgb, var(--muted) 34%, var(--card));
+  background: color-mix(in srgb, var(--muted) 34%, var(--sidebar));
 }
 .dashboard-card .dashboard-widget-footer:hover {
   background: var(--muted);
@@ -342,7 +338,7 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
   content: '';
   inset: 14%;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--primary) 7%, var(--card));
+  background: color-mix(in srgb, var(--primary) 7%, var(--sidebar));
 }
 .dashboard-radar svg {
   position: relative;

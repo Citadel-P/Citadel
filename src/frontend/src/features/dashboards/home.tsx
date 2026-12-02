@@ -18,7 +18,7 @@ export default function DashboardHome() {
   if (id) return <SavedDashboard key={id} id={id} />;
   return (
     <AppContent>
-      <Surface className="flex flex-col items-center gap-3 py-12 text-center">
+      <Surface className="flex flex-col items-center gap-3 bg-sidebar py-12 text-center text-foreground shadow-none">
         <CitadelIcons.Dashboard aria-hidden="true" className="size-6 text-muted-foreground" />
         <PageTitle>Choose a home dashboard</PageTitle>
         <p className="text-sm text-muted-foreground">Open a dashboard and select Set as home.</p>

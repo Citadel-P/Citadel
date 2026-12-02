@@ -1,7 +1,7 @@
 import { mergePlatformIoSample } from '../../platform-io';
 import { useRead } from '@/lib/hooks';
 import { RealtimeConnection } from '@/lib/realtime-connection';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { normalizePlatform } from '../../hooks/usePlatformsGroup';
 import { PlatformView } from '@/api/generated/api.types';
 import { PlatformStatsBatchView } from '@/api/types';
@@ -10,15 +10,15 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 export const usePlatformGroup = (id: string) => {
   const args = useMemo(() => ({ id }), [id]);
   const { data, isLoading, error, refetch, isFetching } = useRead('getPlatfom', args, { enabled: Boolean(id) });
-  const [platform, setPlatform] = useState<PlatformView | undefined>();
-  const lastDataRef = useRef<PlatformView | undefined>(undefined);
+  const snapshot = data?.data;
+  const [lastSnapshot, setLastSnapshot] = useState(snapshot);
+  const [platform, setPlatform] = useState(() => (snapshot ? normalizePlatform(snapshot) : undefined));
 
-  useEffect(() => {
-    if (data?.data && data.data !== lastDataRef.current) {
-      lastDataRef.current = data.data;
-      setPlatform(normalizePlatform(data.data));
-    }
-  }, [data?.data]);
+  // Apply the HTTP snapshot before the form renders with the completed query status.
+  if (snapshot && snapshot !== lastSnapshot) {
+    setLastSnapshot(snapshot);
+    setPlatform(normalizePlatform(snapshot));
+  }
 
   const handlePlatformUpdated = useCallback(
     (updated: PlatformView) => {

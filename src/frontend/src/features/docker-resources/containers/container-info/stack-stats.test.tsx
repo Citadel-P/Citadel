@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ContainerStateStatus, type ContainerRuntimeView, type ContainerStatView } from '@/api/generated/api.types';
 import { useRead } from '@/lib/hooks';
@@ -35,7 +35,7 @@ it('keeps service history after containers disappear and sums live replicas once
     [container('new'), container('replica')],
     {
       new: [sample(121, 10), sample(129, 20)],
-      replica: [sample(125, 50)],
+      replica: [{ ...sample(125, 50), blockReadBytesDelta: 4096, blockReadBytesPerSecond: 1024 }],
     },
     10,
   );
@@ -46,6 +46,11 @@ it('keeps service history after containers disappear and sums live replicas once
     [110, 30],
     [120, 65],
   ]);
+  expect(series[0].stats.at(-1)).toMatchObject({
+    blockReadBytesDelta: 4096,
+    blockReadBytesPerSecond: 1024,
+    blockWriteBytesDelta: null,
+  });
   expect(buildServiceSeries(history, [], {}, 10)[0].stats).toEqual(history[0].stats);
   expect(buildServiceSeries([], [container('unmapped')], { unmapped: [sample(111, 999)] }, 10)).toEqual([]);
 });
@@ -66,7 +71,7 @@ it('shows retained services with no current containers and refreshes membership 
     refetch,
   } as unknown as ReturnType<typeof useRead>);
   const { rerender } = render(<StackStats stackId="stack" containers={[]} />);
-  expect(screen.getAllByText('All services')).toHaveLength(3);
+  expect(screen.getAllByText('All services')).toHaveLength(4);
   expect(screen.getAllByTestId('chart')).toHaveLength(3);
   expect(refetch).not.toHaveBeenCalled();
   const user = userEvent.setup();
@@ -80,6 +85,57 @@ it('shows retained services with no current containers and refreshes membership 
     <StackStats stackId="stack" containers={[{ ...container('replacement'), containerStat: sample(now, 10) }]} />,
   );
   expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+it('shows disk traffic and throughput for the whole stack or a selected service', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const kib = 1024;
+  vi.mocked(useRead).mockReturnValue({
+    data: {
+      data: {
+        services: [
+          {
+            serviceName: 'web',
+            containerIds: [],
+            stats: [{ ...sample(now - 60, 10), blockReadBytesDelta: 30 * kib, blockReadBytesPerSecond: 3 * kib }],
+          },
+          {
+            serviceName: 'db',
+            containerIds: [],
+            stats: [
+              {
+                ...sample(now - 60, 20),
+                blockReadBytesDelta: 20 * kib,
+                blockWriteBytesDelta: 10 * kib,
+                blockReadBytesPerSecond: 2 * kib,
+                blockWriteBytesPerSecond: kib,
+              },
+            ],
+          },
+          { serviceName: 'cache', containerIds: [], stats: [sample(now - 60, 5)] },
+        ],
+      },
+    },
+    isLoading: false,
+    refetch: vi.fn(),
+  } as unknown as ReturnType<typeof useRead>);
+  render(<StackStats stackId="stack" containers={[]} />);
+
+  const disk = within(screen.getByText('Disk I/O').closest<HTMLElement>('[data-slot="card"]')!);
+  const data = () => JSON.parse(disk.getByTestId('chart').getAttribute('data-samples')!).at(-1);
+  expect(data()).toMatchObject({ blockReadBytes: 50 * kib, blockWriteBytes: 10 * kib });
+
+  const user = userEvent.setup();
+  const filter = disk.getByRole('combobox', { name: 'Disk I/O service filter' });
+  await user.click(filter);
+  await user.click(screen.getByRole('option', { name: 'db' }));
+  expect(data()).toMatchObject({ blockReadBytes: 20 * kib, blockWriteBytes: 10 * kib });
+  await user.click(disk.getByRole('radio', { name: 'Throughput' }));
+  expect(data()).toMatchObject({ blockReadBytes: 2 * kib, blockWriteBytes: kib });
+
+  await user.click(filter);
+  await user.click(screen.getByRole('option', { name: 'cache' }));
+  expect(disk.getByText('Disk I/O is not reported in the selected period.')).toBeVisible();
 });
 
 it('preserves saved totals when live replicas report partially or a closed bucket is replayed', () => {
@@ -120,10 +176,10 @@ it('can select a service named all without selecting every service', async () =>
   } as unknown as ReturnType<typeof useRead>);
   render(<StackStats stackId="stack" containers={[]} />);
   const user = userEvent.setup();
-  // Time range, memory service, CPU service, network service.
-  await user.click(screen.getAllByRole('combobox')[2]);
+  const filter = screen.getByRole('combobox', { name: 'CPU Usage service filter' });
+  await user.click(filter);
   await user.click(screen.getByRole('option', { name: 'all' }));
-  expect(screen.getAllByRole('combobox')[2]).toHaveTextContent('all');
+  expect(filter).toHaveTextContent('all');
   const cpu = JSON.parse(screen.getAllByTestId('chart')[1].getAttribute('data-samples')!);
   expect(cpu.at(-1).cpuUsage).toBe(10);
 });

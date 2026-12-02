@@ -14,7 +14,7 @@ import {
 import { IoUsage } from '@/components/custom/stats-io-usage';
 import { usePlatformLiveStats, useCombinedStats, type PlatformStatsDatum } from '../platform-series';
 export { normalizePlatformStats } from '../platform-series';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import {
   CHART_ACTIVE_DOT,
   CHART_HOVER_CURSOR,
@@ -208,7 +208,7 @@ const PlatformResourceSummaryContent = ({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="overflow-hidden rounded-lg border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg border bg-sidebar">
         <div
           className={cn(
             'grid grid-cols-2 gap-px bg-border lg:grid-cols-4 [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1',
@@ -510,7 +510,7 @@ const StatsChartCard = ({
   return isLoading ? (
     <Skeleton className="h-56.25 w-full rounded-xl" />
   ) : (
-    <Card className="bg-background rounded-sm shadow-xs py-0">
+    <Card className={statsPanelClassName}>
       <StatsPanelHeader title={title} description={description} controls={controls}>
         {children}
       </StatsPanelHeader>
@@ -563,7 +563,7 @@ export const PlatformResourceMetric = ({
   return (
     <Link
       to={to}
-      className="min-w-0 bg-card p-4 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      className="min-w-0 bg-sidebar p-4 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {content}
     </Link>
   );

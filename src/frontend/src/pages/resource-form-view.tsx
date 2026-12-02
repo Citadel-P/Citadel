@@ -203,7 +203,6 @@ const EditFormContent = ({
         canEditDescription={canWrite && Header.canEditDescription !== false}
         showDescription={Header.showDescription}
         alignActions={Header.alignActions}
-        className={Header.className}
         item={item}
         Indicator={Header.Indicator}
         Tags={Header.Tags}
@@ -218,7 +217,6 @@ const EditFormContent = ({
         tabs={tabs}
         metadataChanged={metadatChanged}
         actions={Components.TabActions && <Components.TabActions resource={item} />}
-        variant={Components.tabsVariant}
       />
       <TaskSheet type={type} />
     </>
@@ -238,13 +236,11 @@ const AddHeader = ({ type, title }: { type: ResourceType; title?: string }) => {
   const Icon = CitadelIcons[type] ?? Plus;
   const label = title ?? resourceLabel(type);
   return (
-    <div className="rounded-lg border bg-card p-(--surface-padding) shadow-xs">
-      <PageHeader
-        title={`Add ${label}`}
-        description={`Configure your ${label.toLowerCase()} using the sections below.`}
-        icon={<Icon className="size-5" />}
-      />
-    </div>
+    <PageHeader
+      title={`Add ${label}`}
+      description={`Configure your ${label.toLowerCase()} using the sections below.`}
+      icon={<Icon className="size-5" />}
+    />
   );
 };
 
@@ -254,7 +250,6 @@ type EditHeaderProps<T> = {
   canEditDescription?: boolean;
   showDescription?: boolean;
   alignActions?: 'center' | 'start';
-  className?: string;
   item: T;
   Indicator: React.ComponentType<{ resource: T }>;
   Tags?: React.ComponentType<{ resource: T }>;
@@ -269,7 +264,6 @@ const EditHeader = <T extends RequiredFormFields>({
   canEditDescription = true,
   showDescription = true,
   alignActions,
-  className,
   item,
   Indicator,
   Tags,
@@ -282,8 +276,7 @@ const EditHeader = <T extends RequiredFormFields>({
     <ResourceDetailHeader
       icon={<Icon className="size-5" />}
       actions={<Actions resource={item} />}
-      alignActions={alignActions}
-      className={className}>
+      alignActions={alignActions}>
       <EditableTitle
         value={item.name}
         readOnly={!canEditTitle}

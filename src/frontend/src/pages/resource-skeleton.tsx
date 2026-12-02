@@ -15,7 +15,7 @@ export function ResourceOverviewSkeleton({ count = 4 }: { count?: number }) {
         {Array.from({ length: count }, (_, index) => (
           <div
             key={index}
-            className="rounded-lg border bg-card px-[calc(var(--surface-padding)-0.25rem)] py-[calc(var(--surface-padding)-0.5rem)]">
+            className="rounded-lg border bg-sidebar px-[calc(var(--surface-padding)-0.25rem)] py-[calc(var(--surface-padding)-0.5rem)]">
             <Skeleton className="h-5 w-3/4" />
             <Skeleton className="mt-1 h-7 w-10" />
             <Skeleton className="mt-0.5 h-4 w-full" />
@@ -31,7 +31,7 @@ export function ResourceCardsSkeleton() {
     <div role="status" aria-label="Loading platforms" className="space-y-(--section-gap)">
       <span className="sr-only">Loading platforms…</span>
       {[0, 1].map((index) => (
-        <div key={index} aria-hidden="true" className="space-y-5 rounded-lg border bg-card p-(--surface-padding)">
+        <div key={index} aria-hidden="true" className="space-y-5 rounded-lg border bg-sidebar p-(--surface-padding)">
           <div className="flex items-center gap-3">
             <Skeleton className="size-10" />
             <Skeleton className="h-5 w-40" />
@@ -66,7 +66,7 @@ export function ResourceSkeleton({
         <div
           className={cn(
             'flex flex-wrap items-center justify-between gap-4',
-            !isList && 'rounded-lg border bg-card p-(--surface-padding)',
+            !isList && 'rounded-lg border bg-sidebar p-(--surface-padding)',
           )}>
           <div className="flex min-w-0 items-center gap-3">
             <Skeleton className="size-11 shrink-0" />
@@ -79,7 +79,7 @@ export function ResourceSkeleton({
         </div>
         {isList ? (
           <>
-            <div className="flex flex-wrap justify-between gap-3 rounded-lg border bg-card p-3">
+            <div className="flex flex-wrap justify-between gap-3 rounded-lg border bg-sidebar p-3">
               <Skeleton className="h-9 w-full sm:w-72" />
               <Skeleton className="h-9 w-28" />
             </div>
@@ -88,20 +88,20 @@ export function ResourceSkeleton({
         ) : (
           <>
             {variant === 'detail' && <ResourceOverviewSkeleton />}
-            <div className="flex gap-3 rounded-lg border bg-card p-2">
+            <div className="flex gap-3 rounded-lg border bg-sidebar p-2">
               {[0, 1, 2].map((tab) => (
                 <Skeleton key={tab} className="h-8 w-20" />
               ))}
             </div>
             <div className="flex min-w-0 gap-(--section-gap)">
               {variant === 'form' && (
-                <div className="hidden w-48 shrink-0 space-y-3 rounded-lg border bg-card p-3 lg:block">
+                <div className="hidden w-48 shrink-0 space-y-3 rounded-lg border bg-sidebar p-3 lg:block">
                   {[0, 1, 2, 3, 4].map((item) => (
                     <Skeleton key={item} className="h-8 w-full" />
                   ))}
                 </div>
               )}
-              <div className="min-w-0 flex-1 space-y-6 rounded-lg border bg-card p-(--surface-padding)">
+              <div className="min-w-0 flex-1 space-y-6 rounded-lg border bg-sidebar p-(--surface-padding)">
                 <Skeleton className="h-5 w-32" />
                 {[0, 1, 2].map((field) => (
                   <div key={field} className="space-y-2">

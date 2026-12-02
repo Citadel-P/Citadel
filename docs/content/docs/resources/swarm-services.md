@@ -136,15 +136,12 @@ replica count is greater than zero. The latter still asks Swarm to run Tasks and
 is reported as progressing, degraded, or failed according to its current Task
 and rollout state.
 
-The Config tab stores desired state. Runtime shows the current Service summary,
-bounded Tasks, logs, Task terminal access, inspect data, and aggregate current
-Task statistics. Bindings and Activities use the same Citadel controls as
-other managed resources. Runtime identifies partial statistics when one or
-more owning Nodes or current Task samples are unavailable. That warning
-describes current coverage; it does not remove previously collected chart
-history. Statistics are retained for seven days. Open an individual Task to
-inspect that Task's current runtime data; the Service chart is the aggregate
-across its logical replicas.
+**Config** stores desired state. **Runtime** shows the current Service summary
+and Tasks. Use the view dropdown to switch between **Logs**, **Inspect**,
+**Terminal**, and **Stats**. Stats shows memory, CPU, network, and disk I/O across
+the Service's replicas, with up to seven days of history. A partial-statistics
+warning indicates missing current Node or Task measurements. Open an individual
+Task to inspect its runtime data.
 
 Under **Inspect**, expand **Processes** and choose a running Task to see its
 container's processes on the owning Node. The same section is available in an

@@ -38,7 +38,7 @@ import { hasCapability } from '@/lib/resource-capabilities';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { RealtimeConnection } from '@/lib/realtime-connection';
-import { CheckCheck, Clipboard, KeyRound, Loader2 } from 'lucide-react';
+import { CheckCheck, Clipboard, KeyRound, Loader2, Activity, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { BuildPoolInfoActions, invalidateBuildPoolQueries } from './actions';
@@ -117,6 +117,7 @@ export const BuildPoolFormComponents: RequiredFormComponents<BuildPoolFormResour
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => (
           <BuildPoolForm
             mode="edit"
@@ -127,6 +128,7 @@ export const BuildPoolFormComponents: RequiredFormComponents<BuildPoolFormResour
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => (
           <ActivitiesTab resourceId={(resource as AuthorizedPool).id} resourceType="BuildAgentPool" />
         ),

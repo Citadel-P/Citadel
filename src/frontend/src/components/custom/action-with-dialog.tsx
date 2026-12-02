@@ -125,11 +125,9 @@ export const ConfirmButton = forwardRef<
 });
 
 const ActionSelectionList = ({ items }: { items: { id: string; name: string }[] }) => (
-  <ul className="max-h-60 divide-y overflow-y-auto rounded-md border text-sm">
+  <ul className="max-h-60 list-disc space-y-1.5 overflow-y-auto rounded-md border bg-secondary/60 py-3 ps-7 pe-3 text-sm wrap-anywhere whitespace-normal marker:text-muted-foreground">
     {items.map((item) => (
-      <li key={item.id} className="px-3 py-2 break-all">
-        {item.name}
-      </li>
+      <li key={item.id}>{item.name}</li>
     ))}
   </ul>
 );
@@ -385,7 +383,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              className="focus-visible:ring-1 shadow-xs"
+              className="focus-visible:ring-1"
             />
             {additional}
           </div>

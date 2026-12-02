@@ -41,7 +41,19 @@ describe('ServiceInfoComponents', () => {
           missingDockerNodeIds: ['node-1'],
           oldestSampleAt: null,
           newestSampleAt: null,
-          stats: [],
+          stats: [
+            {
+              containerId: 'replicas',
+              created: Math.floor(Date.now() / 1000) - 60,
+              cpuUsage: 15,
+              memoryActive: 1024,
+              memoryLimit: 8192,
+              rxBytesDelta: 4096,
+              txBytesDelta: 8192,
+              blockReadBytesDelta: 2048,
+              blockWriteBytesDelta: 1024,
+            },
+          ],
         }),
       ),
       http.get(`http://localhost/api/v1/platforms/${platformId}`, () =>
@@ -96,6 +108,10 @@ describe('ServiceInfoComponents', () => {
     expect(screen.getByRole('tab', { name: 'Logs' })).toBeDisabled();
     expect(screen.getByRole('tab', { name: 'Inspect' })).toBeDisabled();
     expect(screen.getByRole('tab', { name: 'Stats' })).toBeEnabled();
+    expect(screen.getAllByRole('tablist')).toHaveLength(1);
+    for (const chart of ['Memory Usage', 'CPU Usage', 'Network Usage', 'Disk I/O']) {
+      expect(await screen.findByText(chart, { exact: true })).toBeVisible();
+    }
     expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Adopt Service' })).toBeVisible();
     const actionGroup = screen.getByRole('group', { name: 'Service actions' });

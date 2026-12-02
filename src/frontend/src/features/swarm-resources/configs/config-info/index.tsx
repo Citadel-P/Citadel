@@ -3,7 +3,7 @@ import { DockerLabelsSection, Section } from '@/components/custom/common';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredSwarmInfoComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { Boxes, Info } from 'lucide-react';
+import { Boxes, Info, Braces } from 'lucide-react';
 import { StaleBadge, StaleWarning } from '../../shared';
 import { ReferencingServices } from '../../resource-references';
 import { ConfigInfoActions } from '../actions';
@@ -37,6 +37,7 @@ export const ConfigInfoComponents: RequiredSwarmInfoComponents<SwarmConfigInfoVi
   Tabs: [
     {
       label: 'Inspect',
+      Icon: Braces,
       Content: ({ resource }) => <ConfigInspect resource={resource} />,
     },
   ],

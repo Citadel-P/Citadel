@@ -140,7 +140,7 @@ export function JobRow({
             <details className="mt-4 border-t pt-2">
               <summary className="cursor-pointer py-2 text-sm text-muted-foreground">Technical details</summary>
               <div className="grid gap-3 text-xs lg:grid-cols-3">
-                <section className="space-y-3 rounded-md border bg-background p-3">
+                <section className="space-y-3 rounded-md border bg-sidebar p-3">
                   <h3 className="font-semibold">Schedule</h3>
                   <dl className="space-y-2">
                     <Detail label="Trigger">{job.trigger ?? 'Unavailable'}</Detail>
@@ -162,7 +162,7 @@ export function JobRow({
                     <Detail label="Last started">{time(job.lastStartedAt)}</Detail>
                   </dl>
                 </section>
-                <section className="space-y-3 rounded-md border bg-background p-3">
+                <section className="space-y-3 rounded-md border bg-sidebar p-3">
                   <h3 className="font-semibold">Last outcome</h3>
                   <p>{job.lastOutcome ? outcome[job.lastOutcome] : 'No measured iteration yet'}</p>
                   <dl className="space-y-2">
@@ -190,7 +190,7 @@ export function JobRow({
                     </Detail>
                   </dl>
                 </section>
-                <section className="space-y-3 rounded-md border bg-background p-3">
+                <section className="space-y-3 rounded-md border bg-sidebar p-3">
                   <h3 className="font-semibold">Observations</h3>
                   <dl className="space-y-2">
                     <Detail label="Last successful check">{time(job.lastSuccessAt)}</Detail>

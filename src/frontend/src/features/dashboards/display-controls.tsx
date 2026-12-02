@@ -60,7 +60,7 @@ export function RangeField({ value, change }: { value: number; change: (v: numbe
         includeCalendarDays={false}
         label="Chart range"
         icon={<Clock className="size-4 text-muted-foreground" />}
-        triggerClassName="h-(--control-height) w-auto gap-2 rounded-sm px-3 text-sm font-medium shadow-xs hover:bg-accent"
+        triggerClassName="h-(--control-height) w-auto gap-2 rounded-sm px-3 text-sm font-medium hover:bg-accent"
         range={{
           selection: { kind: 'relative', minutes: value },
           setSelection: (next) => {

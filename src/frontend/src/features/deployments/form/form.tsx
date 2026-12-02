@@ -1107,7 +1107,6 @@ export const DeploymentForm = ({
       ))}
       <FormShell
         mode={mode}
-        layout={mode === 'edit' ? 'sections' : 'cards'}
         schema={schema}
         original={original}
         update={update}

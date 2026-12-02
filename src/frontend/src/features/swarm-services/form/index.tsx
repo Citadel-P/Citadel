@@ -6,7 +6,21 @@ import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
 import { StateBadge } from '@/components/custom/state-badge';
 import { useMemo, useState } from 'react';
-import { Boxes, Container, Maximize2, RefreshCw, Workflow, type LucideIcon } from 'lucide-react';
+import {
+  Boxes,
+  Container,
+  Maximize2,
+  RefreshCw,
+  Workflow,
+  type LucideIcon,
+  Activity,
+  SlidersHorizontal,
+  Waypoints,
+  Braces,
+  ChartNoAxesCombined,
+  ScrollText,
+  Terminal,
+} from 'lucide-react';
 import {
   ManagedSwarmServiceView,
   ResourceBindingScope,
@@ -22,8 +36,9 @@ import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { ActivitiesTab } from '@/features/activities';
-import { TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TabsWithActions as Tabs, TabActionsSlot } from '@/components/custom/tab-actions';
+import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
+import { resourceTabBarClassName } from '@/components/custom/resource-tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { InspectionPanel } from '@/components/custom/inspection-panel';
 import { useRead } from '@/lib/hooks';
 import { TasksTable } from '@/features/swarm-resources/tasks/table';
@@ -46,7 +61,7 @@ import { useSwarmServiceGroup } from '../hooks/useSwarmServiceGroup';
 import { ServiceTerminal } from './service-terminal';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useContainersGroup } from '@/features/docker-resources/containers/hooks/useContainersGroup';
-import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
+import { cn, getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
 import { ServiceStats } from '@/features/swarm-resources/services/service-info/stats';
 import { LogViewer } from '@/components/custom/log-viewer';
 import { parseServiceLogs } from '@/features/swarm-resources/service-logs';
@@ -94,17 +109,20 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => (
           <SwarmServiceForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
         ),
       },
       {
         label: 'Runtime',
+        Icon: Container,
         disabled: (resource) => !resource.dockerServiceId,
         Content: ({ resource }) => <ServiceRuntime resource={resource} />,
       },
       {
         label: 'Bindings',
+        Icon: Waypoints,
         disabled: (resource) => !hasCapability(resource, 'canViewResourceBindings'),
         Content: ({ resource }) => (
           <ResourceBindingsTab
@@ -116,6 +134,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="SwarmService" />,
       },
     ],
@@ -257,8 +276,15 @@ const ServiceRuntime = ({ resource }: { resource: ManagedSwarmServiceView }) => 
   const canLogs = hasCapability(resource, 'canViewLogs');
   const canInspect = hasCapability(resource, 'canInspect');
   const canViewStats = hasCapability(resource, 'canRead') && Boolean(resource.dockerServiceId);
-  const defaultTab = canLogs ? 'logs' : 'inspect';
-  const [activeTab, setActiveTab] = useState(() => initialRuntimeTab(defaultTab, canLogs));
+  const views = [
+    { value: 'logs', label: 'Logs', icon: ScrollText, disabled: !canLogs },
+    { value: 'inspect', label: 'Inspect', icon: Braces, disabled: !canInspect },
+    { value: 'terminal', label: 'Terminal', icon: Terminal, disabled: false },
+    { value: 'stats', label: 'Stats', icon: ChartNoAxesCombined, disabled: !canViewStats },
+  ];
+  const defaultView = canLogs ? 'logs' : canInspect ? 'inspect' : canViewStats ? 'stats' : 'terminal';
+  const [selectedView, setSelectedView] = useState(() => initialRuntimeTab(defaultView, canLogs));
+  const activeView = views.find((view) => view.value === selectedView && !view.disabled)?.value ?? defaultView;
   const [logsClearedAt, setLogsClearedAt] = useState<number>();
   const taskGroup = useServiceTasksGroup(resource.platformId, resource.dockerServiceId);
   const containerGroup = useContainersGroup(resource.platformId);
@@ -266,14 +292,14 @@ const ServiceRuntime = ({ resource }: { resource: ManagedSwarmServiceView }) => 
     'getManagedSwarmServiceLogs',
     { id: resource.id, query: { tail: 200 } },
     {
-      enabled: canLogs && activeTab === 'logs',
+      enabled: activeView === 'logs',
     },
   );
   const inspectQuery = useRead(
     'inspectManagedSwarmService',
     { id: resource.id },
     {
-      enabled: canInspect && activeTab === 'inspect',
+      enabled: activeView === 'inspect',
     },
   );
   const tasks = taskGroup.items;
@@ -313,67 +339,70 @@ const ServiceRuntime = ({ resource }: { resource: ManagedSwarmServiceView }) => 
         platformId={resource.platformId}
         taskContainers={taskContainers}
       />
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <div className="flex min-w-0 items-center gap-2 border-b">
-          <TabsList className="min-w-0 flex-1 overflow-x-auto border-0">
-            <TabsTrigger value="logs" disabled={!canLogs}>
-              Logs
-            </TabsTrigger>
-            <TabsTrigger value="inspect" disabled={!canInspect}>
-              Inspect
-            </TabsTrigger>
-            <TabsTrigger value="terminal">Terminal</TabsTrigger>
-            <TabsTrigger value="stats" disabled={!canViewStats}>
-              Stats
-            </TabsTrigger>
-          </TabsList>
-          <TabActionsSlot />
-        </div>
-        <TabsContent value="logs" className="mt-2">
-          <LogViewer
-            logs={visibleLogs}
-            autoScroll
-            timeStamps
-            allowWrap
-            showTimestamps={false}
-            wrapLines={false}
-            onClear={() => setLogsClearedAt(logsQuery.dataUpdatedAt)}
-            containerFilters={tasks.map(getTaskName)}
-            enableContainerFilter
-            className="pb-[20vh]"
-          />
-        </TabsContent>
-        <TabsContent value="terminal" className="mt-2">
-          <ServiceTerminal platformId={resource.platformId} tasks={tasks} tasksLoading={taskGroup.isLoading} />
-        </TabsContent>
-        <TabsContent value="inspect" className="mt-2">
-          <InspectionPanel data={inspectQuery.data?.data ?? {}} minHeight={320}>
-            {canInspect && resource.dockerServiceId && (
-              <ServiceProcesses platformId={resource.platformId} serviceId={resource.dockerServiceId} />
+      <TabActionsScope>
+        <div className="flex w-full min-w-0 flex-col gap-3">
+          <div className={cn(resourceTabBarClassName, 'gap-2 px-3 py-2')}>
+            <Select value={activeView} onValueChange={setSelectedView}>
+              <SelectTrigger aria-label="Service view" className="h-8 w-32 text-xs shadow-none">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {views.map(({ value, label, icon: Icon, disabled }) => (
+                  <SelectItem key={value} value={value} disabled={disabled}>
+                    <Icon aria-hidden="true" />
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <TabActionsSlot />
+          </div>
+          <div className="min-w-0">
+            {activeView === 'logs' && (
+              <LogViewer
+                logs={visibleLogs}
+                autoScroll
+                timeStamps
+                allowWrap
+                showTimestamps={false}
+                wrapLines={false}
+                onClear={() => setLogsClearedAt(logsQuery.dataUpdatedAt)}
+                containerFilters={tasks.map(getTaskName)}
+                enableContainerFilter
+                className="pb-[20vh]"
+              />
             )}
-          </InspectionPanel>
-        </TabsContent>
-        <TabsContent value="stats" className="mt-2">
-          {resource.dockerServiceId && (
-            <ServiceStats
-              service={{
-                id: resource.dockerServiceId,
-                platformId: resource.platformId,
-                runningTaskCount,
-              }}
-              containerProjectionIds={
-                taskContainers.length > 0 ? taskContainers.map((container) => container.id) : undefined
-              }
-            />
-          )}
-        </TabsContent>
-      </Tabs>
+            {activeView === 'terminal' && (
+              <ServiceTerminal platformId={resource.platformId} tasks={tasks} tasksLoading={taskGroup.isLoading} />
+            )}
+            {activeView === 'inspect' && (
+              <InspectionPanel data={inspectQuery.data?.data ?? {}} minHeight={320}>
+                {resource.dockerServiceId && (
+                  <ServiceProcesses platformId={resource.platformId} serviceId={resource.dockerServiceId} />
+                )}
+              </InspectionPanel>
+            )}
+            {activeView === 'stats' && resource.dockerServiceId && (
+              <ServiceStats
+                service={{
+                  id: resource.dockerServiceId,
+                  platformId: resource.platformId,
+                  runningTaskCount,
+                }}
+                containerProjectionIds={
+                  taskContainers.length > 0 ? taskContainers.map((container) => container.id) : undefined
+                }
+              />
+            )}
+          </div>
+        </div>
+      </TabActionsScope>
     </div>
   );
 };
 
 const Summary = ({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: React.ReactNode }) => (
-  <div className="flex min-w-0 items-center gap-3 rounded-sm border bg-background px-3 py-2.5">
+  <div className="flex min-w-0 items-center gap-3 rounded-sm border bg-sidebar px-3 py-2.5">
     <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     <div className="min-w-0">
       <div className="text-xs text-muted-foreground">{label}</div>

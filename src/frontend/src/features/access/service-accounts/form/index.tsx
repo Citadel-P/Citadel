@@ -1,3 +1,4 @@
+import { Activity, KeyRound, SlidersHorizontal } from 'lucide-react';
 import { ServiceAccountDetailResponse } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -28,6 +29,7 @@ export const ServiceAccountFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => (
           <ServiceAccountForm
             mode="edit"
@@ -38,10 +40,12 @@ export const ServiceAccountFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Tokens',
+        Icon: KeyRound,
         Content: ({ resource }) => <ServiceAccountTokens resource={resource as ServiceAccountDetailResponse} />,
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="ServiceAccount" />,
       },
     ],

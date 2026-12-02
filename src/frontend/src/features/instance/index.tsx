@@ -1,4 +1,4 @@
-import { ServerCog } from 'lucide-react';
+import { ServerCog, Activity, CalendarClock, ListTodo, SlidersHorizontal } from 'lucide-react';
 import type { TabbedResourceComponents } from '@/pages/types';
 import { BackToTop } from '@/components/custom/back-to-top';
 import { InstanceRestartButton } from './restart';
@@ -11,7 +11,6 @@ export const InstanceComponents: TabbedResourceComponents = {
   Icon: ServerCog,
   access: 'administrator',
   showTaskSheet: true,
-  tabsVariant: 'bordered',
   SubHeader: BackToTop,
   header: {
     subtitle: 'Configuration and runtime diagnostics for this Core.',
@@ -20,9 +19,15 @@ export const InstanceComponents: TabbedResourceComponents = {
     showAdd: false,
   },
   Tabs: [
-    { label: 'Config', slug: 'config', Content: InstanceSettingsForm, Header: { Extra: InstanceRestartButton } },
-    { label: 'Jobs', slug: 'jobs', Content: InstanceJobs },
-    { label: 'Schedules', slug: 'schedules', Content: InstanceSchedules },
-    { label: 'Activities', slug: 'activities', Content: InstanceActivities },
+    {
+      label: 'Config',
+      Icon: SlidersHorizontal,
+      slug: 'config',
+      Content: InstanceSettingsForm,
+      Header: { Extra: InstanceRestartButton },
+    },
+    { label: 'Jobs', Icon: ListTodo, slug: 'jobs', Content: InstanceJobs },
+    { label: 'Schedules', Icon: CalendarClock, slug: 'schedules', Content: InstanceSchedules },
+    { label: 'Activities', Icon: Activity, slug: 'activities', Content: InstanceActivities },
   ],
 };

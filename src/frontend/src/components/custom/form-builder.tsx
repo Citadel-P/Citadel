@@ -641,7 +641,7 @@ export function ItemSelector({
           className={cn(
             'w-full max-w-lg',
             hasGroups &&
-              'bg-background hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
+              'hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
             className,
           )}>
           <SelectValue placeholder="Select a value...">
@@ -1032,7 +1032,7 @@ export function FormShell<T>({
   saveLabel = 'Save',
   saveDisabled = false,
   confirmSave,
-  layout = 'cards',
+  groupHeaderDivider = false,
 }: {
   title?: string;
   schema: FormSchema<T>;
@@ -1049,7 +1049,7 @@ export function FormShell<T>({
   saveLabel?: string;
   saveDisabled?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
-  layout?: 'cards' | 'sections';
+  groupHeaderDivider?: boolean;
 }) {
   const draftKey = useFormDraftKey(unscopedDraftKey);
 
@@ -1344,19 +1344,16 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
-  const groupedSections = layout === 'sections';
+  const groupedSections = mode === 'edit';
   const sectionItemClass = cn(
-    'relative min-w-0 rounded-lg border p-(--surface-padding) scroll-mt-22 xl:scroll-mt-20',
+    'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20',
     groupedSections && 'sm:px-6 sm:py-5',
   );
 
   return (
     <div
       ref={formRef}
-      className={cn(
-        'flex flex-col',
-        groupedSections ? 'w-full min-w-0 gap-(--section-gap)' : 'gap-6',
-      )}>
+      className={cn('flex min-w-0 flex-col', groupedSections ? 'w-full gap-(--section-gap)' : 'gap-6 xl:grow')}>
       {/* Draft banner (if we restored a draft) */}
       {draftLoadedBanner && (
         <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-3">
@@ -1381,12 +1378,10 @@ export function FormShell<T>({
         </div>
       )}
 
-      <div className={cn('xl:hidden', !groupedSections && 'sticky top-0 z-20 rounded-lg border bg-card p-3 shadow-xs')}>
+      <div className={cn('xl:hidden', !groupedSections && 'sticky top-0 z-20 rounded-lg border bg-sidebar p-3')}>
         <div className="flex items-center justify-end">
           <Select value={selectedNavigationValue} onValueChange={handleNavigationSelect}>
-            <SelectTrigger
-              aria-label="Jump to section"
-              className="min-h-(--control-height) w-full bg-background text-sm">
+            <SelectTrigger aria-label="Jump to section" className="min-h-(--control-height) w-full text-sm shadow-none">
               <SelectValue placeholder="Jump to section" />
             </SelectTrigger>
             <SelectContent className="max-h-80">
@@ -1411,20 +1406,14 @@ export function FormShell<T>({
         </div>
       </div>
 
-      <div className="flex min-w-0 items-start gap-(--section-gap)">
+      <div className="flex min-w-0 items-start gap-(--section-gap) xl:grow">
         {/* Sidebar (xl and up) */}
         <aside
           className={cn(
-            'hidden shrink-0 xl:block',
-            groupedSections
-              ? 'scrollbar-transparent-track w-52 self-stretch rounded-tr-lg border-t border-r bg-sidebar'
-              : 'sticky top-17',
+            'scrollbar-transparent-track hidden shrink-0 self-stretch rounded-tr-lg border-t border-r bg-sidebar xl:block',
+            groupedSections ? 'w-52' : 'w-60',
           )}>
-          <div
-            className={cn(
-              'flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden',
-              groupedSections ? 'sticky top-17 pr-2' : 'w-60 rounded-lg border bg-card shadow-xs',
-            )}>
+          <div className="sticky top-17 flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden pr-2">
             <nav
               aria-label={`${title ?? 'Form'} sections`}
               className="min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto overscroll-contain p-[calc(var(--surface-padding)/2)]">
@@ -1489,13 +1478,8 @@ export function FormShell<T>({
         {/* Main */}
         <main
           className={cn(
-            'flex min-w-0 flex-1 flex-col',
-            groupedSections
-              ? [
-                  'gap-(--section-gap)',
-                  '[&_:is([data-slot=input],[data-slot=textarea],button[role=combobox]):enabled:not([readonly],[aria-disabled=true])]:bg-transparent',
-                ]
-              : 'gap-4',
+            'flat-form-controls flex min-w-0 flex-1 flex-col',
+            groupedSections ? 'gap-(--section-gap)' : 'gap-4',
           )}>
           {sections.map((sectionKey) => {
             const section = schema[sectionKey];
@@ -1529,11 +1513,7 @@ export function FormShell<T>({
                         id={identity}
                         key={identity}
                         disabled={fieldDisabled}
-                        className={cn(
-                          sectionItemClass,
-                          !groupedSections && 'bg-card shadow-xs',
-                          fieldDisabled && 'pointer-events-none',
-                        )}>
+                        className={cn(sectionItemClass, fieldDisabled && 'pointer-events-none')}>
                         <SmartField
                           render={f.render}
                           value={value}
@@ -1557,10 +1537,7 @@ export function FormShell<T>({
                   if (item.kind === 'row') {
                     // Row at section level
                     return (
-                      <section
-                        id={item.id}
-                        key={item.id}
-                        className={cn(sectionItemClass, !groupedSections && 'bg-card')}>
+                      <section id={item.id} key={item.id} className={sectionItemClass}>
                         <div className={cn('flex flex-row w-full', item.gap ?? 'gap-4', item.className)}>
                           {item.fields.map((f) => {
                             const key = f.key as string;
@@ -1608,11 +1585,7 @@ export function FormShell<T>({
                     <section
                       id={group.id}
                       key={group.id}
-                      className={cn(
-                        sectionItemClass,
-                        !groupedSections && 'border-border bg-card shadow-xs',
-                        group.direction === 'horizontal' ? 'flex-row' : 'flex-col',
-                      )}>
+                      className={cn(sectionItemClass, group.direction === 'horizontal' ? 'flex-row' : 'flex-col')}>
                       <div className={cn('flex w-full flex-col', groupedSections ? 'gap-5' : 'gap-4')}>
                         {(group.title || group.label || group.description || group.requiredLicense) && (
                           <div
@@ -1620,6 +1593,9 @@ export function FormShell<T>({
                               'flex items-start justify-between gap-3',
                               !groupedSections &&
                                 '-mx-(--surface-padding) -mt-(--surface-padding) rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
+                              groupedSections &&
+                                groupHeaderDivider &&
+                                '-mx-(--surface-padding) -mb-2 border-b px-(--surface-padding) pb-3 sm:-mx-6 sm:px-6',
                             )}>
                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                               {(group.title || group.label) && (
@@ -1742,11 +1718,7 @@ export function FormShell<T>({
       </div>
 
       {/* Bottom action bar for small screens */}
-      <div
-        className={cn(
-          'sticky bottom-0 z-20 rounded-lg border p-3 shadow-sm xl:hidden',
-          groupedSections ? 'bg-sidebar' : 'bg-card',
-        )}>
+      <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 xl:hidden">
         <div className="flex flex-wrap justify-end gap-2">
           {mode === 'edit' && (
             <>

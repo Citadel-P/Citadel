@@ -19,7 +19,7 @@ export function ResourceDetailHeader({
   return (
     <header
       className={cn(
-        'flex min-w-0 flex-col gap-3 lg:flex-row',
+        'flex min-w-0 flex-col gap-3 rounded-lg border p-(--surface-padding) lg:flex-row',
         alignActions === 'start' ? 'lg:items-start' : 'lg:items-center',
         className,
       )}>

@@ -3,7 +3,7 @@ import { useId, useMemo, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import type { ContainerStatView } from '@/api/generated/api.types';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import { NETWORK_CHART_COLORS } from '@/components/custom/chart-series-colors';
 import { useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -118,7 +118,7 @@ export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { k
   return isLoading ? (
     <Skeleton className="h-56.25 w-full rounded-xl" />
   ) : (
-    <Card className="bg-background rounded-sm shadow-xs py-0">
+    <Card className={statsPanelClassName}>
       <StatsPanelHeader
         title={title}
         description={

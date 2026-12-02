@@ -33,7 +33,7 @@ export function DashboardGrid({
   if (!config || !tiles) return <UnsupportedConfiguration />;
   if (!tiles.length) {
     return (
-      <Surface className="flex min-h-60 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+      <Surface className="flex min-h-60 flex-col items-center justify-center gap-3 bg-sidebar px-6 py-10 text-center text-foreground shadow-none">
         <span
           aria-hidden="true"
           className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary">

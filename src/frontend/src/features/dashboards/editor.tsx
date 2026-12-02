@@ -283,7 +283,7 @@ export default function Editor({
   const metricCount = config.widgets.filter((w) => w.settings.kind === 'Metrics').length;
   return (
     <div
-      className="dashboard-builder"
+      className="dashboard-builder flat-form-controls"
       onBlurCapture={draft.endEdit}
       onKeyDown={(e) => {
         if (pending || e.defaultPrevented || e.nativeEvent.isComposing) return;

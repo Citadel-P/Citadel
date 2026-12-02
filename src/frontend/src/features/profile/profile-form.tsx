@@ -278,6 +278,7 @@ export function ProfileForm({
   return (
     <FormShell
       mode="edit"
+      groupHeaderDivider
       schema={schema}
       original={original}
       update={update}

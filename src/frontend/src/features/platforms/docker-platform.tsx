@@ -128,7 +128,7 @@ const DockerPlatformCard = ({
       : 'Disk usage is unavailable';
 
   return (
-    <ContentCard className="overflow-hidden">
+    <ContentCard className="overflow-hidden bg-sidebar shadow-none">
       <TooltipProvider delayDuration={200}>
         <div className="relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 p-(--surface-padding) pr-12 2xl:grid-cols-[auto_minmax(15rem,1fr)_minmax(18rem,0.9fr)_minmax(17rem,0.9fr)_auto] 2xl:items-center 2xl:gap-x-5 2xl:pr-4">
           {/* Logo + status */}
@@ -147,7 +147,7 @@ const DockerPlatformCard = ({
             <Tooltip>
               <TooltipTrigger asChild>
                 <div
-                  className={`absolute top-0 right-0 h-3 w-3 rounded-full border-2 border-card ${isOnline ? 'bg-status-success' : 'bg-status-danger'}`}
+                  className={`absolute top-0 right-0 h-3 w-3 rounded-full border-2 border-sidebar ${isOnline ? 'bg-status-success' : 'bg-status-danger'}`}
                 />
               </TooltipTrigger>
               <TooltipContent>

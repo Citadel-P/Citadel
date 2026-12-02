@@ -170,7 +170,7 @@ function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps
         </SheetDescription>
       </SheetHeader>
       <div className="pt-0 pb-4 px-4">
-        <LogViewer logs={state.logs} autoScroll={true} />
+        <LogViewer logs={state.logs} autoScroll={true} enableSearch={type !== 'Deployment' && type !== 'Stack'} />
       </div>
     </>
   );
@@ -218,7 +218,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
       </SheetHeader>
 
       <div className="p-4 pt-0 pb-2">
-        <div className="rounded-lg border shadow-xs p-4">
+        <div className="rounded-lg border p-4">
           <ActivityInfo activity={activity} />
         </div>
       </div>

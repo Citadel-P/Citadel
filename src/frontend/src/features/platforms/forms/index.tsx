@@ -1,3 +1,4 @@
+import { Activity, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
@@ -78,16 +79,19 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => (
           <PlatformForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
         ),
       },
       {
         label: 'Stats',
+        Icon: ChartNoAxesCombined,
         Content: ({ resource }) => <PlatformStatsTab platform={resource} />,
       },
       {
         label: 'Activity',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="Platform" />,
       },
     ],

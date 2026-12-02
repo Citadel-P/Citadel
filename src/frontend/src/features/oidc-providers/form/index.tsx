@@ -1,3 +1,4 @@
+import { Activity, SlidersHorizontal } from 'lucide-react';
 import { OidcProviderView, ResourceCapabilitiesView } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -31,10 +32,12 @@ export const OidcProviderFormComponents: RequiredFormComponents<OidcProviderForm
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => <OidcProviderForm mode="edit" resource={resource as OidcProviderFormResource} />,
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="OidcProvider" />,
       },
     ],

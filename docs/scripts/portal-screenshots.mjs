@@ -2,6 +2,7 @@
 // CITADEL_SCREENSHOT_OUTPUT=/tmp/citadel-portal node docs/scripts/capture-guide-screenshots.mjs portal
 import fs from "node:fs/promises";
 import path from "node:path";
+import { expectDashboardCapture } from "./readme-screenshots.mjs";
 import { saveScreenshot } from "./screenshot-output.mjs";
 
 export async function capturePortal({ page, origin, expect, data }) {
@@ -11,13 +12,18 @@ export async function capturePortal({ page, origin, expect, data }) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   for (const theme of ["light", "dark"]) {
     data.preferences.theme = theme === "dark" ? "Dark" : "Light";
-    for (const view of ["platforms", "workloads", "stacks", "networks"]) {
+    for (const [view, route, ready] of [
+      ["platforms", "/platforms", "Production Docker"],
+      ["workloads", `/stacks/edit/${data.stack.id}/`, "Storefront"],
+      ["stacks", "/stacks", "Storefront"],
+      ["networks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
+      ["dashboard", "/", data.dashboard],
+    ]) {
       if (page.url() !== "about:blank")
         await page.evaluate(() => localStorage.removeItem("sidebar-platform-id"));
-      const route = view === "platforms" ? "/platforms"
-        : view === "stacks" ? "/stacks" : `/stacks/edit/${data.stack.id}/`;
       await page.goto(origin + route, { waitUntil: "networkidle" });
-      await expect(page.getByText(view === "platforms" ? "Production Docker" : "Storefront", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(ready, { exact: true }).first()).toBeVisible();
+      if (view === "dashboard") await expectDashboardCapture(page, expect);
       if (view === "workloads") {
         await page.getByRole("tab", { name: "Services", exact: true }).click();
         await expect(page.getByText("Ready to accept connections tcp", { exact: false })).toBeVisible();

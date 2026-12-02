@@ -58,11 +58,7 @@ import { canShowCachedResource, requestErrorMessage, requestErrorStatus } from '
 import Loader from '@/components/ui/loader';
 import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 
-const groupedDeploymentActions = [
-  DeploymentActions.start,
-  DeploymentActions.stop,
-  DeploymentActions.pauseToggle,
-];
+const groupedDeploymentActions = [DeploymentActions.start, DeploymentActions.stop, DeploymentActions.pauseToggle];
 
 export const DeploymentFormComponents: RequiredFormComponents = {
   AddForm: {
@@ -73,7 +69,6 @@ export const DeploymentFormComponents: RequiredFormComponents = {
   EditForm: {
     Header: {
       alignActions: 'start',
-      className: 'rounded-lg border p-(--surface-padding)',
       Indicator: ({ resource }: { resource: DeploymentView }) => (
         <StateBadge
           indicator={<StateIndicator value={resource.status} className="mr-0" />}
@@ -119,15 +114,10 @@ export const DeploymentFormComponents: RequiredFormComponents = {
         />
       </div>
     ),
-    tabsVariant: 'underline',
     Tabs: [
       {
         label: 'Config',
-        Label: () => (
-          <>
-            <SlidersHorizontal className="hidden md:block" aria-hidden="true" /> Config
-          </>
-        ),
+        Icon: SlidersHorizontal,
         Content: ({ resource, metadataChanged }: { resource: DeploymentView; metadataChanged?: boolean }) => {
           return (
             <DeploymentForm
@@ -140,11 +130,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Container',
-        Label: () => (
-          <>
-            <Box className="hidden md:block" aria-hidden="true" /> Container
-          </>
-        ),
+        Icon: Box,
         Content: ({ resource }: { resource: DeploymentView }) => {
           return (
             <DeploymentRuntime
@@ -156,11 +142,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Bindings',
-        Label: () => (
-          <>
-            <Waypoints className="hidden md:block" aria-hidden="true" /> Bindings
-          </>
-        ),
+        Icon: Waypoints,
         disabled: (resource: DeploymentView): boolean => !hasCapability(resource, 'canViewResourceBindings'),
         Content: ({ resource }: { resource: DeploymentView }) => {
           return (
@@ -174,11 +156,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Activities',
-        Label: () => (
-          <>
-            <Activity className="hidden md:block" aria-hidden="true" /> Activities
-          </>
-        ),
+        Icon: Activity,
         Content: ({ resource }: { resource: DeploymentView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="Deployment" />;
         },

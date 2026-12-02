@@ -5,6 +5,8 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { screen, waitFor } from '@testing-library/react';
 import { EditableDescription } from './resource-form-view';
+import { Profiler } from 'react';
+import { createQueryClient } from '@/query-client-wrapper';
 
 const accountId = '019ffb55-f35e-7178-91f2-281696860dc7';
 
@@ -54,9 +56,10 @@ vi.hoisted(() => {
 });
 
 vi.mock('@/features', async () => {
-  const { useMemo, useRef, createElement } = await import('react');
+  const { useRef, createElement } = await import('react');
   const { ResourceFormView } = await import('./resource-form-view');
   const { useRead } = await import('@/lib/hooks');
+  const { usePlatformGroup } = await import('@/features/platforms/forms/hooks/usePlatformGroup');
   const item = (id: string, name: string) => ({ id, name, description: null, capabilities: { canWrite: true } });
   const components = {
     Registry: {
@@ -87,8 +90,8 @@ vi.mock('@/features', async () => {
         Header: { Indicator: () => null, ActionButtons: () => null },
         Tabs: [],
         useData: (id: string) => {
-          const resource = useMemo(() => item(id, `Platform ${id}`), [id]);
-          return { item: resource, isLoading: false };
+          const { platform, isLoading, error, refetch, isFetching } = usePlatformGroup(id);
+          return { item: platform, isLoading, error, refetch, isFetching };
         },
       },
     },
@@ -157,6 +160,11 @@ describe('ResourceForm header rename', () => {
 
 describe('ResourceForm navigation', () => {
   it('remounts data hooks when switching between resource types with different hook orders', async () => {
+    server.use(
+      http.get('*/api/v1/platforms/shared-id', () =>
+        HttpResponse.json({ id: 'shared-id', name: 'Platform shared-id' }),
+      ),
+    );
     const view = renderCitadel(
       <>
         <Link to="/platforms/edit/shared-id">Open platform</Link>
@@ -165,12 +173,12 @@ describe('ResourceForm navigation', () => {
           <Route path="/:type/edit/:id" element={<ResourceForm mode="edit" />} />
         </Routes>
       </>,
-      { route: '/deployments/edit/shared-id' },
+      { route: '/deployments/edit/shared-id', groups: { realtimeTransport: 'Disabled' } },
     );
 
     expect(view.getByText('Deployment shared-id')).toBeVisible();
     await view.user.click(view.getByRole('link', { name: 'Open platform' }));
-    expect(view.getByText('Platform shared-id')).toBeVisible();
+    expect(await view.findByText('Platform shared-id')).toBeVisible();
     await view.user.click(view.getByRole('link', { name: 'Open deployment' }));
     expect(view.getByText('Deployment shared-id')).toBeVisible();
   });
@@ -190,6 +198,27 @@ describe('ResourceForm navigation', () => {
     await view.user.click(view.getByRole('link', { name: 'Open second deployment' }));
     expect(view.getByText('Deployment second-id')).toBeVisible();
     expect(view.queryByText('Deployment first-id')).not.toBeInTheDocument();
+  });
+
+  it.each(['first read', 'cached read'])('never commits a 404 while opening a platform with a %s', async (read) => {
+    const platform = { id: 'p1', name: 'Platform one' };
+    const queryClient = createQueryClient();
+    if (read === 'cached read') queryClient.setQueryData(['getPlatfom', { id: platform.id }], { data: platform });
+    server.use(http.get('*/api/v1/platforms/p1', () => HttpResponse.json(platform)));
+    const onRender = vi.fn(() => document.querySelector('[aria-label="Error 404"]') !== null);
+
+    renderCitadel(
+      <Profiler id="platform-overview" onRender={onRender}>
+        <Routes>
+          <Route path="/:type/edit/:id" element={<ResourceForm mode="edit" />} />
+        </Routes>
+      </Profiler>,
+      { route: '/platforms/edit/p1', queryClient, groups: { realtimeTransport: 'Disabled' } },
+    );
+
+    expect(await screen.findByText(platform.name)).toBeVisible();
+    expect(onRender).toHaveBeenCalled();
+    expect(onRender).not.toHaveReturnedWith(true);
   });
 });
 

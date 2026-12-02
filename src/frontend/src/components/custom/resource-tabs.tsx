@@ -1,8 +1,8 @@
-import { useLocalStorage, useStickySentinel } from '@/lib/hooks';
+import { useLocalStorage } from '@/lib/hooks';
 import { TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { TabsWithActions as Tabs, TabActionsSlot } from './tab-actions';
 import { cn } from '@/lib/utils';
-import type { RequiredFormFields, ResourceTabElement, ResourceTabsVariant } from '@/pages/types';
+import type { RequiredFormFields, ResourceTabElement } from '@/pages/types';
 import { useSegmentTitle } from '@/lib/atoms';
 import { ReactNode, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -20,11 +20,9 @@ export const resourceTabCardContentClassName = [
 
 const getTabHash = (label: string) => label.toLowerCase().replace(/\s+/g, '-');
 
-const tabBarStyles: Record<ResourceTabsVariant, string> = {
-  bar: 'rounded-lg border bg-card',
-  card: 'rounded-t-lg border-b bg-sidebar',
-  underline: 'flex-wrap gap-y-0 rounded-lg border bg-sidebar',
-};
+export const resourceTabBarClassName = 'flex min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-sidebar';
+export const resourceTabTriggerClassName =
+  'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none px-2 after:inset-x-2 after:h-0.5 after:rounded-none data-[state=active]:text-primary sm:px-4 sm:text-sm sm:after:inset-x-4';
 
 export const ResourceTabs = <T extends RequiredFormFields>({
   localKey,
@@ -32,14 +30,12 @@ export const ResourceTabs = <T extends RequiredFormFields>({
   tabs,
   metadataChanged,
   actions,
-  variant = 'bar',
 }: {
   localKey: string;
   resource: T;
   tabs: ResourceTabElement<T>[];
   metadataChanged?: boolean;
   actions?: ReactNode;
-  variant?: ResourceTabsVariant;
 }) => {
   const [_, setSegmentTitle] = useSegmentTitle();
   const location = useLocation();
@@ -53,7 +49,6 @@ export const ResourceTabs = <T extends RequiredFormFields>({
   }, [firstTabLabel, resource?.name, setSegmentTitle]);
 
   const [activeTab, setActiveTab] = useLocalStorage(localKey, tabs[0]?.label ?? 'default');
-  const { sentinelRef, isStuck } = useStickySentinel();
   const enabledTabs = useMemo(() => tabs.filter((tab) => !(tab.disabled?.(resource) ?? false)), [tabs, resource]);
   const hashTab = useMemo(() => {
     const hash = (location.hash || window.location.hash).replace(/^#/, '');
@@ -79,59 +74,30 @@ export const ResourceTabs = <T extends RequiredFormFields>({
   };
 
   return (
-    <Tabs
-      value={effectiveActiveTab}
-      onValueChange={handleTabChange}
-      className={cn(variant === 'card' && 'scrollbar-transparent-track mt-2 gap-0 rounded-lg border bg-sidebar')}>
-      <div ref={sentinelRef} aria-hidden className="-mb-2 h-px" />
-      <div
-        className={cn(
-          'sticky top-0 right-0 left-0 z-30 flex min-w-0 items-center gap-2 overflow-hidden transition-shadow duration-200',
-          tabBarStyles[variant],
-          isStuck && variant !== 'card' && 'shadow-sm',
-        )}>
+    <Tabs value={effectiveActiveTab} onValueChange={handleTabChange}>
+      <div className={cn(resourceTabBarClassName, 'sticky top-0 z-30')}>
         <TabsList
           aria-label="Resource sections"
-          className={cn(
-            'h-auto min-w-0 overflow-x-auto border-0',
-            variant === 'underline' ? 'flex-auto gap-0 sm:gap-1' : 'flex-1 gap-1',
-          )}>
+          className="h-auto min-w-0 flex-auto gap-0 overflow-x-auto border-0 sm:gap-1">
           {tabs.map((tab) => (
             <TabsTrigger
               key={tab.label}
               value={tab.label}
               disabled={tab.disabled?.(resource) ?? false}
-              className={cn(
-                'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none after:inset-x-3 after:h-0.5 after:rounded-none',
-                variant === 'underline'
-                  ? 'px-2 after:inset-x-2 sm:px-4 sm:text-sm sm:after:inset-x-4'
-                  : 'px-4',
-                variant !== 'bar' && 'data-[state=active]:text-primary',
-                variant === 'bar' && 'data-[state=active]:bg-primary/10 data-[state=active]:hover:bg-primary/10',
-              )}>
-              {tab.Label ? <tab.Label /> : tab.label}
+              className={resourceTabTriggerClassName}>
+              {tab.Icon && <tab.Icon aria-hidden="true" />}
+              {tab.label}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabActionsSlot className={actions ? undefined : 'pr-2'} />
-        {actions && (
-          <div
-            className={cn(
-              'flex shrink-0 items-center',
-              variant === 'underline' ? 'ml-auto py-1 sm:border-l sm:pl-3' : 'pr-2',
-            )}>
-            {actions}
-          </div>
-        )}
+        {actions && <div className="ml-auto flex shrink-0 items-center py-1 sm:border-l sm:pl-3">{actions}</div>}
       </div>
 
       {tabs
         .filter((tab) => !(tab.disabled?.(resource) ?? false))
         .map((tab) => (
-          <TabsContent
-            key={tab.label}
-            value={tab.label}
-            className={variant === 'card' ? resourceTabCardContentClassName : 'mt-3'}>
+          <TabsContent key={tab.label} value={tab.label} className="scrollbar-transparent-track mt-3 min-w-0">
             <tab.Content resource={resource} metadataChanged={metadataChanged} />
           </TabsContent>
         ))}

@@ -51,14 +51,12 @@ export const Platforms = ({
       )}
       {isLoading && !items?.length && <ResourceCardsSkeleton />}
       {(!items || !items.length) && !isLoading && (
-        <EmptyState className="rounded-lg border bg-card" {...(pageEmptyState ?? { title: 'No platforms yet' })} />
+        <EmptyState className="rounded-lg border bg-sidebar" {...(pageEmptyState ?? { title: 'No platforms yet' })} />
       )}
       {(items ?? []).map(
         (platform) =>
           (platform.type === PlatformType.Docker || platform.type === PlatformType.DockerSwarm) && (
-            <div key={`${platform.id}`} className="space-y-1 rounded-sm shadow-2xs">
-              <DockerPlatform platform={platform} actions={actions} />
-            </div>
+            <DockerPlatform key={platform.id} platform={platform} actions={actions} />
           ),
       )}
     </>

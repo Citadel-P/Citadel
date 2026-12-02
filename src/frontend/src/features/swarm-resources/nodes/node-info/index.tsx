@@ -1,3 +1,4 @@
+import { Braces } from 'lucide-react';
 import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import { DockerLabelsSection } from '@/components/custom/common';
@@ -31,7 +32,7 @@ export const NodeInfoComponents: RequiredSwarmInfoComponents<SwarmNodeInfoView> 
   SubHeader: ({ resource }) => (
     <div className="flex flex-col gap-(--section-gap)">
       <StaleWarning resource={resource} />
-      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-sidebar p-(--surface-padding) sm:grid-cols-4">
         <Detail label="Role" value={resource.role} />
         <Detail label="Availability" value={resource.availability} />
         <Detail label="Engine" value={resource.engineVersion || <EmptyValue />} />
@@ -47,6 +48,7 @@ export const NodeInfoComponents: RequiredSwarmInfoComponents<SwarmNodeInfoView> 
   Tabs: [
     {
       label: 'Inspect',
+      Icon: Braces,
       disabled: (resource) => resource.capabilities?.canInspect !== true,
       Content: ({ resource }) => <NodeInspect node={resource} />,
     },

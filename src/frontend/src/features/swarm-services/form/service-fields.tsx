@@ -137,7 +137,7 @@ export const ServiceMountsField = ({
             value={mount.source}
             disabled={disabled}
             placeholder="Source"
-            className="w-full max-w-lg bg-background"
+            className="w-full max-w-lg"
             onChange={(event) => update(index, { source: event.target.value })}
           />
           <Input
@@ -145,7 +145,7 @@ export const ServiceMountsField = ({
             value={mount.target}
             disabled={disabled}
             placeholder="/container/path"
-            className="w-full max-w-lg bg-background"
+            className="w-full max-w-lg"
             onChange={(event) => update(index, { target: event.target.value })}
           />
           <Select value={mount.kind} disabled={disabled} onValueChange={(kind: MountKind) => update(index, { kind })}>

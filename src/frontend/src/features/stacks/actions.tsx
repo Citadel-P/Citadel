@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
-import { ActionConfig } from '@/components/custom/actions-builder';
+import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -52,7 +52,7 @@ const canCheckDrift = (resource: StackView) =>
   resource.platformType !== PlatformType.DockerSwarm &&
   (resource.status === StackReleaseStatus.Healthy || resource.status === StackReleaseStatus.Degraded);
 
-export const deployAction: ActionConfig<StackView, any> = {
+export const deployAction: ToggleAction<StackView, any> = {
   key: 'deployToggle',
   type: 'toggle',
   predicate: (r: StackView) => r.status !== StackReleaseStatus.Created,

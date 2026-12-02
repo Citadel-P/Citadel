@@ -257,7 +257,7 @@ export function EditorGrid({
                 <span
                   title={'Move ' + w.title}
                   aria-hidden="true"
-                  className="dashboard-grip pointer-events-none absolute right-1 top-1 z-2 rounded bg-card p-1 text-muted-foreground opacity-0 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100">
+                  className="dashboard-grip pointer-events-none absolute right-1 top-1 z-2 rounded bg-sidebar p-1 text-muted-foreground opacity-0 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100">
                   <GripVertical className="size-4" />
                 </span>
               )}

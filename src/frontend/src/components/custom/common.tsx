@@ -97,6 +97,8 @@ export const OverflowCountBadge = ({
   );
 };
 
+export const statsPanelClassName = 'rounded-lg bg-sidebar py-0 shadow-none';
+
 export const StatsPanelHeader = ({
   title,
   description,
@@ -331,7 +333,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           id={id}
           ref={triggerRef as any}
           disabled={disabled}
-          variant="ghost"
+          variant="outline"
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel ?? accessibility?.label}
@@ -339,7 +341,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           aria-invalid={accessibility?.invalid || undefined}
           data-placeholder={selectedItem ? undefined : ''}
           className={cn(
-            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background disabled:bg-muted shadow-xs border',
+            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
             className,
           )}>
           <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
@@ -503,10 +505,7 @@ export function MultiResourceSelectorField<T extends { id: string; name: string 
       }
       disabled={disabled || (read.isLoading && providedItems === undefined)}
       maxWidth="32rem"
-      className={cn(
-        'flex justify-between w-full text-sm bg-background font-normal hover:bg-background shadow-xs border',
-        className,
-      )}
+      className={cn('w-full font-normal shadow-xs', className)}
       searchable={true}
       maxCount={3}
       resetOnDefaultValueChange={true}
@@ -1173,7 +1172,7 @@ export function SelectField({
   return (
     <div className={cn('min-w-50', className)}>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger className="w-full bg-background">
+        <SelectTrigger className="w-full">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>

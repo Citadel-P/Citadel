@@ -2,11 +2,27 @@ import { act, renderHook } from '@testing-library/react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { latestLiveStat } from '@/lib/stats-buckets';
-import { useServiceStatsStream } from './useServiceStats';
+import { useRead } from '@/lib/hooks';
+import { useServiceStatsStream, useServiceStatsWindow } from './useServiceStats';
 
 const { useRealtimeGroupMock } = vi.hoisted(() => ({ useRealtimeGroupMock: vi.fn() }));
 
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: useRealtimeGroupMock }));
+vi.mock('@/lib/hooks', () => ({ useRead: vi.fn() }));
+
+it('keeps the stream inputs stable while Service history is loading', () => {
+  vi.mocked(useRead).mockReturnValue({ isLoading: true } as ReturnType<typeof useRead>);
+  const { rerender } = renderHook(() => {
+    const history = useServiceStatsWindow('platform-1', 'service-1');
+    return useServiceStatsStream('platform-1', history.observedContainerProjectionIds);
+  });
+  const initialListeners = useRealtimeGroupMock.mock.lastCall![0];
+
+  rerender();
+
+  expect(useRealtimeGroupMock.mock.lastCall![0].setupEventListeners).toBe(initialListeners.setupEventListeners);
+  expect(useRealtimeGroupMock.mock.lastCall![0].removeEventListeners).toBe(initialListeners.removeEventListeners);
+});
 
 describe('useServiceStatsStream', () => {
   beforeEach(() => useRealtimeGroupMock.mockReset());

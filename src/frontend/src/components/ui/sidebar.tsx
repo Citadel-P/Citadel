@@ -158,7 +158,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           side={side}
-          className="w-(--sidebar-width-mobile) gap-0 bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden">
+          className="w-(--sidebar-width-mobile) gap-0 p-0 [&>button]:hidden">
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
             <SheetDescription>Application navigation</SheetDescription>

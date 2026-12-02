@@ -38,7 +38,7 @@ export const SearchField = ({
         value={searchTerm}
         maxLength={maxLength}
         onChange={handleSearchChange}
-        className="bg-background placeholder:text-muted-foreground h-(--control-height) pl-3 pr-9 rounded-md text-sm"
+        className="h-(--control-height) rounded-md bg-transparent pr-9 pl-3 text-sm shadow-none placeholder:text-muted-foreground"
         aria-label={ariaLabel}
       />
       <Search className="absolute text-muted-foreground right-3 top-1/2 -translate-y-1/2 size-4 pointer-events-none" />

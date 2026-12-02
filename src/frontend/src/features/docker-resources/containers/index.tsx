@@ -111,7 +111,6 @@ const UnmanagedContainersFilter = () => {
       ariaLabel="Show unmanaged containers only"
       checked={checked}
       onCheckedChange={handleCheckedChange}
-      className="bg-transparent shadow-none"
     />
   );
 };

@@ -506,6 +506,23 @@ export async function mockScreenshotRealtime(context, snapshots = {}) {
   });
 }
 
+export async function expectDashboardCapture(page, expect) {
+  for (const title of ["CPU usage", "Memory usage"]) {
+    await expect(page.getByRole("region", { name: title }).locator(".recharts-area-curve")).toBeVisible();
+  }
+  await expect(page.getByRole("region", { name: "Deployment state" }).locator(".dashboard-state-ring")).toBeVisible();
+  const attention = page.getByRole("region", { name: "Needs attention" });
+  const recentActivity = page.getByRole("region", { name: "Recent activity" });
+  await expect(attention).toContainText("checkout-api");
+  await expect(attention.getByRole("button", { name: "View all 3 resources" })).toHaveClass(/dashboard-widget-footer/);
+  await expect(recentActivity).toContainText("orders-api");
+  await expect(recentActivity.getByText("checkout-staging", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove Production tag filter" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Storefront tag filter" })).toBeVisible();
+  const activity = await recentActivity.boundingBox();
+  expect(activity.y + activity.height).toBeLessThanOrEqual(page.viewportSize().height);
+}
+
 export async function captureReadme({
   page,
   origin,
@@ -514,12 +531,6 @@ export async function captureReadme({
   data,
 }) {
   await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height: 1000 });
-  await page.addInitScript((platformId) => {
-    if (window.location.pathname === "/") {
-      localStorage.setItem("sidebar-platform-id", JSON.stringify(platformId));
-      localStorage.setItem("sidebar-platform-expanded", "false");
-    }
-  }, data.platforms[0].id);
   for (const [name, path, ready] of [
     ["dashboard", "/", data.dashboard],
     ["dashboard-dark", "/", data.dashboard],
@@ -548,22 +559,7 @@ export async function captureReadme({
     else
       await page.goto(origin + path, { waitUntil: "networkidle" });
     await expect(page.getByText(ready, { exact: true }).first()).toBeVisible({ timeout: 15000 });
-    if (name === "dashboard" || name === "dashboard-dark") {
-      for (const title of ["CPU usage", "Memory usage"]) {
-        await expect(page.getByRole("region", { name: title }).locator(".recharts-area-curve")).toBeVisible();
-      }
-      await expect(page.getByRole("region", { name: "Deployment state" }).locator(".dashboard-state-ring")).toBeVisible();
-      const attention = page.getByRole("region", { name: "Needs attention" });
-      const recentActivity = page.getByRole("region", { name: "Recent activity" });
-      await expect(attention).toContainText("checkout-api");
-      await expect(attention.getByRole("button", { name: "View all 3 resources" })).toHaveClass(/dashboard-widget-footer/);
-      await expect(recentActivity).toContainText("orders-api");
-      await expect(recentActivity.getByText("checkout-staging", { exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Remove Production tag filter" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Remove Storefront tag filter" })).toBeVisible();
-      const activity = await recentActivity.boundingBox();
-      expect(activity.y + activity.height).toBeLessThanOrEqual(1000);
-    }
+    if (name.startsWith("dashboard")) await expectDashboardCapture(page, expect);
     if (name === "stacks") {
       await page.getByRole("tab", { name: "Services", exact: true }).click();
       await expect(

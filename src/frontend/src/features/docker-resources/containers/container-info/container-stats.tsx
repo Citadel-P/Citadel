@@ -5,7 +5,6 @@ import { filterStatsRange, statsBucketSeconds } from '@/lib/stats-range';
 import { useRead } from '@/lib/hooks';
 import { STREAMED_STATS_QUERY_OPTIONS } from '@/lib/live-stats';
 import { appendLiveStatBucket, mergeStatsBuckets } from '@/lib/stats-buckets';
-import { cn } from '@/lib/utils';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import MemoryUsage from './stats/memory-usage';
 import CpuUsage from './stats/cpu-usage';
@@ -17,7 +16,6 @@ type StatsPanelProps = {
   resource: ContainerStatsResource | undefined;
   query: StatsQueryState;
   liveStats: Omit<ContainerStatView, 'containerId'>[];
-  className?: string;
 };
 
 export type StatsQueryState = {
@@ -27,7 +25,7 @@ export type StatsQueryState = {
   range: StatsRangeState;
 };
 
-export const ContainerStatsCharts = ({ resource, query, liveStats, className }: StatsPanelProps) => {
+export const ContainerStatsCharts = ({ resource, query, liveStats }: StatsPanelProps) => {
   const combined = useCombinedStats(
     query.baseStats,
     query.range.live ? liveStats : [],
@@ -36,7 +34,7 @@ export const ContainerStatsCharts = ({ resource, query, liveStats, className }: 
   const stats = filterStatsRange(combined, query.range.bounds);
   const chartResource = query.range.live ? resource : { ...resource, state: 'Running', containerStat: stats.at(-1) };
   return (
-    <div data-slot="stats-panels" className={cn('flex flex-col gap-4', className)}>
+    <div data-slot="stats-panels" className="flex flex-col gap-4">
       <StatsChartRange range={query.range} error={query.error}>
         {!query.isLoading && stats.length === 0 ? (
           <div className="rounded-md border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
@@ -141,14 +139,7 @@ export const ContainerStats = ({ resource }: { resource: ContainerRuntimeView | 
   const query = useContainerStatsWindow(resource?.id);
   const liveStats = useLiveStats(resource, query.range);
 
-  return (
-    <ContainerStatsCharts
-      resource={resource}
-      query={query}
-      liveStats={liveStats}
-      className="[&>[data-slot=card]]:rounded-lg [&>[data-slot=card]]:bg-sidebar [&>[data-slot=card]]:shadow-none"
-    />
-  );
+  return <ContainerStatsCharts resource={resource} query={query} liveStats={liveStats} />;
 };
 
 export const DeploymentStats = ({

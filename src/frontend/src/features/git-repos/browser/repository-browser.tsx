@@ -72,7 +72,7 @@ export function RepositoryBrowser({
   const providerRepositoryUrl = useMemo(() => getSafeHttpUrl(repository.url), [repository.url]);
 
   return (
-    <div className={cn('flex min-h-[520px] flex-col overflow-hidden rounded-md border bg-background', className)}>
+    <div className={cn('flex min-h-[520px] flex-col overflow-hidden rounded-lg border bg-sidebar', className)}>
       {showToolbar && (
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
           <div className="flex min-w-0 items-center gap-2">

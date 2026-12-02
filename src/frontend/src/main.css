@@ -231,9 +231,9 @@
   :root,
   .light {
     /* Surfaces and text */
-    --background: #ffffff;
+    --background: var(--sidebar);
     --foreground: #171717;
-    --card: #ffffff;
+    --card: var(--background);
     --card-foreground: #000000;
     --secondary: #e6e6e6;
     --secondary-foreground: #171717;
@@ -290,7 +290,7 @@
     --sidebar: #fafafa;
 
     /* Code, inspection and terminal panels */
-    --code-surface: var(--color-slate-50);
+    --code-surface: #edf1f5;
     --terminal-background: #f7f8f9;
   }
 
@@ -437,6 +437,12 @@
   [type='checkbox'],
   [type='radio'] {
     @apply h-4 w-4 rounded-sm border-border bg-background checked:border-primary checked:bg-primary focus:ring-2 focus:ring-primary;
+  }
+}
+
+@utility flat-form-controls {
+  & :is([data-slot='input'], [data-slot='textarea'], button[role='combobox']):enabled:not([readonly], [aria-disabled='true']) {
+    @apply bg-transparent shadow-none;
   }
 }
 

@@ -1,3 +1,4 @@
+import { Braces, ChartNoAxesCombined, ScrollText } from 'lucide-react';
 import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -57,7 +58,7 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
           {resource.ownershipDiagnostic}
         </AlertMessage>
       )}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border bg-sidebar p-(--surface-padding) sm:grid-cols-4">
         <Detail label="Mode" value={resource.mode} />
         <Detail label="Replicas" value={`${resource.runningTaskCount}/${resource.desiredTaskCount}`} />
         <Detail label="Image" value={imageReference(resource.image) || <EmptyValue />} title={resource.image} />
@@ -72,6 +73,7 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
   Tabs: [
     {
       label: 'Logs',
+      Icon: ScrollText,
       disabled: (resource) => resource.capabilities?.canViewLogs !== true,
       Content: ({ resource }) => (
         <SwarmLogs
@@ -85,10 +87,12 @@ export const ServiceInfoComponents: RequiredSwarmInfoComponents<SwarmServiceInfo
     },
     {
       label: 'Stats',
+      Icon: ChartNoAxesCombined,
       Content: ({ resource }) => <ServiceStats service={resource} />,
     },
     {
       label: 'Inspect',
+      Icon: Braces,
       disabled: (resource) => resource.capabilities?.canInspect !== true,
       Content: ({ resource }) => <ServiceInspect service={resource} />,
     },

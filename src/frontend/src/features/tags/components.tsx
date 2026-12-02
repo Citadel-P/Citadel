@@ -360,7 +360,7 @@ export const SwitchFilter = ({
 }) => (
   <div
     className={cn(
-      'inline-flex h-(--control-height) items-center gap-2 rounded-sm border bg-background px-2.5 shadow-xs',
+      'inline-flex h-(--control-height) items-center gap-2 rounded-sm border bg-transparent px-2.5',
       className,
     )}>
     <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} aria-label={ariaLabel} />

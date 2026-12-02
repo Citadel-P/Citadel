@@ -426,7 +426,7 @@ export const PlatformForm = ({
   if (isPlatformsLoading) return <p role="status">Loading platforms...</p>;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 xl:grow">
       {validationErrors && <AlertMessage type="warning">{validationErrors}</AlertMessage>}
 
       <FormShell

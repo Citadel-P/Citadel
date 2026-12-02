@@ -45,7 +45,6 @@ const ContainerNameSuffix = ({ resource }: { resource: ContainerDetailsView }) =
 export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDetailsView> = {
   Header: {
     Icon: Box,
-    className: 'rounded-lg border p-(--surface-padding)',
     Status: ({ resource }) => (
       <StateBadge
         indicator={<StateIndicator value={resource.state} className="mr-0" kind="container" />}
@@ -60,15 +59,10 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
   SubHeader: ({ resource }) => {
     return <ContainerOverview container={resource} />;
   },
-  tabsVariant: 'underline',
   Tabs: [
     {
       label: 'Logs',
-      Label: () => (
-        <>
-          <ScrollText aria-hidden="true" /> Logs
-        </>
-      ),
+      Icon: ScrollText,
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canViewLogs'),
       Content: ({ resource }) => (
         <ContainerLogs containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id} />
@@ -76,11 +70,7 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Inspect',
-      Label: () => (
-        <>
-          <Braces aria-hidden="true" /> Inspect
-        </>
-      ),
+      Icon: Braces,
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canInspect'),
       Content: ({ resource }) => (
         <ContainerInspect containerId={resource?.id} resourceId={(resource as ContainerDetailsView)?.resourceId} />
@@ -88,11 +78,7 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Terminal',
-      Label: () => (
-        <>
-          <Terminal aria-hidden="true" /> Terminal
-        </>
-      ),
+      Icon: Terminal,
       disabled: (resource: ContainerRuntimeView) =>
         resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal'),
       Content: ({ resource }) => (
@@ -106,11 +92,7 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Stats',
-      Label: () => (
-        <>
-          <ChartNoAxesCombined aria-hidden="true" /> Stats
-        </>
-      ),
+      Icon: ChartNoAxesCombined,
       Content: ({ resource }) => <ContainerStats resource={resource} />,
     },
   ],

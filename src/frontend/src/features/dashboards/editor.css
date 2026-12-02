@@ -19,14 +19,14 @@
   grid-area: toolbar;
   padding: 1rem var(--content-padding-x);
   border-bottom: 1px solid var(--border);
-  background: var(--card);
+  background: var(--sidebar);
 }
 
 .dashboard-builder-canvas {
   grid-area: canvas;
   min-width: 0;
   padding: 0.25rem;
-  background: var(--background);
+  background: var(--sidebar);
 }
 
 .dashboard-builder-panel {
@@ -35,7 +35,7 @@
   flex-direction: column;
   min-width: 0;
   max-height: 70dvh;
-  background: var(--card);
+  background: var(--sidebar);
   border-bottom: 1px solid var(--border);
 }
 
@@ -67,7 +67,6 @@
 
 .dashboard-editor-grid .dashboard-edit-tile {
   border-radius: var(--radius);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 6%, transparent);
 }
 .dashboard-edit-tile > header {
   border-radius: inherit;
@@ -112,15 +111,15 @@
 
 .dashboard-builder-canvas[data-editing='true'] {
   padding: 0.5rem;
-  background-color: color-mix(in srgb, var(--muted) 32%, var(--background));
+  background-color: color-mix(in srgb, var(--muted) 32%, var(--sidebar));
 }
 .dashboard-edit-tools [aria-pressed='true'],
 .dashboard-edit-tools [aria-expanded='true'] {
-  background: color-mix(in srgb, var(--primary) 10%, var(--card));
+  background: color-mix(in srgb, var(--primary) 10%, var(--sidebar));
   color: var(--primary);
 }
 .dashboard-inspector-bar {
-  background: color-mix(in srgb, var(--primary) 4%, var(--card));
+  background: color-mix(in srgb, var(--primary) 4%, var(--sidebar));
 }
 .dashboard-inspector-identity {
   display: grid;
@@ -135,17 +134,14 @@
   height: 3.4rem;
 }
 .dashboard-widget-thumbnail {
-  background: linear-gradient(145deg, color-mix(in srgb, currentColor 11%, var(--card)), var(--card));
+  background: linear-gradient(145deg, color-mix(in srgb, currentColor 11%, var(--sidebar)), var(--sidebar));
 }
 .dashboard-library-item {
-  background: var(--card);
+  background: var(--sidebar);
 }
 .dashboard-library-item:is(:hover, :focus-within) {
   border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
-  background: color-mix(in srgb, var(--primary) 3%, var(--card));
-}
-.dashboard-editor-grid .dashboard-edit-tile[data-selected='true'] {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--selection-color) 17%, transparent);
+  background: color-mix(in srgb, var(--primary) 3%, var(--sidebar));
 }
 .dashboard-selection-size {
   position: absolute;
@@ -251,7 +247,6 @@
 .dashboard-editor-grid .dashboard-edit-tile.react-draggable-dragging {
   z-index: 4;
   opacity: 0.5;
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 .dashboard-column-ruler > span[data-covered='true'] {
   color: var(--primary);

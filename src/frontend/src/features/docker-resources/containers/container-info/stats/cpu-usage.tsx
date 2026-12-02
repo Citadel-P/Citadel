@@ -12,7 +12,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from '@/components/ui/chart';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ReactNode, useMemo } from 'react';
@@ -126,7 +126,7 @@ const CpuUsage = ({
   return isLoading ? (
     <Skeleton className="h-56.25 w-full rounded-xl" />
   ) : (
-    <Card className="bg-background rounded-sm shadow-xs py-0">
+    <Card className={statsPanelClassName}>
       <CpuUsageHeader container={container} controls={controls} />
       <CardContent className="px-2 sm:px-6">
         <ChartContainer config={chartConfig} className="aspect-auto h-62.5 w-full">

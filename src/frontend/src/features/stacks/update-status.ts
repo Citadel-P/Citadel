@@ -92,7 +92,8 @@ export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewComm
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
-  return gitState?.currentCommitSha ? gitState : null;
+  const currentCommitSha = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
+  return gitState && currentCommitSha ? { ...gitState, currentCommitSha } : null;
 };
 
 export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {

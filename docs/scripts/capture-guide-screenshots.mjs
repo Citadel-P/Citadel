@@ -456,6 +456,14 @@ await context.route("**/api/v1/**", async (route) => {
 });
 await mockScreenshotRealtime(context, snapshots);
 const page = await context.newPage();
+if (readmeData) {
+  await page.addInitScript((platformId) => {
+    if (window.location.pathname === "/") {
+      localStorage.setItem("sidebar-platform-id", JSON.stringify(platformId));
+      localStorage.setItem("sidebar-platform-expanded", "false");
+    }
+  }, readmeData.platforms[0].id);
+}
 await page.clock.setFixedTime(new Date(capturedAt));
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(15000);

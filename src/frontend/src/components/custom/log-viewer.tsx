@@ -59,6 +59,7 @@ interface LogViewerProps {
   timeStamps?: boolean;
   allowWrap?: boolean;
   onClear?: () => void;
+  enableSearch?: boolean;
   containerFilters?: string[];
   enableContainerFilter?: boolean;
 }
@@ -378,6 +379,7 @@ export const LogViewer = memo(
     timeStamps: enableTimestamps = false,
     allowWrap = false,
     onClear,
+    enableSearch = true,
     containerFilters,
     enableContainerFilter,
   }: LogViewerProps) => {
@@ -501,7 +503,7 @@ export const LogViewer = memo(
       virtualizer.elementsCache.forEach((row) => virtualizer.measureElement(row));
     }, [virtualizer, wrapLines, showTimestamps, filteredLogs, width]);
 
-    const search = query.trim().toLowerCase();
+    const search = enableSearch ? query.trim().toLowerCase() : '';
     const matches = useMemo(() => findMatches(filteredLogs, search), [filteredLogs, search]);
     const matchingRows = useMemo(() => new Set(matches), [matches]);
     const currentMatch = Math.max(0, matches.indexOf(selectedLine));
@@ -574,7 +576,11 @@ export const LogViewer = memo(
               <div className="py-4 text-muted-foreground italic">{emptyMessage}</div>
             )}
           </div>
-          <div className="sticky top-0 flex shrink-0 flex-col gap-2 p-2">
+          <div
+            className={cn(
+              'sticky top-0 flex shrink-0 flex-col gap-2 p-2',
+              !enableSearch && !enableTimestamps && !availableContainers.length && !allowWrap && !onClear && 'hidden',
+            )}>
             {enableTimestamps && (
               <QuickAction
                 label="Timestamps"
@@ -601,25 +607,27 @@ export const LogViewer = memo(
             {onClear && (
               <QuickAction label="Clear Console" icon={<Eraser className="h-3.5 w-3.5" />} onClick={onClear} />
             )}
-            <div className="relative">
-              {searchOpen && (
-                <LogSearch
-                  query={query}
-                  current={currentMatch}
-                  total={matches.length}
-                  onQueryChange={setQuery}
-                  onStep={stepMatch}
-                  onClose={closeSearch}
+            {enableSearch && (
+              <div className="relative">
+                {searchOpen && (
+                  <LogSearch
+                    query={query}
+                    current={currentMatch}
+                    total={matches.length}
+                    onQueryChange={setQuery}
+                    onStep={stepMatch}
+                    onClose={closeSearch}
+                  />
+                )}
+                <QuickAction
+                  ref={searchButtonRef}
+                  label="Search logs"
+                  icon={<Search className="h-3.5 w-3.5" />}
+                  active={searchOpen}
+                  onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
                 />
-              )}
-              <QuickAction
-                ref={searchButtonRef}
-                label="Search logs"
-                icon={<Search className="h-3.5 w-3.5" />}
-                active={searchOpen}
-                onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-              />
-            </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -6,12 +6,14 @@ import {
   ActivityEventType,
   ActivityResourceType,
   ActivityStatus,
+  AutoUpdateStatus,
   DeploymentStatus,
   DeploymentView,
   LatestActivityView,
   PlatformStatus,
   UpdateBehavior,
 } from '@/api/generated/api.types';
+import { renderCitadel } from '@/test/render-citadel';
 import { DeploymentFormComponents } from './index';
 
 const SubHeader = DeploymentFormComponents.EditForm!.SubHeader!;
@@ -38,6 +40,25 @@ function deployment(status: DeploymentStatus, activity = failedApply) {
     spec: { updateBehavior: UpdateBehavior.Disabled },
   } as DeploymentView;
 }
+
+it('emphasizes Redeploy only while an image update is available', () => {
+  const ActionButtons = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const resource = { ...deployment(DeploymentStatus.Healthy), name: 'web' };
+  const { rerender } = renderCitadel(<ActionButtons resource={resource} />);
+  const redeploy = () => screen.getByRole('button', { name: 'Redeploy' });
+  expect(redeploy()).toHaveAttribute('data-variant', 'outline');
+
+  const autoUpdateState = { status: AutoUpdateStatus.UpdateAvailable, lastCheckedAt: failedApply.createdAt };
+  rerender(<ActionButtons resource={{ ...resource, autoUpdateState }} />);
+  expect(redeploy()).toHaveAttribute('data-variant', 'default');
+
+  rerender(
+    <ActionButtons
+      resource={{ ...resource, autoUpdateState: { ...autoUpdateState, status: AutoUpdateStatus.UpToDate } }}
+    />,
+  );
+  expect(redeploy()).toHaveAttribute('data-variant', 'outline');
+});
 
 describe('deployment activity header', () => {
   it.each([null, { ...failedApply, status: ActivityStatus.Success }])(

@@ -480,7 +480,7 @@ function BuildRunLogsSheet({
               autoScroll
               allowWrap
               timeStamps
-              className="h-[min(48dvh,440px)] max-h-none bg-background"
+              className="h-[min(48dvh,440px)] max-h-none"
             />
           </div>
         </div>

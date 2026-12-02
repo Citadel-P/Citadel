@@ -14,7 +14,7 @@ import { useGitRepoGroup } from './hooks/useGitRepoGroup';
 import { ActivityAlertZone } from '@/components/custom/task-sheet';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { truncate } from '@/lib/truncate';
-import { GitCommitHorizontalIcon } from 'lucide-react';
+import { GitCommitHorizontalIcon, Activity, SlidersHorizontal } from 'lucide-react';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { GitRepositoryBrowseAction } from '../browser/browser-dialog';
@@ -66,6 +66,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({
           resource,
           metadataChanged,
@@ -84,6 +85,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }: { resource: AuthorizedGitRepositoryView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="GitRepository" />;
         },

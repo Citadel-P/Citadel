@@ -157,7 +157,7 @@ function useThemeEditor() {
       inherit: true,
       rules: [],
       colors: {
-        'editor.background': '#f8fafc',
+        'editor.background': '#edf1f5',
       },
     });
   }, []);
