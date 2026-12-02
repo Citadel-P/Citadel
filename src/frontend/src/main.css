@@ -350,7 +350,7 @@
   :root,
   .light,
   .dark {
-    --popover: var(--background);
+    --popover: var(--sidebar);
     --popover-foreground: var(--foreground);
     --surface: var(--card);
     --surface-subtle: color-mix(in oklab, var(--muted) 55%, transparent);
@@ -437,6 +437,20 @@
   [type='checkbox'],
   [type='radio'] {
     @apply h-4 w-4 rounded-sm border-border bg-background checked:border-primary checked:bg-primary focus:ring-2 focus:ring-primary;
+  }
+}
+
+@utility scrollbar-transparent-track {
+  scrollbar-color: color-mix(in oklab, var(--foreground) 30%, transparent) transparent;
+
+  @supports selector(::-webkit-scrollbar) {
+    /* Keep the width and thumb from the shared WebKit scrollbar styles. */
+    scrollbar-color: auto;
+
+    &::-webkit-scrollbar,
+    & *::-webkit-scrollbar {
+      background-color: transparent;
+    }
   }
 }
 

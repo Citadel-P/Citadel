@@ -155,7 +155,7 @@ export function ImageUpdateStatus({
         role="region"
         aria-label="Image update details"
         align="start"
-        className="max-h-96 w-96 max-w-[calc(100vw-2rem)] overflow-auto border-border bg-background p-4 shadow-lg">
+        className="max-h-96 w-96 max-w-[calc(100vw-2rem)] overflow-auto border-border p-4 shadow-lg">
         <h4 className="mb-3 text-sm font-medium">Update status</h4>
         {entries}
       </HoverCardContent>

@@ -46,7 +46,8 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
                 <ResourceDetailHeader
                   icon={<Icon className="size-5" />}
                   actionsLabel={`${type} actions`}
-                  actions={<Header.ActionButtons resource={resource} />}>
+                  actions={<Header.ActionButtons resource={resource} />}
+                  className={Header.className}>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <PageTitle>{resource.name}</PageTitle>
                     {Header.Status ? (
@@ -68,11 +69,14 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
                   )}
                 </ResourceDetailHeader>
                 {Components.SubHeader && <Components.SubHeader resource={resource} />}
-                <ResourceTabs
-                  localKey={`${type}-info-${resourceId}`}
-                  resource={resource as any}
-                  tabs={Components.Tabs}
-                />
+                {!!Components.Tabs?.length && (
+                  <ResourceTabs
+                    localKey={`${type}-info-${resourceId}`}
+                    resource={resource as any}
+                    tabs={Components.Tabs}
+                    variant={Components.tabsVariant ?? 'card'}
+                  />
+                )}
                 {Components.Footer && <Components.Footer resource={resource} />}
               </>
             )

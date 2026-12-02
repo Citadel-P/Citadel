@@ -413,6 +413,13 @@ export const MonacoEditor = ({
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       fontLigatures: true,
       letterSpacing: 0.5,
+      ...(readOnly && {
+        stickyScroll: { enabled: false },
+        scrollbar: { useShadows: false },
+        hideCursorInOverviewRuler: true,
+        overviewRulerBorder: false,
+        overviewRulerLanes: 0,
+      }),
     }),
     [folding, fontSize, minimap, readOnly],
   );

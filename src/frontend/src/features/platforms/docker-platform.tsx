@@ -441,7 +441,7 @@ const CompactTagSummary = ({ tags }: { tags?: ResourcesTagsTagSummary[] | null }
           <OverflowCountBadge count={hiddenCount} title={`${hiddenCount} more tags`} />
         </div>
       </HoverCardTrigger>
-      <HoverCardContent className="flex w-fit max-w-80 flex-col gap-2 bg-background p-3 text-xs">
+      <HoverCardContent className="flex w-fit max-w-80 flex-col gap-2 p-3 text-xs">
         {tags.map((tag) => (
           <div key={tag.id} className="flex min-w-0 items-center gap-2">
             <span

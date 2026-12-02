@@ -216,13 +216,20 @@ function ModePanel({ mode }: { mode: 'light' | 'dark' }) {
       </Section>
 
       <Section title="Controls" note="Height follows density; corners follow radius.">
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="Buttons on the workspace surface"
+          className="flex flex-wrap items-center gap-2 rounded-md border bg-sidebar p-3">
           <Button>Primary</Button>
           <Button variant="secondary">Secondary</Button>
           <Button variant="outline">Outline</Button>
           <Button variant="ghost">Ghost</Button>
-          <Button variant="destructive">Delete</Button>
+          <Button variant="destructive-outline">Delete</Button>
+          <Button variant="destructive">Confirm delete</Button>
           <Button variant="link">Link</Button>
+          <Button variant="outline" disabled>
+            Disabled
+          </Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Badge>Default</Badge>

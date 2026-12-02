@@ -581,7 +581,7 @@ const ResourceBindingDialog = ({
                     <SelectTrigger className="w-55" aria-label="Source">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-background">
+                    <SelectContent>
                       <SelectItem value={ENV_DELIVERY_MODE}>Environment variable</SelectItem>
                       <SelectItem value={MOUNTED_FILE_DELIVERY_MODE}>Mounted file</SelectItem>
                     </SelectContent>
@@ -815,17 +815,12 @@ export const ResourceBindingAddDropdown = ({
 }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        className="bg-primary hover:bg-primary/80 hover:text-primary-foreground text-primary-foreground h-9">
+      <Button type="button" variant="outline" size="sm" disabled={disabled} className="h-9">
         Add Binding
         <ChevronDown className="size-3.5" />
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="min-w-40 bg-background">
+    <DropdownMenuContent align="end" className="min-w-40">
       <DropdownMenuItem onClick={onAddVariable}>
         <Variable className="size-3.5" />
         Add variable
@@ -1030,7 +1025,7 @@ export const CreateSecretDialog = ({
                 <SelectTrigger className="w-55" aria-label="Source">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-background">
+                <SelectContent>
                   <SelectItem value="internal">Internal encrypted</SelectItem>
                   <SelectItem value="vault">Vault-compatible KV v2</SelectItem>
                 </SelectContent>

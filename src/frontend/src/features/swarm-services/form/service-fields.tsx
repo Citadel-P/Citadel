@@ -66,7 +66,7 @@ export const ServicePortsField = ({
             <SelectTrigger aria-label={`Protocol ${index + 1}`}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="bg-background">
+            <SelectContent>
               <SelectItem value="tcp">TCP</SelectItem>
               <SelectItem value="udp">UDP</SelectItem>
               <SelectItem value="sctp">SCTP</SelectItem>
@@ -79,7 +79,7 @@ export const ServicePortsField = ({
             <SelectTrigger aria-label={`Publish mode ${index + 1}`}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="bg-background">
+            <SelectContent>
               <SelectItem value={PortPublishMode.Ingress}>Ingress</SelectItem>
               <SelectItem value={PortPublishMode.Host}>Host</SelectItem>
             </SelectContent>
@@ -152,7 +152,7 @@ export const ServiceMountsField = ({
             <SelectTrigger className="w-30" aria-label={`Mount type ${index + 1}`}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="bg-background">
+            <SelectContent>
               <SelectItem value={MountKind.Volume}>
                 <CitadelIcons.Volume aria-hidden="true" className="size-4 text-muted-foreground" />
                 Volume

@@ -2,9 +2,7 @@ import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { Network } from 'lucide-react';
 import type { NetworkView } from '@/api/generated/api.types';
-import { TabActions } from '@/components/custom/tab-actions';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { NetworkDetailsSheet } from '../network-details-sheet';
 
@@ -16,25 +14,17 @@ export function NetworkMapAction({ network }: { network: NetworkView }) {
 
   return (
     <>
-      <TabActions>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              ref={trigger}
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8 shrink-0 text-muted-foreground"
-              aria-label="View connections"
-              aria-haspopup="dialog"
-              aria-expanded={open}
-              onClick={() => setOpen(true)}>
-              <Network className="size-4" aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>View connections</TooltipContent>
-        </Tooltip>
-      </TabActions>
+      <Button
+        ref={trigger}
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}>
+        <Network className="size-4" aria-hidden="true" />
+        View connections
+      </Button>
       {open && (
         <NetworkDetailsSheet
           network={network}

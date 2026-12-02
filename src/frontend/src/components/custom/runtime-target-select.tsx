@@ -23,7 +23,7 @@ export const RuntimeTargetSelect = ({
     <SelectTrigger aria-label={ariaLabel} className="h-8 min-w-42 rounded-sm bg-background shadow-xs">
       <SelectValue placeholder={placeholder} />
     </SelectTrigger>
-    <SelectContent className="bg-background">
+    <SelectContent>
       <SelectGroup>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled}>

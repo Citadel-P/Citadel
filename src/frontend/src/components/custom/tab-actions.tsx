@@ -10,11 +10,17 @@ const TabActionsContext = createContext<{
 
 /** Scope actions to the nearest tab group, including nested resource tabs. */
 export function TabsWithActions(props: ComponentProps<typeof Tabs>) {
+  return (
+    <TabActionsScope>
+      <Tabs {...props} />
+    </TabActionsScope>
+  );
+}
+
+export function TabActionsScope({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
-    <TabActionsContext.Provider value={{ target, setTarget }}>
-      <Tabs {...props} />
-    </TabActionsContext.Provider>
+    <TabActionsContext.Provider value={{ target, setTarget }}>{children}</TabActionsContext.Provider>
   );
 }
 

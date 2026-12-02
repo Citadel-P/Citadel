@@ -6,7 +6,17 @@ import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { RequiredFormComponents, ResourceFormDataHookResult, RequiredFormFields } from '@/pages/types';
+import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
+import {
+  Activity,
+  Box,
+  Braces,
+  ChartNoAxesCombined,
+  ScrollText,
+  SlidersHorizontal,
+  Terminal,
+  Waypoints,
+} from 'lucide-react';
 import { DeploymentForm } from './form';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { DeploymentActions } from './actions';
@@ -26,8 +36,9 @@ import {
   ResourceControlState,
   UpdateBehavior,
 } from '@/api/generated/api.types';
-import { TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TabsWithActions as Tabs, TabActionsSlot } from '@/components/custom/tab-actions';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
+import { resourceTabCardContentClassName } from '@/components/custom/resource-tabs';
 import { DeploymentInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
 import { formatId, normalizeDockerId } from '@/lib/utils';
 import { DeploymentContainerInfoTable } from '@/features/docker-resources/containers/container-info/container-info-table';
@@ -47,6 +58,12 @@ import { canShowCachedResource, requestErrorMessage, requestErrorStatus } from '
 import Loader from '@/components/ui/loader';
 import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 
+const groupedDeploymentActions = [
+  DeploymentActions.start,
+  DeploymentActions.stop,
+  DeploymentActions.pauseToggle,
+];
+
 export const DeploymentFormComponents: RequiredFormComponents = {
   AddForm: {
     Content: () => {
@@ -55,21 +72,25 @@ export const DeploymentFormComponents: RequiredFormComponents = {
   },
   EditForm: {
     Header: {
-      Indicator: ({ resource }: { resource: RequiredFormFields }) => {
-        return (
-          <StateBadge
-            indicator={<StateIndicator value={(resource as DeploymentView).status} className="mr-0" />}
-            value={(resource as DeploymentView).status}
-            isProcessing={(resource as DeploymentView).controlState === ResourceControlState.Processing}
+      alignActions: 'start',
+      className: 'rounded-lg border p-(--surface-padding)',
+      Indicator: ({ resource }: { resource: DeploymentView }) => (
+        <StateBadge
+          indicator={<StateIndicator value={resource.status} className="mr-0" />}
+          value={resource.status}
+          isProcessing={resource.controlState === ResourceControlState.Processing}
+        />
+      ),
+      ActionButtons: ({ resource }) => (
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
+          <GenericActionBarButtons
+            resource={resource}
+            standaloneActions={[DeploymentActions.deployToggle]}
+            actions={groupedDeploymentActions}
           />
-        );
-      },
-      ActionButtons: ({ resource }) => {
-        const groupedActions = Object.values(DeploymentActions).filter(
-          (action) => action !== DeploymentActions.checkUpdates,
-        );
-        return <GenericActionBarButtons resource={resource} actions={groupedActions} />;
-      },
+          <DeploymentActions.delete resource={resource} />
+        </div>
+      ),
       Tags: ({ resource }: { resource: DeploymentView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ResourceHeaderTagsEditor
@@ -89,7 +110,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       return <DeploymentSubHeader latestActivity={resource.latestActivityView ?? null} deployment={resource} />;
     },
     TabActions: ({ resource }: { resource: DeploymentView }) => (
-      <div className="flex items-center gap-3">
+      <div role="group" aria-label="Deployment diagnostics" className="flex items-center gap-1.5">
         <WorkloadNetworkAction resource={resource} kind="Deployment" />
         <WorkloadHealthCard resource={resource} kind="Deployment" triggerVariant="icon" />
         <ResourceBackupIndicator
@@ -98,9 +119,15 @@ export const DeploymentFormComponents: RequiredFormComponents = {
         />
       </div>
     ),
+    tabsVariant: 'underline',
     Tabs: [
       {
         label: 'Config',
+        Label: () => (
+          <>
+            <SlidersHorizontal className="hidden md:block" aria-hidden="true" /> Config
+          </>
+        ),
         Content: ({ resource, metadataChanged }: { resource: DeploymentView; metadataChanged?: boolean }) => {
           return (
             <DeploymentForm
@@ -113,6 +140,11 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Container',
+        Label: () => (
+          <>
+            <Box className="hidden md:block" aria-hidden="true" /> Container
+          </>
+        ),
         Content: ({ resource }: { resource: DeploymentView }) => {
           return (
             <DeploymentRuntime
@@ -124,6 +156,11 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Bindings',
+        Label: () => (
+          <>
+            <Waypoints className="hidden md:block" aria-hidden="true" /> Bindings
+          </>
+        ),
         disabled: (resource: DeploymentView): boolean => !hasCapability(resource, 'canViewResourceBindings'),
         Content: ({ resource }: { resource: DeploymentView }) => {
           return (
@@ -137,6 +174,11 @@ export const DeploymentFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Activities',
+        Label: () => (
+          <>
+            <Activity className="hidden md:block" aria-hidden="true" /> Activities
+          </>
+        ),
         Content: ({ resource }: { resource: DeploymentView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="Deployment" />;
         },
@@ -324,7 +366,7 @@ const DeploymentRuntime = ({ deployment }: { deployment: DeploymentView }) => {
   }
 
   return (
-    <div className="flex w-full flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-(--section-gap)">
       {(!online || error) && (
         <AlertMessage
           type="warning"
@@ -378,7 +420,7 @@ const RuntimeView = ({
   disabled?: boolean;
 }) => {
   return (
-    <div className="flex flex-col gap-4 w-full">
+    <div className="flex w-full min-w-0 flex-col gap-(--section-gap)">
       {summary && (
         <DeploymentContainerInfoTable
           summary={summary}
@@ -401,7 +443,7 @@ const RuntimeView = ({
           }}
         />
       )}
-      <RuntimeTabs
+      <RuntimeDiagnostics
         containerInfo={containerInfo}
         containerId={containerId}
         deploymentId={deploymentId}
@@ -413,7 +455,7 @@ const RuntimeView = ({
   );
 };
 
-const RuntimeTabs = ({
+const RuntimeDiagnostics = ({
   containerInfo,
   containerId,
   deploymentId,
@@ -432,51 +474,55 @@ const RuntimeTabs = ({
   const canViewLogs = liveAvailable && hasCapability(deployment, 'canViewLogs');
   const canInspect = liveAvailable && hasCapability(deployment, 'canInspect');
   const terminalDisabled = disabled || !hasCapability(deployment, 'canOpenTerminal');
-  const defaultValue = canViewLogs ? 'logs' : canInspect ? 'inspect' : terminalDisabled ? 'stats' : 'terminal';
-  const [selected, setSelected] = useState(() => initialRuntimeTab(defaultValue, canViewLogs));
-  const allowed = { logs: canViewLogs, inspect: canInspect, terminal: !terminalDisabled, stats: true };
-  const activeTab = allowed[selected as keyof typeof allowed] ? selected : defaultValue;
+  const views = [
+    { value: 'logs', label: 'Logs', icon: ScrollText, disabled: !canViewLogs },
+    { value: 'inspect', label: 'Inspect', icon: Braces, disabled: !canInspect },
+    { value: 'terminal', label: 'Terminal', icon: Terminal, disabled: terminalDisabled },
+    { value: 'stats', label: 'Stats', icon: ChartNoAxesCombined, disabled: false },
+  ];
+  const defaultView = views.find((view) => !view.disabled)?.value ?? 'stats';
+  const [selected, setSelected] = useState(() => initialRuntimeTab(defaultView, canViewLogs));
+  const activeView = views.some((view) => view.value === selected && !view.disabled) ? selected : defaultView;
 
   return (
-    <Tabs value={activeTab} onValueChange={setSelected} className="w-full">
-      <div className="flex min-w-0 items-center gap-2 border-b">
-        <TabsList className="min-w-0 flex-1 overflow-x-auto border-0">
-          <TabsTrigger value="logs" disabled={!canViewLogs}>
-            Logs
-          </TabsTrigger>
-          <TabsTrigger value="inspect" disabled={!canInspect}>
-            Inspect
-          </TabsTrigger>
-          <TabsTrigger value="terminal" disabled={terminalDisabled}>
-            Terminal
-          </TabsTrigger>
-          <TabsTrigger value="stats">Stats</TabsTrigger>
-        </TabsList>
-        <TabActionsSlot />
+    <TabActionsScope>
+      <div className="scrollbar-transparent-track min-w-0 rounded-lg border bg-sidebar shadow-xs">
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <Select value={activeView} onValueChange={setSelected}>
+            <SelectTrigger aria-label="Container view" className="h-8 w-32 text-xs shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              {views.map(({ value, label, icon: Icon, disabled }) => (
+                <SelectItem key={value} value={value} disabled={disabled}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <TabActionsSlot />
+        </div>
+        <div className={resourceTabCardContentClassName}>
+          {activeView === 'logs' && (
+            <DeploymentLogs key={`${deploymentId}:${nid}`} containerId={nid} deploymentId={deploymentId} />
+          )}
+          {activeView === 'inspect' && (
+            <DeploymentInspect key={deploymentId} deploymentId={deploymentId} resourceId={deployment.containerId} />
+          )}
+          {activeView === 'terminal' && (
+            <DeploymentExec
+              key={`${deploymentId}:${nid}`}
+              containerId={nid}
+              deploymentId={deploymentId}
+              disabled={disabled}
+            />
+          )}
+          {activeView === 'stats' && (
+            <DeploymentStats key={deploymentId} resource={containerInfo} deploymentId={deploymentId} />
+          )}
+        </div>
       </div>
-      {canViewLogs && (
-        <TabsContent value="logs" className="mt-2 w-full">
-          <DeploymentLogs key={`${deploymentId}:${nid}`} containerId={nid} deploymentId={deploymentId} />
-        </TabsContent>
-      )}
-      {canInspect && (
-        <TabsContent value="inspect" className="mt-2 w-full">
-          <DeploymentInspect key={deploymentId} deploymentId={deploymentId} resourceId={deployment.containerId} />
-        </TabsContent>
-      )}
-      {!terminalDisabled && (
-        <TabsContent value="terminal" className="mt-2 w-full">
-          <DeploymentExec
-            key={`${deploymentId}:${nid}`}
-            containerId={nid}
-            deploymentId={deploymentId}
-            disabled={disabled}
-          />
-        </TabsContent>
-      )}
-      <TabsContent value="stats" className="mt-2 w-full">
-        <DeploymentStats key={deploymentId} resource={containerInfo} deploymentId={deploymentId} />
-      </TabsContent>
-    </Tabs>
+    </TabActionsScope>
   );
 };

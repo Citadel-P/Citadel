@@ -2,8 +2,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { NetworkView } from '@/api/generated/api.types';
-import { TabsWithActions, TabActionsSlot } from '@/components/custom/tab-actions';
-import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { NetworkMapAction } from './network-map-action';
 
 const inspection = vi.hoisted(() => vi.fn(() => ({ isLoading: false })));
@@ -24,30 +22,16 @@ function renderAction(resource = network) {
   return render(
     <MemoryRouter initialEntries={['/platforms/platform-a/networks/network-id/?dockerNodeId=node-a']}>
       <Routes>
-        <Route
-          path="/platforms/:platformId/networks/:resourceId"
-          element={
-            <TabsWithActions defaultValue="Inspect">
-              <div>
-                <TabsList>
-                  <TabsTrigger value="Inspect">Inspect</TabsTrigger>
-                </TabsList>
-                <TabActionsSlot />
-              </div>
-              <NetworkMapAction network={resource} />
-            </TabsWithActions>
-          }
-        />
+        <Route path="/platforms/:platformId/networks/:resourceId" element={<NetworkMapAction network={resource} />} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-it('opens the scoped sheet from the tab action and restores focus on close', async () => {
+it('opens the scoped sheet from the details page and restores focus on close', async () => {
   renderAction();
   const user = userEvent.setup();
   const trigger = screen.getByRole('button', { name: 'View connections' });
-  expect(screen.getByRole('tablist')).not.toContainElement(trigger);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await user.click(trigger);
   expect(await screen.findByText('Network diagram')).toBeVisible();

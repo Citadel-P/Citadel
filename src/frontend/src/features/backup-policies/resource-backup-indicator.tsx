@@ -192,7 +192,7 @@ export function BackupCoveragePopover({
           if (event.target instanceof Node && trigger.current?.contains(event.target)) event.preventDefault();
         }}>
         <div className="flex flex-wrap items-center gap-3 border-b bg-muted/20 px-4 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
             <Icon className={cn('size-4', className)} aria-hidden="true" />
           </span>
           <h2 id={titleId} className="text-sm font-semibold">

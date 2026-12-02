@@ -95,14 +95,14 @@ export const ResourceHeader = ({
           role="region"
           aria-label={`${title ?? defaultTitle} filters`}
           className={cn(
-            'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs',
-            joined && 'relative -mb-(--section-gap) rounded-b-none border-b-muted',
+            'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border p-3',
+            joined ? 'relative -mb-(--section-gap) rounded-b-none border-border bg-sidebar' : 'bg-card shadow-xs',
           )}>
           {showSearch && (
             <SearchField
               key={searchKey}
               placeholder={`Search ${searchLabel}…`}
-              className="mb-0 w-full sm:w-72"
+              className={cn('mb-0 w-full sm:w-72', joined && '[&_input]:bg-transparent [&_input]:shadow-none')}
               onSearch={onSearch}
             />
           )}

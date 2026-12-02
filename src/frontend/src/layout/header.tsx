@@ -68,7 +68,7 @@ function HeaderAccountMenu() {
           </span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72 p-2 bg-background">
+      <DropdownMenuContent align="end" className="w-72 p-2">
         <DropdownMenuLabel className="px-2 py-2">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
@@ -120,7 +120,7 @@ export function AlertBell() {
           ) : null}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-96 max-w-[calc(100vw-1rem)] overflow-hidden bg-background p-0">
+      <DropdownMenuContent align="end" className="w-96 max-w-[calc(100vw-1rem)] overflow-hidden p-0">
         <DropdownMenuLabel className="flex items-center justify-between gap-3 px-4 py-3">
           <span className="min-w-0">
             <span className="block text-sm font-semibold">Alerts</span>

@@ -122,7 +122,7 @@ function ColorField({ value, onChange }: { value: string; onChange: (color: stri
             <ChevronsUpDown className="size-4 opacity-50" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0 bg-background">
+        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
           <Command filter={colorSearchFilter}>
             <CommandInput placeholder="Search colors..." />
             <CommandList className="max-h-72 overscroll-contain" onWheel={(event) => event.stopPropagation()}>

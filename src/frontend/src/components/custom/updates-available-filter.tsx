@@ -33,6 +33,7 @@ export const UpdatesAvailableFilter = () => {
       label="Updates available"
       checked={updatesAvailableOnly}
       onCheckedChange={setUpdatesAvailableOnly}
+      className="bg-transparent shadow-none"
     />
   );
 };

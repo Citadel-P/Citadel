@@ -163,7 +163,7 @@ function LogSearch({
           onClose();
         }
       }}
-      className="absolute top-0 right-full z-10 mr-2 w-[min(18rem,calc(100vw-8rem))] animate-in rounded-md bg-background shadow-md duration-200 fade-in slide-in-from-right-8 motion-reduce:animate-none">
+      className="absolute top-0 right-full z-10 mr-2 w-[min(18rem,calc(100vw-8rem))] animate-in rounded-md bg-popover shadow-md duration-200 fade-in slide-in-from-right-8 motion-reduce:animate-none">
       <Input
         ref={inputRef}
         aria-label="Search logs"
@@ -316,7 +316,7 @@ function LogContainerFilter({
           <TooltipContent side="left">Container filter</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" side="left" className="w-64 p-2 bg-background">
+      <PopoverContent align="end" side="left" className="w-64 p-2">
         <div className="px-2 pb-2 text-xs font-medium text-muted-foreground">Containers</div>
         <div className="max-h-64 overflow-auto">
           {containers.map((container) => {
@@ -547,7 +547,7 @@ export const LogViewer = memo(
     }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, wrapLines, showTimestamps]);
 
     return (
-      <div className="h-full overflow-hidden rounded-md border">
+      <div data-slot="log-viewer" className="h-full overflow-hidden rounded-md border">
         <div
           ref={scrollRef}
           onScroll={handleScroll}

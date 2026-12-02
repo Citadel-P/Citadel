@@ -757,7 +757,7 @@ const CredentialsPanel = ({
                   <SelectTrigger id="service-account-token-expiration" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-background">
+                  <SelectContent>
                     {expirationPresets.map((days) => (
                       <SelectItem key={days} value={String(days)}>
                         {days} days

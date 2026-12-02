@@ -40,7 +40,7 @@ export const DropdownActions = ({ items }: DropdownActionsProps) => (
         <MoreHorizontal className="h-4 w-4" />
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-38 drop-shadow-md shadow-custom bg-background pt-2 pb-2">
+    <DropdownMenuContent align="end" className="w-38 drop-shadow-md shadow-custom pt-2 pb-2">
       {items.map((action) => (
         <div key={action.id}>
           {action.separatorBefore && <DropdownMenuSeparator />}
@@ -119,7 +119,7 @@ export const RowActionDropdown = <T,>({
 
       <DropdownMenuContent
         align="end"
-        className="w-38 bg-background py-2"
+        className="w-38 py-2"
         onCloseAutoFocus={(event) => {
           // The confirmation owns focus; the closing menu must not reclaim it.
           if (openingConfirmation.current) event.preventDefault();

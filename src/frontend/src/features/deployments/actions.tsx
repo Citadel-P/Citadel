@@ -6,7 +6,7 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { DeploymentStatus, DeploymentView, ResourceControlState } from '@/api/generated/api.types';
 import { Ban, Pause, Play, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
-import { ActionConfig } from '@/components/custom/actions-builder';
+import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
 
 export const useVariables = (resources: DeploymentView | DeploymentView[]) => ({
   data: Array.isArray(resources) ? resources.map((r) => r.id) : [resources.id],
@@ -14,7 +14,7 @@ export const useVariables = (resources: DeploymentView | DeploymentView[]) => ({
 
 export const isProcessing = (resource: DeploymentView) => resource.controlState === ResourceControlState.Processing;
 
-export const deployAction: ActionConfig<DeploymentView, any> = {
+export const deployAction: ToggleAction<DeploymentView, any> = {
   key: 'deployToggle',
   type: 'toggle',
   predicate: (r: DeploymentView) => r.status !== DeploymentStatus.Created,

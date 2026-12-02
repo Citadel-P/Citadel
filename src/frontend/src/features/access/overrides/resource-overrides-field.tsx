@@ -495,7 +495,7 @@ export const ResourceOverridesField = ({
                         <SelectTrigger className="w-full max-w-full">
                           <SelectValue placeholder="Select level" />
                         </SelectTrigger>
-                        <SelectContent className="bg-background">
+                        <SelectContent>
                           {row.permissionLevel && (
                             <SelectItem value={row.permissionLevel}>{row.permissionLevel}</SelectItem>
                           )}
@@ -626,7 +626,7 @@ export const ResourceOverridesField = ({
                               <SelectTrigger className="w-40">
                                 <SelectValue placeholder="Select level" />
                               </SelectTrigger>
-                              <SelectContent className="bg-background">
+                              <SelectContent>
                                 {availableLevels.map((level) => (
                                   <SelectItem key={level} value={level}>
                                     {level}

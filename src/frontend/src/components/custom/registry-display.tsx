@@ -20,7 +20,7 @@ export function RegistryDisplay({
               <span>{registry.name}</span>
             </div>
           </HoverCardTrigger>
-          <HoverCardContent className="flex flex-col gap-3 p-3 text-sm bg-background w-fit">
+          <HoverCardContent className="flex flex-col gap-3 p-3 text-sm w-fit">
             <a
               className="flex items-center justify-center gap-1 hover:underline"
               href={registry.registryHost === '' ? 'https://hub.docker.com' : 'https://' + registry.registryHost}

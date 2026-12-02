@@ -1069,7 +1069,7 @@ const StackRuntimeTargetFilter = ({
           <TooltipContent side="left">{tooltip}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" side="left" className="w-64 bg-background p-2">
+      <PopoverContent align="end" side="left" className="w-64 p-2">
         <div className="px-2 pb-2 text-xs font-medium text-muted-foreground">{label}</div>
         <div className="max-h-64 overflow-auto">
           {options.map((option) => {

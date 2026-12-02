@@ -444,7 +444,7 @@ const StackMetricControls = ({
         <SelectTrigger className="h-8 w-48 rounded-sm bg-background shadow-none">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="bg-background">
+        <SelectContent>
           <SelectItem value={ALL_CONTAINERS}>All services</SelectItem>
           {containers.map((container) => (
             <SelectItem key={container.id} value={container.id}>

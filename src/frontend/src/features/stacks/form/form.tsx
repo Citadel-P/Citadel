@@ -690,7 +690,7 @@ const GitDiscoveredPathsField = ({
               <span className="text-xs">Discover Paths</span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 p-1 bg-background">
+          <PopoverContent align="start" className="w-80 p-1">
             {!canDiscover ? <p className="px-2 py-2 text-sm text-muted-foreground">{unavailableMessage}</p> : null}
 
             {discoveryError ? <p className="px-2 py-2 text-sm text-destructive">{discoveryError.message}</p> : null}

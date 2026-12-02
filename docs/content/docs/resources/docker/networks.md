@@ -88,7 +88,9 @@ or connect your reverse proxy when the application needs access from outside it.
 
 ## Inspect or remove a network
 
-Use **Inspect** to review the driver, address allocation, and attached containers.
+Expand **Network overview** for the driver, scope, and address summary.
+The sections below show visible attachments and the full address allocation.
+Select **View connections** next to **Visible attachments** to open the network map.
 If applications cannot communicate, check that they share the intended network
 and use the application's container port.
 

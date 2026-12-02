@@ -14,7 +14,7 @@ import { ContainerExec } from './container-exec';
 import { SystemContainerBadge } from '../system-container-badge';
 import { useAppContext } from '@/lib/context/app-context';
 import { UnmanagedResourceIcon } from '@/components/custom/common';
-import { Box } from 'lucide-react';
+import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 
 const groupedContainerInfoActions = Object.values(ContainerInfoActions).filter(
   (action) => action !== ContainerInfoActions.adopt && action !== ContainerInfoActions.importStack,
@@ -45,6 +45,7 @@ const ContainerNameSuffix = ({ resource }: { resource: ContainerDetailsView }) =
 export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDetailsView> = {
   Header: {
     Icon: Box,
+    className: 'rounded-lg border p-(--surface-padding)',
     Status: ({ resource }) => (
       <StateBadge
         indicator={<StateIndicator value={resource.state} className="mr-0" kind="container" />}
@@ -59,9 +60,15 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
   SubHeader: ({ resource }) => {
     return <ContainerOverview container={resource} />;
   },
+  tabsVariant: 'underline',
   Tabs: [
     {
       label: 'Logs',
+      Label: () => (
+        <>
+          <ScrollText aria-hidden="true" /> Logs
+        </>
+      ),
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canViewLogs'),
       Content: ({ resource }) => (
         <ContainerLogs containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id} />
@@ -69,6 +76,11 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Inspect',
+      Label: () => (
+        <>
+          <Braces aria-hidden="true" /> Inspect
+        </>
+      ),
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canInspect'),
       Content: ({ resource }) => (
         <ContainerInspect containerId={resource?.id} resourceId={(resource as ContainerDetailsView)?.resourceId} />
@@ -76,17 +88,29 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Terminal',
+      Label: () => (
+        <>
+          <Terminal aria-hidden="true" /> Terminal
+        </>
+      ),
       disabled: (resource: ContainerRuntimeView) =>
         resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal'),
       Content: ({ resource }) => (
-        <ContainerExec
-          containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id}
-          disabled={resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal')}
-        />
+        <div className="overflow-hidden rounded-lg border">
+          <ContainerExec
+            containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id}
+            disabled={resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal')}
+          />
+        </div>
       ),
     },
     {
       label: 'Stats',
+      Label: () => (
+        <>
+          <ChartNoAxesCombined aria-hidden="true" /> Stats
+        </>
+      ),
       Content: ({ resource }) => <ContainerStats resource={resource} />,
     },
   ],

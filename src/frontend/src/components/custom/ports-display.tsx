@@ -55,7 +55,7 @@ export function PortsDisplay({
           <OverflowCountBadge className="bg-transparent px-0" count={hiddenCount} title={`${hiddenCount} more ports`} />
         </div>
       </HoverCardTrigger>
-      <HoverCardContent className="flex w-fit max-w-100 flex-col gap-3 bg-background p-3 text-xs">
+      <HoverCardContent className="flex w-fit max-w-100 flex-col gap-3 p-3 text-xs">
         {visibleBindings.map((port) => (
           <div key={`${port.containerPort}:${port.hostPort}`} className="flex flex-col gap-1">
             <button

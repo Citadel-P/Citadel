@@ -67,7 +67,7 @@ export function ResourceFilterDropdown({
           {label}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className={cn('w-72 p-0 bg-background', contentClassName)}>
+      <PopoverContent align="end" className={cn('w-72 p-0', contentClassName)}>
         <Command filter={filter}>
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList className="max-h-72 overscroll-contain" onWheel={(event) => event.stopPropagation()}>

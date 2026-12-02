@@ -201,7 +201,7 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
       <HoverCardTrigger asChild>
         <div className="inline-flex cursor-default items-center">{trigger}</div>
       </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-72 p-4 shadow-lg border-border bg-background">
+      <HoverCardContent align="start" className="w-72 p-4 shadow-lg border-border">
         <div className="flex justify-between items-start mb-4">
           <div className="space-y-1">
             <h4 className="text-sm font-medium leading-none text-foreground">{deployment.imageName}</h4>

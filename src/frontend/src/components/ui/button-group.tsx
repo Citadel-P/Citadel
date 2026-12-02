@@ -5,7 +5,14 @@ import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 
 const buttonGroupVariants = cva(
-  "flex w-fit items-stretch [&>*]:focus-visible:z-10 [&>*]:focus-visible:relative [&>[data-slot=select-trigger]:not([class*='w-'])]:w-fit [&>input]:flex-1 has-[select[aria-hidden=true]:last-child]:[&>[data-slot=select-trigger]:last-of-type]:rounded-r-md has-[>[data-slot=button-group]]:gap-2",
+  [
+    "flex w-fit items-stretch [&>*]:focus-visible:z-10 [&>*]:focus-visible:relative [&>[data-slot=select-trigger]:not([class*='w-'])]:w-fit [&>input]:flex-1 has-[select[aria-hidden=true]:last-child]:[&>[data-slot=select-trigger]:last-of-type]:rounded-r-md has-[>[data-slot=button-group]]:gap-2",
+    '[&_[data-slot=button][data-variant=outline]]:outline-1',
+    '[&_[data-slot=button][data-variant=outline]]:-outline-offset-1',
+    '[&_[data-slot=button][data-variant=outline]]:outline-solid',
+    '[&_[data-slot=button][data-variant=outline]]:outline-transparent',
+    '[&_[data-slot=button][data-variant=outline]:not(:disabled,[aria-disabled=true]):hover]:outline-muted-foreground/50',
+  ],
   {
     variants: {
       orientation: {

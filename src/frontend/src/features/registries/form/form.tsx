@@ -80,7 +80,7 @@ const RegistryKindSelector = ({ value, onChange, disabled }: any) => {
         </SelectValue>
       </SelectTrigger>
 
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(registryInfo).map(([key, info]) => (
           <SelectItem key={key} value={key}>
             <div className="flex items-center gap-2">

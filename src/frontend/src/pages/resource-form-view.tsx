@@ -202,6 +202,8 @@ const EditFormContent = ({
         canEditTitle={canWrite && Header.canEditTitle !== false}
         canEditDescription={canWrite && Header.canEditDescription !== false}
         showDescription={Header.showDescription}
+        alignActions={Header.alignActions}
+        className={Header.className}
         item={item}
         Indicator={Header.Indicator}
         Tags={Header.Tags}
@@ -216,6 +218,7 @@ const EditFormContent = ({
         tabs={tabs}
         metadataChanged={metadatChanged}
         actions={Components.TabActions && <Components.TabActions resource={item} />}
+        variant={Components.tabsVariant}
       />
       <TaskSheet type={type} />
     </>
@@ -250,6 +253,8 @@ type EditHeaderProps<T> = {
   canEditTitle?: boolean;
   canEditDescription?: boolean;
   showDescription?: boolean;
+  alignActions?: 'center' | 'start';
+  className?: string;
   item: T;
   Indicator: React.ComponentType<{ resource: T }>;
   Tags?: React.ComponentType<{ resource: T }>;
@@ -263,6 +268,8 @@ const EditHeader = <T extends RequiredFormFields>({
   canEditTitle = true,
   canEditDescription = true,
   showDescription = true,
+  alignActions,
+  className,
   item,
   Indicator,
   Tags,
@@ -272,7 +279,11 @@ const EditHeader = <T extends RequiredFormFields>({
 }: EditHeaderProps<T>) => {
   const Icon = CitadelIcons[type] ?? Pencil;
   return (
-    <ResourceDetailHeader icon={<Icon className="size-5" />} actions={<Actions resource={item} />}>
+    <ResourceDetailHeader
+      icon={<Icon className="size-5" />}
+      actions={<Actions resource={item} />}
+      alignActions={alignActions}
+      className={className}>
       <EditableTitle
         value={item.name}
         readOnly={!canEditTitle}

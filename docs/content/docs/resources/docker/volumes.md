@@ -78,7 +78,9 @@ an existing policy. See [backup coverage](/resources/backups) for details.
 
 ## Inspect and remove a volume
 
-Use **Inspect** to review metadata and attached containers. Before **Delete**,
+Expand **Volume overview** for the storage driver, size when reported by Docker,
+and backup coverage when available. The sections below show attached containers,
+driver options, and labels. Before **Delete**,
 confirm that the data is no longer needed or that you have a usable backup.
 Deleting a volume removes its stored data.
 

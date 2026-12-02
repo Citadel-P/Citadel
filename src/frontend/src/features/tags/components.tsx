@@ -212,7 +212,7 @@ export const TagPicker = ({
             <span className="sr-only">{addLabel}</span>
           </Button>
         </PopoverTrigger>
-        <PopoverContent align={align} className="w-72 p-0 bg-background">
+        <PopoverContent align={align} className="w-72 p-0">
           <Command filter={tagSearchFilter}>
             <CommandInput placeholder="Search tags..." />
             <CommandList className="max-h-72 overscroll-contain" onWheel={(event) => event.stopPropagation()}>

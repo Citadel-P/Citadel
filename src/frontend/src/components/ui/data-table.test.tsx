@@ -103,7 +103,7 @@ describe('DataTable styling', () => {
     render(<DataTable columns={columns} data={[{ id: 'stack', name: 'Stack' }]} isLoading={false} />);
 
     const table = screen.getByRole('table');
-    expect(table.closest('[data-slot="table-container"]')).toHaveClass('rounded-lg', 'border', 'bg-card');
+    expect(table.closest('[data-slot="table-container"]')).toHaveClass('rounded-lg', 'border', 'bg-sidebar');
 
     screen.getAllByRole('columnheader').forEach((header) => {
       expect(header).toHaveClass('h-(--table-row-height)', 'text-xs', 'font-semibold');

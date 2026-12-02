@@ -105,7 +105,7 @@ export const RegularResourceView = <T,>({ Components, type, showTaskSheet = true
         className={cn(
           'flex flex-col gap-(--section-gap)',
           joined &&
-            '[&_[data-slot=table-container]]:rounded-t-none [&_[data-slot=table-container]]:border-t-0 [&_[data-slot=table-container]]:shadow-xs [&_[data-slot=table-header]_tr]:bg-sidebar!',
+            '[&_[data-slot=table-container]]:rounded-t-none [&_[data-slot=table-container]]:border-t-0 [&_[data-slot=table-header]_tr]:bg-sidebar!',
         )}>
         <ResourceHeader
           type={type}

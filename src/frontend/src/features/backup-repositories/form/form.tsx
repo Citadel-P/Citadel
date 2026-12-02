@@ -433,7 +433,7 @@ export function RepositoryTypeSelector({
           )}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(repositoryTypes).map(([key, info]) => (
           <SelectItem key={key} value={key}>
             <div className="flex items-center gap-2">

@@ -650,7 +650,7 @@ const PlatformTypeSelector = ({
         <SelectValue>{selected.label}</SelectValue>
       </SelectTrigger>
 
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(platformTypeInfo).map(([key, info]) => (
           <SelectItem key={key} value={key}>
             <div className="flex flex-col">
@@ -695,7 +695,7 @@ const ConnectorTypeSelector = ({
         </SelectValue>
       </SelectTrigger>
 
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(connectorInfo).map(([key, info]) => {
           const Icon = info.icon;
           const isLocal = key === PlatformConnectorType.Local;

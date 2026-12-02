@@ -351,7 +351,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
 
       <PopoverContent
         align={align}
-        className="w-full max-w-lg p-0 bg-background"
+        className="w-full max-w-lg p-0"
         style={contentWidth ? { width: `${contentWidth}px` } : undefined}>
         <Command shouldFilter={false} defaultValue={selectedItem?.name ?? '__none__'}>
           <CommandInput
@@ -1176,7 +1176,7 @@ export function SelectField({
         <SelectTrigger className="w-full bg-background">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
-        <SelectContent className="bg-background">
+        <SelectContent>
           {selectableLabel ? (
             <>
               <SelectItem value="All">

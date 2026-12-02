@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { getDeploymentUpdateCheckDisabledReason, hasDeploymentUpdateAvailable } from '../update-status';
 
 export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>()
-  .addAction(deployAction)
+  .addAction({ ...deployAction, secondary: { ...deployAction.secondary, emphasized: true } })
   .addAction(startAction)
   .addAction(stopAction)
   .addAction(pauseAction)

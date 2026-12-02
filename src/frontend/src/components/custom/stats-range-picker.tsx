@@ -36,9 +36,7 @@ export function StatsRangePicker({
             next === 'today' || next === 'yesterday' ? { kind: next } : { kind: 'relative', minutes: Number(next) },
           )
         }>
-        <SelectTrigger
-          aria-label={label}
-          className={cn('h-8 w-36 bg-background text-xs shadow-none', triggerClassName)}>
+        <SelectTrigger aria-label={label} className={cn('h-8 w-36 text-xs shadow-none', triggerClassName)}>
           {icon}
           <SelectValue />
         </SelectTrigger>

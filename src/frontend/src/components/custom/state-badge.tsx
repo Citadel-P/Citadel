@@ -32,7 +32,7 @@ export const StateBadge = ({
       className={cn(
         'min-h-6 gap-1.5 leading-4',
         statusBadgeClass[isProcessing ? 'info' : (tone ?? resolveBadgeTone(value, kind))],
-        kind === 'health' && 'min-h-5 gap-1 border-transparent bg-transparent px-1.5 py-0 font-normal',
+        kind === 'health' && 'min-h-5 gap-1 border-transparent bg-transparent px-0 py-0 font-normal',
         className,
       )}>
       {isProcessing ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : indicator}

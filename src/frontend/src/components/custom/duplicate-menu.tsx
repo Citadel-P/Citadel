@@ -74,7 +74,7 @@ function DuplicateMenuItems({ onSelect, disabled, dataDisabledReason }: Duplicat
         disabled={disabled}
         onSelect={() => onSelect('configuration')}
         className="items-start gap-3 rounded-md p-3 transition-colors motion-reduce:transition-none">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-primary">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted/40 text-primary">
           <FileSliders className="size-4 text-primary" aria-hidden="true" />
         </span>
         <span className="min-w-0 space-y-1">
@@ -89,7 +89,7 @@ function DuplicateMenuItems({ onSelect, disabled, dataDisabledReason }: Duplicat
         disabled={disabled || dataUnavailable}
         onSelect={() => onSelect('data')}
         className="items-start gap-3 rounded-md p-3 transition-colors data-[disabled]:text-muted-foreground data-[disabled]:opacity-100 motion-reduce:transition-none">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted/40">
           <Database
             className={`size-4 ${dataUnavailable ? 'text-muted-foreground' : 'text-primary'}`}
             aria-hidden="true"
