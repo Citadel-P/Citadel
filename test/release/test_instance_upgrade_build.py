@@ -39,6 +39,38 @@ class LifecycleBuildTests(unittest.TestCase):
         return runner.build('runtime:local', runner.SOURCE, self.directory,
                             source_root=self.source)
 
+    def test_isolated_scenarios_share_pinned_fixture_images(self):
+        first = runner.LocalUpgrade('runtime:local', self.directory)
+        first.reuse_fixture_images = True
+        second = runner.LocalUpgrade('runtime:local', self.directory)
+        second.reuse_fixture_images = True
+        images = (runner.registration.POSTGRES, runner.registration.REGISTRY)
+        tags = tuple(image.split('@')[0] + ':citadel-fixture-cache' for image in images)
+        def save_images(*args, stdout=None, **kwargs):
+            if args[:2] == ('image', 'save'):
+                stdout.write(b'fixture archive')
+
+        def load_images(*args, stdin=None, **kwargs):
+            if args[:2] == ('image', 'load'):
+                self.assertEqual(stdin.read(), b'fixture archive')
+
+        with patch.object(runner.registration.Fixture, 'pull_fixture_images') as pull, \
+             patch.object(first, 'docker', side_effect=save_images) as save, \
+             patch.object(second, 'docker', side_effect=load_images) as load:
+            first.pull_fixture_images(True)
+            second.pull_fixture_images(True)
+        pull.assert_called_once_with(True)
+        self.assertEqual([call.args for call in save.call_args_list], [
+            ('image', 'tag', images[0], tags[0]),
+            ('image', 'tag', images[1], tags[1]),
+            ('image', 'save', *tags),
+        ])
+        self.assertEqual([call.args for call in load.call_args_list], [
+            ('image', 'load'),
+            ('image', 'inspect', images[0]),
+            ('image', 'inspect', images[1]),
+        ])
+
     def test_pinned_builder_uses_selected_checkout_and_maps_its_artifact(self):
         with patch.object(runner.registration, 'run', side_effect=self.docker), \
              patch.object(runner.subprocess, 'run', return_value=
