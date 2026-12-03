@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import {
   ResourceType,
   PlatformType,
@@ -407,7 +408,7 @@ export const ResourceOverridesField = ({
     <div className="space-y-3">
       <Button
         variant="outline"
-        className="w-full max-w-100 flex flex-row gap-2"
+        className="w-full max-w-lg flex flex-row gap-2"
         disabled={!canExpandAccess}
         aria-describedby={!canExpandAccess ? 'resource-overrides-license' : undefined}
         onClick={() => openDialogWithDraft(effectiveSelectedType)}>
@@ -494,7 +495,7 @@ export const ResourceOverridesField = ({
                         <SelectTrigger className="w-full max-w-full">
                           <SelectValue placeholder="Select level" />
                         </SelectTrigger>
-                        <SelectContent className="bg-background">
+                        <SelectContent>
                           {row.permissionLevel && (
                             <SelectItem value={row.permissionLevel}>{row.permissionLevel}</SelectItem>
                           )}
@@ -517,7 +518,9 @@ export const ResourceOverridesField = ({
                           />
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">{row.permissionLevel ? 'No capabilities' : '—'}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {row.permissionLevel ? 'No capabilities' : <EmptyValue />}
+                        </p>
                       )}
                     </TableCell>
                     <ResourceActionsCell
@@ -623,7 +626,7 @@ export const ResourceOverridesField = ({
                               <SelectTrigger className="w-40">
                                 <SelectValue placeholder="Select level" />
                               </SelectTrigger>
-                              <SelectContent className="bg-background">
+                              <SelectContent>
                                 {availableLevels.map((level) => (
                                   <SelectItem key={level} value={level}>
                                     {level}
@@ -648,7 +651,9 @@ export const ResourceOverridesField = ({
                                 disabled={isResourcesLoading}
                               />
                             ) : (
-                              <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : '—'}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {currentLevel ? 'No capabilities' : <EmptyValue />}
+                              </p>
                             )}
                           </TableCell>
                         </TableRow>

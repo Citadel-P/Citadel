@@ -283,7 +283,7 @@ export default function Editor({
   const metricCount = config.widgets.filter((w) => w.settings.kind === 'Metrics').length;
   return (
     <div
-      className="dashboard-builder"
+      className="dashboard-builder flat-form-controls"
       onBlurCapture={draft.endEdit}
       onKeyDown={(e) => {
         if (pending || e.defaultPrevented || e.nativeEvent.isComposing) return;
@@ -407,7 +407,11 @@ export default function Editor({
                   value={config.rangeMinutes}
                   change={(rangeMinutes) => draft.change({ config: { ...config, rangeMinutes } })}
                 />
-                <ScopeField value={config.tags} change={(tags) => draft.change({ config: { ...config, tags } })} />
+                <ScopeField
+                  label="Tags:"
+                  value={config.tags}
+                  change={(tags) => draft.change({ config: { ...config, tags } })}
+                />
                 <div className="ms-auto flex items-center gap-2">
                   {dirty && (
                     <Badge

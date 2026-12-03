@@ -1,3 +1,4 @@
+import { ByteSize } from '@/features/tags/components';
 import { ImageReferenceDialog, type ImageReferenceAction } from './reference-actions';
 import { ImageUpdateStatus } from './update-status';
 import { ImageUsedBy } from './used-by';
@@ -8,7 +9,6 @@ import { StockFeatures, ColumnDef, type CellContext } from '@tanstack/react-tabl
 import { Checkbox } from '@/components/ui/checkbox';
 import { truncate } from '@/lib/truncate';
 import { useMemo, useState } from 'react';
-import { byteTransform } from '@/lib/bytes.helper';
 import { Link, useParams } from 'react-router';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { formatId } from '@/lib/utils';
@@ -158,7 +158,7 @@ const columns = (
   {
     accessorKey: 'size',
     header: ({ column }) => <SortableCell cellName="Size" column={column} />,
-    cell: ({ row }) => <span className="">{byteTransform(row.original.size, 2)}</span>,
+    cell: ({ row }) => <ByteSize value={row.original.size} />,
     sortFn: (rowA, rowB) => (rowA.original.size < rowB.original.size ? 1 : -1),
   },
   {

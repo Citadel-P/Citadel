@@ -3653,3 +3653,5 @@ CREATE INDEX ix_alertevents_unresolved_resource ON alertevents (resourceid)
 
 CREATE INDEX ix_swarmtasks_running_service ON swarmtaskprojections (platformid, dockerserviceid)
     WHERE NOT isstale AND lower(state) = 'running' AND lower(desiredstate) = 'running';
+
+ALTER TABLE userpreferences ALTER COLUMN radius SET DEFAULT 'Small';

@@ -1,3 +1,4 @@
+import { parseCitadelDate } from '@/lib/date-time';
 import {
   AutoUpdateStatus,
   ImageUpdateState,
@@ -91,7 +92,8 @@ export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewComm
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
-  return gitState?.currentCommitSha ? gitState : null;
+  const currentCommitSha = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
+  return gitState && currentCommitSha ? { ...gitState, currentCommitSha } : null;
 };
 
 export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {
@@ -116,7 +118,7 @@ export const getLatestStackUpdateCheckTime = (stack: StackView): number | undefi
   ];
 
   return candidates
-    .map((value) => (value ? new Date(value).getTime() : Number.NaN))
+    .map((value) => parseCitadelDate(value)?.getTime() ?? Number.NaN)
     .filter((value) => !Number.isNaN(value))
     .sort((a, b) => b - a)[0];
 };

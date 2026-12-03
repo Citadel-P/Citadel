@@ -9,6 +9,7 @@ export const SecretComponents: RegularResourceComponents = {
   emptyState: { title: 'No secrets found', description: 'The Swarm manager returned no secrets.' },
   Icon: KeyRound,
   header: {
+    joined: true,
     title: 'Secrets',
     subtitle: 'Secret metadata only. Citadel never reads or returns secret data.',
     showAdd: true,

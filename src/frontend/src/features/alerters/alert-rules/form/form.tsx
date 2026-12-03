@@ -1,3 +1,4 @@
+import { formatActivityEvent } from '@/lib/utils';
 import {
   AlertResourceType,
   AlertResourceScope,
@@ -52,6 +53,8 @@ type AlertRuleFormResource = AlertRuleFormInput & {
 };
 
 type AlertRuleFormInput = AlertRuleInput | PatchAlertRuleInput;
+
+const alertTypeOptions = Object.fromEntries(Object.values(AlertType).map((type) => [type, formatActivityEvent(type)]));
 
 export const AlertRuleForm = ({
   mode,
@@ -149,12 +152,15 @@ export const AlertRuleForm = ({
               defineField({
                 key: 'type',
                 label: 'Alert Type',
-                description: 'The type of event that triggers this alert.',
+                description:
+                  mode === 'edit'
+                    ? 'The event that triggers this alert. It is fixed after creation.'
+                    : 'The type of event that triggers this alert.',
                 required: true,
                 disabled: mode === 'edit',
                 render: (value, set) => (
                   <ItemSelector
-                    collection={AlertType}
+                    collection={alertTypeOptions}
                     value={value}
                     disabled={mode === 'edit'}
                     onChange={(v: AlertType) =>
@@ -208,6 +214,7 @@ export const AlertRuleForm = ({
               defineField({
                 key: 'severity',
                 label: 'Severity',
+                disabled: advancedFieldsDisabled,
                 description: 'How critical this alert is.',
                 required: true,
                 render: (val, set) => (
@@ -265,6 +272,7 @@ export const AlertRuleForm = ({
                     defineField<AlertRuleFormInput, 'threshold'>({
                       key: 'threshold',
                       label: 'Threshold',
+                      disabled: advancedFieldsDisabled,
                       required: true,
                       description: 'The percentage that must be exceeded to trigger the alert.',
                       validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),
@@ -283,6 +291,7 @@ export const AlertRuleForm = ({
                     defineField<AlertRuleFormInput, 'requiredMatches'>({
                       key: 'requiredMatches',
                       label: 'Required Matches',
+                      disabled: advancedFieldsDisabled,
                       required: true,
                       description: 'Number of consecutive matches before the alert fires.',
                       validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),
@@ -404,7 +413,7 @@ export const AlertRuleForm = ({
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 xl:grow">
       {!hasAdvancedAlerting ? (
         <AlertMessage type="info" title="Advanced alerting">
           <LicensedFeatureDescription requiredLicense="Team">
@@ -594,7 +603,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
     <div className="space-y-3">
       <Button
         variant="outline"
-        className="w-full max-w-100 flex flex-row gap-2"
+        className="w-full max-w-lg flex flex-row gap-2"
         disabled={disabled}
         onClick={handleDialogOpen}>
         <Plus className="h-3 w-3" /> Add Window

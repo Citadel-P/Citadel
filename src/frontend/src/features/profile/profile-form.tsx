@@ -169,7 +169,7 @@ export function ProfileForm({
                   <TimezoneSelectField
                     value={value ?? getBrowserTimezone()}
                     onChange={(timeZone) => set({ timeZone })}
-                    className="w-full max-w-100"
+                    className="w-full max-w-lg"
                   />
                 ),
               }),
@@ -185,7 +185,7 @@ export function ProfileForm({
                     placeholder="Clock format"
                     allLabel="Clock format"
                     selectableLabel={false}
-                    className="max-w-100"
+                    className="max-w-lg"
                   />
                 ),
               }),
@@ -202,7 +202,7 @@ export function ProfileForm({
                     placeholder="Date display"
                     allLabel="Date display"
                     selectableLabel={false}
-                    className="max-w-100"
+                    className="max-w-lg"
                   />
                 ),
               }),
@@ -278,6 +278,7 @@ export function ProfileForm({
   return (
     <FormShell
       mode="edit"
+      groupHeaderDivider
       schema={schema}
       original={original}
       update={update}
@@ -299,7 +300,7 @@ function ReadOnlyValue({ label, value }: { label: string; value?: string | null 
       aria-label={label}
       readOnly
       value={value || '-'}
-      className="max-w-100 max-h-9 bg-muted/30 text-muted-foreground"
+      className="max-w-lg max-h-9 bg-muted/30 text-muted-foreground"
     />
   );
 }

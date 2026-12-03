@@ -55,7 +55,7 @@ export const ResourcePlatformFilter = () => {
         </ResourceFilterChip>
       )}
       <ResourceFilterDropdown
-        label="Platform Filter"
+        label="Platform"
         icon={Server}
         disabled={isLoading}
         open={open}

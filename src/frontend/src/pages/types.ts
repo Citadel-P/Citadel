@@ -57,8 +57,6 @@ export interface RegularResourceComponents<T = any> extends BaseResourceComponen
  * Defines the components needed to render a tabbed resource page.
  */
 export interface TabbedResourceComponents<T = any> extends BaseResourceComponents<T> {
-  /** Tab bar styling, independent of the page header. Defaults to plain. */
-  tabsVariant?: 'plain' | 'bordered';
   /** Persistent controls at the right of the resource tab bar. */
   TabActions?: React.FC;
   /** Tabs configuration */
@@ -89,8 +87,10 @@ export interface RequiredFormComponents<T = any> {
       canEditTitle?: boolean;
       canEditDescription?: boolean;
       showDescription?: boolean;
+      alignActions?: 'center' | 'start';
       Indicator: React.FC<{ resource: T }>;
       Tags?: React.FC<{ resource: T }>;
+      Footer?: React.FC<{ resource: T }>;
       ActionButtons: React.FC<{ resource: T }>;
     };
     skipMetadataUpdate?: boolean;
@@ -120,10 +120,10 @@ export interface RequiredDockerInfoComponents<T = any> {
   };
   /** Optional subheader */
   SubHeader?: React.FC<{ resource: T }>;
-  /** Optional content rendered below the resource tabs. */
+  /** Optional content rendered below the overview and any resource tabs. */
   Footer?: React.FC<{ resource: T }>;
   /** Tabs configuration for tabbed resources */
-  Tabs: ResourceTabElement<T>[];
+  Tabs?: ResourceTabElement<T>[];
   /** Data hook for this resource */
   useData: (platformId: string, resourceId: string) => ResourceInfoHookResult<T>;
 }
@@ -134,6 +134,8 @@ export type RequiredSwarmInfoComponents<T = any> = RequiredDockerInfoComponents<
 export interface ResourceDataHookResult<T> extends ResourceReadState {
   realtimeGroup?: string;
   items: T[];
+  /** Item count before the page's own filters, when they run inside useData. */
+  total?: number;
   isLoading: boolean;
   capabilities?: ResourceCapabilitiesView;
 }
@@ -158,6 +160,7 @@ export interface TabHeaderOptions {
 export interface TabElement<T> {
   /** Tab label shown in the UI */
   label: string;
+  Icon?: React.ComponentType<{ className?: string }>;
   /** Optional richer label renderer. The plain label remains the route and tab value. */
   Label?: React.FC;
   /** Optional route segment used when a tab is represented in the URL */
@@ -186,10 +189,15 @@ export type ResourceTabContentProps<T> = {
 export interface ResourceTabElement<T> {
   /** Tab label shown in the UI */
   label: string;
-  /** Optional richer label renderer. The plain label remains the tab value. */
-  Label?: React.FC;
+  Icon?: React.ComponentType<{ className?: string }>;
   /** Optional route segment used when a tab is represented in the URL */
   slug?: string;
+  /** Route-backed tabs can select and navigate to an existing resource URL. */
+  route?: {
+    href: (resource: T) => string;
+    matches?: (pathname: string, resource: T) => boolean;
+  };
+  hidden?(resource: T): boolean;
   /** Wether this tab is disabled */
   disabled?(resource: T): boolean;
   /** Content for tabs rendered from a single resource context */
@@ -207,6 +215,8 @@ interface HeaderOptions {
   Actions?: React.FC;
   /** Presentation of the page header only. */
   variant?: 'plain' | 'card';
+  /** Join the filter bar and the table into one surface. */
+  joined?: boolean;
   /** Resource metadata rendered below the title and description. */
   Details?: React.FC;
   /** Override title */

@@ -97,12 +97,12 @@ describe('ServicesTable', () => {
     expect(serviceRow).not.toBeNull();
     expect(within(serviceRow!).getByRole('button', { name: 'Health: Healthy' })).toBeVisible();
     expect(within(serviceRow!).getByText(/12.*50/)).toBeVisible();
-    expect(within(serviceRow!).getByText(/128.*512/)).toBeVisible();
+    expect(within(serviceRow!).getByRole('button', { name: /128.*512/ })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Expand service web' }));
     const taskRow = screen.getByRole('link', { name: 'web.1' }).closest('tr');
     expect(taskRow).not.toBeNull();
     expect(within(taskRow!).getByRole('button', { name: 'Health: Healthy' })).toBeVisible();
     expect(within(taskRow!).getByText(/12.*50/)).toBeVisible();
-    expect(within(taskRow!).getByText(/128.*512/)).toBeVisible();
+    expect(within(taskRow!).getByRole('button', { name: /128.*512/ })).toBeVisible();
   });
 });

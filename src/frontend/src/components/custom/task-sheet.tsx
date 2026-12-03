@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { memo, ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -59,7 +60,7 @@ import {
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { formatActivityEvent, serializeData } from '@/lib/utils';
+import { formatActivityEvent, formatActivityTitle, serializeData } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -169,7 +170,7 @@ function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps
         </SheetDescription>
       </SheetHeader>
       <div className="pt-0 pb-4 px-4">
-        <LogViewer logs={state.logs} autoScroll={true} />
+        <LogViewer logs={state.logs} autoScroll={true} enableSearch={type !== 'Deployment' && type !== 'Stack'} />
       </div>
     </>
   );
@@ -195,7 +196,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
     <div className="p-2">
       <SheetHeader>
         <EventSheetTitle
-          title={formatActivityEvent(activity.eventType)}
+          title={formatActivityTitle(activity)}
           eventId={activity.id}
           routePrefix="activities"
           eventLabel="activity"
@@ -217,7 +218,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
       </SheetHeader>
 
       <div className="p-4 pt-0 pb-2">
-        <div className="rounded-lg border shadow-xs p-4">
+        <div className="rounded-lg border p-4">
           <ActivityInfo activity={activity} />
         </div>
       </div>
@@ -254,7 +255,12 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   return (
     <div className="p-2">
       <SheetHeader>
-        <EventSheetTitle title={event.type} eventId={event.id} routePrefix="alerts" eventLabel="alert" />
+        <EventSheetTitle
+          title={formatActivityEvent(event.type)}
+          eventId={event.id}
+          routePrefix="alerts"
+          eventLabel="alert"
+        />
         <SheetDescription asChild>
           <div className="flex flex-col gap-3">
             <TargetCell
@@ -967,12 +973,12 @@ function KeyValueBlock({ label, value }: { label: string; value: string | string
               ))}
             </ul>
           ) : (
-            <span>-</span>
+            <EmptyValue />
           )
         ) : value ? (
           <span>{value}</span>
         ) : (
-          <span>-</span>
+          <EmptyValue />
         )}
       </div>
     </div>
@@ -1607,7 +1613,7 @@ function BackupRunItemsList({ items }: { items: BackupRunItemView[] }) {
         <div key={item.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs">
           <span className="truncate font-medium">{item.volumeName}</span>
           <span className="text-muted-foreground tabular-nums">
-            {Number(item.bytesAdded ?? 0) > 0 ? byteTransform(item.bytesAdded, 2) : '-'}
+            {Number(item.bytesAdded ?? 0) > 0 ? byteTransform(item.bytesAdded, 2) : <EmptyValue />}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <StateIndicator value={item.status} isProcessing={item.status === BackupRunItemStatus.Running} />

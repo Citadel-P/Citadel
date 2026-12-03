@@ -2,14 +2,12 @@ import { useDashboardRead } from './use-dashboard-read';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { AppContent } from '@/components/custom/app-content';
-import { DashboardHeader } from './header';
+import { DashboardHeader, DashboardVisibilityHint } from './header';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
-import { Badge } from '@/components/ui/badge';
 import Loader from '@/components/ui/loader';
 import { useSegmentTitle } from '@/lib/atoms';
-import { audiences } from './visibility';
 
-import { DashboardView } from './view-controls';
+import { DashboardRangeControl, DashboardScopeControl, DashboardView, useDashboardView } from './view-controls';
 import { supportedConfiguration } from './catalogue';
 import { DashboardActions, DuplicateDashboard } from './management';
 import { UnsupportedConfiguration } from './unsupported-configuration';
@@ -21,11 +19,13 @@ export default function DashboardBoard() {
   return <SavedDashboard key={id} id={id} />;
 }
 
-export function SavedDashboard({ id, home = false }: { id: string | undefined; home?: boolean }) {
+export function SavedDashboard({ id }: { id: string | undefined }) {
   const [editing, setEditing] = useState(false);
   const board = useDashboardRead('getDashboard', { id }, { enabled: !!id, staleTime: 0 });
   const saved = board.isFetchedAfterMount ? board.data?.data : undefined;
   const name = board.isError ? undefined : saved?.summary.name;
+  const config = saved && supportedConfiguration(saved.configuration) ? saved.configuration : undefined;
+  const view = useDashboardView(config);
   const [, setSegmentTitle] = useSegmentTitle();
   useEffect(() => {
     setSegmentTitle(name ? { name, action: 'Dashboard' } : null);
@@ -34,7 +34,6 @@ export function SavedDashboard({ id, home = false }: { id: string | undefined; h
   if (board.isError)
     return <ResourceReadError page error={board.error} refetch={board.refetch} isFetching={board.isFetching} />;
   if (!saved) return <DashboardSkeleton />;
-  const config = supportedConfiguration(saved.configuration) ? saved.configuration : undefined;
   const edit = editing && config && saved.summary.canEdit;
   const openEditor = config && saved.summary.canEdit ? () => setEditing(true) : undefined;
   return (
@@ -44,20 +43,23 @@ export function SavedDashboard({ id, home = false }: { id: string | undefined; h
           id={saved.summary.id}
           name={saved.summary.name}
           description={config?.description ?? undefined}
-          secondary={config && <DuplicateDashboard name={saved.summary.name} configuration={config} />}
-          badge={
-            <>
-              <Badge variant="outline">{audiences[saved.summary.visibility]}</Badge>
-              {home && <span className="ml-2">Home dashboard</span>}
-            </>
+          secondary={
+            config && (
+              <>
+                <DashboardScopeControl config={config} view={view} />
+                <DuplicateDashboard name={saved.summary.name} configuration={config} />
+                <DashboardRangeControl config={config} view={view} />
+              </>
+            )
           }
+          badge={<DashboardVisibilityHint visibility={saved.summary.visibility} />}
           edit={openEditor}>
           <DashboardActions board={saved.summary} />
         </DashboardHeader>
       )}
       {config ? (
         <div hidden={!!edit}>
-          <DashboardView config={config} editing={!!edit} onAddWidget={openEditor} />
+          <DashboardView config={config} view={view} editing={!!edit} onAddWidget={openEditor} />
         </div>
       ) : (
         <UnsupportedConfiguration />

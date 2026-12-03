@@ -12,7 +12,8 @@ import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState } from 'react';
 import { subscribeTagPageActions, TagPageAction } from './actions';
 import { TagFormDialog } from './dialogs';
-import { getTagColorLabel, getTagTextColor } from './tag-colors';
+import { TagDot } from './components';
+import { getTagColorLabel, tagTint } from './tag-colors';
 
 export function TagsTable({
   items,
@@ -85,14 +86,14 @@ const columns = (
   },
   {
     accessorKey: 'color',
-    header: ({ column }) => <SortableCell cellName="Color Name" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Color name" column={column} />,
     cell: ({ row }) => <span className="text-sm">{getTagColorLabel(row.original.color)}</span>,
     sortFn: (rowA, rowB) => getTagColorLabel(rowA.original.color).localeCompare(getTagColorLabel(rowB.original.color)),
   },
   {
     accessorKey: 'usageCount',
     header: ({ column }) => <SortableCell cellName="Resources you can access" column={column} />,
-    cell: ({ row }) => <span className="text-sm tabular-nums">{row.original.usageCount}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.usageCount}</span>,
     sortFn: (rowA, rowB) => Number(rowA.original.usageCount) - Number(rowB.original.usageCount),
   },
   {
@@ -108,14 +109,13 @@ const columns = (
 ];
 
 function TagName({ tag }: { tag: TagView }) {
-  const textColor = getTagTextColor(tag.color);
-
   return (
     <div className="flex min-w-0 items-center">
       <div
-        className="max-w-64 truncate rounded-md  border-none px-2 py-1 text-sm font-medium"
-        style={{ backgroundColor: tag.color, color: textColor }}>
-        {tag.name}
+        className="inline-flex h-6 max-w-64 items-center gap-1.5 rounded-sm border px-2 text-xs font-medium"
+        style={tagTint(tag.color)}>
+        <TagDot color={tag.color} />
+        <span className="truncate">{tag.name}</span>
       </div>
     </div>
   );

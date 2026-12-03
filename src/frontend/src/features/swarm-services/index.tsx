@@ -14,6 +14,7 @@ const { duplicate, checkUpdates, ...groupedServiceActions } = SwarmServiceGroupA
 export const SwarmServiceComponents: RegularResourceComponents<ManagedSwarmServiceView> = {
   Icon: CitadelIcons.SwarmService,
   header: {
+    joined: true,
     title: 'Swarm Services',
     subtitle: 'Create and manage first-class Docker Swarm Services.',
     showSearch: true,

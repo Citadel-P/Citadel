@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSelectedResources } from '@/lib/atoms';
 import { useLocalStorage } from '@/lib/hooks';
-import { cn } from '@/lib/utils';
+import { resourceTabBarClassName, resourceTabTriggerClassName } from '@/components/custom/resource-tabs';
 import { Plus } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { PageEmptyStateProvider } from '@/components/ui/empty-state';
@@ -110,37 +110,25 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
 
         {Components.SubHeader && <Components.SubHeader />}
 
-        <Tabs
-          value={activeTab.label}
-          onValueChange={handleTabChange}
-          className={cn(Components.tabsVariant === 'bordered' && 'gap-5')}>
-          <div
-            className={cn(
-              'flex flex-col sm:flex-row justify-between gap-2',
-              Components.tabsVariant === 'bordered' && 'rounded-lg border bg-card',
-              (Components.TabActions || tabHeader.Extra) && 'flex-row items-center',
-            )}>
+        <Tabs value={activeTab.label} onValueChange={handleTabChange} className="gap-(--section-gap)">
+          <div className={resourceTabBarClassName}>
             {/* Tabs */}
-            <TabsList
-              className={cn('min-w-0 overflow-x-auto', Components.tabsVariant === 'bordered' && 'h-10 border-b-0')}>
+            <TabsList aria-label="Resource sections" className="h-auto min-w-0 overflow-x-auto border-0">
               {tabs.map((t) => (
                 <TabsTrigger
-                  className={cn(Components.tabsVariant === 'bordered' && 'h-full data-[state=active]:bg-primary/10')}
+                  className={resourceTabTriggerClassName}
                   key={t.label}
                   value={t.label}
                   disabled={t.disabled?.(null as any) ?? false}
                   onClick={() => navigateToTab(t)}>
+                  {t.Icon && <t.Icon aria-hidden="true" />}
                   {t.Label ? <t.Label /> : t.label}
                 </TabsTrigger>
               ))}
             </TabsList>
 
             {/* Actions */}
-            <div
-              className={cn(
-                'ml-auto flex shrink-0 gap-1 items-center flex-col sm:flex-row empty:hidden',
-                Components.tabsVariant === 'bordered' && (showAdd || tabHeader.Extra) && 'pr-2',
-              )}>
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 px-2 py-1 empty:hidden">
               {showTabSearch && (
                 <SearchField
                   key={searchKey}
@@ -153,21 +141,14 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
               )}
 
               {showAdd && (
-                <Button
-                  onClick={() => navigate(tabHeader.addButtonUrl ?? './add')}
-                  disabled={addDisabled}
-                  className="bg-primary hover:bg-primary/80 text-sm px-2.5 py-2.5">
+                <Button onClick={() => navigate(tabHeader.addButtonUrl ?? './add')} disabled={addDisabled}>
                   <Plus className="h-3 w-3" />
                   {tabHeader.addButtonTitle ?? header.addButtonTitle ?? `Add ${type}`}
                 </Button>
               )}
 
               {tabHeader.Extra && <tabHeader.Extra />}
-              {Components.TabActions && (
-                <div className="px-2">
-                  <Components.TabActions />
-                </div>
-              )}
+              {Components.TabActions && <Components.TabActions />}
             </div>
           </div>
 

@@ -18,6 +18,7 @@ export type SwarmServiceStatsQueryState = StatsQueryState & {
 };
 
 const EMPTY_STATS: ContainerStatView[] = [];
+const EMPTY_IDS: string[] = [];
 
 export const useServiceStatsWindow = (platformId: string, serviceId: string): SwarmServiceStatsQueryState => {
   const range = useStatsRange();
@@ -33,8 +34,8 @@ export const useServiceStatsWindow = (platformId: string, serviceId: string): Sw
     complete: result?.complete ?? false,
     observedTasks: Number(result?.observedTasks ?? 0),
     expectedTasks: Number(result?.expectedTasks ?? 0),
-    missingDockerNodeIds: result?.missingDockerNodeIds ?? [],
-    observedContainerProjectionIds: result?.observedContainerProjectionIds ?? [],
+    missingDockerNodeIds: result?.missingDockerNodeIds ?? EMPTY_IDS,
+    observedContainerProjectionIds: result?.observedContainerProjectionIds ?? EMPTY_IDS,
     error: query.error,
     isLoading: query.isLoading,
     range,

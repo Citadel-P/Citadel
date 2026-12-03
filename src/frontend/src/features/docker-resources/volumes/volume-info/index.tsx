@@ -1,16 +1,15 @@
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { SystemBadge } from '@/components/custom/system-badge';
-import { HardDrive } from 'lucide-react';
+import { Box, HardDrive } from 'lucide-react';
 import { DetailSection, DetailMetadata } from '@/components/custom/resource-detail';
 import { VolumeView } from '@/api/generated/api.types';
-import { Box, Info } from 'lucide-react';
 import { ContainerInfoTable } from './container-info-table';
 import { useRead } from '@/lib/hooks';
 import { StateBadge } from '@/components/custom/state-badge';
 import { RequiredDockerInfoComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { VolumeInfoTable } from './volume-info-table';
+import { VolumeOverview } from './volume-overview';
 import { VolumeInfoActions } from './actions';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { useSearchParams } from 'react-router';
@@ -31,13 +30,8 @@ export const VolumeInfoComponents: RequiredDockerInfoComponents<VolumeView> = {
     },
   },
 
-  Tabs: [
-    {
-      label: 'Inspect',
-      disabled: (resource: VolumeView) => !hasCapability(resource, 'canRead'),
-      Content: ({ resource }) => <InspectVolumeWrapper resource={resource} />,
-    },
-  ],
+  SubHeader: ({ resource }) => (hasCapability(resource, 'canRead') ? <VolumeOverview volume={resource} /> : null),
+  Footer: ({ resource }) => (hasCapability(resource, 'canRead') ? <VolumeDetails resource={resource} /> : null),
   useData: (platformId: string, resourceId: string) => {
     const [searchParams] = useSearchParams();
     const dockerNodeId = searchParams.get('dockerNodeId') ?? undefined;
@@ -50,7 +44,7 @@ export const VolumeInfoComponents: RequiredDockerInfoComponents<VolumeView> = {
   },
 };
 
-const InspectVolumeWrapper = ({ resource }: { resource: VolumeView }) => {
+const VolumeDetails = ({ resource }: { resource: VolumeView }) => {
   return (
     <div className="flex flex-col gap-(--section-gap)">
       {resource.contentAccessAllowed !== true && (
@@ -60,12 +54,6 @@ const InspectVolumeWrapper = ({ resource }: { resource: VolumeView }) => {
             : 'Storage protection has not been verified. Refresh this volume; if this persists on a remote platform, update the owning Agent.'}
         </AlertMessage>
       )}
-      <DetailSection
-        title="Volume configuration"
-        description="Storage location, driver, and capacity reported by Docker."
-        icon={Info}>
-        <VolumeInfoTable volume={resource} />
-      </DetailSection>
       <DetailSection title={`Attached containers (${resource.containers?.length ?? 0})`} icon={Box}>
         {resource.containers?.length ? (
           <ContainerInfoTable volume={resource} />

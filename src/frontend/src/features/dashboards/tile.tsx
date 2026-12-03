@@ -17,7 +17,7 @@ export const ClearScopeContext = createContext<(() => void) | undefined>(undefin
 export const ViewOnlyContext = createContext(false);
 export function WidgetNotice({ children }: { children: ReactNode }) {
   return (
-    <Alert className="px-3 py-2" role="status">
+    <Alert className="bg-sidebar px-3 py-2" role="status">
       <CircleAlert />
       <AlertDescription>{children}</AlertDescription>
     </Alert>
@@ -77,7 +77,7 @@ export function Tile({
       data-widget={settings.kind}
       data-roomy={h >= 5}
       className={
-        'dashboard-card flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0 md:[grid-column:var(--tile-column)] md:[grid-row:var(--tile-row)]' +
+        'dashboard-card flat-form-controls flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar p-0 text-foreground shadow-none md:[grid-column:var(--tile-column)] md:[grid-row:var(--tile-row)]' +
         (summary ? ' md:flex-row md:items-center' : '')
       }
       style={

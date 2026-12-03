@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { memoryBreakdown } from '@/lib/memory-stats';
 import { healthOrder } from '@/components/custom/health-status';
 import type { ContainerGroupHealth, ContainerHealthItem } from './group-health';
@@ -76,13 +77,17 @@ export const ContainersTable = ({
   const visibleColumns = useAtomValue(containerColumnsAtom);
   const cols = useMemo(
     () =>
-      columns(actions ?? {}, currentPlatform?.type).filter((column) => {
+      columns(
+        actions ?? {},
+        currentPlatform?.type,
+        currentPlatform?.type === PlatformType.DockerSwarm ? undefined : currentPlatform?.memTotal,
+      ).filter((column) => {
         const id = column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '');
         return (
           !['containerId', 'image', 'health', 'CPU', 'memory', 'ports'].includes(id) || visibleColumns[id] !== false
         );
       }),
-    [actions, currentPlatform?.type, visibleColumns],
+    [actions, currentPlatform?.type, currentPlatform?.memTotal, visibleColumns],
   );
   const getSubRows = useCallback(
     (row: ContainerTableRow) => (isContainerStackGroup(row) ? row.containers : undefined),
@@ -103,18 +108,32 @@ export const ContainersTable = ({
 
   return (
     <DataTable
+      columnClassNames={NUMERIC_COLUMNS}
       expansionStorageKey={currentPlatform?.id ? `containers-expanded:${currentPlatform.id}` : undefined}
       columns={cols}
       data={rows}
       isLoading={isLoading}
       getSubRows={getSubRows}
       getRowClassName={(row) =>
-        row.depth > 0 ? 'bg-muted/30 even:bg-muted/30 hover:bg-muted/50 data-[state=selected]:bg-muted/60' : undefined
+        cn(
+          row.depth > 0 && 'bg-muted/30 even:bg-muted/30 hover:bg-muted/50 data-[state=selected]:bg-muted/60',
+          !isContainerStackGroup(row.original) && isStopped(row.original.state) && STOPPED_ROW,
+        )
       }
       onSelectionChange={handleSelectionChange}
     />
   );
 };
+
+const STOPPED_ROW = '[&>td:not(:first-child):not(:nth-child(2)):not(:last-child)]:opacity-50';
+const isStopped = (state: ContainerStateStatus) =>
+  [ContainerStateStatus.Created, ContainerStateStatus.Exited, ContainerStateStatus.Dead].includes(state);
+
+const NUMERIC =
+  'text-right tabular-nums [&_button]:[text-align:inherit] [&>div]:flex-row-reverse [&>div_svg]:mr-2 [&>div_svg]:ml-0';
+const NUMERIC_COLUMNS = { CPU: NUMERIC, memory: NUMERIC };
+
+const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '-');
 
 const getSelectionSignature = (resource: ContainerActionResource): string => {
   if (isContainerStackGroup(resource)) {
@@ -138,6 +157,7 @@ const columns = (
     React.FC<{ resource: ContainerActionResource; onAction?: (actionKey: string, actionData?: ActionData) => void }>
   >,
   platformType?: PlatformType,
+  hostMemory?: number,
 ): ColumnDef<StockFeatures, ContainerTableRow>[] => {
   const containerBackupColumn = backupColumn<ContainerTableRow>((row) =>
     isContainerStackGroup(row)
@@ -185,7 +205,7 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="Image" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) || !row.original.imageView ? (
-          <span className="text-muted-foreground">—</span>
+          <EmptyValue />
         ) : (
           <ImageName image={row.original.imageView} />
         ),
@@ -207,13 +227,13 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="ID" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
-          <span className="text-muted-foreground">—</span>
+          <EmptyValue />
         ) : (
           <CopyToClipboard
             textToCopy={row.original.containerId}
             transform={() => row.original.containerId?.slice(0, 12)}
             groupClassName="rowid"
-            textClassName="text-sm tabular-nums text-muted-foreground"
+            textClassName="text-sm text-muted-foreground"
           />
         ),
     },
@@ -245,7 +265,7 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="CPU" column={column} />,
       cell: ({ row }) => (
         <CPUCell
-          className="text-sm tabular-nums"
+          className="text-sm"
           state={row.original.state}
           stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
         />
@@ -259,7 +279,8 @@ const columns = (
       header: ({ column }) => <SortableCell cellName="Memory" column={column} />,
       cell: ({ row }) => (
         <MemoryUsageCell
-          className="text-sm tabular-nums"
+          className="text-sm"
+          hostMemory={hostMemory}
           state={row.original.state}
           stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
         />
@@ -276,9 +297,11 @@ const columns = (
       header: () => <span>Ports</span>,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
-          <span className="text-sm text-muted-foreground">{countPublishedPorts(row.original)} ports</span>
+          <span className="text-sm text-muted-foreground">
+            {formatPublishedPorts(countPublishedPorts(row.original))}
+          </span>
         ) : (
-          <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm tabular-nums" />
+          <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm" empty={<EmptyValue />} />
         ),
     },
     {

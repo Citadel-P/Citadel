@@ -1,3 +1,4 @@
+import { SwitchFilter } from '@/features/tags/components';
 import { SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
@@ -8,16 +9,16 @@ import { useAlertEventsList } from './hooks/useAlertEventsList';
 import { AlertResourceType, AlertType, LookupResourceType } from '@/api/generated/api.types';
 import { useAlertEventQuery } from '@/lib/atoms';
 import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } from '@/components/custom/common';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { CitadelIcons } from '@/lib/icons';
+import { formatActivityEvent } from '@/lib/utils';
 
 const EMPTY_ALERT_EVENTS: never[] = [];
 
 export const AlertEventComponents: RequiredComponents = {
   Icon: CitadelIcons.Alert,
   header: {
-    title: 'Alert Events',
+    joined: true,
+    title: 'Alerts',
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
     showAdd: false,
@@ -109,12 +110,13 @@ function SearchSection() {
 
   return (
     <FilterBar>
-      <div className="inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground sm:w-auto xl:min-w-fit">
-        <Switch checked={query.unresolvedOnly} onCheckedChange={handleUnresolvedOnlyChange} id="unresolvedOnly" />
-        <Label htmlFor="unresolvedOnly" className={`font-normal ${query.unresolvedOnly ? 'text-foreground' : ''}`}>
-          Unresolved only
-        </Label>
-      </div>
+      <SwitchFilter
+        id="unresolvedOnly"
+        label="Unresolved only"
+        checked={query.unresolvedOnly ?? false}
+        onCheckedChange={handleUnresolvedOnlyChange}
+        className="w-full sm:w-auto"
+      />
       <SelectField
         value={query.resourceType}
         options={resourceOptions}
@@ -139,7 +141,7 @@ function SearchSection() {
         )}
       <SelectField
         value={query.alertType}
-        options={alertTypeOptions}
+        options={alertTypeOptions.map((value) => ({ value, label: formatActivityEvent(value) }))}
         onChange={handleAlertTypeChange}
         placeholder="All Alerts"
         allLabel="All Alerts"

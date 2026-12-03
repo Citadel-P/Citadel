@@ -123,7 +123,7 @@ it('preserves sheet focus while filtering and supports browser Back and clear', 
     </Provider>,
   );
   expect(screen.getByText('List: app, overlay, system')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Driver' }));
+  await user.click(screen.getByRole('button', { name: 'Driver filter' }));
   await user.click(screen.getByRole('option', { name: 'bridge' }));
   await user.keyboard('{Escape}');
   expect(screen.getByText('List: app, system')).toBeVisible();

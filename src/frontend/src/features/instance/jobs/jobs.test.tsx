@@ -398,10 +398,12 @@ it('keeps the last snapshot on disconnect and replaces it after reconnect', asyn
   await update(snapshot());
   realtime.connected = false;
   view.rerender(<InstanceJobs />);
-  expect(within(screen.getByRole('button', { name: 'Maintenance jobs' })).getByText('Waiting')).toBeVisible();
+  expect(within(screen.getByRole('button', { name: 'Maintenance jobs' })).getByText('1 waiting')).toBeVisible();
   realtime.connected = true;
   view.rerender(<InstanceJobs />);
-  expect(within(screen.getByRole('button', { name: 'Maintenance jobs' })).getByText('Waiting')).toBeVisible();
+  const group = within(screen.getByRole('button', { name: 'Maintenance jobs' }));
+  expect(group.getByText('1 waiting')).toBeVisible();
+  expect(group.queryByText('Waiting')).not.toBeInTheDocument();
   await update(snapshot({ revision: 7, jobs: [job({ state: JobStateView.Disabled })] }));
   expect(screen.getByText('Disabled')).toBeVisible();
 });
@@ -581,7 +583,7 @@ it('groups jobs, keeps the full group health while filtering and reveals matchin
   await user.click(child);
   await user.click(screen.getByText('Technical details'));
   expect(screen.getByText('Schedule')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'State Filter' }));
+  await user.click(screen.getByRole('button', { name: 'State filter' }));
   await user.click(screen.getByRole('option', { name: 'Running' }));
   await user.keyboard('{Escape}');
   expect(screen.getByRole('button', { name: 'Dispatch build work' })).toBeVisible();
@@ -590,7 +592,7 @@ it('groups jobs, keeps the full group health while filtering and reveals matchin
   expect(
     within(screen.getByRole('button', { name: 'Build jobs' }).closest('tr')!).getByText('Backing off'),
   ).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Resource Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Resource filter' }));
   await user.click(screen.getByRole('option', { name: 'Script' }));
   await user.keyboard('{Escape}');
   expect(screen.getByText('No jobs match your filters.')).toBeVisible();
@@ -598,7 +600,7 @@ it('groups jobs, keeps the full group health while filtering and reveals matchin
   expect(screen.getByRole('button', { name: 'Dispatch script work' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Remove Script resource filter' }));
   expect(screen.getByRole('button', { name: 'Build jobs' })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'State Filter' }));
+  await user.click(screen.getByRole('button', { name: 'State filter' }));
   await user.click(screen.getByRole('option', { name: 'Running' }));
   await user.type(screen.getByPlaceholderText('Search states…'), 'backing');
   await user.click(screen.getByRole('option', { name: 'Backing off' }));
@@ -606,7 +608,7 @@ it('groups jobs, keeps the full group health while filtering and reveals matchin
   expect(screen.getByRole('button', { name: 'Dispatch build work' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Clean up build resources' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Script jobs' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'State Filter' }));
+  await user.click(screen.getByRole('button', { name: 'State filter' }));
   await user.click(screen.getByRole('button', { name: 'Clear state filters' }));
   await user.keyboard('{Escape}');
   expect(screen.getByRole('button', { name: 'Script jobs' })).toBeVisible();

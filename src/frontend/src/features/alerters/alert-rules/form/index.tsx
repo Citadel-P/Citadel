@@ -1,3 +1,4 @@
+import { Activity, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { AlertRuleForm } from './form';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -36,12 +37,14 @@ export const AlertRuleFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => {
           return <AlertRuleForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />;
         },
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }: { resource: AlertRuleView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="AlertRule" />;
         },

@@ -510,7 +510,7 @@ export const SwarmServiceForm = ({
                               targetType={LookupResourceType.Registry}
                               selected={value}
                               items={registries}
-                              className="w-100"
+                              className="w-full max-w-lg"
                               onSelect={(selected) =>
                                 set((previous) => ({
                                   spec: {

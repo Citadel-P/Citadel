@@ -89,7 +89,7 @@ describe('AlertBell', () => {
 
     expect(screen.getByTestId('location')).toHaveTextContent('/platforms/example');
     await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
-    expect(await screen.findByRole('heading', { name: AlertType.PlatformUnreachable })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Platform Unreachable' })).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Copy alert link' }));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/alerts/${alertEvent.id}`);
@@ -104,7 +104,7 @@ describe('AlertBell', () => {
       route: `/alerts/${alertEvent.id}`,
     });
 
-    expect(await screen.findByRole('heading', { name: AlertType.PlatformUnreachable })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Platform Unreachable' })).toBeVisible();
     expect(screen.getByTestId('location')).toHaveTextContent(`/alerts/${alertEvent.id}`);
 
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));

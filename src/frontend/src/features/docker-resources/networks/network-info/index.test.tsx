@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
+import { renderCitadel } from '@/test/render-citadel';
+import { ResourceInfoView } from '@/pages/resource-info';
 import type { NetworkView } from '@/api/generated/api.types';
 import { NetworkInfoComponents } from '.';
 
 describe('network details', () => {
   it('shows driver options even when the network has no attached containers', () => {
-    const Content = NetworkInfoComponents.Tabs[0].Content;
     const resource: NetworkView = {
       id: 'network-id',
       capabilities: null,
@@ -32,7 +34,29 @@ describe('network details', () => {
       dockerNodeId: null,
     };
 
-    render(<Content resource={resource} />);
+    renderCitadel(
+      <Routes>
+        <Route
+          path="/platforms/:platformId/networks/:resourceId"
+          element={
+            <ResourceInfoView
+              Components={{
+                ...NetworkInfoComponents,
+                Header: { ...NetworkInfoComponents.Header, ActionButtons: () => null },
+                useData: () => ({ resource, isLoading: false }),
+              }}
+              type="Network"
+              showHeaderId={false}
+            />
+          }
+        />
+      </Routes>,
+      { route: '/platforms/platform-a/networks/network-id#inspect' },
+    );
+
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    const attachments = screen.getByRole('heading', { name: 'Visible attachments (0)' }).closest('section')!;
+    expect(within(attachments).getByRole('button', { name: 'View connections' })).toBeVisible();
 
     expect(screen.getByRole('heading', { name: 'Driver options' })).toBeVisible();
     expect(screen.getByText('com.docker.network.driver.mtu')).toBeVisible();

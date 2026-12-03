@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import {
   RoleView,
   RoleType,
@@ -528,7 +529,7 @@ const PermissionMatrixRow = ({
           <SelectTrigger className={currentLevel === null ? 'w-full text-muted-foreground/90' : 'w-full'}>
             <SelectValue placeholder="Select level" />
           </SelectTrigger>
-          <SelectContent className="text-xs bg-background">
+          <SelectContent className="text-xs">
             <SelectItem value="NONE">None</SelectItem>
             {availableLevels.map((level) => (
               <SelectItem key={level} value={level}>
@@ -553,7 +554,7 @@ const PermissionMatrixRow = ({
             disabled={disabled}
           />
         ) : (
-          <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : '—'}</p>
+          <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : <EmptyValue />}</p>
         )}
       </TableCell>
     </TableRow>

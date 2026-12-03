@@ -1,3 +1,4 @@
+import { parseCitadelDate } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
@@ -18,7 +19,7 @@ import { formatId } from '@/lib/utils';
 import { PlatformStatusCell, UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { truncate } from '@/lib/truncate';
-import { TagChips } from '@/features/tags/components';
+import { EmptyValue, TagChips } from '@/features/tags/components';
 
 export const DeploymentsTable = ({
   items,
@@ -88,7 +89,7 @@ const columns = (
     accessorKey: 'image',
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => {
-      if (!row.original.imageName) return null;
+      if (!row.original.imageName) return <EmptyValue />;
       return (
         <div className="flex flex-row items-center gap-2">
           <HardDrive width={13} height={13} className="text-foreground/80" />
@@ -105,7 +106,7 @@ const columns = (
   },
   {
     accessorKey: 'updateStatus',
-    header: ({ column }) => <SortableCell cellName="Update Status" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ({ row }) => <DeploymentUpdateStatusCell deployment={row.original} />,
     sortFn: (rowA, rowB) =>
       (rowA.original.autoUpdateState?.status ?? AutoUpdateStatus.Unknown)! <
@@ -180,11 +181,11 @@ const DeploymentNameRow = ({ deployment }: { deployment: DeploymentView }) => {
 const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
   const state = deployment.autoUpdateState;
-  if (!state) return <span className="text-muted-foreground text-sm">{'<none>'}</span>;
+  if (!state) return <span className="text-muted-foreground text-sm">Not checked</span>;
   const status = state.status;
   const { label } = UPDATE_STATUS_UI[status];
   if (state.status === AutoUpdateStatus.Unknown) {
-    return <span className="text-muted-foreground text-sm">{'<none>'}</span>;
+    return <span className="text-muted-foreground text-sm">Not checked</span>;
   }
   const trigger = (
     <div className="flex items-center gap-2">
@@ -200,12 +201,25 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
       <HoverCardTrigger asChild>
         <div className="inline-flex cursor-default items-center">{trigger}</div>
       </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-72 p-4 shadow-lg border-border bg-background">
+      <HoverCardContent align="start" className="w-72 p-4 shadow-lg border-border">
         <div className="flex justify-between items-start mb-4">
           <div className="space-y-1">
             <h4 className="text-sm font-medium leading-none text-foreground">{deployment.imageName}</h4>
             <p className="text-xs text-muted-foreground">
-              Checked <Timestamp value={state.lastCheckedAt} formatDateTime={formatDateTime} className="text-inherit" />
+              {parseCitadelDate(state.lastCheckedAt) ? (
+                <>
+                  Checked{' '}
+                  <Timestamp
+                    value={state.lastCheckedAt}
+                    formatDateTime={formatDateTime}
+                    className="text-xs text-inherit"
+                  />
+                </>
+              ) : status === AutoUpdateStatus.UpToDate ? (
+                'Not checked since deployment'
+              ) : (
+                'No update check recorded'
+              )}
             </p>
           </div>
           <UpdateStatusIcon updateStatus={status} />

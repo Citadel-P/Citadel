@@ -81,7 +81,22 @@ describe('GenericActionBar', () => {
       </LayoutContext.Provider>,
     );
 
-    expect(screen.getByText('2 of 2 container(s) selected.')).toBeVisible();
+    expect(screen.getByText('2 of 2 containers selected.')).toBeVisible();
+  });
+
+  it('names multi-word resources in the selection count', () => {
+    render(
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar
+          selectedItems={[{ id: 'one' }]}
+          allItems={[{ id: 'one' }, { id: 'two' }]}
+          resource="GitRepository"
+          actions={[]}
+        />
+      </LayoutContext.Provider>,
+    );
+
+    expect(screen.getByText('1 of 2 git repositories selected.')).toBeVisible();
   });
 
   it('supports scoped selection labels', () => {
@@ -99,7 +114,7 @@ describe('GenericActionBar', () => {
       </LayoutContext.Provider>,
     );
 
-    expect(screen.getByText('1 of 2 token(s) selected.')).toBeVisible();
+    expect(screen.getByText('1 of 2 tokens selected.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Revoke' }).closest('[role="group"]')).not.toBeNull();
   });
 
@@ -120,7 +135,7 @@ describe('GenericActionBar', () => {
       </LayoutContext.Provider>,
     );
 
-    const actionBar = screen.getByText('1 of 2 container(s) selected.').parentElement;
+    const actionBar = screen.getByText('1 of 2 containers selected.').parentElement;
     const actionGroup = screen.getByRole('group');
 
     expect(actionBar).toHaveClass('inset-x-0', expectedLeftClass);

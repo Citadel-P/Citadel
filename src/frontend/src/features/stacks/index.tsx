@@ -16,6 +16,7 @@ const EMPTY_STACKS: never[] = [];
 export const StackComponents: RegularResourceComponents<StackView> = {
   Icon: CitadelIcons.Stack,
   header: {
+    joined: true,
     subtitle: 'Run and manage stacks on your servers.',
     showSearch: true,
     showAdd: true,

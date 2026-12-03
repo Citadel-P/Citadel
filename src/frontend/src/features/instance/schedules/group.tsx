@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 import { useState } from 'react';
@@ -142,7 +143,7 @@ export function ScheduleGroup({
                     </div>
                   )}
                 </TableCell>
-                <TableCell>{s.timeZone ?? '—'}</TableCell>
+                <TableCell>{s.timeZone ?? <EmptyValue />}</TableCell>
                 <TableCell>
                   <Timestamp value={s.nextAt} formatDateTime={formatDateTime} />
                 </TableCell>
@@ -176,7 +177,7 @@ export function ScheduleGroup({
                       </Link>
                     </div>
                   ) : (
-                    '—'
+                    <EmptyValue />
                   )}
                 </TableCell>
               </TableRow>

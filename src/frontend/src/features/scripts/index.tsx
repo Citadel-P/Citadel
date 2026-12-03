@@ -12,6 +12,7 @@ export const ScriptComponents: RequiredComponents<ScriptSummaryView> = {
   Icon: CitadelIcons.Script,
   Content: ({ items, actions, isLoading }) => <ScriptsTable items={items} actions={actions} isLoading={isLoading} />,
   header: {
+    joined: true,
     title: 'Scripts',
     subtitle: 'Run TypeScript scripts against Citadel resources.',
     showSearch: true,

@@ -690,7 +690,7 @@ const GitDiscoveredPathsField = ({
               <span className="text-xs">Discover Paths</span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 p-1 bg-background">
+          <PopoverContent align="start" className="w-80 p-1">
             {!canDiscover ? <p className="px-2 py-2 text-sm text-muted-foreground">{unavailableMessage}</p> : null}
 
             {discoveryError ? <p className="px-2 py-2 text-sm text-destructive">{discoveryError.message}</p> : null}
@@ -1289,7 +1289,9 @@ export const StackForm = ({
           defineField({
             label: 'Stack Source',
             key: 'stackSource',
-            description: 'Select where the stack configuration is managed.',
+            description: currentStackSource
+              ? 'The stack source is fixed once chosen.'
+              : 'Select where the stack configuration is managed.',
             required: true,
             disabled: !!currentStackSource,
             validate: (v) => (!v ? 'Source is required' : null),
@@ -1326,7 +1328,7 @@ export const StackForm = ({
                       description: 'Repository that contains the Compose project for this stack.',
                       validate: (v) => (!v ? 'Repository is required' : null),
                       render: (value, set) => (
-                        <div className="flex w-full max-w-100 items-center gap-2">
+                        <div className="flex w-full max-w-lg items-center gap-2">
                           <ResourceSelectorField
                             sourceType={LookupResourceType.Stack}
                             targetType={LookupResourceType.GitRepository}

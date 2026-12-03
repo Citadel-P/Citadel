@@ -27,7 +27,7 @@ An observed exit alone does not mean the Deployment was intentionally stopped.
 Citadel uses recorded stop requests to distinguish intentional inactivity from
 unexpected exits; restarting the container supersedes the previous stop intent.
 
-Use **Health Filter** to find failures or missing coverage. Hiding **Health** in
+Use the **Health** filter to find failures or missing coverage. Hiding **Health** in
 **Columns** also hides and pauses its filter, preserving your selection.
 
 ## Run one container
@@ -328,7 +328,7 @@ The protected count covers listed storage targets, not all application state.
 
 For backup setup and restore behavior, see [Backups](/resources/backups).
 
-Use **Backup Filter** to find resources by coverage status. Open the **Backup**
+Use the **Backup** filter to find resources by coverage status. Open the **Backup**
 shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.
@@ -357,9 +357,10 @@ Container logs describe the application's output after a container starts. A
 failure while pulling an image can occur before there is a container to inspect.
 
 The **Container** tab remains available when a Deployment is degraded or stopped.
-Use **Logs** and **Inspect** while its container still exists and the Platform is
-reachable. Each tool requires its own permission. **Terminal** additionally
-requires a running container and no Deployment operation in progress.
+Use the **Container view** selector to switch between **Logs**, **Inspect**,
+**Terminal**, and **Stats**. Logs and inspection are available while the container
+exists and the Platform is reachable. Each live tool requires its own permission.
+**Terminal** also requires a running container and no Deployment operation in progress.
 
 Expand **Processes** below the Inspect data to view the container's running
 processes. This section requires Platform Read and Inspect permission and uses

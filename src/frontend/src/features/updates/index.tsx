@@ -1,5 +1,6 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useId, useState } from 'react';
-import { ChevronDown, Info, RefreshCw } from 'lucide-react';
+import { ChevronDown, Info, RefreshCw, Activity, SlidersHorizontal } from 'lucide-react';
 import { ActivityResourceType } from '@/api/generated/api.types';
 import { UpdateCheckSettings } from './config';
 import { UpdateProgress } from './installation';
@@ -21,7 +22,6 @@ export const UpdatesComponents: TabbedResourceComponents = {
   Icon: RefreshCw,
   access: 'administrator',
   showTaskSheet: true,
-  tabsVariant: 'bordered',
   header: {
     subtitle: 'Update Citadel and its Agents, configure scheduled updates, and review activity.',
     variant: 'plain',
@@ -31,8 +31,8 @@ export const UpdatesComponents: TabbedResourceComponents = {
   SubHeader: UpdateStatus,
   TabActions: UpdateInfo,
   Tabs: [
-    { label: 'Config', slug: 'config', Content: UpdateCheckSettings },
-    { label: 'Activities', slug: 'activities', Content: InstanceActivities },
+    { label: 'Config', Icon: SlidersHorizontal, slug: 'config', Content: UpdateCheckSettings },
+    { label: 'Activities', Icon: Activity, slug: 'activities', Content: InstanceActivities },
   ],
 };
 
@@ -112,7 +112,7 @@ function UpdateInfo() {
             <h3 className="font-medium">Database</h3>
             <DatabaseStatusBadge status={status} />
           </div>
-          <p className="mt-2 font-mono text-muted-foreground">PostgreSQL {status?.databaseVersion ?? '—'}</p>
+          <p className="mt-2 font-mono text-muted-foreground">PostgreSQL {status?.databaseVersion ?? <EmptyValue />}</p>
           {status?.databaseVersion && !status.databaseManaged && status.operation?.component !== 'Database' && (
             <p className="mt-2 text-muted-foreground">
               {status.databaseUpdateReason ?? 'Could not verify database update eligibility.'}

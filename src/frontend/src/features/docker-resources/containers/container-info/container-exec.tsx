@@ -74,14 +74,14 @@ const ExecTerminal: React.FC<ExecTerminalProps> = ({
 }) => {
   return (
     <div className="flex flex-col w-full h-[60vh]">
-      <div className="flex items-center justify-between bg-secondary/20 p-2 rounded-t-md">
-        <div className="flex flex-row gap-4">
+      <div className="flex items-center justify-between border-b px-4 py-1.5">
+        <div className="flex flex-row items-center gap-2">
           {toolbarStart}
           <Select value={shell} disabled={isConnected || isLoading} onValueChange={(value) => setShell(value as Shell)}>
-            <SelectTrigger className="w-32 max-h-8 bg-background rounded-sm shadow-xs">
+            <SelectTrigger className="h-7 w-24 rounded-sm px-2.5 text-xs shadow-none">
               <SelectValue placeholder="Select a shell" />
             </SelectTrigger>
-            <SelectContent className="bg-background">
+            <SelectContent>
               <SelectGroup>
                 {SHELLS.map((s) => (
                   <SelectItem key={s.value} value={s.value}>
@@ -95,23 +95,23 @@ const ExecTerminal: React.FC<ExecTerminalProps> = ({
           <Button
             disabled={disabled || isLoading}
             variant="outline"
-            className="rounded-sm h-8 shadow-xs text-sm font-normal"
+            className="h-7 rounded-sm px-2.5 text-xs font-normal shadow-none"
             onClick={toggleConnection}>
             {isConnected ? (
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5">
                 Disconnect
-                <PowerOff className="h-3 w-3" />
+                <PowerOff className="size-3" />
               </span>
             ) : (
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5">
                 Connect
-                <Power className="h-3 w-3" />
+                <Power className="size-3" />
               </span>
             )}
           </Button>
         </div>
       </div>
-      {!disabled && <div ref={terminalRef} className="flex-1 w-full" />}
+      {!disabled && <div ref={terminalRef} className="min-h-0 w-full flex-1 bg-(--terminal-background) p-2" />}
     </div>
   );
 };

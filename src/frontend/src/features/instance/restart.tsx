@@ -33,6 +33,7 @@ export function InstanceRestartButton() {
     <>
       <Button
         size="sm"
+        variant="outline"
         disabled={!available || pending}
         title={
           query.isError

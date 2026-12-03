@@ -26,7 +26,7 @@ export const SecretInfoTable = ({ secret }: { secret: SwarmSecretView }) => {
   );
 
   return (
-    <div className="rounded-sm border p-1 shadow-xs">
+    <div>
       <DataTable columns={columns} data={[secret]} isLoading={false} />
     </div>
   );

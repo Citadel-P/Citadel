@@ -191,6 +191,7 @@ export const PlatformForm = ({
               defineField({
                 key: 'type',
                 label: 'Platform Type',
+                disabled: isEdit,
                 required: true,
                 description:
                   mode === 'edit'
@@ -237,8 +238,11 @@ export const PlatformForm = ({
               defineField({
                 key: 'connectorType',
                 label: 'Connector',
+                disabled: isEdit,
                 required: true,
-                description: 'Choose how Citadel Core reaches this platform.',
+                description: isEdit
+                  ? 'The connector is fixed after creation.'
+                  : 'Choose how Citadel Core reaches this platform.',
                 validate: (value) =>
                   isLocalConnectorDisabled && value === PlatformConnectorType.Local
                     ? 'A Local platform is already configured.'
@@ -422,7 +426,7 @@ export const PlatformForm = ({
   if (isPlatformsLoading) return <p role="status">Loading platforms...</p>;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 xl:grow">
       {validationErrors && <AlertMessage type="warning">{validationErrors}</AlertMessage>}
 
       <FormShell
@@ -642,11 +646,11 @@ const PlatformTypeSelector = ({
 
   return (
     <Select value={value} onValueChange={(next) => onChange(next as PlatformType)} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>{selected.label}</SelectValue>
       </SelectTrigger>
 
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(platformTypeInfo).map(([key, info]) => (
           <SelectItem key={key} value={key}>
             <div className="flex flex-col">
@@ -682,7 +686,7 @@ const ConnectorTypeSelector = ({
         onChange(next as PlatformConnectorType);
       }}
       disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>
           <div className="flex items-center gap-2">
             <SelectedIcon className="size-4" />
@@ -691,7 +695,7 @@ const ConnectorTypeSelector = ({
         </SelectValue>
       </SelectTrigger>
 
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(connectorInfo).map(([key, info]) => {
           const Icon = info.icon;
           const isLocal = key === PlatformConnectorType.Local;

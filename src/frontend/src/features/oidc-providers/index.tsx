@@ -15,10 +15,12 @@ export const OidcProviderComponents: RequiredComponents<OidcProviderView> = {
     <OidcProvidersTable items={items} actions={actions} isLoading={isLoading} />
   ),
   header: {
+    joined: true,
     title: 'OIDC Providers',
     subtitle: 'Manage external OpenID Connect sign-in providers.',
     showSearch: true,
     showAdd: true,
+    addButtonTitle: 'Add OIDC Provider',
   },
   DropdownActions: OidcProviderDropdownActions,
   GroupActions: ({ items }) => (

@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { VolumeContainerView, VolumeView, PlatformView } from '@/api/generated/api.types';
 import { useAppContext } from '@/lib/context/app-context';
 import { DataTable } from '@/components/ui/data-table';
@@ -44,7 +45,7 @@ const columns = (currentPlatform: PlatformView | undefined): ColumnDef<StockFeat
   {
     accessorKey: 'ports',
     header: () => <span>Ports</span>,
-    cell: ({ row }) => <PortsDisplay ports={row.original.ports} />,
+    cell: ({ row }) => <PortsDisplay ports={row.original.ports} empty={<EmptyValue />} />,
   },
 ];
 

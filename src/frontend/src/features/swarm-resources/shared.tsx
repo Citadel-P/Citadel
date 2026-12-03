@@ -10,8 +10,9 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
 import { AppContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
-import { ReactNode, useContext } from 'react';
+import { ReactNode, useContext, useMemo } from 'react';
 import { LogViewer } from '@/components/custom/log-viewer';
+import { parseServiceLogs } from './service-logs';
 
 export const NoResourceActions = () => null;
 
@@ -35,22 +36,26 @@ export const Details = ({ items }: { items: { label: string; value: ReactNode; t
 
 export const Detail = ({ label, value, title }: { label: string; value: ReactNode; title?: string }) => (
   <div className="min-w-0">
-    <div className="text-xs text-muted-foreground">{label}</div>
-    <div className="truncate text-sm text-foreground" title={title}>
+    <div className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</div>
+    <div className="truncate text-sm font-medium text-foreground" title={title}>
       {value}
     </div>
   </div>
 );
 
+const NO_TASKS: Parameters<typeof parseServiceLogs>[1] = [];
+
 export const SwarmLogs = ({
   platformId,
   resourceId,
   resource,
+  tasks = NO_TASKS,
   capabilities,
 }: {
   platformId: string;
   resourceId: string;
   resource: 'service' | 'task';
+  tasks?: Parameters<typeof parseServiceLogs>[1];
   capabilities?: PlatformCapabilitiesView | null;
 }) => {
   const appContext = useContext(AppContext);
@@ -72,9 +77,12 @@ export const SwarmLogs = ({
     { enabled: resource === 'task' && canViewLogs && isOnline },
   );
 
+  const query = resource === 'service' ? serviceLogs : taskLogs;
+  const lines = query.data?.data.lines;
+  const logs = useMemo(() => parseServiceLogs(lines ?? [], tasks, resource === 'service'), [lines, resource, tasks]);
+
   if (!canViewLogs || !isOnline) return null;
 
-  const query = resource === 'service' ? serviceLogs : taskLogs;
   const problem = (query.error as { error?: ProblemDetails } | undefined)?.error;
   if (problem) {
     return (
@@ -86,13 +94,21 @@ export const SwarmLogs = ({
 
   return (
     <>
-      <LogViewer logs={query.data?.data.lines ?? []} autoScroll={false} allowWrap timeStamps />
+      <LogViewer
+        logs={logs}
+        autoScroll={false}
+        allowWrap
+        timeStamps
+        enableContainerFilter={logs.length > 0 && logs.every((entry) => entry.labelled)}
+      />
       {query.data?.data.truncated && (
         <p className="mt-2 text-xs text-muted-foreground">The response reached the 1 MiB safety limit.</p>
       )}
     </>
   );
 };
+
+export const imageReference = (image: string) => image.split('@sha256:')[0];
 
 export const displayList = (values: string[]) => (values.length ? values.join(', ') : '-');
 

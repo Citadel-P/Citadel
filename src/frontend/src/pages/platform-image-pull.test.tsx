@@ -7,16 +7,17 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import PlatformResourcePage from './platform-resource';
 
+const platform = {
+  id: 'platform-1',
+  name: 'Host',
+  type: PlatformType.Docker,
+  status: 'Online',
+  tags: [],
+  capabilities: { canRead: true, canPull: true },
+};
+
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({
-    currentPlatform: {
-      id: 'platform-1',
-      name: 'Host',
-      type: PlatformType.Docker,
-      capabilities: { canRead: true, canPull: true },
-    },
-    isLoading: false,
-  }),
+  useAppContext: () => ({ currentPlatform: platform, isLoading: false }),
 }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => {} }));
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null, MonacoEditor: () => null }));
@@ -51,6 +52,11 @@ it('starts pulling from image details immediately and keeps one stream when navi
     finish = resolve;
   });
   server.use(
+    http.get('*/api/v1/platforms/platform-1', () => HttpResponse.json(platform)),
+    http.get('*/api/v1/backupPolicies/platform-summaries', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('*/api/v1/lookup', () => HttpResponse.json([])),
     http.get('*/api/v1/images/platform-1/:imageId', () => HttpResponse.json(image)),
     http.get('*/api/v1/images/platform-1/:imageId/usage', () =>
       HttpResponse.json({ entries: [], limitations: [], coverageComplete: true }),
@@ -82,6 +88,9 @@ it('starts pulling from image details immediately and keeps one stream when navi
     { route: '/platforms/platform-1/images/aaaaaaaaaaaa' },
   );
   try {
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     await user.click(await screen.findByRole('button', { name: 'Pull latest' }));
     const sheet = await screen.findByRole('dialog', { name: 'Pull Image' });
     await waitFor(() =>
@@ -89,8 +98,9 @@ it('starts pulling from image details immediately and keeps one stream when navi
     );
     await act(async () => {
       await navigate('/platforms/platform-1/images');
-      // Navigation starts a lazy import. Await the screen before checking its
-      // request; compilation time is unrelated to the active pull's lifetime.
+    });
+    await act(async () => {
+      // React starts the list import when it renders the new route.
       await vi.dynamicImportSettled();
     });
     await waitFor(() => expect(listed).toHaveBeenCalled());
@@ -101,9 +111,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
     await act(async () => {
       await navigate('/platforms/platform-1/images/aaaaaaaaaaaa');
     });
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Image details', hidden: true })).toBeInTheDocument(),
-    );
+    expect(await screen.findByText('Image overview')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Pull Image' })).toBe(sheet);
     expect(requests).toHaveLength(1);
     expect(screen.queryByRole('link', { name: 'Review workload usage' })).not.toBeInTheDocument();

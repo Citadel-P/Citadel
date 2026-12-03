@@ -9,7 +9,7 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { formatActivityEvent } from '@/lib/utils';
+import { formatActivityTitle } from '@/lib/utils';
 
 const EMPTY_ROWS: ActivityView[] = [];
 
@@ -60,7 +60,7 @@ const columns = (
   const cols: ColumnDef<StockFeatures, ActivityView>[] = [
     {
       accessorKey: 'eventType',
-      header: ({ column }) => <SortableCell cellName="Event Type" column={column} />,
+      header: ({ column }) => <SortableCell cellName="Event type" column={column} />,
       cell: ({ row }) => <EventTypeCell activity={row.original} />,
       sortFn: (rowA: any, rowB: any): number => rowA.original?.eventType?.localeCompare(rowB.original?.eventType),
     },
@@ -116,7 +116,7 @@ function EventTypeCell({ activity }: { activity: ActivityView }) {
       type="button"
       onClick={() => open({ kind: 'activity', payload: activity })}
       className="table-link block min-w-0 max-w-96 cursor-pointer overflow-hidden text-left">
-      <span className="block truncate">{formatActivityEvent(activity.eventType)}</span>
+      <span className="block truncate">{formatActivityTitle(activity)}</span>
     </button>
   );
 }

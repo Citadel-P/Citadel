@@ -72,7 +72,7 @@ export const GitRepositoryBrowseAction = ({
                 repository={resource}
                 branch={branch}
                 commitSha={commitSha}
-                className="h-full min-h-0"
+                className="h-full min-h-0 bg-transparent"
               />
             )}
           </div>

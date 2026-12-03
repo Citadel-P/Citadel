@@ -1,3 +1,4 @@
+import { SlidersHorizontal } from 'lucide-react';
 import { BackupRepositoryView, BackupRepositoryStatus } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -29,6 +30,7 @@ export const BackupRepositoryFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }: { resource: BackupRepositoryView }) => (
           <div className="space-y-6">
             <BackupRepositoryForm mode="edit" resource={resource} disabled={resource.capabilities?.canWrite !== true} />

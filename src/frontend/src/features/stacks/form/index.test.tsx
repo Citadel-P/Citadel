@@ -110,10 +110,13 @@ const stack = (platformType: PlatformType): StackView =>
 describe('Stack subheader', () => {
   beforeEach(() => useReadMock.mockClear());
 
-  it('compares the deployed source commit with the available update', () => {
+  it('compares the deployed source commit and emphasizes Redeploy for an available Git update', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    const ActionButtons = StackFormComponents.EditForm!.Header.ActionButtons;
     const resource: StackView = {
       ...stack(PlatformType.Docker),
+      name: 'web',
+      status: StackReleaseStatus.Healthy,
       source: { sourceType: StackSource.Git, gitRepositoryId: 'repo', resolvedCommitSha: 'deployed' },
       stackUpdateState: {
         $type: 'Git',
@@ -125,13 +128,51 @@ describe('Stack subheader', () => {
         },
       },
     };
-    const { rerender } = renderCitadel(<SubHeader resource={resource} />);
+    const page = (stack: StackView) => (
+      <>
+        <ActionButtons resource={stack} />
+        <SubHeader resource={stack} />
+      </>
+    );
+    const { rerender } = renderCitadel(page(resource));
     const button = screen.getByRole('button', { name: 'View changes' });
     expect(button).toHaveAttribute('data-repository', 'repo');
     expect(button).toHaveAttribute('data-base', 'deployed');
     expect(button).toHaveAttribute('data-head', 'available');
-    rerender(<SubHeader resource={{ ...resource, source: { ...resource.source!, resolvedCommitSha: 'available' } }} />);
+    expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'default');
+    rerender(page({ ...resource, source: { ...resource.source!, resolvedCommitSha: 'available' } }));
     expect(screen.queryByRole('button', { name: 'View changes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
+  });
+
+  it('emphasizes Redeploy when a service image has an update', () => {
+    const ActionButtons = StackFormComponents.EditForm!.Header.ActionButtons;
+    const resource = { ...stack(PlatformType.DockerSwarm), name: 'web', status: StackReleaseStatus.Healthy };
+    const { rerender } = renderCitadel(<ActionButtons resource={resource} />);
+    expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
+    rerender(
+      <ActionButtons
+        resource={{
+          ...resource,
+          stackUpdateState: {
+            $type: 'WebEditor',
+            recreateStackOnNewImageState: {
+              autoUpdateStates: [
+                {
+                  imageName: 'nginx:latest',
+                  serviceName: 'web',
+                  currentDigest: 'sha256:current',
+                  remoteDigest: 'sha256:new',
+                  lastCheckedAt: '2026-09-29T12:00:00Z',
+                  updateAvailable: true,
+                },
+              ],
+            },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'default');
   });
 
   const failedApply: LatestActivityView = {
@@ -368,31 +409,38 @@ describe('Stack tabs', () => {
     const Content = servicesTab.Content;
 
     const { user } = renderCitadel(<Content resource={resource} />);
+    const viewSelector = () => screen.getByRole('combobox', { name: 'Stack view' });
+    const selectView = async (name: string) => {
+      await user.click(viewSelector());
+      await user.click(screen.getByRole('option', { name }));
+    };
 
-    expect(screen.getByRole('tab', { name: 'Stats' })).toBeVisible();
+    expect(viewSelector()).toHaveTextContent('Logs');
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.getByText('Runtime stats for 2 containers')).toBeVisible();
     expect(screen.getByText('Logs for redis-test_web.1.task-id, redis-test_worker.1.task-id')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Service' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await selectView('Terminal');
     expect(screen.getByText('Terminal tasks: 2')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Service' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Inspect' }));
+    await selectView('Inspect');
     expect(screen.getByText('Inspecting web')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Service filter' }));
     await user.click(screen.getByRole('button', { name: 'redis-test_worker' }));
     expect(screen.getByText('Inspecting worker')).toBeVisible();
 
-    await user.click(screen.getByRole('tab', { name: 'Stats' }));
+    await selectView('Stats');
     expect(screen.getByText('Stats for 2 containers')).toBeVisible();
   });
 
-  it('shows linked Compose containers until the first Swarm Apply creates Services', () => {
+  it('shows linked Compose containers until the first Swarm Apply creates Services', async () => {
     const resource = {
       ...stack(PlatformType.DockerSwarm),
       platformId: '019f0000-0000-7000-8000-000000000010',
       status: StackReleaseStatus.Healthy,
+      capabilities: { canViewLogs: false, canInspect: false, canOpenTerminal: false },
     } as StackView;
     useStackInfoGroupMock.mockReturnValue({
       isLoading: false,
@@ -415,12 +463,18 @@ describe('Stack tabs', () => {
     });
     const Content = servicesTab.Content;
 
-    renderCitadel(<Content resource={resource} />);
+    const { user } = renderCitadel(<Content resource={resource} />);
 
     expect(screen.getByText('Awaiting first Swarm Apply')).toBeInTheDocument();
     expect(screen.getByText('demo-app')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Health' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Health: Unknown' })).toBeVisible();
+    const viewSelector = screen.getByRole('combobox', { name: 'Stack view' });
+    expect(viewSelector).toHaveTextContent('Stats');
+    await user.click(viewSelector);
+    for (const name of ['Logs', 'Inspect', 'Terminal']) {
+      expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+    }
   });
 
   it('does not present Swarm task containers as a pending Compose project', () => {

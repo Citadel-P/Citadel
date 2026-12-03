@@ -1,16 +1,24 @@
 import { ChartNoAxesCombined } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { STATS_PRESETS } from '@/lib/stats-range';
+import { cn } from '@/lib/utils';
+import type { ReactNode } from 'react';
 import type { StatsRangeState } from '@/hooks/useStatsRange';
 
 export function StatsRangePicker({
   range,
   showLabel = true,
   includeCalendarDays = true,
+  label = 'Time range',
+  icon,
+  triggerClassName,
 }: {
   range: Pick<StatsRangeState, 'selection' | 'setSelection'>;
   showLabel?: boolean;
   includeCalendarDays?: boolean;
+  label?: string;
+  icon?: ReactNode;
+  triggerClassName?: string;
 }) {
   const value = range.selection.kind === 'relative' ? String(range.selection.minutes) : range.selection.kind;
   return (
@@ -28,7 +36,8 @@ export function StatsRangePicker({
             next === 'today' || next === 'yesterday' ? { kind: next } : { kind: 'relative', minutes: Number(next) },
           )
         }>
-        <SelectTrigger aria-label="Time range" className="h-8 w-36 bg-background text-xs shadow-none">
+        <SelectTrigger aria-label={label} className={cn('h-8 w-36 text-xs shadow-none', triggerClassName)}>
+          {icon}
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

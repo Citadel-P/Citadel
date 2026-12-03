@@ -59,7 +59,8 @@ const EditFormPage = ({
   Components: form,
   skipMetadataUpdate = false,
 }: Omit<ResourceFormViewProps, 'mode'> & { skipMetadataUpdate?: boolean }) => {
-  const { id } = useParams();
+  const { id: resourceId, platformId } = useParams();
+  const id = resourceId ?? platformId;
 
   const Components = form.EditForm;
   if (!Components?.useData) return <NotFound />;
@@ -93,7 +94,7 @@ const EditFormData = ({
 
   if (error && !canShowCachedResource(error))
     return <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} />;
-  if (!item && isLoading) return <ResourceSkeleton variant="form" embedded />;
+  if (!item && isLoading) return <ResourceSkeleton variant="edit" embedded />;
   if (!item)
     return <ResourceReadError page error={error ?? { status: 404 }} refetch={refetch} isFetching={isFetching} />;
 
@@ -202,9 +203,11 @@ const EditFormContent = ({
         canEditTitle={canWrite && Header.canEditTitle !== false}
         canEditDescription={canWrite && Header.canEditDescription !== false}
         showDescription={Header.showDescription}
+        alignActions={Header.alignActions}
         item={item}
         Indicator={Header.Indicator}
         Tags={Header.Tags}
+        Footer={Header.Footer}
         Actions={Header.ActionButtons}
         onRename={(name) => handleRenameResource(name)}
         onChangeDescription={updateMetadata ? (description) => handleUpdateMetadata({ description }) : undefined}
@@ -235,13 +238,11 @@ const AddHeader = ({ type, title }: { type: ResourceType; title?: string }) => {
   const Icon = CitadelIcons[type] ?? Plus;
   const label = title ?? resourceLabel(type);
   return (
-    <div className="rounded-lg border bg-card p-(--surface-padding) shadow-xs">
-      <PageHeader
-        title={`Add ${label}`}
-        description={`Configure your ${label.toLowerCase()} using the sections below.`}
-        icon={<Icon className="size-5" />}
-      />
-    </div>
+    <PageHeader
+      title={`Add ${label}`}
+      description={`Configure your ${label.toLowerCase()} using the sections below.`}
+      icon={<Icon className="size-5" />}
+    />
   );
 };
 
@@ -250,9 +251,11 @@ type EditHeaderProps<T> = {
   canEditTitle?: boolean;
   canEditDescription?: boolean;
   showDescription?: boolean;
+  alignActions?: 'center' | 'start';
   item: T;
   Indicator: React.ComponentType<{ resource: T }>;
   Tags?: React.ComponentType<{ resource: T }>;
+  Footer?: React.ComponentType<{ resource: T }>;
   Actions: React.ComponentType<{ resource: T }>;
   onRename?: (name: string) => void;
   onChangeDescription?: (description: string) => void;
@@ -263,16 +266,22 @@ const EditHeader = <T extends RequiredFormFields>({
   canEditTitle = true,
   canEditDescription = true,
   showDescription = true,
+  alignActions,
   item,
   Indicator,
   Tags,
+  Footer,
   Actions,
   onRename,
   onChangeDescription,
 }: EditHeaderProps<T>) => {
   const Icon = CitadelIcons[type] ?? Pencil;
   return (
-    <ResourceDetailHeader icon={<Icon className="size-5" />} actions={<Actions resource={item} />}>
+    <ResourceDetailHeader
+      icon={<Icon className="size-5" />}
+      actions={<Actions resource={item} />}
+      footer={Footer && <Footer resource={item} />}
+      alignActions={alignActions}>
       <EditableTitle
         value={item.name}
         readOnly={!canEditTitle}
@@ -438,7 +447,7 @@ const GhostIconButton = ({ children, ...props }: React.ComponentProps<typeof But
   <Button
     size="icon-sm"
     variant="ghost"
-    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 inline-flex hover:bg-transparent"
+    className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 inline-flex hover:bg-transparent"
     {...props}>
     {children}
   </Button>

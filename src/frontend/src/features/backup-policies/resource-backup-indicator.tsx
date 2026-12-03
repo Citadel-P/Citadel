@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import { Shield, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { backupSummaryStatus, backupConfigurationIssue } from './coverage';
 import { ResourceBackupSummary, ResourceBackupSource } from './resource-backup-summary';
@@ -18,7 +18,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null) {
     return { ...neutral, label: hasBindMounts ? 'No eligible storage targets' : 'No eligible volumes' };
   }
   if (aggregate === Status.Failed) {
-    return { Icon: ShieldAlert, className: 'text-status-danger', label: 'Backup failed' };
+    return { Icon: ShieldX, className: 'text-status-danger', label: 'Backup failed' };
   }
   if (
     aggregate === Status.Warning &&
@@ -192,7 +192,7 @@ export function BackupCoveragePopover({
           if (event.target instanceof Node && trigger.current?.contains(event.target)) event.preventDefault();
         }}>
         <div className="flex flex-wrap items-center gap-3 border-b bg-muted/20 px-4 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
             <Icon className={cn('size-4', className)} aria-hidden="true" />
           </span>
           <h2 id={titleId} className="text-sm font-semibold">

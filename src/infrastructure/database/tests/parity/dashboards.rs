@@ -47,7 +47,7 @@ async fn dashboard_upgrade_preserves_existing_role_grants_and_seeds_the_example_
         .bind(permission).bind(role).execute(&mut connection).await.unwrap();
     let migration = MigrationRunner::migrate(&database.url).await.unwrap();
     assert_eq!(migration.already_applied, 10);
-    assert_eq!(migration.applied, 1);
+    assert_eq!(migration.applied, super::super::migration_count() - 10);
     let retained: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM permissions WHERE id=$1 AND roleid=$2 AND resourcetype=0 AND permissionlevel=1)")
         .bind(permission).bind(role)
         .fetch_one(&mut connection)

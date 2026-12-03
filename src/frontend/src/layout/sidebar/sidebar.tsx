@@ -6,6 +6,7 @@ import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
 import { Link } from 'react-router';
 import { useRead } from '@/lib/hooks';
+import { cn } from '@/lib/utils';
 import { useAppContext } from '@/lib/context/app-context';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import {
@@ -14,7 +15,6 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarRail,
-  SidebarSeparator,
   SidebarMenuButton,
   useSidebar,
 } from '@/components/ui/sidebar';
@@ -36,11 +36,11 @@ export const Sidebar = () => {
         <Link
           to="/"
           aria-label="Citadel home"
-          className="flex h-10 cursor-pointer items-center gap-3 rounded-md focus:outline-hidden focus:ring-2 focus:ring-sidebar-ring/50 hover:bg-sidebar-accent">
+          className="flex h-10 cursor-pointer items-center gap-2.5 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring/50">
           <span className="flex size-8 shrink-0 items-center justify-center">
             <LogoIcon className="size-8" />
           </span>
-          <b className="truncate text-sm font-bold text-foreground group-data-[collapsible=icon]:hidden">Citadel</b>
+          <b className="truncate text-sm font-semibold text-foreground group-data-[collapsible=icon]:hidden">Citadel</b>
         </Link>
       </SidebarHeader>
 
@@ -50,8 +50,7 @@ export const Sidebar = () => {
 
       <SidebarUtilities />
 
-      <SidebarSeparator />
-      <SidebarFooter className="h-10 shrink-0 justify-center py-1">
+      <SidebarFooter className={cn('shrink-0 justify-center py-1', sidebarMinimized ? 'h-10' : 'h-9 px-4')}>
         {sidebarMinimized && update ? (
           <UpdateDetails update={update}>
             <SidebarMenuButton
@@ -73,7 +72,7 @@ export const Sidebar = () => {
             </a>
           </SidebarMenuButton>
         ) : (
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-2xs text-muted-foreground">
             {update ? (
               <Tooltip>
                 <TooltipTrigger asChild>

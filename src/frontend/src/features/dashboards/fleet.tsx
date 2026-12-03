@@ -97,13 +97,13 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
       <SheetTrigger asChild>
         <Button
           variant="ghost"
-          className="grid h-auto w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-0.5 border-b px-1.5 py-1 text-left @min-[24rem]:flex @min-[24rem]:h-11 @min-[24rem]:py-0">
+          className="grid h-auto w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-0.5 border-b px-1.5 py-1 text-left @min-[24rem]:flex @min-[24rem]:h-8 @min-[24rem]:py-0">
           <Icon className="shrink-0" />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 @min-[24rem]:flex @min-[24rem]:items-baseline @min-[24rem]:gap-2">
             <span title={row.name} className="block truncate font-medium">
               {row.name}
             </span>
-            <span className="block text-xs font-normal text-muted-foreground">
+            <span className="block shrink-0 text-xs font-normal text-muted-foreground">
               {row.kind.replace(/([a-z])([A-Z])/g, '$1 $2')}
             </span>
           </span>
@@ -567,7 +567,7 @@ export function FleetTile({
           key={tab}
           className={cn(
             'dashboard-queue @container flex min-h-0 flex-1 flex-col overflow-auto',
-            counts[tab] > 0 && 'px-4 py-2',
+            counts[tab] > 0 && 'px-4 py-0.5',
           )}>
           {data.rows.slice(0, s.limit).map((row) => (
             <AttentionRow key={row.kind + row.id} row={row} />

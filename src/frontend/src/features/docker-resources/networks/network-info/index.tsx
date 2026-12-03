@@ -1,11 +1,10 @@
 import { networkUsageLabel } from '../network-presentation';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Network } from 'lucide-react';
+import { Box, Network, Share2 } from 'lucide-react';
 import { DetailSection, DetailMetadata } from '@/components/custom/resource-detail';
 import { NetworkView } from '@/api/generated/api.types';
-import { Box, Info, Share2 } from 'lucide-react';
 import { ContainerInfoTable } from './container-info-table';
-import { NetworkInfoTable } from './network-info-table';
+import { NetworkOverview } from './network-overview';
 import { IPAMInfoTable } from './ipam-info-table';
 import { useRead } from '@/lib/hooks';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -33,13 +32,8 @@ export const NetworkInfoComponents: RequiredDockerInfoComponents<NetworkView> = 
     },
   },
 
-  Tabs: [
-    {
-      label: 'Inspect',
-      disabled: (resource: NetworkView) => !hasCapability(resource, 'canRead'),
-      Content: ({ resource }) => <InspectNetworkWrapper resource={resource} />,
-    },
-  ],
+  SubHeader: ({ resource }) => (hasCapability(resource, 'canRead') ? <NetworkOverview network={resource} /> : null),
+  Footer: ({ resource }) => (hasCapability(resource, 'canRead') ? <NetworkDetails resource={resource} /> : null),
   useData: (platformId: string, resourceId: string) => {
     const [searchParams] = useSearchParams();
     const dockerNodeId = searchParams.get('dockerNodeId') ?? undefined;
@@ -52,14 +46,13 @@ export const NetworkInfoComponents: RequiredDockerInfoComponents<NetworkView> = 
   },
 };
 
-const InspectNetworkWrapper = ({ resource }: { resource: NetworkView }) => {
+const NetworkDetails = ({ resource }: { resource: NetworkView }) => {
   return (
     <div className="flex flex-col gap-(--section-gap)">
-      <NetworkMapAction key={`${resource.dockerNodeId ?? ''}:${resource.id}`} network={resource} />
-      <DetailSection title="Network configuration" description="Driver, scope, and connection settings." icon={Info}>
-        <NetworkInfoTable network={resource} />
-      </DetailSection>
-      <DetailSection title={`Visible attachments (${Object.keys(resource.containers ?? {}).length})`} icon={Box}>
+      <DetailSection
+        title={`Visible attachments (${Object.keys(resource.containers ?? {}).length})`}
+        icon={Box}
+        actions={<NetworkMapAction key={`${resource.dockerNodeId ?? ''}:${resource.id}`} network={resource} />}>
         {Object.keys(resource.containers ?? {}).length ? (
           <ContainerInfoTable network={resource} />
         ) : (

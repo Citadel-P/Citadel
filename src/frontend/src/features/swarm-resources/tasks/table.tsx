@@ -1,3 +1,5 @@
+import { EmptyValue } from '@/features/tags/components';
+import { imageReference } from '../shared';
 import { ContainerView, SwarmTaskView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { CPUCell, MemoryUsageCell } from '@/components/custom/common';
@@ -68,7 +70,7 @@ export const TasksTable = ({
               {row.original.serviceName || row.original.serviceId.slice(0, 12)}
             </Link>
           ) : (
-            '-'
+            <EmptyValue />
           ),
       });
     }
@@ -83,7 +85,7 @@ export const TasksTable = ({
               {row.original.nodeHostname || row.original.nodeId.slice(0, 12)}
             </Link>
           ) : (
-            '-'
+            <EmptyValue />
           ),
       });
     }
@@ -99,7 +101,7 @@ export const TasksTable = ({
         header: 'Image',
         cell: ({ row }) => (
           <span className="block max-w-64 truncate" title={row.original.image}>
-            {row.original.image}
+            {imageReference(row.original.image)}
           </span>
         ),
       },
@@ -112,7 +114,7 @@ export const TasksTable = ({
           header: 'CPU',
           cell: ({ row }) => {
             const container = taskContainersById.get(row.original.id);
-            return container ? <CPUCell state={container.state} stats={container.lastStats} /> : '-';
+            return container ? <CPUCell state={container.state} stats={container.lastStats} /> : <EmptyValue />;
           },
         },
         {
@@ -120,7 +122,7 @@ export const TasksTable = ({
           header: 'Memory',
           cell: ({ row }) => {
             const container = taskContainersById.get(row.original.id);
-            return container ? <MemoryUsageCell state={container.state} stats={container.lastStats} /> : '-';
+            return container ? <MemoryUsageCell state={container.state} stats={container.lastStats} /> : <EmptyValue />;
           },
         },
       );

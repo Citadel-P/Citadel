@@ -8,6 +8,8 @@ import { RequireSetup, RequireSetupComplete } from './features/setup/setup-route
 import { ResourceForm } from '@/pages/resource-form';
 import Resources from '@/pages/resource';
 import PlatformResource from '@/pages/platform-resource';
+import { ResourceSkeleton } from '@/pages/resource-skeleton';
+import { DashboardSkeleton } from '@/features/dashboards/skeleton';
 
 export { REDIRECT_TO_KEY } from './features/auth/auth-route-guards';
 
@@ -42,9 +44,23 @@ export const appRoutes = createRoutesFromElements(
 
       <Route element={<RequireAuth />}>
         <Route path="/" element={<Layout />}>
-          <Route index element={<DashboardHome />} />
-          <Route path="dashboards/:id" element={<Dashboard />} />
-          <Route path="profile" element={<Profile />} />
+          <Route
+            element={
+              <Suspense fallback={<DashboardSkeleton />}>
+                <Outlet />
+              </Suspense>
+            }>
+            <Route index element={<DashboardHome />} />
+            <Route path="dashboards/:id" element={<Dashboard />} />
+          </Route>
+          <Route
+            path="profile"
+            element={
+              <Suspense fallback={<ResourceSkeleton variant="profile" />}>
+                <Profile />
+              </Suspense>
+            }
+          />
           <Route path="license" element={<License />} />
           {DesignSystem && <Route path="design-system" element={<DesignSystem />} />}
           <Route path=":type/edit/:id" element={<ResourceForm mode="edit" />} />

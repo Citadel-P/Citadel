@@ -7,7 +7,14 @@ import {
   type SwarmTaskView,
 } from '@/api/generated/api.types';
 import { HealthCard } from '@/components/custom/health-card';
-import { HealthLabel, healthLabels, healthTone, useHealthClock } from '@/components/custom/health-status';
+import {
+  HealthIcon,
+  healthPlaceholder,
+  HealthLabel,
+  healthLabels,
+  healthTone,
+  useHealthClock,
+} from '@/components/custom/health-status';
 import { groupHealth } from '@/features/docker-resources/containers/group-health';
 import { RealtimeContext } from '@/lib/context/realtime-context';
 import { type HealthResource, memberHealth } from './health';
@@ -65,7 +72,8 @@ export function WorkloadServiceHealthCard({
       resourceName={service.name}
       triggerLabel={`Health: ${healthLabels[status]}`}
       triggerClassName={tone}
-      trigger={<Activity className={`size-4 ${tone}`} aria-hidden="true" />}
+      trigger={<HealthIcon status={status} />}
+      placeholder={healthPlaceholder(status)}
       status={<HealthLabel status={status} />}
       summary={
         <div className="space-y-3 text-sm">

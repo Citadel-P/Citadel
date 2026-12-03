@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
@@ -90,11 +91,11 @@ export const ResourceBindingSummary = ({
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-xs text-muted-foreground">
             <Variable className="size-3" />
-            {isLoading ? '-' : variableCount} effective variables
+            {isLoading ? <EmptyValue /> : variableCount} effective variables
           </span>
           <span className="inline-flex items-center gap-1 rounded-sm border border-dashed px-2 py-1 text-xs text-muted-foreground">
             <KeyRound className="size-3" />
-            {isLoading ? '-' : secretCount} effective secrets
+            {isLoading ? <EmptyValue /> : secretCount} effective secrets
           </span>
           <Button type="button" variant="outline" size="sm" onClick={openEnvironmentTab}>
             Open Bindings
@@ -580,7 +581,7 @@ const ResourceBindingDialog = ({
                     <SelectTrigger className="w-55" aria-label="Source">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-background">
+                    <SelectContent>
                       <SelectItem value={ENV_DELIVERY_MODE}>Environment variable</SelectItem>
                       <SelectItem value={MOUNTED_FILE_DELIVERY_MODE}>Mounted file</SelectItem>
                     </SelectContent>
@@ -814,17 +815,12 @@ export const ResourceBindingAddDropdown = ({
 }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        className="bg-primary hover:bg-primary/80 hover:text-primary-foreground text-primary-foreground h-9">
+      <Button type="button" variant="outline" size="sm" disabled={disabled} className="h-9">
         Add Binding
         <ChevronDown className="size-3.5" />
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="min-w-40 bg-background">
+    <DropdownMenuContent align="end" className="min-w-40">
       <DropdownMenuItem onClick={onAddVariable}>
         <Variable className="size-3.5" />
         Add variable
@@ -1029,7 +1025,7 @@ export const CreateSecretDialog = ({
                 <SelectTrigger className="w-55" aria-label="Source">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-background">
+                <SelectContent>
                   <SelectItem value="internal">Internal encrypted</SelectItem>
                   <SelectItem value="vault">Vault-compatible KV v2</SelectItem>
                 </SelectContent>

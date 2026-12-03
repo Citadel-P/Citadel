@@ -9,7 +9,7 @@ import { useSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { TagChips } from '@/features/tags/components';
+import { EmptyValue, TagChips } from '@/features/tags/components';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -58,7 +58,7 @@ const columns = (
   {
     accessorKey: 'defaultBranch',
     header: ({ column }) => <SortableCell cellName="Branch" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.defaultBranch ?? '-'}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.defaultBranch ?? <EmptyValue />}</span>,
   },
   {
     accessorKey: 'createdAt',

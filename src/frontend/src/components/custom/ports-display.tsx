@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { HostPortBinding } from '@/api/generated/api.types';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { cn } from '@/lib/utils';
@@ -9,6 +10,7 @@ interface Props {
   compact?: boolean;
   maxVisible?: number;
   className?: string;
+  empty?: ReactNode;
 }
 
 type PublishedPortView = {
@@ -23,12 +25,13 @@ export function PortsDisplay({
   compact = false,
   maxVisible = compact ? 1 : Number.POSITIVE_INFINITY,
   className,
+  empty = null,
 }: Props) {
   const visibleBindings = getPublishedPorts(ports);
   const displayBindings = visibleBindings.slice(0, maxVisible);
   const hiddenCount = Math.max(visibleBindings.length - displayBindings.length, 0);
 
-  if (visibleBindings.length === 0) return null;
+  if (visibleBindings.length === 0) return empty;
 
   return (
     <HoverCard openDelay={150} closeDelay={150}>
@@ -49,10 +52,10 @@ export function PortsDisplay({
               <span className="truncate">{port.hostPort}</span>
             </button>
           ))}
-          <OverflowCountBadge count={hiddenCount} title={`${hiddenCount} more ports`} />
+          <OverflowCountBadge className="bg-transparent px-0" count={hiddenCount} title={`${hiddenCount} more ports`} />
         </div>
       </HoverCardTrigger>
-      <HoverCardContent className="flex w-fit max-w-100 flex-col gap-3 bg-background p-3 text-xs">
+      <HoverCardContent className="flex w-fit max-w-100 flex-col gap-3 p-3 text-xs">
         {visibleBindings.map((port) => (
           <div key={`${port.containerPort}:${port.hostPort}`} className="flex flex-col gap-1">
             <button

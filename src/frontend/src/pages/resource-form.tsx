@@ -13,7 +13,7 @@ export const ResourceForm = ({ mode }: { mode: 'add' | 'edit' }) => {
   const Page = ResourceFormPages[resolvedType];
   if (!Page) return <NotFound />;
   return (
-    <Suspense fallback={<ResourceSkeleton variant={'form'} />}>
+    <Suspense fallback={<ResourceSkeleton variant={mode} />}>
       <Page key={resolvedType} mode={mode} type={resolvedType} />
     </Suspense>
   );

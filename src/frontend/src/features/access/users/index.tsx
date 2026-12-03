@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { PagedResultUserView, UserView } from '@/api/generated/api.types';
 import { PagedDataTable } from '@/components/custom/common';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -93,12 +94,16 @@ const columns = (
   {
     accessorKey: 'teams',
     header: ({ column }) => <SortableCell cellName="Teams" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.teams?.map((s) => s.name).join(', ')}</span>,
+    cell: ({ row }) => (
+      <span className="text-sm">{row.original.teams?.map((s) => s.name).join(', ') || <EmptyValue />}</span>
+    ),
   },
   {
     accessorKey: 'roles',
     header: ({ column }) => <SortableCell cellName="Roles" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.roles?.map((s) => s.name).join(' + ')}</span>,
+    cell: ({ row }) => (
+      <span className="text-sm">{row.original.roles?.map((s) => s.name).join(' + ') || <EmptyValue />}</span>
+    ),
   },
   {
     id: 'actions',

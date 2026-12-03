@@ -1,3 +1,4 @@
+import { SectionHeader } from '@/components/custom/page-header';
 import {
   ResourceBindingView,
   SecretProviderInput,
@@ -194,20 +195,16 @@ function SecretProvidersSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex justify-between">
-        <div className="flex items-center gap-3">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <KeyRound className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="font-bold">Secret Providers</div>
-            <p className="text-xs text-muted-foreground">External providers used by Vault-backed secret definitions.</p>
-          </div>
-        </div>
-        <Button variant="outline" disabled={!canWrite} onClick={openAdd}>
-          <Plus className="h-3 w-3" /> Create Vault Provider
-        </Button>
-      </div>
+      <SectionHeader
+        icon={<KeyRound />}
+        title="Secret Providers"
+        description="External providers used by Vault-backed secret definitions."
+        actions={
+          <Button variant="outline" disabled={!canWrite} onClick={openAdd}>
+            <Plus className="h-3 w-3" /> Create Vault Provider
+          </Button>
+        }
+      />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:grid-cols-4">
         {providers.map((provider) => (
@@ -220,7 +217,9 @@ function SecretProvidersSection() {
           />
         ))}
 
-        {!isLoading && <IntegrationAddCard label="Create Vault Provider" disabled={!canWrite} onClick={openAdd} />}
+        {!isLoading && providers.length === 0 && (
+          <IntegrationAddCard label="Create Vault Provider" disabled={!canWrite} onClick={openAdd} />
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -323,6 +322,7 @@ export const BindingComponents: RequiredComponents<ResourceBindingView> = {
   DropdownActions: BindingDropdownActions,
   GroupActions: ({ items }) => <ActionBar type="Binding" items={items} actions={Object.values(BindingGroupActions)} />,
   header: {
+    joined: true,
     title: 'Bindings',
     subtitle: 'Manage global variables, secret keys, and providers inherited by Citadel resources.',
     showSearch: true,

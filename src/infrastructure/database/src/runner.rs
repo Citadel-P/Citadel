@@ -382,9 +382,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010",
-                "0011"
+                "0011", "0012"
             ],
-            "the release catalog ends at the consolidated migration"
+            "the release catalog contains the expected migrations in order"
         );
         assert_eq!(
             manifest["0001"].sha256,

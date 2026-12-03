@@ -3,11 +3,11 @@ title: "Volumes"
 description: "Create Docker volumes, browse and download their contents, and protect application data."
 ---
 
-Open a **Platform**, then **Volumes** to see Docker-managed storage. Named volumes
+Open a **Platform**, select **Docker Resources**, and choose **Volumes** to see Docker-managed storage. Named volumes
 persist independently of a container. Bind mounts instead use paths on the host;
 they are not available in the volume browser.
 
-A shield beside the name identifies Citadel system storage. Use **Backup Filter**
+A shield beside the name identifies Citadel system storage. Use the **Backup** filter
 to find volumes by backup status.
 
 ## Create and attach a volume
@@ -78,7 +78,9 @@ an existing policy. See [backup coverage](/resources/backups) for details.
 
 ## Inspect and remove a volume
 
-Use **Inspect** to review metadata and attached containers. Before **Delete**,
+Expand **Volume overview** for the storage driver, size when reported by Docker,
+and backup coverage when available. The sections below show attached containers,
+driver options, and labels. Before **Delete**,
 confirm that the data is no longer needed or that you have a usable backup.
 Deleting a volume removes its stored data.
 

@@ -66,7 +66,8 @@ export function formatNumber(value: number): string {
 export function formatId(id?: string): string {
   if (!id) return '';
 
-  const normalized = id.startsWith('sha256:') ? id.slice(7) : id;
+  const reference = id.slice(id.lastIndexOf('@') + 1);
+  const normalized = reference.startsWith('sha256:') ? reference.slice(7) : reference;
 
   return truncate(normalized, 12, 'right', true);
 }
@@ -101,6 +102,9 @@ export const getTaskName = (task: {
   return serviceName && task.slot != null ? `${serviceName}.${task.slot}` : `Task ${task.slot ?? task.id.slice(0, 12)}`;
 };
 
+export const sortByName = <T extends { name: string; nodeHostname?: string | null }>(items: T[]) =>
+  [...items].sort((a, b) => a.name.localeCompare(b.name) || (a.nodeHostname ?? '').localeCompare(b.nodeHostname ?? ''));
+
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const pluralize = (word: string) => (word.endsWith('y') ? word.slice(0, -1) + 'ies' : word + 's');
@@ -115,6 +119,9 @@ export const formatActivityEvent = (event: string) => {
       return event.replace(/([a-z])([A-Z])/g, '$1 $2');
   }
 };
+
+export const formatActivityTitle = ({ eventType, status }: { eventType: string; status: string }) =>
+  formatActivityEvent(status === 'Failure' ? eventType.replace(/Completed$/, 'Failed') : eventType);
 
 const environmentNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const environmentReferencePattern = /\$\{([^}]+)\}/g;

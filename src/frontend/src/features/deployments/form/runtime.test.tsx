@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ContainerStateStatus,
@@ -57,39 +58,56 @@ function readResult(state = ContainerStateStatus.Running) {
   };
 }
 
+const viewSelector = () => screen.getByRole('combobox', { name: 'Container view' });
+
+async function openViews(user = userEvent.setup()) {
+  await user.click(viewSelector());
+}
+
+const viewOption = (name: string) => screen.getByRole('option', { name });
+
 beforeEach(() => {
   mocks.read.mockReturnValue(readResult());
   mocks.live.mockReturnValue({});
 });
 
 describe('Deployment diagnostics', () => {
-  it('keeps a degraded Deployment accessible using workload permissions', () => {
+  it('keeps a degraded Deployment accessible using workload permissions', async () => {
+    const user = userEvent.setup();
     expect(tab.disabled).toBeUndefined();
     render(<Content resource={deployment} />);
     expect(screen.getByText('Container logs')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Inspect' })).toBeEnabled();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeEnabled();
+    expect(screen.queryByText('Container inspection')).not.toBeInTheDocument();
+    await openViews(user);
+    expect(viewOption('Inspect')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Terminal')).not.toHaveAttribute('aria-disabled', 'true');
     expect(mocks.read).toHaveBeenCalledWith('getDeploymentContainerInfo', { id: deployment.id }, { enabled: true });
     expect(mocks.live).toHaveBeenCalledWith(undefined, undefined);
+    await user.click(viewOption('Inspect'));
+    expect(viewSelector()).toHaveTextContent('Inspect');
+    expect(screen.getByText('Container inspection')).toBeInTheDocument();
+    expect(screen.queryByText('Container logs')).not.toBeInTheDocument();
   });
 
   it.each([ContainerStateStatus.Exited, ContainerStateStatus.Paused, ContainerStateStatus.Restarting])(
     'keeps logs and inspect accessible for %s but prevents terminal access',
-    (state) => {
+    async (state) => {
       mocks.read.mockReturnValue(readResult(state));
       render(<Content resource={{ ...deployment, status: DeploymentStatus.Healthy }} />);
-      expect(screen.getByRole('tab', { name: 'Logs' })).toBeEnabled();
-      expect(screen.getByRole('tab', { name: 'Inspect' })).toBeEnabled();
-      expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
+      await openViews();
+      expect(viewOption('Logs')).not.toHaveAttribute('aria-disabled', 'true');
+      expect(viewOption('Inspect')).not.toHaveAttribute('aria-disabled', 'true');
+      expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
     },
   );
 
-  it('shows retained statistics while offline and disables live actions', () => {
+  it('shows retained statistics while offline and disables live actions', async () => {
     render(<Content resource={{ ...deployment, platformStatus: PlatformStatus.Offline }} />);
     expect(screen.getByText('Live diagnostics unavailable')).toBeInTheDocument();
     expect(screen.getByText('Retained statistics')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'Logs' })).toBeDisabled();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Logs')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('distinguishes never deployed from missing runtime data', () => {
@@ -101,44 +119,48 @@ describe('Deployment diagnostics', () => {
     expect(screen.getByText('Container unavailable')).toBeInTheDocument();
   });
 
-  it('does not reuse metadata or enable the terminal for a replacement container', () => {
+  it('does not reuse metadata or enable the terminal for a replacement container', async () => {
     const { rerender } = render(<Content resource={deployment} />);
     rerender(<Content resource={{ ...deployment, dockerContainerId: 'replacement-id' }} />);
     expect(screen.queryByText(`Metadata: ${deployment.dockerContainerId}`)).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('removes cached metadata after permission denial', () => {
     mocks.read.mockReturnValue({ ...readResult(), error: { status: 403 } });
     render(<Content resource={deployment} />);
     expect(screen.getByText(/do not have permission/)).toBeInTheDocument();
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Container view' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Metadata:/)).not.toBeInTheDocument();
   });
 
-  it('keeps statistics available when the linked container has been removed', () => {
+  it('keeps statistics available when the linked container has been removed', async () => {
     mocks.read.mockReturnValue({ ...readResult(), error: { status: 404 } });
     render(<Content resource={deployment} />);
     expect(screen.getByText('Retained statistics')).toBeInTheDocument();
     expect(screen.queryByText(/Metadata:/)).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('lets logs and inspect report their own availability after a metadata failure', () => {
+  it('lets logs and inspect report their own availability after a metadata failure', async () => {
     mocks.read.mockReturnValue({ ...readResult(), error: { status: 500 } });
     render(<Content resource={deployment} />);
-    expect(screen.getByRole('tab', { name: 'Logs' })).toBeEnabled();
-    expect(screen.getByRole('tab', { name: 'Inspect' })).toBeEnabled();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
+    await openViews();
+    expect(viewOption('Logs')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Inspect')).not.toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('disables the terminal during Deployment operations', () => {
+  it('disables the terminal during Deployment operations', async () => {
     render(<Content resource={{ ...deployment, controlState: ResourceControlState.Processing }} />);
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'Logs' })).toBeEnabled();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Logs')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('uses the persisted container identity and rejects stale live state', () => {
+  it('uses the persisted container identity and rejects stale live state', async () => {
     const result = readResult();
     mocks.read.mockReturnValue({ ...result, data: { data: { ...result.data.data, capabilities: { canRead: true } } } });
     mocks.live.mockReturnValue({
@@ -151,10 +173,11 @@ describe('Deployment diagnostics', () => {
     });
     render(<Content resource={deployment} />);
     expect(mocks.live).toHaveBeenCalledWith(deployment.containerId, deployment.platformId);
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('preserves separate diagnostic permissions', () => {
+  it('preserves separate diagnostic permissions', async () => {
     render(
       <Content
         resource={{
@@ -163,9 +186,10 @@ describe('Deployment diagnostics', () => {
         }}
       />,
     );
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'Logs' })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'Inspect' })).toBeDisabled();
     expect(screen.getByText('Retained statistics')).toBeInTheDocument();
+    await openViews();
+    expect(viewOption('Terminal')).toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Logs')).toHaveAttribute('aria-disabled', 'true');
+    expect(viewOption('Inspect')).toHaveAttribute('aria-disabled', 'true');
   });
 });

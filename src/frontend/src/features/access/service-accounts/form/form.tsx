@@ -303,7 +303,7 @@ export const ServiceAccountForm = ({
                 key: 'roleIds',
                 label: 'Roles',
                 render: (value, set) => (
-                  <div className="max-w-100 space-y-2">
+                  <div className="max-w-lg space-y-2">
                     <MultiSelect
                       options={roleOptions}
                       defaultValue={extractIds(value)}
@@ -358,7 +358,7 @@ export const ServiceAccountForm = ({
   );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 xl:flex xl:grow xl:flex-col">
       {hasAdmin && (
         <Alert variant="destructive">
           <AlertTriangle />
@@ -757,7 +757,7 @@ const CredentialsPanel = ({
                   <SelectTrigger id="service-account-token-expiration" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-background">
+                  <SelectContent>
                     {expirationPresets.map((days) => (
                       <SelectItem key={days} value={String(days)}>
                         {days} days

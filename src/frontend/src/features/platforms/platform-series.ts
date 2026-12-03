@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import type { PlatformView, PlatformStatView } from '@/api/generated/api.types';
+import { PlatformStatus, type PlatformView, type PlatformStatView } from '@/api/generated/api.types';
 import { appendPlatformIo, platformIoFields, type PlatformIoSeries } from './platform-io';
 import { appendLiveStatBucket, mergeStatsBuckets } from '@/lib/stats-buckets';
 export type PlatformStatsDatum = Pick<PlatformStatView, (typeof platformIoFields)[number]> & {
@@ -113,3 +113,38 @@ export const normalizePlatformStats = (stats?: PlatformStatView[] | null): Platf
     })
     .filter((stat) => stat.created > 0)
     .sort((a, b) => a.created - b.created);
+
+export const getCurrentDiskUsage = (platform: PlatformView) => {
+  const stat = platform.stats?.at(0);
+  if (
+    platform.status !== PlatformStatus.Online ||
+    stat?.diskUsage == null ||
+    stat.diskUsedBytes == null ||
+    stat.diskTotalBytes == null
+  ) {
+    return null;
+  }
+
+  const usagePercent = Number(stat.diskUsage);
+  const usedBytes = Number(stat.diskUsedBytes);
+  const totalBytes = Number(stat.diskTotalBytes);
+  if (
+    !Number.isFinite(usagePercent) ||
+    !Number.isFinite(usedBytes) ||
+    !Number.isFinite(totalBytes) ||
+    usagePercent < 0 ||
+    usagePercent > 100 ||
+    usedBytes < 0 ||
+    totalBytes <= 0 ||
+    usedBytes > totalBytes
+  ) {
+    return null;
+  }
+
+  return {
+    usagePercent,
+    usedBytes,
+    totalBytes,
+    availableBytes: Math.max(totalBytes - usedBytes, 0),
+  };
+};

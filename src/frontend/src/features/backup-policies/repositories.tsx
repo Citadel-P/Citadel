@@ -18,6 +18,7 @@ import {
   ResourceControlState,
 } from '@/api/generated/api.types';
 import { IntegrationAddCard } from '@/components/custom/common';
+import { SectionHeader } from '@/components/custom/page-header';
 import { FieldInput, FieldSwitch, ItemSelector } from '@/components/custom/form-builder';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,7 @@ import {
   LockKeyhole,
   ChevronDown,
   RefreshCw,
+  Plus,
   Scissors,
 } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useState } from 'react';
@@ -81,17 +83,16 @@ export function BackupRepositoriesSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <DatabaseBackup className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="font-bold">Backup Repositories</div>
-            <p className="text-xs text-muted-foreground">Encrypted destinations used by backup policies.</p>
-          </div>
-        </div>
-      </div>
+      <SectionHeader
+        icon={<DatabaseBackup />}
+        title="Backup Repositories"
+        description="Encrypted destinations used by backup policies."
+        actions={
+          <Button variant="outline" disabled={!canWrite} onClick={openAdd}>
+            <Plus className="h-3 w-3" /> Add Repository
+          </Button>
+        }
+      />
 
       {isLoading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -110,7 +111,9 @@ export function BackupRepositoriesSection() {
             />
           ))}
 
-          <IntegrationAddCard label="Add Repository" disabled={!canWrite} onClick={openAdd} />
+          {repositories.length === 0 && (
+            <IntegrationAddCard label="Add Repository" disabled={!canWrite} onClick={openAdd} />
+          )}
         </div>
       )}
 

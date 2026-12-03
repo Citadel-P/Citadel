@@ -1,20 +1,20 @@
+import { ByteSize } from '@/features/tags/components';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { BackupCoverageStatus, VolumeView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMemo, useState } from 'react';
-import { byteTransform } from '@/lib/bytes.helper';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { useSelectedResources } from '@/lib/atoms';
 import { ActionData } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { truncate } from '@/lib/truncate';
-import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
+import { VolumeBackupCoverage } from './volume-backup-coverage';
 import { useAppContext } from '@/lib/context/app-context';
 import { VolumeBrowserSheet } from './volume-browser-sheet';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
@@ -100,7 +100,7 @@ const columns = (
   {
     accessorKey: 'backupCoverage.status',
     header: ({ column }) => <SortableCell cellName="Backup" column={column} />,
-    cell: ({ row }) => <BackupCoverageBadge volume={row.original} />,
+    cell: ({ row }) => <VolumeBackupCoverage volume={row.original} compact />,
     sortFn: (rowA, rowB) => backupCoverageRank(rowA.original) - backupCoverageRank(rowB.original),
   },
   {
@@ -118,7 +118,7 @@ const columns = (
   {
     accessorKey: 'size',
     header: ({ column }) => <SortableCell cellName="Size" column={column} />,
-    cell: ({ row }) => <span className="">{byteTransform(row.original.usageData?.size, 2)}</span>,
+    cell: ({ row }) => <ByteSize value={row.original.usageData?.size} />,
     sortFn: (rowA, rowB) => {
       const sizeA = rowA.original.usageData?.size ?? 0;
       const sizeB = rowB.original.usageData?.size ?? 0;
@@ -154,52 +154,6 @@ const backupCoverageRank = (volume: VolumeView) => {
     default:
       return 5;
   }
-};
-
-const BackupCoverageBadge = ({ volume }: { volume: VolumeView }) => {
-  const { platformId } = useParams<{ platformId: string }>();
-  const { currentPlatform } = useAppContext();
-  const location = useLocation();
-  const platform = platformId ?? currentPlatform?.id;
-  const coverage = volume.backupCoverage;
-  if (!platform) return null;
-  return (
-    <ResourceBackupIndicator
-      compact
-      source={{
-        $type: 'DockerVolume',
-        platformId: platform,
-        volumeName: volume.name,
-        dockerNodeId: volume.dockerNodeId,
-      }}
-      returnTo={`${location.pathname}${location.search}${location.hash}`}
-      coverage={
-        coverage
-          ? {
-              status: coverage.status,
-              platformId: platform,
-              volumes: [
-                {
-                  name: volume.name,
-                  dockerNodeId: volume.dockerNodeId,
-                  nodeHostname: volume.nodeHostname,
-                  includedInResourcePolicy: false,
-                  status: coverage.status,
-                  policies: coverage.policies ?? [],
-                  lastSuccessfulRunAt: coverage.lastSuccessfulRunAt,
-                },
-              ],
-              policies: coverage.policies ?? [],
-              canConfigure: coverage.canConfigure ?? false,
-              hasResourcePolicy: false,
-              unavailable: false,
-              warnings: [],
-              reasons: coverage.reasons ?? [],
-            }
-          : undefined
-      }
-    />
-  );
 };
 
 const VolumeNameRow = ({ volume }: { volume: VolumeView }) => {

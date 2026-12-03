@@ -1,6 +1,4 @@
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-import { ListFilter } from 'lucide-react';
+import { SwitchFilter } from '@/features/tags/components';
 import { useSearchParams } from 'react-router';
 
 const UPDATE_FILTER_KEY = 'updates';
@@ -30,17 +28,11 @@ export const UpdatesAvailableFilter = () => {
   const { updatesAvailableOnly, setUpdatesAvailableOnly } = useUpdatesAvailableFilter();
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      aria-pressed={updatesAvailableOnly}
-      className={cn(
-        'h-(--control-height) shrink-0 rounded-sm px-2.5',
-        updatesAvailableOnly && 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15',
-      )}
-      onClick={() => setUpdatesAvailableOnly(!updatesAvailableOnly)}>
-      <ListFilter className="size-3.5" />
-      Updates available
-    </Button>
+    <SwitchFilter
+      id="updates-available-only"
+      label="Updates available"
+      checked={updatesAvailableOnly}
+      onCheckedChange={setUpdatesAvailableOnly}
+    />
   );
 };

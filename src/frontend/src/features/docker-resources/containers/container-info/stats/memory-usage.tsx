@@ -1,9 +1,10 @@
+import { EmptyValue } from '@/features/tags/components';
 import { memoryBreakdown } from '@/lib/memory-stats';
 import { useId, useMemo, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import type { ContainerStatView } from '@/api/generated/api.types';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import { useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { Card, CardContent } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -92,19 +93,16 @@ const MemoryUsage = ({
   return isLoading ? (
     <Skeleton className="h-56.25 w-full rounded-xl" />
   ) : (
-    <Card
-      className={
-        embedded
-          ? 'min-h-32 flex-1 gap-1 border-0 bg-transparent p-0 shadow-none'
-          : 'bg-background rounded-sm shadow-xs py-0'
-      }>
+    <Card className={embedded ? 'min-h-32 flex-1 gap-1 border-0 bg-transparent p-0 shadow-none' : statsPanelClassName}>
       {embedded ? (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
           <dl className="flex flex-wrap gap-x-4 gap-y-1">
             {summary.map(([label, value]) => (
               <div key={label}>
                 <dt className="text-2xs text-muted-foreground">{label}</dt>
-                <dd className="font-mono text-base font-semibold">{value == null ? '—' : byteTransform(value, 2)}</dd>
+                <dd className="font-mono text-base font-semibold">
+                  {value == null ? <EmptyValue /> : byteTransform(value, 2)}
+                </dd>
               </div>
             ))}
           </dl>
@@ -128,11 +126,15 @@ const MemoryUsage = ({
             </div>
           }>
           {summary.map(([label, value]) => (
-            <StatsSummaryItem key={label} label={label} value={value == null ? '-' : byteTransform(value, 2)} />
+            <StatsSummaryItem
+              key={label}
+              label={label}
+              value={value == null ? <EmptyValue /> : byteTransform(value, 2)}
+            />
           ))}
           <StatsSummaryItem
             label="Limit"
-            value={latest?.memoryLimit == null ? '-' : byteTransform(latest.memoryLimit, 2)}
+            value={latest?.memoryLimit == null ? <EmptyValue /> : byteTransform(latest.memoryLimit, 2)}
           />
         </StatsPanelHeader>
       )}

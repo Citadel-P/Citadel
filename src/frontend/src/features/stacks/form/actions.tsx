@@ -4,9 +4,10 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { StackView } from '@/api/generated/api.types';
 import { StackUpdateCheckButton } from '../check-updates';
 import { deployAction, pauseAction, startAction, stopAction, syncAction, useVariables } from '../actions';
+import { hasStackUpdateAvailable } from '../update-status';
 
 const { info: actions } = createActionsBuilder<StackView>()
-  .addAction(deployAction)
+  .addAction({ ...deployAction, secondary: { ...deployAction.secondary, emphasized: hasStackUpdateAvailable } })
   .addAction(syncAction)
   .addAction(startAction)
   .addAction(stopAction)

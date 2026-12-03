@@ -17,7 +17,8 @@ export function parseCitadelDate(value: unknown): Date | null {
       ? new Date(`${value}Z`)
       : new Date(value as string | number);
 
-  return Number.isNaN(dateValue.getTime()) ? null : dateValue;
+  // The API reports year 1 for a time that was never recorded.
+  return Number.isNaN(dateValue.getTime()) || dateValue.getUTCFullYear() <= 1 ? null : dateValue;
 }
 
 export function formatDateTime(

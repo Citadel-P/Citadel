@@ -14,7 +14,7 @@ import { ContainerExec } from './container-exec';
 import { SystemContainerBadge } from '../system-container-badge';
 import { useAppContext } from '@/lib/context/app-context';
 import { UnmanagedResourceIcon } from '@/components/custom/common';
-import { Box } from 'lucide-react';
+import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 
 const groupedContainerInfoActions = Object.values(ContainerInfoActions).filter(
   (action) => action !== ContainerInfoActions.adopt && action !== ContainerInfoActions.importStack,
@@ -62,6 +62,7 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
   Tabs: [
     {
       label: 'Logs',
+      Icon: ScrollText,
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canViewLogs'),
       Content: ({ resource }) => (
         <ContainerLogs containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id} />
@@ -69,6 +70,7 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Inspect',
+      Icon: Braces,
       disabled: (resource: ContainerRuntimeView) => !hasCapability(resource, 'canInspect'),
       Content: ({ resource }) => (
         <ContainerInspect containerId={resource?.id} resourceId={(resource as ContainerDetailsView)?.resourceId} />
@@ -76,17 +78,21 @@ export const ContainerInfoComponents: RequiredDockerInfoComponents<ContainerDeta
     },
     {
       label: 'Terminal',
+      Icon: Terminal,
       disabled: (resource: ContainerRuntimeView) =>
         resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal'),
       Content: ({ resource }) => (
-        <ContainerExec
-          containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id}
-          disabled={resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal')}
-        />
+        <div className="overflow-hidden rounded-lg border">
+          <ContainerExec
+            containerId={(resource as ContainerDetailsView | undefined)?.resourceId ?? resource?.id}
+            disabled={resource.state !== ContainerStateStatus.Running || !hasCapability(resource, 'canOpenTerminal')}
+          />
+        </div>
       ),
     },
     {
       label: 'Stats',
+      Icon: ChartNoAxesCombined,
       Content: ({ resource }) => <ContainerStats resource={resource} />,
     },
   ],

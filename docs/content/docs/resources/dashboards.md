@@ -1,32 +1,91 @@
 ---
 title: Dashboards
-description: Open saved dashboards, manage their audience, and choose defaults.
+description: Build a live view of an application or fleet, investigate changes, and choose which dashboard opens by default.
 ---
 
-Signed-in users can save private dashboards. Only the owner can open or edit a private dashboard. Administrators can also create instance-shared dashboards that all signed-in users can read. Team adds restricted dashboards and delegated editing through Dashboard permissions. Access to a dashboard does not grant access to the resources it references. Dashboard names are unique across the instance, regardless of letter case.
+Open **Dashboard** for a live view of your resources. On a new instance, the **Overview** dashboard shows which platforms are online, which workloads need attention, and what changed recently. An administrator can edit, rename, or delete this starter dashboard.
 
-Citadel creates a shared **Overview** example as the initial instance home. Administrators can edit, rename, or delete it like any other shared dashboard.
+Use the dashboard name above the widgets to switch views. Open **Configuration → Dashboards** to browse all the dashboards you can read or create your own.
 
-To create a board, open **Configuration → Dashboards → Create dashboard**, enter a name, add an optional Markdown description, and choose a template. **Blank** starts empty. **Overview** shows fleet counts, resources that need attention, workload states and recent activity. **Infrastructure and capacity** offers CPU and memory charts when you select a platform. **Application** shows deployment state, items that need attention, recent activity, and side-by-side CPU and memory charts for selected resources. **Maintenance** pairs resource updates with completed backup activity. For administrators, it also shows upcoming schedules in a timeline and summarizes update status for Citadel Core and PostgreSQL.
+![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](/screenshots/dashboard.png)
 
-**Resource state** groups one resource type by status. The donut shows the total and the share in each state. Select a status count to see the matching resources. In **Needs attention**, one resource can have both a problem and an update. Select **Updates** to see available updates even when failures fill the preview. Select a row to inspect its evidence. Select a target in **Watchlist** to pin it. Use **Add resource** for the next pin, up to eight. Hover over a workload’s health icon to see its current state, or select **View details** to inspect its health checks. **Notes and links** supports the same Markdown formatting as resource descriptions. Select an alert or activity in a timeline to open its details on the dashboard. Charts and watchlists follow platforms, deployments, stacks and managed Swarm services. A deployment pin follows its replacement container after a redeploy. To count containers by status, choose **Resource state → Containers**. To inspect one container, open its **Stats** tab.
+## Create an application dashboard
 
-In a **Resource state** sheet, search by resource name, image, or readable platform name. Each row links to the resource and shows available details, such as a container’s published ports or a stack’s current release.
+Suppose you look after a storefront and want to see whether a deployment coincided with a CPU spike. Put its activity and measurements on the same board.
 
-Saved tag filters match resources that carry all the selected tags. Backup activity follows the backup policy’s tags. Alerts and recent activity follow the tags of their owning resource and appear only when you can read both the event and the owner. Instance-wide events have no tagged owner. Changing a resource’s tags updates which past events appear on the dashboard.
+1. Open **Configuration → Dashboards → Create dashboard**. Give it a name such as **Storefront production**. Names must be unique across the instance, even when capitalization differs. You can add a Markdown description.
+2. Choose **Application**. Under **Match all tags**, select the tags on your resources, such as **Production** and **Storefront**. Only resources carrying both tags match.
+3. Choose **Deployment** as the resource type, then select your storefront deployment under **Target resource**. Both CPU and memory charts will use it. If you skip the target, Citadel creates the dashboard without those charts.
+4. Select **Create**. Compare the charts with **Recent activity** and select an event to inspect its details. The charts follow the deployment when a redeploy replaces its container.
 
-To share a restricted board on Team, open the user or team in **Access**, choose **Grant Access**, and select **Dashboard**. Choose **Read** to let them open the board or **Write** to let them edit it. Save the override and the user or team form.
+For a different starting point, choose **Overview** for fleet health, **Infrastructure and capacity** for platform connectivity and utilization, or **Maintenance** for available updates and completed backups. The Maintenance template also includes **Upcoming schedules** and **Instance updates** for administrators. Choose **Blank** to start with your own widgets.
 
-Open **Configuration → Dashboards** in the sidebar to browse saved boards. Select rows to use the bottom action bar. You can set one dashboard as home or delete several together if you have permission to delete each one. To confirm deletion, type the dashboard name for a row action or `Delete` for a selection in the action bar. On a shared or restricted board, administrators can choose **Sharing** and confirm the new audience. Restricting a board requires Team. Sharing a restricted board with everyone also makes its saved notes and links visible to every signed-in user. Existing user, team and role grants keep their assigned levels. Personal boards always stay private, including boards owned by administrators.
+## Investigate what changed
 
-Select the dashboard name to switch between saved boards. **Duplicate** below the name opens a copy you can customize. Choose **Edit dashboard** to open the widget library. On an empty board, **Add widget** opens it directly. Select the title or description to edit it, or select a widget to change its settings. Use the back arrow beside **Widget settings** to return to the library. **Add widget** reopens the library if you close the panel. On wider canvases, drag a tile over the twelve-column grid. The highlighted cells show where it will land. Resize it using its corner, a layout preset, or the coordinates in **Widget settings**. The canvas previews edits as you make them. **Undo** and **Redo** let you revise the draft. Choose **Preview** to try it before saving. **Save changes** saves the whole board. If someone else saves first, you can save your draft as a private copy. A board supports 24 widgets, including up to eight metric charts.
+| When you want to… | Start here |
+| --- | --- |
+| Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource to inspect the observations behind its status. A resource can also appear under **Updates** if a new image or revision is available. |
+| See which resources make up a count | In **Resource state**, choose a resource type and select a state count. Search the resulting list by name, image, or platform, then open a resource for details. |
+| Understand an alert | Select **Open alerts** in **Fleet summary**, then an alert in the timeline. This also lets you investigate open alerts when **Needs attention** has no matching resource issues. |
+| Track specific workloads | In **Watchlist**, pin up to eight platforms, deployments, stacks, or managed Swarm services. Hover over a health icon for its current state or select **View details** for health checks. |
+| Compare measurements over time | Use **Chart range** to choose a window from 15 minutes to seven days. Workload memory charts offer **Working set** and **Breakdown** when measurements are available. For a stack, select a service. If it has more than eight service series, open **Full statistics**. |
 
-Use the tag filter to change which resources appear. **Chart range** sets the time window for metric charts. Widgets update automatically while the dashboard is open, including when you switch browser tabs. Change the tag filter or chart range in the editor to save it as the dashboard default. A pinned chart keeps its selected resource when you change filters. If the resource falls outside the filter or you lose access, the chart shows that state.
+**Tag Filter** and **Chart range** change the current view. To make either choice the default for everyone who opens the dashboard, change it in **Edit dashboard** and save. Widgets update automatically while the dashboard is open.
 
-Metric charts use the selected resource’s statistics and support the same history windows, from 15 minutes to seven days. On larger CPU and platform memory charts, **Range** shows the lowest and highest displayed samples. In widget settings, you can pick a chart color or use the suggested color for that metric. Choose **Line**, **Area**, or **Gradient** in widget settings. Workload memory charts offer **Breakdown** and **Working set** when measurements are available. When a stack has several services, choose one in the chart. For stacks with more than eight current or recorded service names, use **Full statistics**. Upcoming schedules and instance updates require administrator access.
+### Read a maintenance dashboard
 
-**Home** in the sidebar opens your personal default dashboard. If you haven’t chosen one, it opens the instance default if you can read it. If neither is available, Home prompts you to choose a dashboard. The **Home** column in the dashboard list marks the saved dashboard that opens for you. Opening a dashboard or saving a copy leaves your home preference unchanged.
+Use **Upcoming schedules** to see when enabled work is due. To check whether a backup actually finished, look in **Backup activity** for its result or open the policy’s **Runs** tab for details. [Backup policies and runs](/resources/backups)
 
-On a saved dashboard, choose **Set as home** to open it whenever you visit Home. Administrators can also set a shared or restricted dashboard as the **Instance default**. To clear a choice, open **Dashboards → Reset home**. Resetting your own home restores the instance default. Resetting the instance default clears it.
+**Instance updates** shows the installed and available versions of Citadel Core and PostgreSQL. Check the time of the last successful Core check or look for **Automatic Core checks disabled** before drawing conclusions about available releases. **View updates** opens the update page. [Upgrade and rollback](/operations/upgrade-and-rollback)
 
-In **Activities**, filter by **Dashboard** to see who created, edited, shared, or deleted a board. Open a creation or deletion event to view the saved configuration at that time, or an edit event to compare versions. Configuration snapshots omit description text, note contents, and note links. Events without a snapshot show a summary. Personal dashboard history is visible only to its owner. Shared dashboard history follows the board’s current audience. After deletion, its history is available to the private owner or, for a shared board, to administrators. Instance home changes appear under **Instance**.
+### When a widget looks empty
+
+- **Outside current filter.** The pinned resource is still selected. Clear **Tag Filter** to see it again, or choose tags it carries.
+- **Resource unavailable.** Check whether you can open the pinned resource directly. If it was removed, select a new target in **Widget settings**.
+- **No measurements in this range.** Widen **Chart range** or open **Full statistics** on the chart. An empty interval has no samples from which to infer zero usage.
+- **Partial live coverage** on a Swarm service means some current tasks have yet to report measurements. Check the latest sample time before comparing it with another service.
+
+Tag filters also affect which events and counts appear.
+
+- **Backup activity** uses the backup policy’s tags. **Recent activity** and **Open alerts** use the owning resource’s current tags, even for older events. Instance-wide events have no tagged owner.
+- **Resource state → Containers** shows container counts when the tag filter is clear. For measurements from one container, open its **Stats** tab. [Container statistics](/resources/docker/containers)
+
+## Customize the layout
+
+Choose **Edit dashboard** to open the widget library. Select a widget on the canvas to change its settings. The back arrow beside **Widget settings** returns to the library.
+
+- To track another measurement, add **Metric chart**, choose a **Resource type** and **Target resource**, then select CPU, memory, network, or disk I/O. Use **Show legend** to identify series such as network traffic received and sent.
+- For an update review, set **Needs attention → Default tab** to **Updates** and choose the resource types you maintain. **Visible rows** sets how many entries appear in the widget.
+- To keep recovery instructions close at hand, add **Notes and links** and paste a Markdown link to the runbook.
+
+On a wide screen, drag a widget to the highlighted grid cells or resize it by its corner. You can also choose a size preset or enter its position and size in **Widget settings**. A board can hold 24 widgets, including up to eight metric charts.
+
+**Preview** lets you try the draft. **Save changes** saves the entire layout. If another editor saves first, **Save as private copy** keeps your draft. To start from an existing board, choose **Duplicate** beneath its name.
+
+## Share a dashboard
+
+| Who can read | Who can use it |
+| --- | --- |
+| **Private** | Only the owner can open or edit it. Signed-in users can create private boards. A personal board stays private. |
+| **Everyone in this instance** | An administrator creates the board. Every signed-in user can read it. Team also supports delegated editing. |
+| **Restricted** (Team) | Administrators and people with Dashboard access through their user, team, or role can open it. **Read** allows viewing and **Write** allows editing. |
+
+On Team, open the user or team in **Access**, select **Grant Access → Dashboard**, choose the board and permission, then save the override and the form. To change the audience of a shared or restricted board, an administrator can use **Sharing**. Existing grants keep their levels. [Access control](/guides/access-control)
+
+Everyone who can open the board can read its saved notes and links. Widgets respect each viewer’s resource permissions, so two people opening the same board can see different counts or events.
+
+## Choose your default dashboard
+
+Select **Set as home** on a saved dashboard to make it your personal default. Administrators can also choose **Instance default** on a shared or restricted board. Your personal choice takes precedence. If you have no personal choice, **Dashboard** opens the instance default when you can read it. Otherwise, it prompts you to choose a dashboard.
+
+The dashboard list marks your **Current home**. Choose **Reset home** and confirm with **Save my home** to return to the instance default. An administrator who selects **Instance default** instead clears the shared default for people without a personal choice. Opening or duplicating a board leaves your personal default in place.
+
+## Remove a dashboard
+
+Open **Configuration → Dashboards**. Use the row’s **Delete** action and enter the dashboard name to confirm. To remove several boards, select their rows, choose **Delete** in the bottom action bar, and enter `Delete` to confirm.
+
+## See who changed a dashboard
+
+In **Activities**, filter by **Dashboard**. Open an edit event to compare configurations, or a creation or deletion event to see the saved configuration at that point. Snapshots omit descriptions, note text, and note links. Events without a snapshot show a summary.
+
+Private dashboard history is visible only to its owner. Shared dashboard history follows the board’s current audience. After deletion, only administrators can see a shared board’s history. To find a change to the instance home, filter by **Instance**.

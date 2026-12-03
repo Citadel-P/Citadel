@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
 import type { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
@@ -97,7 +98,11 @@ function columns(actions: RuleActions): ColumnDef<StockFeatures, RuleTableRow>[]
       accessorFn: (row) => (isRuleRow(row) ? row.rule.severity : ''),
       header: ({ column }) => <SortableCell cellName="Severity" column={column} />,
       cell: ({ row }) =>
-        isRuleRow(row.original) ? <StateBadge value={row.original.rule.severity} kind="alertSeverity" /> : null,
+        isRuleRow(row.original) ? (
+          <StateBadge value={row.original.rule.severity} kind="alertSeverity" />
+        ) : (
+          <EmptyValue />
+        ),
     },
     {
       id: 'conditions',
@@ -107,7 +112,7 @@ function columns(actions: RuleActions): ColumnDef<StockFeatures, RuleTableRow>[]
         isRuleRow(row.original) ? (
           <RuleConditionCell rule={row.original.rule} />
         ) : (
-          <span className="text-xs text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {row.original.enabled} enabled · {row.original.total - row.original.enabled} disabled
           </span>
         ),
@@ -116,7 +121,7 @@ function columns(actions: RuleActions): ColumnDef<StockFeatures, RuleTableRow>[]
       id: 'channels',
       header: 'Channels',
       enableSorting: false,
-      cell: ({ row }) => (isRuleRow(row.original) ? <ChannelsCell rule={row.original.rule} /> : null),
+      cell: ({ row }) => (isRuleRow(row.original) ? <ChannelsCell rule={row.original.rule} /> : <EmptyValue />),
     },
     {
       id: 'actions',
@@ -174,7 +179,7 @@ function RuleNameCell({ row }: { row: Row<StockFeatures, RuleTableRow> }) {
 
 function RuleConditionCell({ rule }: { rule: AlertRuleListItem }) {
   return (
-    <span className="text-xs text-muted-foreground">
+    <span className="text-sm text-muted-foreground">
       {rule.type === AlertType.BuildAgentPoolUnavailable
         ? `Unavailable ≥ ${rule.threshold ?? 90}s`
         : rule.threshold != null
@@ -186,10 +191,10 @@ function RuleConditionCell({ rule }: { rule: AlertRuleListItem }) {
 }
 
 function ChannelsCell({ rule }: { rule: AlertRuleListItem }) {
-  if (!rule.channels.length) return <span className="text-xs text-muted-foreground">No channels</span>;
+  if (!rule.channels.length) return <span className="text-sm text-muted-foreground">No channels</span>;
   return (
     <Tooltip>
-      <TooltipTrigger type="button" className="inline-block max-w-48 truncate align-middle text-xs font-normal">
+      <TooltipTrigger type="button" className="inline-block max-w-48 truncate align-middle text-sm font-normal">
         {rule.channels[0].name}
         {rule.channels.length > 1 ? ` +${rule.channels.length - 1}` : ''}
       </TooltipTrigger>

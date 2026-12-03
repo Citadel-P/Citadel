@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
+import { formatActivityEvent } from '@/lib/utils';
 import { useOpenAlertEventSheet } from './alert-task-sheet';
 import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
@@ -76,7 +77,7 @@ const columns = (
   },
   {
     accessorKey: 'type',
-    header: ({ column }) => <SortableCell cellName="Alert Type" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Alert type" column={column} />,
     cell: ({ row }) => <AlertTypeCell event={row.original} />,
     sortFn: (rowA, rowB) => rowA.original.type.localeCompare(rowB.original.type),
   },
@@ -120,7 +121,7 @@ function AlertTypeCell({ event }: { event: AlertEventView }) {
 
   return (
     <button type="button" onClick={() => openAlertSheet(event.id)} className="cursor-pointer table-link">
-      <span>{event.type}</span>
+      <span>{formatActivityEvent(event.type)}</span>
     </button>
   );
 }

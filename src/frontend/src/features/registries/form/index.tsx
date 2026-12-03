@@ -1,3 +1,4 @@
+import { Activity, SlidersHorizontal } from 'lucide-react';
 import { RegistryForm } from './form';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RegistryActions } from './actions';
@@ -35,12 +36,14 @@ export const RegistryFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => {
           return <RegistryForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />;
         },
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }: { resource: AuthorizedRegistryView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="Registry" />;
         },

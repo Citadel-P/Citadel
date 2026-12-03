@@ -2,15 +2,39 @@ import { PageTitle } from '@/features/tags/components';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { Check, ChevronDown, Pencil } from 'lucide-react';
+import { Check, ChevronDown, Globe, Pencil, UserRound, UsersRound } from 'lucide-react';
+import { DashboardVisibility } from '@/api/generated/api.types';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MarkdownDescription } from '@/components/custom/markdown-description';
 import { SearchField } from '@/components/custom/search-field';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { CitadelIcons } from '@/lib/icons';
-import { audiences } from './visibility';
+import { audiences, shortAudiences } from './visibility';
 import { useRead } from '@/lib/hooks';
+
+const visibilityIcons = {
+  [DashboardVisibility.InstanceShared]: Globe,
+  [DashboardVisibility.Restricted]: UsersRound,
+  [DashboardVisibility.Private]: UserRound,
+};
+
+export function DashboardVisibilityHint({ visibility }: { visibility: DashboardVisibility }) {
+  const Icon = visibilityIcons[visibility];
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+          <Icon aria-hidden="true" className="size-3.5" />
+          <span aria-hidden="true">{shortAudiences[visibility]}</span>
+          <span className="sr-only">{audiences[visibility]}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{audiences[visibility]}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 function Picker({ name, id }: { name: string; id: string }) {
   const [open, setOpen] = useState(false);
@@ -111,7 +135,7 @@ export function DashboardHeader({
     <ResourceDetailHeader
       icon={<CitadelIcons.Dashboard className="size-5" />}
       actions={
-        <ButtonGroup aria-label="Dashboard actions" className="flex-wrap">
+        <ButtonGroup aria-label="Dashboard actions" className="dashboard-actions flex-wrap">
           {edit && (
             <Button variant="outline" onClick={edit}>
               <Pencil /> Edit dashboard

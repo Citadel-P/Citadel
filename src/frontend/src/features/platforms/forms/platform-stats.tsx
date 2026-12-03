@@ -1,19 +1,18 @@
+import { EmptyValue } from '@/features/tags/components';
 import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
 import { StatsChartRange, useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { useStatsRange } from '@/hooks/useStatsRange';
 import { filterStatsRange, statsAxis, statsBucketSeconds } from '@/lib/stats-range';
-import {
-  PlatformBackupSummary,
-  PlatformConnectorType,
-  PlatformStatus,
-  PlatformType,
-  PlatformView,
-  SwarmOverviewView,
-} from '@/api/generated/api.types';
+import { PlatformStatus, PlatformType, PlatformView } from '@/api/generated/api.types';
 import { IoUsage } from '@/components/custom/stats-io-usage';
-import { usePlatformLiveStats, useCombinedStats, type PlatformStatsDatum } from '../platform-series';
+import {
+  getCurrentDiskUsage,
+  usePlatformLiveStats,
+  useCombinedStats,
+  type PlatformStatsDatum,
+} from '../platform-series';
 export { normalizePlatformStats } from '../platform-series';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import {
   CHART_ACTIVE_DOT,
   CHART_HOVER_CURSOR,
@@ -26,40 +25,14 @@ import {
 } from '@/components/ui/chart';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { byteTransform } from '@/lib/bytes.helper';
 import { useRead } from '@/lib/hooks';
 import { STREAMED_STATS_QUERY_OPTIONS } from '@/lib/live-stats';
 
-import { cn, toFixedNumber } from '@/lib/utils';
+import { toFixedNumber } from '@/lib/utils';
 import dayjs from 'dayjs';
-import {
-  Box,
-  ArchiveRestore,
-  Cpu,
-  Database,
-  HardDrive,
-  ImageIcon,
-  Layers,
-  MemoryStick,
-  Network,
-  PlugZap,
-  Rocket,
-  Server,
-} from 'lucide-react';
 import { ReactNode, useMemo } from 'react';
-import { Link } from 'react-router';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import {
-  getContainerStates,
-  getDeploymentStates,
-  getStackStates,
-  PLATFORM_WORKLOAD_ICON_CLASS_NAMES,
-  WorkloadState,
-  WorkloadStatusBreakdown,
-} from '../platform-workload-status';
-import { getBackupMetric, getBackupSourceStates } from '../platform-backups';
-import { useSwarmOverview } from '@/features/swarm/hooks/useSwarmOverview';
 
 export const PlatformStatsTab = ({ platform }: { platform: PlatformView }) => {
   const range = useStatsRange();
@@ -102,143 +75,6 @@ export const PlatformStatsTab = ({ platform }: { platform: PlatformView }) => {
         )}
       </StatsChartRange>
     </div>
-  );
-};
-
-type PlatformResourceSummaryProps = {
-  platform: PlatformView;
-  backupSummary?: PlatformBackupSummary;
-  isBackupSummaryLoading?: boolean;
-  isBackupSummaryError?: boolean;
-};
-
-export const PlatformResourceSummary = (props: PlatformResourceSummaryProps) =>
-  props.platform.type === PlatformType.DockerSwarm ? (
-    <SwarmPlatformResourceSummary {...props} />
-  ) : (
-    <PlatformResourceSummaryContent {...props} />
-  );
-
-const SwarmPlatformResourceSummary = (props: PlatformResourceSummaryProps) => {
-  const { overview } = useSwarmOverview(props.platform.id);
-  return <PlatformResourceSummaryContent {...props} swarmOverview={overview} />;
-};
-
-const PlatformResourceSummaryContent = ({
-  platform,
-  backupSummary,
-  isBackupSummaryLoading = false,
-  isBackupSummaryError = false,
-  swarmOverview,
-}: PlatformResourceSummaryProps & { swarmOverview?: SwarmOverviewView }) => {
-  const descriptor = platform.platformDescriptor?.$type !== 'Kubernetes' ? platform.platformDescriptor : null;
-  const currentDisk = getCurrentDiskUsage(platform);
-  const resourceMetrics: ResourceMetric[] = [
-    {
-      icon: Box,
-      label: 'Containers',
-      value: descriptor?.containerCount ?? '-',
-      to: `/platforms/${platform.id}/containers`,
-      iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.containers,
-      states: getContainerStates({
-        running: descriptor?.containersRunning,
-        stopped: descriptor?.containersStopped,
-        paused: descriptor?.containersPaused,
-      }),
-    },
-    {
-      icon: Rocket,
-      label: 'Deployments',
-      value: platform.deploymentStatusCounts?.total ?? platform.deploymentCount ?? 0,
-      to: `/deployments?platformId=${platform.id}`,
-      iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.deployments,
-      states: getDeploymentStates(platform.deploymentStatusCounts),
-    },
-    {
-      icon: Layers,
-      label: 'Stacks',
-      value: platform.stackStatusCounts?.total ?? platform.stackCount ?? 0,
-      to: `/stacks?platformId=${platform.id}`,
-      iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.stacks,
-      states: getStackStates(platform.stackStatusCounts),
-    },
-    {
-      icon: ImageIcon,
-      label: 'Images',
-      value: swarmOverview?.imageCount ?? platform.imageCount ?? '-',
-      to: `/platforms/${platform.id}/images`,
-      iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.images,
-      detail: formatStorageUsage(descriptor?.imageUsedBytes),
-      detailTitle: 'Disk space used by Docker image layers',
-    },
-    {
-      icon: HardDrive,
-      label: 'Volumes',
-      value: swarmOverview?.volumeCount ?? platform.volumeCount ?? '-',
-      to: `/platforms/${platform.id}/volumes`,
-      iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.volumes,
-      detail: formatStorageUsage(descriptor?.volumeUsedBytes),
-      detailTitle: 'Disk space used by Docker local volumes',
-    },
-  ];
-
-  if (platform.type !== PlatformType.DockerSwarm) {
-    const backupMetric = getBackupMetric(backupSummary, isBackupSummaryLoading, isBackupSummaryError);
-    resourceMetrics.push(
-      {
-        icon: Network,
-        label: 'Networks',
-        value: platform.networkCount ?? '-',
-        to: `/platforms/${platform.id}/networks`,
-        iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.networks,
-      },
-      {
-        icon: ArchiveRestore,
-        label: 'Backups',
-        value: backupMetric.value,
-        to: '/backup-policies',
-        iconClassName: PLATFORM_WORKLOAD_ICON_CLASS_NAMES.backups,
-        states: getBackupSourceStates(backupSummary),
-        detail: backupMetric.detail,
-        detailTitle: backupMetric.detailTitle,
-      },
-    );
-  }
-
-  return (
-    <TooltipProvider delayDuration={200}>
-      <div className="space-y-4">
-        <div
-          className={cn(
-            'grid gap-px overflow-hidden rounded-lg border bg-border shadow-xs sm:grid-cols-2 lg:grid-cols-4',
-            platform.type === PlatformType.DockerSwarm ? 'xl:grid-cols-5' : 'xl:grid-cols-7',
-          )}>
-          {resourceMetrics.map((metric) => (
-            <PlatformResourceMetric key={metric.label} {...metric} />
-          ))}
-        </div>
-        <div className="grid gap-4 rounded-lg border bg-card p-(--surface-padding) shadow-xs sm:grid-cols-2 xl:grid-cols-5">
-          <SystemMetric icon={Cpu} label="CPU" value={`${platform.cpuCount ?? '-'} cores`} />
-          <SystemMetric icon={MemoryStick} label="Memory" value={byteTransform(platform.memTotal, 2)} />
-          <SystemMetric
-            icon={Database}
-            label="Disk"
-            value={
-              currentDisk
-                ? `${byteTransform(currentDisk.usedBytes, 2)} / ${byteTransform(currentDisk.totalBytes, 2)}`
-                : '-'
-            }
-            title={
-              currentDisk
-                ? `Docker storage filesystem, ${formatPercent(currentDisk.usagePercent)} used`
-                : 'Disk metrics unavailable. Expose the Docker host filesystem through CITADEL_HOST_ROOT (default /host). In Core or Agent containers, mount /:/host:ro. Native Core connected to Docker Desktop needs an Agent on that host.'
-            }
-          />
-          <SystemMetric icon={PlugZap} label="Connector" value={formatPlatformConnector(platform)} />
-          <SystemMetric icon={Server} label="Docker" value={platform.serverVersion ?? '-'} />
-        </div>
-      </div>
-    </TooltipProvider>
   );
 };
 
@@ -403,10 +239,10 @@ export const DiskUsageChart = ({
           formatter: (value) => formatPercent(Number(value)),
         },
       ]}>
-      <StatsSummaryItem label="Usage" value={current ? formatPercent(current.usagePercent) : '-'} />
-      <StatsSummaryItem label="Used" value={current ? byteTransform(current.usedBytes, 2) : '-'} />
-      <StatsSummaryItem label="Total" value={current ? byteTransform(current.totalBytes, 2) : '-'} />
-      <StatsSummaryItem label="Available" value={current ? byteTransform(current.availableBytes, 2) : '-'} />
+      <StatsSummaryItem label="Usage" value={current ? formatPercent(current.usagePercent) : <EmptyValue />} />
+      <StatsSummaryItem label="Used" value={current ? byteTransform(current.usedBytes, 2) : <EmptyValue />} />
+      <StatsSummaryItem label="Total" value={current ? byteTransform(current.totalBytes, 2) : <EmptyValue />} />
+      <StatsSummaryItem label="Available" value={current ? byteTransform(current.availableBytes, 2) : <EmptyValue />} />
     </StatsChartCard>
   );
 };
@@ -507,7 +343,7 @@ const StatsChartCard = ({
   return isLoading ? (
     <Skeleton className="h-56.25 w-full rounded-xl" />
   ) : (
-    <Card className="bg-background rounded-sm shadow-xs py-0">
+    <Card className={statsPanelClassName}>
       <StatsPanelHeader title={title} description={description} controls={controls}>
         {children}
       </StatsPanelHeader>
@@ -521,128 +357,6 @@ const StatsChartCard = ({
       </CardContent>
     </Card>
   );
-};
-
-export const PlatformResourceMetric = ({
-  icon: Icon,
-  label,
-  value,
-  to,
-  iconClassName,
-  states,
-  detail,
-  detailTitle,
-}: ResourceMetric) => {
-  const content = (
-    <div className="flex min-w-0 items-start gap-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent/60">
-        <Icon className={cn('h-4 w-4 text-muted-foreground', iconClassName)} />
-      </span>
-      <div className="min-w-0">
-        <div className="truncate text-2xs font-medium uppercase text-muted-foreground">{label}</div>
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="truncate text-xl font-semibold tabular-nums text-foreground">{value}</span>
-          {detail !== undefined && (
-            <>
-              <span className="h-3 w-px shrink-0 bg-border" />
-              <span className="truncate text-xs font-medium tabular-nums text-muted-foreground" title={detailTitle}>
-                {detail}
-              </span>
-            </>
-          )}
-          {states && <WorkloadStatusBreakdown states={states} />}
-        </div>
-      </div>
-    </div>
-  );
-
-  return (
-    <Link
-      to={to}
-      className="min-w-0 bg-card p-4 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {content}
-    </Link>
-  );
-};
-
-export type ResourceMetric = {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: React.ReactNode;
-  to: string;
-  iconClassName?: string;
-  states?: WorkloadState[];
-  detail?: React.ReactNode;
-  detailTitle?: string;
-};
-
-const formatStorageUsage = (value: number | string | null | undefined): string => {
-  if (value == null) return 'N/A';
-
-  const bytes = Number(value);
-  return Number.isFinite(bytes) && bytes >= 0 ? byteTransform(bytes, 1) : 'N/A';
-};
-
-export const formatPlatformConnector = (platform: PlatformView): string => {
-  if (platform.connectorType === PlatformConnectorType.Local) return 'Local';
-
-  const name = platform.connectorType === PlatformConnectorType.EdgeAgent ? 'Edge agent' : 'Agent';
-  return platform.agentVersion ? `${name} v${platform.agentVersion}` : name;
-};
-
-const SystemMetric = ({
-  icon: Icon,
-  label,
-  value,
-  title,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: React.ReactNode;
-  title?: string;
-}) => (
-  <div className="min-w-0 space-y-2" title={title}>
-    <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-      <Icon className="size-3.5 shrink-0" />
-      <span>{label}</span>
-    </div>
-    <div className="text-sm font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">{value}</div>
-  </div>
-);
-
-export const getCurrentDiskUsage = (platform: PlatformView) => {
-  const stat = platform.stats?.at(0);
-  if (
-    platform.status !== PlatformStatus.Online ||
-    stat?.diskUsage == null ||
-    stat.diskUsedBytes == null ||
-    stat.diskTotalBytes == null
-  ) {
-    return null;
-  }
-
-  const usagePercent = Number(stat.diskUsage);
-  const usedBytes = Number(stat.diskUsedBytes);
-  const totalBytes = Number(stat.diskTotalBytes);
-  if (
-    !Number.isFinite(usagePercent) ||
-    !Number.isFinite(usedBytes) ||
-    !Number.isFinite(totalBytes) ||
-    usagePercent < 0 ||
-    usagePercent > 100 ||
-    usedBytes < 0 ||
-    totalBytes <= 0 ||
-    usedBytes > totalBytes
-  ) {
-    return null;
-  }
-
-  return {
-    usagePercent,
-    usedBytes,
-    totalBytes,
-    availableBytes: Math.max(totalBytes - usedBytes, 0),
-  };
 };
 
 const DiskChartState = ({ compact, title, children }: { compact: boolean; title: string; children: ReactNode }) => (

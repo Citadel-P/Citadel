@@ -162,7 +162,7 @@ it('updates status and semantic color when live evidence changes or becomes stal
   expect(screen.getByRole('button', { name: 'Health: Unhealthy' })).toHaveClass('text-status-danger');
   rerender(<ContainerOverviewHealth resource={{ ...container, state: ContainerStateStatus.Exited }} />);
   const inactive = screen.getByRole('button', { name: 'Health: Not running' });
-  expect(inactive).toHaveTextContent('—');
+  expect(inactive).toHaveTextContent('-');
   expect(inactive).toHaveClass('text-status-neutral');
   expect(screen.getByText('Health checks are not running while this container is inactive.')).toBeVisible();
   rerender(<ContainerOverviewHealth resource={{ ...container, projectionStaleSince: Date.now() }} />);

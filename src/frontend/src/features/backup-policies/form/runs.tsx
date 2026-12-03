@@ -1,3 +1,5 @@
+import { ByteSize, EmptyValue } from '@/features/tags/components';
+import { formatActivityEvent } from '@/lib/utils';
 import { useSearchParams } from 'react-router';
 import {
   BackupSourceSpec,
@@ -25,7 +27,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTaskSheet } from '@/lib/atoms';
-import { byteTransform } from '@/lib/bytes.helper';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useReconcileBackupPolicy } from '../cache';
@@ -263,14 +264,24 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
 
   return (
     <div className="flex flex-col gap-4">
-      <DataTable columns={columns} data={runs ?? []} isLoading={isLoading && !runs} />
+      <DataTable
+        columns={columns}
+        data={runs ?? []}
+        isLoading={isLoading && !runs}
+        emptyState={{ title: 'No backup runs yet' }}
+      />
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-sm font-medium">Restore runs</h3>
           <span className="text-xs text-muted-foreground">{visibleRestoreRuns.length} recent</span>
         </div>
-        <DataTable columns={restoreColumns} data={visibleRestoreRuns} isLoading={isRestoreLoading && !restoreRuns} />
+        <DataTable
+          columns={restoreColumns}
+          data={visibleRestoreRuns}
+          isLoading={isRestoreLoading && !restoreRuns}
+          emptyState={{ title: 'No restore runs yet' }}
+        />
       </div>
 
       {allowRestore && restoreRun && (
@@ -315,8 +326,12 @@ const runColumns = (
     accessorKey: 'bytesAdded',
     header: ({ column }) => <SortableCell cellName="Added" column={column} />,
     cell: ({ row }) => (
-      <span className="text-sm tabular-nums">
-        {Number(row.original.bytesAdded ?? 0) > 0 ? byteTransform(row.original.bytesAdded, 2) : '-'}
+      <span className="text-sm">
+        {Number(row.original.bytesAdded ?? 0) > 0 ? (
+          <ByteSize value={Number(row.original.bytesAdded)} />
+        ) : (
+          <EmptyValue />
+        )}
       </span>
     ),
     sortFn: (rowA, rowB) => Number(rowA.original.bytesAdded ?? 0) - Number(rowB.original.bytesAdded ?? 0),
@@ -324,7 +339,7 @@ const runColumns = (
   {
     accessorKey: 'snapshotAvailability',
     header: ({ column }) => <SortableCell cellName="Snapshot" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.snapshotAvailability}</span>,
+    cell: ({ row }) => <span className="text-sm">{formatActivityEvent(row.original.snapshotAvailability)}</span>,
     sortFn: (rowA, rowB) => rowA.original.snapshotAvailability.localeCompare(rowB.original.snapshotAvailability),
   },
   {
@@ -409,7 +424,7 @@ const restoreRunColumns = (
       row.original.completedAt ? (
         <Timestamp value={row.original.completedAt} formatDateTime={formatDateTime} />
       ) : (
-        <span className="text-sm text-muted-foreground">-</span>
+        <EmptyValue className="text-sm" />
       ),
     sortFn: (rowA, rowB) =>
       String(rowA.original.completedAt ?? '').localeCompare(String(rowB.original.completedAt ?? '')),
@@ -656,7 +671,7 @@ export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onCl
 }
 
 function BackupRunItemsSummary({ items }: { items: BackupRunItemView[] }) {
-  if (!items.length) return <span className="text-muted-foreground text-sm">-</span>;
+  if (!items.length) return <EmptyValue className="text-sm" />;
 
   const label = items.length === 1 ? formatBackupRunItem(items[0]) : `${items.length} sources`;
 

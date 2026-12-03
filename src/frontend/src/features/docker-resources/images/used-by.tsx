@@ -15,13 +15,13 @@ export function ImageUsedBy({ image }: { image: ImageView }) {
   const link = (
     <Link
       to={`/platforms/${image.platformId}/images/${formatId(image.dockerImageId)}/${node}#workloads`}
-      className="grid w-max grid-cols-2 items-center gap-x-3 gap-y-0.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="grid w-max grid-cols-2 items-center gap-x-3 gap-y-0.5 rounded-sm text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       aria-label="View workloads using this image">
       {counts.some(([count]) => count > 0) ? (
         counts
           .filter(([count]) => count > 0)
           .map(([count, label]) => (
-            <span className="whitespace-nowrap tabular-nums" key={label}>
+            <span className="whitespace-nowrap" key={label}>
               {count} {label}
               {count === 1 ? '' : 's'}
             </span>

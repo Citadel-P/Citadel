@@ -81,9 +81,9 @@ it('filters volume backup coverage in the shared toolbar and follows new snapsho
   expect(screen.getByPlaceholderText('Search volumes…')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Add Volume' })).toBeVisible();
   expect(
-    within(screen.getByRole('region', { name: 'Volumes filters' })).getByRole('button', { name: 'Backup Filter' }),
+    within(screen.getByRole('region', { name: 'Volumes filters' })).getByRole('button', { name: 'Backup filter' }),
   ).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Backup Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Backup filter' }));
   await user.click(screen.getByRole('option', { name: 'Protected' }));
   expect(screen.getByText('protected-data')).toBeVisible();
   expect(screen.queryByText('unprotected-data')).not.toBeInTheDocument();

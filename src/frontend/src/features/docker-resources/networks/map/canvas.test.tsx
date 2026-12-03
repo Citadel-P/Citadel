@@ -7,6 +7,10 @@ const state = vi.hoisted(() => ({
   jobs: [] as { resolve: (value: ElkNode) => void }[],
   workers: [] as { terminate: ReturnType<typeof vi.fn> }[],
   props: {} as Record<string, unknown>,
+  mode: 'light' as 'light' | 'dark',
+}));
+vi.mock('@/lib/appearance/appearance-context', () => ({
+  useAppearance: () => ({ effectiveMode: state.mode }),
 }));
 vi.mock('elkjs/lib/elk-api', () => ({
   default: class {
@@ -38,6 +42,7 @@ const graph: NetworkGraph = {
 };
 
 beforeEach(() => {
+  state.mode = 'light';
   state.jobs = [];
   state.workers = [];
   vi.stubGlobal(
@@ -56,6 +61,7 @@ it('preserves layout for presentation updates and ignores cancelled layout resul
   const props = { graph, onToggle: vi.fn(), onSelect: vi.fn(), reset: 0 };
   const view = render(<NetworkCanvas {...props} />);
   expect(state.jobs).toHaveLength(1);
+  state.mode = 'dark';
   view.rerender(
     <NetworkCanvas {...props} graph={{ ...graph, nodes: [{ ...graph.nodes[0], label: 'Renamed', inUse: true }] }} />,
   );
@@ -69,6 +75,7 @@ it('preserves layout for presentation updates and ignores cancelled layout resul
   await act(async () => state.jobs[0].resolve({ id: 'root', children: [{ id: 'network', x: 12, y: 12 }] }));
   expect(screen.getByTestId('canvas')).toHaveTextContent('replacement');
   expect(state.props).toMatchObject({
+    colorMode: 'dark',
     zIndexMode: 'manual',
     nodesDraggable: false,
     nodesConnectable: false,

@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { CitadelIcons } from '@/lib/icons';
 import {
   ActivityResourceType,
@@ -95,6 +96,8 @@ export const OverflowCountBadge = ({
     </span>
   );
 };
+
+export const statsPanelClassName = 'rounded-lg bg-sidebar py-0 shadow-none';
 
 export const StatsPanelHeader = ({
   title,
@@ -199,8 +202,8 @@ export const IntegrationAddCard = ({
     onClick={disabled ? undefined : onClick}
     disabled={disabled}
     className={cn(
-      'flex h-35 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-(--surface-padding) text-muted-foreground hover:text-foreground',
-      disabled && 'hover:cursor-not-allowed opacity-70',
+      'flex h-35 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card/60 p-(--surface-padding) text-muted-foreground transition-colors',
+      disabled ? 'hover:cursor-not-allowed opacity-70' : 'hover:border-ring/50 hover:bg-card hover:text-foreground',
     )}>
     <Plus className="h-5 w-5" />
     <span className="text-sm font-medium">{label}</span>
@@ -330,7 +333,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           id={id}
           ref={triggerRef as any}
           disabled={disabled}
-          variant="ghost"
+          variant="outline"
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel ?? accessibility?.label}
@@ -338,7 +341,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           aria-invalid={accessibility?.invalid || undefined}
           data-placeholder={selectedItem ? undefined : ''}
           className={cn(
-            'flex justify-between gap-2 w-full max-w-100 font-normal data-placeholder:text-muted-foreground text-sm bg-background hover:bg-background shadow-xs border',
+            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
             className,
           )}>
           <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
@@ -350,7 +353,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
 
       <PopoverContent
         align={align}
-        className="w-full max-w-100 p-0 bg-background"
+        className="w-full max-w-lg p-0"
         style={contentWidth ? { width: `${contentWidth}px` } : undefined}>
         <Command shouldFilter={false} defaultValue={selectedItem?.name ?? '__none__'}>
           <CommandInput
@@ -501,11 +504,8 @@ export function MultiResourceSelectorField<T extends { id: string; name: string 
         read.isLoading && providedItems === undefined ? 'Loading...' : (placeholder ?? `Select ${resourceName}...`)
       }
       disabled={disabled || (read.isLoading && providedItems === undefined)}
-      maxWidth="400px"
-      className={cn(
-        'flex justify-between w-full text-sm bg-background font-normal hover:bg-background shadow-xs border',
-        className,
-      )}
+      maxWidth="32rem"
+      className={cn('w-full font-normal shadow-xs', className)}
       searchable={true}
       maxCount={3}
       resetOnDefaultValueChange={true}
@@ -562,7 +562,7 @@ export const IdSearchMultiSelectField = ({
   emptyIndicator: string;
 }) => {
   return (
-    <div className="max-w-100">
+    <div className="max-w-lg">
       <MultiSelect
         options={options}
         defaultValue={(value ?? []).map(String)}
@@ -658,7 +658,7 @@ export const DockerNetworksCell = ({
   networks?: Record<string, string>;
   platformId?: string;
 }) => {
-  if (!networks || Object.keys(networks).length === 0) return null;
+  if (!networks || Object.keys(networks).length === 0) return <EmptyValue />;
 
   return (
     <div className="text-foreground gap-2 flex flex-wrap items-center">
@@ -673,7 +673,7 @@ export const DockerNetworksCell = ({
 };
 
 export const DockerVolumesCell = ({ volumes, platformId }: { volumes?: string[]; platformId?: string }) => {
-  if (!volumes || volumes.length === 0) return null;
+  if (!volumes || volumes.length === 0) return <EmptyValue />;
 
   return (
     <div className="text-foreground gap-2 flex flex-wrap items-center">
@@ -848,10 +848,10 @@ export const CPUCell = ({
   className?: string;
 }) => {
   if (state !== ContainerStateStatus.Running) {
-    return <div className={cn('text-muted-foreground', className)}>0%</div>;
+    return <EmptyValue className={className} />;
   }
   return (
-    <span className={cn('text-sm', className)}>
+    <span className={cn('inline-block min-w-14 text-sm', className)}>
       {stats?.cpuUsage ? toFixedNumber(stats?.cpuUsage as number, 'percent') : '0%'}
     </span>
   );
@@ -1172,10 +1172,10 @@ export function SelectField({
   return (
     <div className={cn('min-w-50', className)}>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger className="w-full bg-background">
+        <SelectTrigger className="w-full">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
-        <SelectContent className="bg-background">
+        <SelectContent>
           {selectableLabel ? (
             <>
               <SelectItem value="All">
@@ -1216,7 +1216,7 @@ export function SelectField({
 export function UnmanagedResourceIcon({ title }: { title: string }) {
   return (
     <span
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-status-warning"
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground"
       title={title}>
       <Unlink className="h-3 w-3" aria-label={title} />
     </span>

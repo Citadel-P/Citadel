@@ -278,8 +278,8 @@ impl UserUiFont {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UserUiRadius {
-    #[default]
     None,
+    #[default]
     Small,
     Medium,
     Large,

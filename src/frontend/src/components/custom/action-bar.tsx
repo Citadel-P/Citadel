@@ -1,7 +1,7 @@
 import { ResourceType } from '@/api/types';
 import { useLayoutContext } from '@/lib/context/layout-context';
 import { useSelectedResources } from '@/lib/atoms';
-import { cn } from '@/lib/utils';
+import { cn, formatActivityEvent, pluralize } from '@/lib/utils';
 import { ButtonActionComponent, ButtonGroupComponent } from '@/pages/types';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { LucideIcon } from 'lucide-react';
@@ -26,6 +26,8 @@ export interface ActionButtonConfig {
   variant?: 'default' | 'danger';
   className?: string;
 }
+
+const selectionLabel = (label: string, total?: number) => (total === 1 ? label : pluralize(label));
 
 export const ActionBar = <T,>({
   type,
@@ -76,8 +78,8 @@ export const GenericActionBar = <T,>({
         sidebarMinimized ? 'lg:left-[var(--sidebar-width-icon)]' : 'lg:left-[var(--sidebar-width)]',
       )}>
       <div className="w-full text-center text-xs text-muted-foreground sm:mt-2 sm:w-auto sm:flex-1 sm:text-left">
-        {selectedCount ?? selectedItems.length} of {allItems?.length} {resourceLabel ?? resource.toLowerCase()}(s)
-        selected.
+        {selectedCount ?? selectedItems.length} of {allItems?.length}{' '}
+        {selectionLabel(resourceLabel ?? formatActivityEvent(resource).toLowerCase(), allItems?.length)} selected.
       </div>
       <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
         {standaloneActions.map((Action, id) => (

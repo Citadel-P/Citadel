@@ -1,3 +1,4 @@
+import { SectionHeader } from '@/components/custom/page-header';
 import { Plus, Rss, LoaderCircle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
@@ -238,20 +239,16 @@ function AlertNotificationChannels() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex justify-between">
-        <div className="flex items-center gap-3">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Rss className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="font-bold">Notification Channels</div>
-            <p className="text-xs text-muted-foreground">Destinations for your alert notifications.</p>
-          </div>
-        </div>
-        <Button variant="outline" disabled={!capabilities?.canWrite} onClick={openAdd}>
-          <Plus className="h-3 w-3" /> Add Channel
-        </Button>
-      </div>
+      <SectionHeader
+        icon={<Rss />}
+        title="Notification Channels"
+        description="Destinations for your alert notifications."
+        actions={
+          <Button variant="outline" disabled={!capabilities?.canWrite} onClick={openAdd}>
+            <Plus className="h-3 w-3" /> Add Channel
+          </Button>
+        }
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
         {channels.map((c) => (
@@ -265,7 +262,9 @@ function AlertNotificationChannels() {
           />
         ))}
 
-        <IntegrationAddCard label="Connect New Channel" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        {channels.length === 0 && (
+          <IntegrationAddCard label="Connect New Channel" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -314,7 +313,7 @@ function AlertNotificationChannels() {
               </div>
             </div>
 
-            <div className="flex flex-row items-center justify-between rounded-lg border p-3 shadow-xs border-border">
+            <div className="flex flex-row items-center justify-between rounded-lg border p-3">
               <div className="space-y-0.5">
                 <Label htmlFor="is-active">Is Active</Label>
                 <div className="text-xs text-muted-foreground">
@@ -409,6 +408,7 @@ export const AlertRuleComponents: RequiredComponents = {
     <ActionBar type="AlertRule" items={items} actions={Object.values(AlertRuleGroupActions)} />
   ),
   header: {
+    joined: true,
     title: 'Alert Rules',
     subtitle: 'Manage conditions and thresholds.',
     showSearch: true,

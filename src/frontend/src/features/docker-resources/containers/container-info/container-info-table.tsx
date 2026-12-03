@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ContainerNetworkAction } from '@/features/docker-resources/networks/container-network-action';
 import { BindMountBackupLinks, VolumeBackupLinks } from '@/features/backup-policies/volume-backup-links';
 import {
@@ -52,6 +53,13 @@ const PlatformCell = ({ name, id }: { name: string; id: string }) => (
   </div>
 );
 
+const lifecycleTime = (state: ContainerStateStatus, startedAt: string, finishedAt?: string | null) => {
+  if (state === ContainerStateStatus.Created) return 'Not started';
+  const baseDate = state === ContainerStateStatus.Running ? new Date(startedAt) : new Date(finishedAt!);
+  if (!Number.isFinite(baseDate.getTime()) || baseDate.getUTCFullYear() <= 1970) return 'Not available';
+  return fromNow(baseDate);
+};
+
 const StatusCell = ({
   state,
   startedAt,
@@ -61,13 +69,7 @@ const StatusCell = ({
   startedAt: string;
   finishedAt?: string | null;
 }) => {
-  const statusSnapshot = useMemo(() => {
-    if (state === ContainerStateStatus.Created) return 'Not started';
-
-    const baseDate = state === ContainerStateStatus.Running ? new Date(startedAt) : new Date(finishedAt!);
-    if (!Number.isFinite(baseDate.getTime()) || baseDate.getUTCFullYear() <= 1970) return 'Not available';
-    return fromNow(baseDate);
-  }, [state, startedAt, finishedAt]);
+  const statusSnapshot = useMemo(() => lifecycleTime(state, startedAt, finishedAt), [state, startedAt, finishedAt]);
 
   return (
     <div className="flex flex-wrap gap-2 items-center text-foreground">
@@ -132,12 +134,14 @@ const getColumns = (
     {
       accessorKey: 'ports',
       header: () => <span>Ports</span>,
-      cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} />,
+      cell: ({ row }) => (
+        <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} empty={<EmptyValue />} />
+      ),
     },
     ...(showHealth ? [{ id: 'health', header: 'Health', cell: ContainerHealthCell, enableSorting: false }] : []),
     {
       accessorKey: 'cpu',
-      header: () => <span>Cpu</span>,
+      header: () => <span>CPU</span>,
       cell: ({ row }) => <CPUCell state={row.original.state} stats={row.original.containerStat} />,
     },
     {
@@ -263,14 +267,6 @@ export const ContainerOverview = ({ container }: { container?: ContainerDetailsV
                   'Unavailable'
                 ),
               },
-              {
-                label: 'Ports',
-                value: Object.keys(containerInfo.ports ?? {}).length ? (
-                  <PortsDisplay ports={containerInfo.ports} compact maxVisible={3} />
-                ) : (
-                  'None published'
-                ),
-              },
             ]}
           />
           <DetailFacts
@@ -293,6 +289,14 @@ export const ContainerOverview = ({ container }: { container?: ContainerDetailsV
                 ? [{ label: 'Bind mounts', value: <BindMountBackupLinks coverage={backupCoverage} /> }]
                 : []),
 
+              {
+                label: 'Ports',
+                value: Object.keys(containerInfo.ports ?? {}).length ? (
+                  <PortsDisplay ports={containerInfo.ports} compact maxVisible={3} />
+                ) : (
+                  'None published'
+                ),
+              },
               ...(container
                 ? [
                     {

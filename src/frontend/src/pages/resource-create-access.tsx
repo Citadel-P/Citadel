@@ -54,7 +54,7 @@ function AccessResult({
   children: ReactNode;
 }) {
   if (query.isPending || (query.fetchStatus !== 'idle' && !query.isFetchedAfterMount))
-    return <ResourceSkeleton variant="form" />;
+    return <ResourceSkeleton variant="add" />;
   const status = requestErrorStatus(query.error);
   if (status === 404) return <NotFound />;
   if (query.error && status !== 403)

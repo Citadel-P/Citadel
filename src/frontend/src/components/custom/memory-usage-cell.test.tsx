@@ -51,13 +51,22 @@ it.each([null, undefined, -1, 200 * 1024 ** 2])('does not invent a breakdown for
   );
   await user.click(screen.getByRole('button'));
   const card = screen.getByRole('dialog');
-  expect(within(card).getByText('Memory excluding file cache').nextElementSibling).toHaveTextContent('—');
-  expect(within(card).getByText('Active file cache').nextElementSibling).toHaveTextContent('—');
+  expect(within(card).getByText('Memory excluding file cache').nextElementSibling).toHaveTextContent('-');
+  expect(within(card).getByText('Active file cache').nextElementSibling).toHaveTextContent('-');
   expect(within(card).getByText('Inactive file cache').nextElementSibling).toHaveTextContent('20 MB');
 });
 
 it('does not present stale readings for stopped containers', () => {
   renderCitadel(<MemoryUsageCell state={ContainerStateStatus.Exited} stats={stats} />);
-  expect(screen.getByText('0B / 0B')).toBeVisible();
+  expect(screen.getByText('-')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it.each([
+  [512 * 1024 ** 2, 'Memory breakdown: 100 MB, no limit', '100 MB'],
+  [16 * 1024 ** 3, 'Memory breakdown: 100 MB / 512 MB', '100 MB / 512 MB'],
+])('shows a limit only when it is below the host memory (host %i bytes)', (hostMemory, name, text) => {
+  renderCitadel(<MemoryUsageCell state={ContainerStateStatus.Running} stats={stats} hostMemory={hostMemory} />);
+
+  expect(screen.getByRole('button', { name })).toHaveTextContent(new RegExp(`^${text}$`));
 });

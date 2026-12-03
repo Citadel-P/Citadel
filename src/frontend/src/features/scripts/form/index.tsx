@@ -1,3 +1,4 @@
+import { Activity, History, SlidersHorizontal } from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
 import { AuthorizedScript, ResourceControlState } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
@@ -63,6 +64,7 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource, metadataChanged }) => (
           <ScriptForm
             mode="edit"
@@ -74,10 +76,12 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
       },
       {
         label: 'Runs',
+        Icon: History,
         Content: ({ resource }) => <ScriptRunsTab resource={resource as AuthorizedScript} />,
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="Script" />,
       },
     ],

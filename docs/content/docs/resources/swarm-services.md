@@ -22,7 +22,7 @@ stale observations cannot produce **Healthy**. Intentionally scaling a replicate
 Service to zero shows **Not running**; a global Service with no observed capacity
 has unknown coverage. Pending edits do not change the applied replica baseline.
 
-Updates arrive automatically. **Health Filter** can match multiple categories in
+Updates arrive automatically. The **Health** filter can match multiple categories in
 a mixed Service. Hiding **Health** in **Columns** also hides and pauses its filter.
 Large detail lists show up to 200 containers, with failures first; counts still
 cover all current tasks. Health does not change Apply completion or rollout rules.
@@ -108,7 +108,7 @@ require Platform write access for both configuration and execution. Review the
 source preview and discovery warnings. Tmpfs, nested mounts, system/runtime paths,
 and writable layers remain excluded. See [Backups](/resources/backups).
 
-Use **Backup Filter** to find resources by coverage status. Open the **Backup**
+Use the **Backup** filter to find resources by coverage status. Open the **Backup**
 shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.
@@ -136,15 +136,12 @@ replica count is greater than zero. The latter still asks Swarm to run Tasks and
 is reported as progressing, degraded, or failed according to its current Task
 and rollout state.
 
-The Config tab stores desired state. Runtime shows the current Service summary,
-bounded Tasks, logs, Task terminal access, inspect data, and aggregate current
-Task statistics. Bindings and Activities use the same Citadel controls as
-other managed resources. Runtime identifies partial statistics when one or
-more owning Nodes or current Task samples are unavailable. That warning
-describes current coverage; it does not remove previously collected chart
-history. Statistics are retained for seven days. Open an individual Task to
-inspect that Task's current runtime data; the Service chart is the aggregate
-across its logical replicas.
+**Config** stores desired state. **Runtime** shows the current Service summary
+and Tasks. Use the view dropdown to switch between **Logs**, **Inspect**,
+**Terminal**, and **Stats**. Stats shows memory, CPU, network, and disk I/O across
+the Service's replicas, with up to seven days of history. A partial-statistics
+warning indicates missing current Node or Task measurements. Open an individual
+Task to inspect its runtime data.
 
 Under **Inspect**, expand **Processes** and choose a running Task to see its
 container's processes on the owning Node. The same section is available in an

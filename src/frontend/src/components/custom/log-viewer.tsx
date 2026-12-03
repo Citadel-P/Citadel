@@ -1,22 +1,38 @@
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { useLocalStorage } from '@/lib/hooks';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import Convert from 'ansi-to-html';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
   CircleX,
   Eraser,
   Funnel,
   Info,
   LucideIcon,
+  Search,
   Timer,
   TriangleAlert,
   WrapText,
+  X,
 } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { getContainerSeriesColor } from './container-series-colors';
 
 export interface LogEntry {
@@ -43,6 +59,7 @@ interface LogViewerProps {
   timeStamps?: boolean;
   allowWrap?: boolean;
   onClear?: () => void;
+  enableSearch?: boolean;
   containerFilters?: string[];
   enableContainerFilter?: boolean;
 }
@@ -54,13 +71,16 @@ interface QuickActionProps {
   disabled?: boolean;
   side?: 'left' | 'top' | 'right' | 'bottom';
   onClick: () => void;
+  ref?: React.Ref<HTMLButtonElement>;
 }
 
-const QuickAction = ({ label, icon, active, disabled, side = 'left', onClick }: QuickActionProps) => (
+const QuickAction = ({ label, icon, active, disabled, side = 'left', onClick, ref }: QuickActionProps) => (
   <TooltipProvider delayDuration={200}>
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
+          ref={ref}
+          type="button"
           aria-label={label}
           disabled={disabled}
           size="icon-sm"
@@ -81,15 +101,135 @@ const ansiConverter = new Convert({
   stream: true,
 });
 
+const findMatches = (logs: RenderedLogEntry[], query: string) =>
+  query ? logs.flatMap((log, index) => (stripAnsiCodes(log.message).toLowerCase().includes(query) ? [index] : [])) : [];
+
+// Work on text ranges in the already escaped ANSI output. A match can span several colored runs.
+function highlightLog(html: string, query: string) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const nodes = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  let node = nodes.nextNode();
+  let start = 0;
+  const ranges: Range[] = [];
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const match of (template.content.textContent ?? '').matchAll(new RegExp(literal, 'gi'))) {
+    while (node && start + node.textContent!.length <= match.index) {
+      start += node.textContent!.length;
+      node = nodes.nextNode();
+    }
+    if (!node) break;
+    const range = document.createRange();
+    range.setStart(node, match.index - start);
+    const end = match.index + match[0].length;
+    while (node && start + node.textContent!.length < end) {
+      start += node.textContent!.length;
+      node = nodes.nextNode();
+    }
+    if (!node) break;
+    range.setEnd(node, end - start);
+    ranges.push(range);
+  }
+  for (const range of ranges.reverse()) {
+    const mark = document.createElement('mark');
+    mark.append(range.extractContents());
+    range.insertNode(mark);
+  }
+  return template.innerHTML;
+}
+
+function LogSearch({
+  query,
+  current,
+  total,
+  onQueryChange,
+  onStep,
+  onClose,
+}: {
+  query: string;
+  current: number;
+  total: number;
+  onQueryChange: (query: string) => void;
+  onStep: (direction: 1 | -1) => void;
+  onClose: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => inputRef.current?.focus(), []);
+
+  return (
+    <div
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+      className="absolute top-0 right-full z-10 mr-2 w-[min(18rem,calc(100vw-8rem))] animate-in rounded-md bg-popover shadow-md duration-200 fade-in slide-in-from-right-8 motion-reduce:animate-none">
+      <Input
+        ref={inputRef}
+        aria-label="Search logs"
+        placeholder="Search logs…"
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            onStep(event.shiftKey ? -1 : 1);
+          }
+        }}
+        className="h-7 pr-32 text-xs"
+      />
+      <div className="absolute inset-y-0 right-1 flex items-center text-muted-foreground">
+        <span aria-live="polite" className="mr-1 text-xs whitespace-nowrap tabular-nums">
+          {query && (total > 0 ? `${current + 1} of ${total}` : 'No matches')}
+        </span>
+        {total > 0 && (
+          <>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="Previous match" onClick={() => onStep(-1)}>
+              <ChevronUp />
+            </Button>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="Next match" onClick={() => onStep(1)}>
+              <ChevronDown />
+            </Button>
+          </>
+        )}
+        <Button type="button" variant="ghost" size="icon-xs" aria-label="Close search" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // Memoised row so React skips it when only scroll position changes.
 const LogRow = memo(
-  ({ log, showTimestamps, wrapLines }: { log: RenderedLogEntry; showTimestamps: boolean; wrapLines: boolean }) => {
+  ({
+    log,
+    index,
+    showTimestamps,
+    wrapLines,
+    query,
+    active,
+    ref,
+  }: {
+    log: RenderedLogEntry;
+    index: number;
+    showTimestamps: boolean;
+    wrapLines: boolean;
+    query: string;
+    active: boolean;
+    ref: React.Ref<HTMLDivElement>;
+  }) => {
     const containerColor = log.containerName ? getContainerSeriesColor(log.containerName) : undefined;
     const severity = log.severity ? logSeverityConfig[log.severity] : undefined;
     const SeverityIcon = severity?.Icon;
+    const html = useMemo(() => (query ? highlightLog(log.html, query) : log.html), [log.html, query]);
 
     return (
-      <div className={cn('flex gap-2 min-h-[1.2rem]', wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
+      <div
+        ref={ref}
+        data-index={index}
+        className={cn('flex gap-2 min-h-[1.2rem]', wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
         {showTimestamps && log.timestamp && (
           <span className="text-foreground/30 shrink-0 select-none tabular-nums">
             {log.timestamp.includes('T') ? log.timestamp.split('T')[1].slice(0, 8) : log.timestamp}
@@ -99,7 +239,15 @@ const LogRow = memo(
           <span className={cn('shrink-0 select-none font-semibold', containerColor?.text)}>[{log.containerName}]</span>
         )}
         {SeverityIcon && <SeverityIcon className={cn('mt-0.5 size-3.5 shrink-0', severity.iconClassName)} />}
-        <span className={severity?.textClassName} dangerouslySetInnerHTML={{ __html: log.html }} />
+        <span
+          aria-current={active || undefined}
+          className={cn(
+            severity?.textClassName,
+            '[&_mark]:text-inherit',
+            active ? '[&_mark]:bg-status-warning/70' : '[&_mark]:bg-status-warning/25',
+          )}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
       </div>
     );
   },
@@ -169,7 +317,7 @@ function LogContainerFilter({
           <TooltipContent side="left">Container filter</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" side="left" className="w-64 p-2 bg-background">
+      <PopoverContent align="end" side="left" className="w-64 p-2">
         <div className="px-2 pb-2 text-xs font-medium text-muted-foreground">Containers</div>
         <div className="max-h-64 overflow-auto">
           {containers.map((container) => {
@@ -201,10 +349,24 @@ function LogContainerFilter({
   );
 }
 
-// Simple virtual-list constants.
-const ITEM_HEIGHT = 20; // px — matches min-h-[1.2rem] + text-xs
-const VIEWPORT_HEIGHT = 600; // px — matches max-h-[600px]
-const OVERSCAN = 10;
+const ROW_HEIGHT = 19.2;
+const PADDING = 16;
+
+// Measurements are indexed by displayed row. Appends keep them valid; replacing or filtering earlier rows may not.
+function hasSamePrefix(previous: RenderedLogEntry[], next: RenderedLogEntry[]) {
+  return (
+    previous.length <= next.length &&
+    previous.every((row, i) => {
+      const other = next[i];
+      return (
+        row.html === other.html &&
+        row.containerName === other.containerName &&
+        row.timestamp === other.timestamp &&
+        row.severity === other.severity
+      );
+    })
+  );
+}
 
 export const LogViewer = memo(
   ({
@@ -217,6 +379,7 @@ export const LogViewer = memo(
     timeStamps: enableTimestamps = false,
     allowWrap = false,
     onClear,
+    enableSearch = true,
     containerFilters,
     enableContainerFilter,
   }: LogViewerProps) => {
@@ -225,7 +388,10 @@ export const LogViewer = memo(
     const [showTimestamps, setShowTimestamps] = useLocalStorage('log-viewer-show-timestamps', initialShowTimestamps);
     const [wrapLines, setWrapLines] = useLocalStorage('log-viewer-wrap-lines', initialWrapLines);
     const [excludedContainers, setExcludedContainers] = useState<string[]>([]);
-    const [scrollTop, setScrollTop] = useState(0);
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const [selectedLine, setSelectedLine] = useState(-1);
+    const searchButtonRef = useRef<HTMLButtonElement>(null);
 
     // Defer heavy log updates so toggles / scroll stay responsive.
     const deferredLogs = useDeferredValue(logs);
@@ -309,38 +475,112 @@ export const LogViewer = memo(
       return renderedLogs.filter((log) => log.containerName && selectedContainerSet.has(log.containerName));
     }, [availableContainers.length, containerFilteringEnabled, renderedLogs, selectedContainerSet]);
 
-    // Virtual window.
-    const virtual = useMemo(() => {
-      const totalHeight = filteredLogs.length * ITEM_HEIGHT;
-      const start = Math.max(0, Math.floor(scrollTop / ITEM_HEIGHT) - OVERSCAN);
-      const end = Math.min(filteredLogs.length, Math.ceil((scrollTop + VIEWPORT_HEIGHT) / ITEM_HEIGHT) + OVERSCAN);
-      return {
-        totalHeight,
-        start,
-        end,
-        paddingTop: start * ITEM_HEIGHT,
-        paddingBottom: (filteredLogs.length - end) * ITEM_HEIGHT,
-        items: filteredLogs.slice(start, end),
-      };
-    }, [filteredLogs, scrollTop]);
+    // eslint-disable-next-line react-hooks/incompatible-library
+    const virtualizer = useVirtualizer({
+      count: filteredLogs.length,
+      getScrollElement: () => scrollRef.current,
+      estimateSize: () => ROW_HEIGHT,
+      overscan: 10,
+      paddingStart: PADDING,
+      paddingEnd: PADDING,
+    });
+    const rows = virtualizer.getVirtualItems();
+    const totalSize = virtualizer.getTotalSize();
+    const width = virtualizer.scrollRect?.width;
 
-    const handleScroll = useCallback(() => {
+    const previousLayout = useRef<{ rows: RenderedLogEntry[]; wrap: boolean; timestamps: boolean; width?: number }>(
+      null,
+    );
+    useLayoutEffect(() => {
+      const previous = previousLayout.current;
+      previousLayout.current = { rows: filteredLogs, wrap: wrapLines, timestamps: showTimestamps, width };
+      if (!previous) return;
+      const sameLayout =
+        previous.width === width && previous.wrap === wrapLines && previous.timestamps === showTimestamps;
+      if (sameLayout && hasSamePrefix(previous.rows, filteredLogs)) return;
+      virtualizer.measure();
+      virtualizer.getTotalSize();
+      virtualizer.elementsCache.forEach((row) => virtualizer.measureElement(row));
+    }, [virtualizer, wrapLines, showTimestamps, filteredLogs, width]);
+
+    const search = enableSearch ? query.trim().toLowerCase() : '';
+    const matches = useMemo(() => findMatches(filteredLogs, search), [filteredLogs, search]);
+    const matchingRows = useMemo(() => new Set(matches), [matches]);
+    const currentMatch = Math.max(0, matches.indexOf(selectedLine));
+
+    const showMatch = (line: number) => {
+      virtualizer.scrollToIndex(line, { align: 'center' });
+      requestAnimationFrame(() =>
+        scrollRef.current
+          ?.querySelector(`[data-index="${line}"] mark`)
+          ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+      );
+    };
+
+    const revealCurrent = useEffectEvent(() => {
+      if (matches.length > 0) showMatch(matches[currentMatch]);
+    });
+    useEffect(() => revealCurrent(), [search]);
+
+    const stepMatch = (direction: 1 | -1) => {
+      if (matches.length === 0) return;
+      const line = matches[(currentMatch + direction + matches.length) % matches.length];
+      setSelectedLine(line);
+      showMatch(line);
+    };
+
+    const closeSearch = () => {
+      setSearchOpen(false);
+      setQuery('');
+      setSelectedLine(-1);
+      searchButtonRef.current?.focus();
+    };
+
+    const handleScroll = () => {
       if (!scrollRef.current) return;
       const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
-      setScrollTop(scrollTop);
       setIsAtBottom(scrollHeight - scrollTop <= clientHeight + 50);
-    }, []);
+    };
 
     useLayoutEffect(() => {
       if (autoScroll && isAtBottom && scrollRef.current) {
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
       }
-    }, [filteredLogs.length, autoScroll, isAtBottom, wrapLines, showTimestamps]);
+    }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, wrapLines, showTimestamps]);
 
     return (
-      <div className="relative flex flex-col h-full border rounded-md overflow-hidden">
-        {(enableTimestamps || availableContainers.length > 0 || allowWrap || onClear) && (
-          <div className="absolute top-2 right-2 flex flex-col gap-2 z-10">
+      <div data-slot="log-viewer" className="h-full overflow-hidden rounded-md border">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className={cn('flex max-h-150 items-start overflow-x-hidden overflow-y-auto text-xs', className)}>
+          <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden px-4">
+            {renderedLogs.length > 0 ? (
+              <>
+                <div style={{ height: rows[0]?.start ?? 0 }} aria-hidden />
+                {rows.map(({ index }) => (
+                  <LogRow
+                    key={index}
+                    ref={virtualizer.measureElement}
+                    index={index}
+                    log={filteredLogs[index]}
+                    showTimestamps={showTimestamps}
+                    wrapLines={wrapLines}
+                    query={matchingRows.has(index) ? search : ''}
+                    active={index === matches[currentMatch]}
+                  />
+                ))}
+                <div style={{ height: totalSize - (rows.at(-1)?.end ?? 0) }} aria-hidden />
+              </>
+            ) : (
+              <div className="py-4 text-muted-foreground italic">{emptyMessage}</div>
+            )}
+          </div>
+          <div
+            className={cn(
+              'sticky top-0 flex shrink-0 flex-col gap-2 p-2',
+              !enableSearch && !enableTimestamps && !availableContainers.length && !allowWrap && !onClear && 'hidden',
+            )}>
             {enableTimestamps && (
               <QuickAction
                 label="Timestamps"
@@ -367,29 +607,28 @@ export const LogViewer = memo(
             {onClear && (
               <QuickAction label="Clear Console" icon={<Eraser className="h-3.5 w-3.5" />} onClick={onClear} />
             )}
+            {enableSearch && (
+              <div className="relative">
+                {searchOpen && (
+                  <LogSearch
+                    query={query}
+                    current={currentMatch}
+                    total={matches.length}
+                    onQueryChange={setQuery}
+                    onStep={stepMatch}
+                    onClose={closeSearch}
+                  />
+                )}
+                <QuickAction
+                  ref={searchButtonRef}
+                  label="Search logs"
+                  icon={<Search className="h-3.5 w-3.5" />}
+                  active={searchOpen}
+                  onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+                />
+              </div>
+            )}
           </div>
-        )}
-
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className={cn(
-            'p-4 max-h-150 rounded-sm text-xs inline-block w-full overflow-auto bg-transparent',
-            className,
-          )}>
-          {renderedLogs.length > 0 ? (
-            <>
-              {/* Top spacer */}
-              <div style={{ height: virtual.paddingTop }} aria-hidden />
-              {virtual.items.map((log, idx) => (
-                <LogRow key={virtual.start + idx} log={log} showTimestamps={showTimestamps} wrapLines={wrapLines} />
-              ))}
-              {/* Bottom spacer */}
-              <div style={{ height: virtual.paddingBottom }} aria-hidden />
-            </>
-          ) : (
-            <div className="text-muted-foreground italic">{emptyMessage}</div>
-          )}
         </div>
       </div>
     );

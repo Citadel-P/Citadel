@@ -1,19 +1,27 @@
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { ResourcesTagsTagSummary, TagView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useMutate, useRead } from '@/lib/hooks';
+import { byteTransform } from '@/lib/bytes.helper';
+import { cn } from '@/lib/utils';
 import { useQueryClient } from '@tanstack/react-query';
-import { LoaderCircle, Minus, Plus, Tag } from 'lucide-react';
+import { LoaderCircle, Plus, Tag, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { getTagTextColor } from './tag-colors';
+import { tagTint } from './tag-colors';
 import { toast } from 'sonner';
 import { OverflowCountBadge } from '@/components/custom/common';
 import { KnownResourceName } from '@/api/types';
 
 const TAG_QUERY_KEY = 'tags';
+
+export const TagDot = ({ color }: { color: string }) => (
+  <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+);
 
 export const useResourceTagFilter = (active = true) => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -106,7 +114,8 @@ export const TagNameFilter = ({
           <ResourceFilterChip
             key={name}
             className="max-w-40"
-            style={tag ? { backgroundColor: tag.color, color: getTagTextColor(tag.color) } : undefined}
+            style={tag ? tagTint(tag.color) : undefined}
+            icon={tag && <TagDot color={tag.color} />}
             label={`Remove ${label} tag filter`}
             onClick={() => removeTag(key)}>
             {label}
@@ -119,7 +128,7 @@ export const TagNameFilter = ({
         </Button>
       )}
       <ResourceFilterDropdown
-        label="Tag Filter"
+        label="Tag"
         icon={Tag}
         disabled={isLoading}
         open={open}
@@ -143,67 +152,74 @@ export const TagNameFilter = ({
   );
 };
 
-export const ResourceTagSelector = ({
-  value,
-  onChange,
+type PickedTag = { key: string; name: string; color?: string };
+
+export const TagPicker = ({
+  label,
+  selected,
+  available,
+  onAdd,
+  onRemove,
   disabled,
+  addDisabled,
+  busy,
+  align = 'start',
+  addLabel = 'Add tag',
+  removeLabel,
+  className,
 }: {
-  value?: string[] | null;
-  onChange: (tagIds: string[]) => void;
+  label?: string;
+  selected: PickedTag[];
+  available: TagView[];
+  onAdd: (tag: TagView) => void;
+  onRemove: (key: string) => void;
   disabled?: boolean;
+  addDisabled?: boolean;
+  busy?: boolean;
+  align?: 'start' | 'end';
+  addLabel?: string;
+  removeLabel?: (name: string) => string;
+  className?: string;
 }) => {
   const [open, setOpen] = useState(false);
-  const { data, isLoading } = useRead('listTags');
-  const tags = useMemo(() => data?.data.tags ?? [], [data?.data.tags]);
-  const selectedTagIds = useMemo(() => value ?? [], [value]);
-  const selectedTags = useMemo(() => {
-    const selected = new Set(selectedTagIds);
-    return tags.filter((tag) => selected.has(tag.id));
-  }, [selectedTagIds, tags]);
-
-  const availableTags = useMemo(() => {
-    const selected = new Set(selectedTagIds);
-    return tags.filter((tag) => !selected.has(tag.id));
-  }, [selectedTagIds, tags]);
-
-  const selectTag = (tagId: string) => onChange([...selectedTagIds, tagId]);
-  const removeTag = (tagId: string) => onChange(selectedTagIds.filter((id) => id !== tagId));
-  const isDisabled = disabled || isLoading || tags.length === 0;
-
   return (
-    <div className="flex min-w-0 max-w-100 flex-wrap items-center gap-2">
-      {selectedTags.map((tag) => (
+    <div className={cn('flex min-w-0 flex-wrap items-center gap-2', className)}>
+      {label && <span className="text-xs font-medium text-muted-foreground">{label}</span>}
+      {selected.map((tag) => (
         <button
-          key={tag.id}
+          key={tag.key}
           type="button"
           className="inline-flex h-8 max-w-36 items-center gap-1.5 rounded-sm border border-border px-2 text-xs font-medium shadow-xs"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+          style={tag.color ? tagTint(tag.color) : undefined}
           title={`Remove ${tag.name} tag`}
+          aria-label={removeLabel?.(tag.name)}
           disabled={disabled}
-          onClick={() => removeTag(tag.id)}>
-          <Minus className="size-3 shrink-0" />
+          onClick={() => onRemove(tag.key)}>
+          {tag.color && <TagDot color={tag.color} />}
           <span className="truncate">{tag.name}</span>
+          <X aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         </button>
       ))}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button type="button" size="icon-sm" variant="outline" className="rounded-sm" disabled={isDisabled}>
-            {isLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-            <span className="sr-only">Add tag</span>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            className="rounded-sm"
+            disabled={disabled || addDisabled}>
+            {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+            <span className="sr-only">{addLabel}</span>
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 p-0 bg-background">
+        <PopoverContent align={align} className="w-72 p-0">
           <Command filter={tagSearchFilter}>
             <CommandInput placeholder="Search tags..." />
             <CommandList className="max-h-72 overscroll-contain" onWheel={(event) => event.stopPropagation()}>
-              <CommandEmpty>{availableTags.length === 0 ? 'No more tags.' : 'No tags found.'}</CommandEmpty>
+              <CommandEmpty>{available.length === 0 ? 'No more tags.' : 'No tags found.'}</CommandEmpty>
               <CommandGroup>
-                {availableTags.map((tag) => (
-                  <CommandItem
-                    key={tag.id}
-                    value={tag.name}
-                    onSelect={() => selectTag(tag.id)}
-                    className="cursor-pointer">
+                {available.map((tag) => (
+                  <CommandItem key={tag.id} value={tag.name} onSelect={() => onAdd(tag)} className="cursor-pointer">
                     <span
                       className="size-3 shrink-0 rounded-full border border-border"
                       style={{ backgroundColor: tag.color }}
@@ -220,12 +236,51 @@ export const ResourceTagSelector = ({
   );
 };
 
+export const ResourceTagSelector = ({
+  value,
+  onChange,
+  disabled,
+}: {
+  value?: string[] | null;
+  onChange: (tagIds: string[]) => void;
+  disabled?: boolean;
+}) => {
+  const { data, isLoading } = useRead('listTags');
+  const tags = useMemo(() => data?.data.tags ?? [], [data?.data.tags]);
+  const selectedTagIds = useMemo(() => value ?? [], [value]);
+  const selectedTags = useMemo(() => {
+    const selected = new Set(selectedTagIds);
+    return tags.filter((tag) => selected.has(tag.id));
+  }, [selectedTagIds, tags]);
+
+  const availableTags = useMemo(() => {
+    const selected = new Set(selectedTagIds);
+    return tags.filter((tag) => !selected.has(tag.id));
+  }, [selectedTagIds, tags]);
+
+  const selectTag = (tagId: string) => onChange([...selectedTagIds, tagId]);
+  const removeTag = (tagId: string) => onChange(selectedTagIds.filter((id) => id !== tagId));
+
+  return (
+    <TagPicker
+      className="max-w-lg"
+      selected={selectedTags.map((tag) => ({ key: tag.id, name: tag.name, color: tag.color }))}
+      available={availableTags}
+      onAdd={(tag) => selectTag(tag.id)}
+      onRemove={removeTag}
+      disabled={disabled}
+      addDisabled={isLoading || tags.length === 0}
+      busy={isLoading}
+    />
+  );
+};
+
 export const TagChips = ({ tags, max = 3 }: { tags?: ResourcesTagsTagSummary[] | TagView[] | null; max?: number }) => {
   const visibleTags = tags?.slice(0, max) ?? [];
   const hiddenCount = Math.max((tags?.length ?? 0) - visibleTags.length, 0);
 
   if (!tags || tags.length === 0) {
-    return <span className="text-muted-foreground text-sm">-</span>;
+    return <EmptyValue className="text-sm" />;
   }
 
   return (
@@ -233,9 +288,10 @@ export const TagChips = ({ tags, max = 3 }: { tags?: ResourcesTagsTagSummary[] |
       {visibleTags.map((tag) => (
         <span
           key={tag.id}
-          className="inline-flex max-w-32 items-center gap-1 rounded-sm bg-muted/40 px-2 py-1 text-sm text-foreground"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
+          className="inline-flex h-6 max-w-32 items-center gap-1.5 rounded-sm border px-2 text-xs font-medium text-foreground"
+          style={tagTint(tag.color)}
           title={tag.name}>
+          <TagDot color={tag.color} />
           <span className="truncate">{tag.name}</span>
         </span>
       ))}
@@ -287,6 +343,69 @@ const tagResourceReads = {
   SwarmService: ['listManagedSwarmServices', 'getManagedSwarmService', 'getSwarmServiceTags'],
 } as const satisfies Record<EditableResourceType, readonly KnownResourceName[]>;
 
+export const SwitchFilter = ({
+  id,
+  label,
+  checked,
+  onCheckedChange,
+  ariaLabel,
+  className,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  ariaLabel?: string;
+  className?: string;
+}) => (
+  <div
+    className={cn(
+      'inline-flex h-(--control-height) items-center gap-2 rounded-sm border bg-transparent px-2.5',
+      className,
+    )}>
+    <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} aria-label={ariaLabel} />
+    <Label htmlFor={id} className="whitespace-nowrap text-sm font-medium text-foreground">
+      {label}
+    </Label>
+  </div>
+);
+
+export const EmptyValue = ({
+  className,
+  centered = false,
+  title,
+}: {
+  className?: string;
+  centered?: boolean;
+  title?: string;
+}) => (
+  <span
+    className={cn('text-muted-foreground', centered && 'inline-flex size-4 items-center justify-center', className)}
+    title={title}>
+    -
+  </span>
+);
+
+export const ByteSize = ({ value }: { value: number | null | undefined }) => {
+  if (value == null || !Number.isFinite(value) || value < 0) return <EmptyValue />;
+  const [amount, unit] = String(byteTransform(value, 2)).split(' ');
+  return (
+    <span>
+      {amount} <span className="text-muted-foreground">{unit}</span>
+    </span>
+  );
+};
+
+export const ByteUsage = ({ used, limit }: { used: number | null | undefined; limit: number | null | undefined }) => (
+  <span className="inline-block min-w-40">
+    <ByteSize value={used} />
+    <span className="text-muted-foreground">
+      {' / '}
+      <ByteSize value={limit} />
+    </span>
+  </span>
+);
+
 export const PageTitle = ({ children }: { children: ReactNode }) => (
   <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight wrap-anywhere">{children}</h1>
 );
@@ -302,7 +421,6 @@ export const ResourceHeaderTagsEditor = ({
   tags?: ResourcesTagsTagSummary[] | null;
   disabled?: boolean;
 }) => {
-  const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const { data, isLoading } = useRead('listTags');
   const replaceTags = useMutate(replaceTagEndpoint[resourceType] as any);
@@ -352,53 +470,16 @@ export const ResourceHeaderTagsEditor = ({
   if (!isLoading && allTags.length === 0 && selectedTags.length === 0) return null;
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="text-xs font-medium text-muted-foreground">Tags:</span>
-      {selectedTags.map((tag) => (
-        <button
-          key={tag.id}
-          type="button"
-          className="inline-flex h-8 max-w-36 items-center gap-1.5 rounded-sm border border-border px-2 text-xs font-medium shadow-xs"
-          style={{ backgroundColor: tag.color, color: getTagTextColor(tag.color) }}
-          title={`Remove ${tag.name} tag`}
-          disabled={isDisabled}
-          onClick={() => removeTag(tag.id)}>
-          <Minus className="size-3 shrink-0" />
-          <span className="truncate">{tag.name}</span>
-        </button>
-      ))}
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button type="button" size="icon-sm" variant="outline" className="rounded-sm" disabled={isDisabled}>
-            {replaceTags.isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-            <span className="sr-only">Add tag</span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 p-0 bg-background">
-          <Command filter={tagSearchFilter}>
-            <CommandInput placeholder="Search tags..." />
-            <CommandList className="max-h-72 overscroll-contain" onWheel={(event) => event.stopPropagation()}>
-              <CommandEmpty>{availableTags.length === 0 ? 'No more tags.' : 'No tags found.'}</CommandEmpty>
-              <CommandGroup>
-                {availableTags.map((tag) => (
-                  <CommandItem
-                    key={tag.id}
-                    value={tag.name}
-                    onSelect={() => selectTag(tag.id)}
-                    className="cursor-pointer">
-                    <span
-                      className="size-3 shrink-0 rounded-full border border-border"
-                      style={{ backgroundColor: tag.color }}
-                    />
-                    <span className="truncate">{tag.name}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-    </div>
+    <TagPicker
+      label="Tags:"
+      align="end"
+      selected={selectedTags.map((tag) => ({ key: tag.id, name: tag.name, color: tag.color }))}
+      available={availableTags}
+      onAdd={(tag) => selectTag(tag.id)}
+      onRemove={removeTag}
+      disabled={isDisabled}
+      busy={replaceTags.isPending}
+    />
   );
 };
 

@@ -149,7 +149,7 @@ Save the build before queueing a run.
 
 ## Duplicate configuration
 
-Choose **Duplicate configuration** to open a prefilled Build Project form, edit
+Choose **Duplicate** to open a prefilled Build Project form, edit
 it, then select **Review copy**. Creating the copy leaves it disabled with no
 webhook and does not start a build. You need permission to read the source and
 create Build Projects, plus access to the selected dependencies.

@@ -3,7 +3,7 @@ title: "Networks"
 description: "Create Docker networks, connect managed workloads, and inspect network usage."
 ---
 
-Open a **Platform**, then **Networks** to inspect or create Docker networks.
+Open a **Platform**, select **Docker Resources**, and choose **Networks** to inspect or create Docker networks.
 Containers use networks to communicate; publishing a container port separately
 makes that port reachable through the Docker host.
 
@@ -88,7 +88,9 @@ or connect your reverse proxy when the application needs access from outside it.
 
 ## Inspect or remove a network
 
-Use **Inspect** to review the driver, address allocation, and attached containers.
+Expand **Network overview** for the driver, scope, and address summary.
+The sections below show visible attachments and the full address allocation.
+Select **View connections** next to **Visible attachments** to open the network map.
 If applications cannot communicate, check that they share the intended network
 and use the application's container port.
 

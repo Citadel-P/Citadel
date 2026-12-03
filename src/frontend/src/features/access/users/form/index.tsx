@@ -1,3 +1,4 @@
+import { Activity, SlidersHorizontal } from 'lucide-react';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { UserForm } from './form';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -30,12 +31,14 @@ export const UserFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource }) => (
           <UserForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
         ),
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="User" />,
       },
     ],

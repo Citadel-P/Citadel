@@ -156,11 +156,11 @@ tones, the type scale (Tailwind's sizes with `text-sm` at 13px, plus `text-3xs`,
 `text-2xs` and `text-md`) and density, radius and accent presets. Map states to tones in
 `components/custom/status-resolver.ts` and render them with `StateIndicator` or
 `StateBadge`; use `components/custom/category-colors.ts` for colors that
-identify a kind of thing. With `npm run dev`, open `/design-system` to see
-tokens and shared components in light and dark side by side under your current
-appearance settings; the page is excluded from production builds. The frontend
-architecture test rejects raw Tailwind palette classes outside the palette
-modules and fixed arbitrary font sizes.
+identify a kind of thing. With `npm run dev`, open `/design-system` to compare
+tokens, shared controls, and interactive page patterns in light and dark mode.
+The sample forms and actions use local fixture data. The page is excluded from
+production builds. The frontend architecture test rejects raw Tailwind palette
+classes outside the palette modules and fixed arbitrary font sizes.
 
 See [Architecture](ARCHITECTURE.md#frontend-and-generated-contracts) for boundaries;
 run affected component tests and the shared architecture test when dependencies

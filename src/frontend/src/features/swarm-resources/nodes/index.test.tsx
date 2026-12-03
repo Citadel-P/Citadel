@@ -60,7 +60,7 @@ describe('NodeComponents', () => {
     expect(screen.queryByRole('link', { name: 'web.1' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('checkbox', { name: 'Select Node manager-1' }));
-    expect(screen.getByText('1 of 1 node(s) selected.')).toBeVisible();
+    expect(screen.getByText('1 of 1 node selected.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Active' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Drain' })).toBeEnabled();

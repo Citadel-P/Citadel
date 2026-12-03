@@ -149,7 +149,7 @@ export function CreateDashboardDialog({
             </div>
           )}
           {!copy && template === 'Application' && (
-            <div className="grid gap-2 [&_button[aria-haspopup=dialog]]:w-full">
+            <div className="grid gap-2">
               <Label>Match all tags</Label>
               <ScopeField value={configuration.tags} change={(tags) => setConfiguration({ ...configuration, tags })} />
             </div>

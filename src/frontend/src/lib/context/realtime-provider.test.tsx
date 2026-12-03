@@ -420,8 +420,8 @@ describe('RealtimeProvider', () => {
 
       return (
         <>
-          {firstVisible && <GroupSubscriber name="Stacks:1" />}
-          {secondVisible && <GroupSubscriber name="Stacks:1" />}
+          {firstVisible && <EventSubscriber name="Stacks:1" />}
+          {secondVisible && <EventSubscriber name="Stacks:1" />}
           <button onClick={() => setSecondVisible(false)}>remove second</button>
           <button onClick={() => setFirstVisible(false)}>remove first</button>
         </>
@@ -444,9 +444,14 @@ describe('RealtimeProvider', () => {
     await user.click(screen.getByRole('button', { name: 'remove second' }));
     expect(fake.invoke).toHaveBeenCalledTimes(1);
 
+    expect(fake.listenerCount('StreamEvent')).toBe(1);
+    act(() => fake.emit('StreamEvent', 'still receiving'));
+    expect(await screen.findByText('still receiving')).toBeVisible();
+
     await user.click(screen.getByRole('button', { name: 'remove first' }));
     await waitFor(() => {
       expect(fake.invoke).toHaveBeenLastCalledWith('LeaveGroup', 'Stacks:1');
+      expect(fake.listenerCount('StreamEvent')).toBe(0);
     });
   });
 

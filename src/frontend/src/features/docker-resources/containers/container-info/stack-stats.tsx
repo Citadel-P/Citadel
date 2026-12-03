@@ -1,12 +1,14 @@
+import { EmptyValue } from '@/features/tags/components';
+import DiskUsage from './stats/disk-usage';
 import MemoryUsage from './stats/memory-usage';
-import { appendLiveStatBucket, averageStatBuckets } from '@/lib/stats-buckets';
+import { appendLiveStatBucket, averageStatBuckets, sumStatBuckets } from '@/lib/stats-buckets';
 import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
 import { StatsChartRange, useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { useStatsRange } from '@/hooks/useStatsRange';
 import { statsAxis, statsBucketSeconds } from '@/lib/stats-range';
 import { ContainerRuntimeView, ContainerStateStatus, ContainerStatView } from '@/api/generated/api.types';
 import { NETWORK_CHART_COLORS, type ThemedChartColor } from '@/components/custom/chart-series-colors';
-import { StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
 import { getContainerSeriesColor } from '@/components/custom/container-series-colors';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -31,6 +33,7 @@ import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 
 type ContainerSelection = 'all' | string;
 type MetricKind = 'memory' | 'cpu' | 'network';
+type StackMetricKind = MetricKind | 'disk';
 type StatField = keyof Pick<
   ContainerStatView,
   'cpuUsage' | 'memoryActive' | 'memoryActiveCache' | 'memoryCache' | 'memoryLimit' | 'rxBytes' | 'txBytes'
@@ -181,10 +184,11 @@ export const StackStats = (props: StackStatsProps) => <StackStatsContent key={pr
 
 const StackStatsContent = ({ stackId, containers }: StackStatsProps) => {
   const [liveStats, setLiveStats] = useState<Record<string, ContainerStatView[]>>({});
-  const [metricViews, setMetricViews] = useState<Record<MetricKind, MetricViewState>>({
+  const [metricViews, setMetricViews] = useState<Record<StackMetricKind, MetricViewState>>({
     memory: { selectedContainer: ALL_CONTAINERS },
     cpu: { selectedContainer: ALL_CONTAINERS },
     network: { selectedContainer: ALL_CONTAINERS },
+    disk: { selectedContainer: ALL_CONTAINERS },
   });
   const lastStatRef = useRef<Record<string, ContainerStatView | undefined>>({});
   const range = useStatsRange();
@@ -199,6 +203,16 @@ const StackStatsContent = ({ stackId, containers }: StackStatsProps) => {
   const series = useMemo(
     () => buildServiceSeries(data?.data?.services ?? [], containers, range.live ? liveStats : {}, bucketSeconds),
     [containers, data?.data?.services, liveStats, range.live, bucketSeconds],
+  );
+  const diskService = series.find((service) => service.id === metricViews.disk.selectedContainer);
+  const diskStats = useMemo(
+    () =>
+      diskService?.stats ??
+      sumStatBuckets(
+        series.map((service) => service.stats),
+        bucketSeconds,
+      ),
+    [diskService, series, bucketSeconds],
   );
 
   const currentSeries = useMemo(
@@ -257,7 +271,7 @@ const StackStatsContent = ({ stackId, containers }: StackStatsProps) => {
     lastStatRef.current = Object.fromEntries(Object.entries(lastStatRef.current).filter(([id]) => activeIds.has(id)));
   }, [containers, longestWindow, bucketSeconds]);
 
-  const updateMetricView = useCallback((kind: MetricKind, update: Partial<MetricViewState>) => {
+  const updateMetricView = useCallback((kind: StackMetricKind, update: Partial<MetricViewState>) => {
     setMetricViews((current) => ({
       ...current,
       [kind]: { ...current[kind], ...update },
@@ -281,6 +295,18 @@ const StackStatsContent = ({ stackId, containers }: StackStatsProps) => {
             />
           );
         })}
+        <DiskUsage
+          stats={diskStats}
+          isLoading={isLoading}
+          controls={
+            <StackMetricControls
+              label="Disk I/O service filter"
+              selectedContainer={diskService?.id ?? ALL_CONTAINERS}
+              onSelectedContainerChange={(selectedContainer) => updateMetricView('disk', { selectedContainer })}
+              containers={series}
+            />
+          }
+        />
       </StatsChartRange>
     </div>
   );
@@ -317,43 +343,29 @@ const StackMetricCard = ({
   const latest = currentSeries
     ? buildMetricChartData(currentSeries, metric, effectiveContainer, { start: bounds.from, end: bounds.to }).at(-1)
     : chartData.at(-1);
+  const controls = (
+    <StackMetricControls
+      label={`${metric.title} service filter`}
+      selectedContainer={effectiveContainer}
+      onSelectedContainerChange={onSelectedContainerChange}
+      containers={series}
+    />
+  );
 
   if (metric.kind === 'memory') {
-    return (
-      <MemoryUsage
-        stats={chartData}
-        current={latest}
-        isLoading={isLoading}
-        controls={
-          <StackMetricControls
-            selectedContainer={effectiveContainer}
-            onSelectedContainerChange={onSelectedContainerChange}
-            containers={series}
-          />
-        }
-      />
-    );
+    return <MemoryUsage stats={chartData} current={latest} isLoading={isLoading} controls={controls} />;
   }
 
   return isLoading ? (
     <Skeleton className="h-72 w-full rounded-xl" />
   ) : (
-    <Card className="bg-background rounded-sm shadow-xs py-0">
-      <StatsPanelHeader
-        title={metric.title}
-        description={metric.description}
-        controls={
-          <StackMetricControls
-            selectedContainer={effectiveContainer}
-            onSelectedContainerChange={onSelectedContainerChange}
-            containers={series}
-          />
-        }>
+    <Card className={statsPanelClassName}>
+      <StatsPanelHeader title={metric.title} description={metric.description} controls={controls}>
         {metric.summaryFields.map((field) => (
           <StatsSummaryItem
             key={field.key}
             label={field.label}
-            value={latest?.[field.key] != null ? field.formatter(Number(latest[field.key])) : '-'}
+            value={latest?.[field.key] != null ? field.formatter(Number(latest[field.key])) : <EmptyValue />}
           />
         ))}
       </StatsPanelHeader>
@@ -429,10 +441,12 @@ const StackMetricCard = ({
 };
 
 const StackMetricControls = ({
+  label,
   selectedContainer,
   onSelectedContainerChange,
   containers,
 }: {
+  label: string;
   selectedContainer: ContainerSelection;
   onSelectedContainerChange: (container: ContainerSelection) => void;
   containers: ContainerSeries[];
@@ -440,10 +454,10 @@ const StackMetricControls = ({
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
       <Select value={selectedContainer} onValueChange={onSelectedContainerChange}>
-        <SelectTrigger className="h-8 w-48 rounded-sm bg-background shadow-none">
+        <SelectTrigger aria-label={label} className="h-8 w-48 rounded-sm shadow-none">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="bg-background">
+        <SelectContent>
           <SelectItem value={ALL_CONTAINERS}>All services</SelectItem>
           {containers.map((container) => (
             <SelectItem key={container.id} value={container.id}>
@@ -468,10 +482,6 @@ export const buildServiceSeries = (
   liveStats: Record<string, ContainerStatView[]>,
   bucketSeconds: number,
 ): ContainerSeries[] => {
-  const fields = uniqueFields(STACK_STAT_METRICS.flatMap((metric) => metric.summaryFields)).map((field) => ({
-    ...field,
-    aggregate: 'sum' as const,
-  }));
   const byId = new Map(
     historicalServices.map((service) => [
       service.serviceName,
@@ -487,7 +497,7 @@ export const buildServiceSeries = (
       service.containerIds.map((id) => [normalizeDockerId(id), service.serviceName] as const),
     ),
   );
-  const members = new Map<string, ContainerSeries[]>();
+  const members = new Map<string, ContainerStatView[][]>();
   for (const container of liveContainers) {
     if (container.state !== ContainerStateStatus.Running) continue;
     const id = normalizeDockerId(container.id);
@@ -496,7 +506,7 @@ export const buildServiceSeries = (
     // A membership refresh will supply the authoritative service identity.
     if (!service) continue;
     const group = members.get(service) ?? [];
-    group.push({ id, name: container.name, stats: liveStats[id] ?? [] });
+    group.push(liveStats[id] ?? []);
     members.set(service, group);
   }
   for (const [id, group] of members) {
@@ -506,18 +516,12 @@ export const buildServiceSeries = (
       0,
     );
     const reportingReplicas = new Map<number, number>();
-    for (const member of group) {
-      const buckets = new Set(
-        member.stats.map((stat) => Math.floor(Number(stat.created) / bucketSeconds) * bucketSeconds),
-      );
+    for (const stats of group) {
+      const buckets = new Set(stats.map((stat) => Math.floor(Number(stat.created) / bucketSeconds) * bucketSeconds));
       for (const bucket of buckets) reportingReplicas.set(bucket, (reportingReplicas.get(bucket) ?? 0) + 1);
     }
-    const live = buildAggregatedMetricChartData(
-      group,
-      fields,
-      { start: 0, end: Number.MAX_SAFE_INTEGER },
-      bucketSeconds,
-    )
+    const live = sumStatBuckets(group, bucketSeconds)
+      .map((stat) => ({ ...stat, created: Math.floor(stat.created / bucketSeconds) * bucketSeconds }))
       .filter(
         (stat) =>
           // Keep saved historical totals authoritative. A partial live observation

@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAppearance } from '@/lib/appearance/appearance-context';
 import { cn } from '@/lib/utils';
 import { highlightedNodes, layoutStructure, type MapNode, type NetworkGraph } from './model';
 import { elkGraph, layoutPositions, type NodePosition } from './layout';
@@ -96,6 +97,7 @@ export default function NetworkCanvas({
   onToggle: (id: string) => void;
   reset: number;
 }) {
+  const { effectiveMode } = useAppearance();
   const structure = layoutStructure(graph);
   const host = useRef<HTMLDivElement>(null);
   const flow = useRef<ReactFlowInstance<FlowNode> | null>(null);
@@ -208,6 +210,7 @@ export default function NetworkCanvas({
       )}
       {layout && (
         <ReactFlow<FlowNode>
+          colorMode={effectiveMode}
           onInit={(instance) => {
             flow.current = instance;
           }}

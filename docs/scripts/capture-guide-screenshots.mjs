@@ -242,7 +242,7 @@ const routes = {
   "/buildProjects": { projects: [], capabilities: caps },
   "/backupRepositories": { repositories: [backupRepo], capabilities: caps },
   [`/backupPolicies/${id(6)}`]: policy,
-  "/backupPolicies/platform-summaries": { summaries: [] },
+  "/backupPolicies/platform-summaries": { platforms: [] },
   [`/stacks/${id(2)}/backup-source-preview`]: {
     stackName: "Storefront",
     platformId: id(1),
@@ -298,6 +298,7 @@ const recoveryPolicy = {
   id: id(21),
   name: "Application volumes",
   source: { $type: "Stack", stackId: id(22) },
+  capabilities: { ...policy.capabilities, canRestore: true },
 };
 const backupRun = fixture("BackupRunView", {
   id: id(23),

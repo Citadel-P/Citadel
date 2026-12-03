@@ -42,7 +42,7 @@ it('clears coverage when the catalog row changes', () => {
   rerender(
     <StackBackupCell stackId="wordpress" coverage={{ ...coverage, status: Status.NotApplicable, volumes: [] }} />,
   );
-  expect(screen.getByTitle('No eligible storage')).toHaveTextContent('—');
+  expect(screen.getByTitle('No eligible storage')).toHaveTextContent('-');
   rerender(<StackBackupCell stackId="other" />);
   expect(screen.getByRole('button', { name: 'Backups: Coverage unavailable' })).toBeVisible();
 });

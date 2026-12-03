@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { sortByName } from '@/lib/utils';
 import { Network } from 'lucide-react';
 import { NetworkViews, NetworkViewControls } from './views';
 import { RequiredComponents, RequiredFormComponents, ResourceDataHookResult } from '@/pages/types';
@@ -19,10 +21,18 @@ export const NetworkComponents: RequiredComponents = {
   GroupActions: ({ items }) => <ActionBar type="Network" items={items} actions={Object.values(NetworkGroupActions)} />,
   useData: function (platformId: string): ResourceDataHookResult<any> {
     const { networks, isLoading, capabilities, error, refetch, isFetching } = useNetworksGroup(platformId);
-    const items = useNetworkFilters(networks?.networks ?? EMPTY_NETWORKS);
+    const sorted = useMemo(() => sortByName(networks?.networks ?? EMPTY_NETWORKS), [networks?.networks]);
+    const items = useNetworkFilters(sorted);
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
-  header: { showSearch: true, showAdd: true, activeFilterParams: networkFilterParams, Extra: NetworkViewControls },
+  header: {
+    joined: true,
+    subtitle: 'Docker networks on this platform and the containers connected to them.',
+    showSearch: true,
+    showAdd: true,
+    activeFilterParams: networkFilterParams,
+    Extra: NetworkViewControls,
+  },
   filterItems: filterNetworks,
 };
 

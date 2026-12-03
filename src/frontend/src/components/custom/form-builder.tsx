@@ -91,6 +91,9 @@ export type FieldChange<T> = (partial: Partial<T> | ((prev: Partial<T>) => Parti
 interface FieldShellProps {
   label: string;
   labelSuffix?: React.ReactNode;
+  card?: boolean;
+  sectionHeading?: boolean;
+  hideLabel?: boolean;
   required?: boolean;
   description?: React.ReactElement | string;
   requiredLicense?: LicenseEdition;
@@ -175,6 +178,9 @@ export function defineSection<T>(config: SectionConfig<T>): SectionConfig<T> {
 function FieldShell({
   label,
   labelSuffix,
+  card = false,
+  sectionHeading = false,
+  hideLabel = false,
   required,
   description,
   requiredLicense,
@@ -189,28 +195,44 @@ function FieldShell({
   const descriptionId = description ? `${accessibilityId}-description` : undefined;
   const errorId = showError ? `${accessibilityId}-error` : undefined;
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
+  const descriptionNode =
+    typeof description === 'string' ? (
+      <p id={descriptionId} className="text-sm text-muted-foreground">
+        {description}
+      </p>
+    ) : (
+      description && <div id={descriptionId}>{description}</div>
+    );
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
+    <div className="flex flex-col gap-2.5">
+      <div
+        className={cn(
+          'flex items-start justify-between gap-3',
+          card &&
+            '-mx-(--surface-padding) -mt-(--surface-padding) mb-1.5 rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
+        )}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="block font-medium text-sm">
-              {label}
-              {required && <span className="text-destructive ml-1">*</span>}
-            </label>
+            {!hideLabel && (
+              <label
+                className={cn(
+                  'block',
+                  sectionHeading ? 'text-md font-semibold' : 'text-sm',
+                  card && 'font-semibold tracking-tight text-foreground/90',
+                  !card && !sectionHeading && 'font-medium',
+                )}>
+                {label}
+                {required && <span className="text-destructive ml-1">*</span>}
+              </label>
+            )}
             {labelSuffix}
           </div>
-          {typeof description === 'string' ? (
-            <p id={descriptionId} className="text-sm text-muted-foreground">
-              {description}
-            </p>
-          ) : (
-            description && <div id={descriptionId}>{description}</div>
-          )}
+          {!card && descriptionNode}
         </div>
         {requiredLicense && <LicenseFeatureIndicator edition={requiredLicense} className="mt-0.5" />}
       </div>
+      {card && descriptionNode}
 
       <div className="relative">
         {edited && <span className="absolute top-0 right-1 text-3xs text-primary bg-background px-1">Edited</span>}
@@ -311,7 +333,7 @@ export const FieldInput = ({
         }
       }}
       placeholder={placeholder}
-      className={cn('max-w-100 max-h-9', className)}
+      className={cn('max-w-lg max-h-9', className)}
     />
   );
 };
@@ -415,10 +437,10 @@ export const FieldSelect = <TValue extends string>({
         aria-label={accessibility?.label}
         aria-describedby={accessibility?.describedBy}
         aria-invalid={accessibility?.invalid || undefined}
-        className={cn('w-full max-w-100', className)}>
+        className={cn('w-full max-w-lg', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent className="bg-background">
+      <SelectContent>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
             <LicensedFeatureLabel requiredLicense={option.requiredLicense}>{option.label}</LicensedFeatureLabel>
@@ -450,7 +472,7 @@ export const FieldSlider = ({
   const accessibility = useFormFieldAccessibility();
 
   return (
-    <div className="flex items-center gap-4 max-w-100">
+    <div className="flex items-center gap-4 max-w-lg">
       <Slider
         min={min}
         max={max}
@@ -490,7 +512,7 @@ export function PortMappingField({
           const [hostPort, containerPort] = hasMapping ? value.split(':') : ['', value];
 
           return (
-            <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-100 max-h-9">
+            <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-lg max-h-9">
               <div className="flex flex-1 w-full">
                 <Input
                   placeholder="Host port"
@@ -542,7 +564,7 @@ export function InputGroupField({
   return (
     <div className="col-span-2 ">
       <div className="space-y-2 flex flex-col gap-2">
-        <div className={cn('flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-100 max-h-9', className)}>
+        <div className={cn('flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-lg max-h-9', className)}>
           <div className="flex flex-1 w-full">
             <span className="flex z-10 items-center justify-center w-20 shadow-xs shrink-0 bg-accent/60 border-l rounded-l-sm border-y border-border text-xs">
               {prefixPlaceholder}
@@ -617,9 +639,9 @@ export function ItemSelector({
           }
           aria-invalid={accessibility?.invalid || undefined}
           className={cn(
-            'w-full max-w-100',
+            'w-full max-w-lg',
             hasGroups &&
-              'bg-background hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
+              'hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
             className,
           )}>
           <SelectValue placeholder="Select a value...">
@@ -633,10 +655,9 @@ export function ItemSelector({
         </SelectTrigger>
 
         <SelectContent
-          className={cn(
-            'bg-background',
-            hasGroups && 'w-(--radix-select-trigger-width) max-w-[calc(100vw-2rem)] rounded-lg shadow-lg',
-          )}>
+          className={
+            hasGroups ? 'w-(--radix-select-trigger-width) max-w-[calc(100vw-2rem)] rounded-lg shadow-lg' : undefined
+          }>
           {[...groups].map(([group, items], index) => (
             <React.Fragment key={group}>
               {hasGroups && index > 0 && <SelectSeparator className="mx-2 my-1" />}
@@ -679,7 +700,7 @@ export function ItemSelector({
         </SelectContent>
       </Select>
       {showDescriptionBelow && (
-        <p id={descriptionId} className="max-w-100 text-xs leading-relaxed text-muted-foreground">
+        <p id={descriptionId} className="max-w-lg text-xs leading-relaxed text-muted-foreground">
           {selected.description}
         </p>
       )}
@@ -801,6 +822,12 @@ type FormNavigationSection = {
   key: string;
   title?: string;
   items: FormNavigationItem[];
+};
+
+const soleField = <T,>({ items, label, title, description }: GroupFieldConfig<T>) => {
+  const [only] = items;
+  if (items.length !== 1 || only.kind !== 'field' || title || description) return undefined;
+  return only.field.label === label ? only.field : undefined;
 };
 
 const fieldIdentity = <T,>(field: FieldConfig<T>) => field.id ?? (field.key as string);
@@ -1005,6 +1032,7 @@ export function FormShell<T>({
   saveLabel = 'Save',
   saveDisabled = false,
   confirmSave,
+  groupHeaderDivider = false,
 }: {
   title?: string;
   schema: FormSchema<T>;
@@ -1021,6 +1049,7 @@ export function FormShell<T>({
   saveLabel?: string;
   saveDisabled?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
+  groupHeaderDivider?: boolean;
 }) {
   const draftKey = useFormDraftKey(unscopedDraftKey);
 
@@ -1315,8 +1344,16 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
+  const groupedSections = mode === 'edit';
+  const sectionItemClass = cn(
+    'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20',
+    groupedSections && 'sm:px-6 sm:py-5',
+  );
+
   return (
-    <div ref={formRef} className="flex flex-col gap-6">
+    <div
+      ref={formRef}
+      className={cn('flex min-w-0 flex-col', groupedSections ? 'w-full gap-(--section-gap)' : 'gap-6 xl:grow')}>
       {/* Draft banner (if we restored a draft) */}
       {draftLoadedBanner && (
         <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-3">
@@ -1341,15 +1378,13 @@ export function FormShell<T>({
         </div>
       )}
 
-      <div className="sticky top-0 z-20 rounded-lg border bg-card p-3 shadow-xs xl:hidden">
+      <div className={cn('xl:hidden', !groupedSections && 'sticky top-0 z-20 rounded-lg border bg-sidebar p-3')}>
         <div className="flex items-center justify-end">
           <Select value={selectedNavigationValue} onValueChange={handleNavigationSelect}>
-            <SelectTrigger
-              aria-label="Jump to section"
-              className="min-h-(--control-height) w-full bg-background text-sm">
+            <SelectTrigger aria-label="Jump to section" className="min-h-(--control-height) w-full text-sm shadow-none">
               <SelectValue placeholder="Jump to section" />
             </SelectTrigger>
-            <SelectContent className="max-h-80 bg-background">
+            <SelectContent className="max-h-80">
               {navigationSections.map((section, sectionIndex) => (
                 <React.Fragment key={section.key}>
                   {sectionIndex > 0 && <SelectSeparator />}
@@ -1371,10 +1406,14 @@ export function FormShell<T>({
         </div>
       </div>
 
-      <div className="flex min-w-0 items-start gap-(--section-gap)">
+      <div className="flex min-w-0 items-start gap-(--section-gap) xl:grow">
         {/* Sidebar (xl and up) */}
-        <aside className="sticky top-17 hidden shrink-0 xl:block">
-          <div className="flex max-h-[calc(100dvh-11rem)] min-h-0 w-60 flex-col overflow-hidden rounded-lg border bg-card shadow-xs">
+        <aside
+          className={cn(
+            'scrollbar-transparent-track hidden shrink-0 self-stretch rounded-tr-lg border-t border-r bg-sidebar xl:block',
+            groupedSections ? 'w-52' : 'w-60',
+          )}>
+          <div className="sticky top-17 flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden pr-2">
             <nav
               aria-label={`${title ?? 'Form'} sections`}
               className="min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto overscroll-contain p-[calc(var(--surface-padding)/2)]">
@@ -1437,13 +1476,27 @@ export function FormShell<T>({
         </aside>
 
         {/* Main */}
-        <main className="min-w-0 flex-1 flex flex-col gap-4">
+        <main
+          className={cn(
+            'flat-form-controls flex min-w-0 flex-1 flex-col',
+            groupedSections ? 'gap-(--section-gap)' : 'gap-4',
+          )}>
           {sections.map((sectionKey) => {
             const section = schema[sectionKey];
 
             return (
-              <div key={sectionKey} className="flex min-w-0 flex-col gap-5 pb-4 last:pb-0">
-                {section.title && <h2 className="text-base font-semibold tracking-tight">{section.title}</h2>}
+              <div
+                key={sectionKey}
+                className={cn('flex min-w-0 flex-col', groupedSections ? 'gap-4' : 'gap-5 pb-4 last:pb-0')}>
+                {section.title && (
+                  <h2
+                    className={cn(
+                      'text-base font-semibold tracking-tight',
+                      groupedSections && 'px-1 text-sm text-muted-foreground',
+                    )}>
+                    {section.title}
+                  </h2>
+                )}
 
                 {section.items.map((item) => {
                   if (item.kind === 'field') {
@@ -1460,17 +1513,16 @@ export function FormShell<T>({
                         id={identity}
                         key={identity}
                         disabled={fieldDisabled}
-                        className={cn(
-                          'relative min-w-0 border bg-card rounded-lg p-(--surface-padding) scroll-mt-22 xl:scroll-mt-20 shadow-xs',
-                          fieldDisabled && 'pointer-events-none opacity-60',
-                        )}>
+                        className={cn(sectionItemClass, fieldDisabled && 'pointer-events-none')}>
                         <SmartField
                           render={f.render}
                           value={value}
                           onChange={getFieldHandler(key)}
                           label={f.label}
                           labelSuffix={f.labelSuffix}
-                          required={f.required}
+                          card={!groupedSections}
+                          sectionHeading={groupedSections}
+                          required={f.required && !fieldDisabled}
                           description={f.description}
                           requiredLicense={f.requiredLicense}
                           edited={!!edited}
@@ -1485,10 +1537,7 @@ export function FormShell<T>({
                   if (item.kind === 'row') {
                     // Row at section level
                     return (
-                      <section
-                        id={item.id}
-                        key={item.id}
-                        className="relative min-w-0 border bg-card rounded-lg p-(--surface-padding) scroll-mt-22 xl:scroll-mt-20">
+                      <section id={item.id} key={item.id} className={sectionItemClass}>
                         <div className={cn('flex flex-row w-full', item.gap ?? 'gap-4', item.className)}>
                           {item.fields.map((f) => {
                             const key = f.key as string;
@@ -1504,7 +1553,7 @@ export function FormShell<T>({
                                 disabled={fieldDisabled}
                                 className={cn(
                                   'relative pb-0 last:pb-0 flex-1',
-                                  fieldDisabled && 'pointer-events-none opacity-60',
+                                  fieldDisabled && 'pointer-events-none',
                                 )}>
                                 <SmartField
                                   render={f.render}
@@ -1512,7 +1561,7 @@ export function FormShell<T>({
                                   onChange={getFieldHandler(key)}
                                   label={f.label}
                                   labelSuffix={f.labelSuffix}
-                                  required={f.required}
+                                  required={f.required && !fieldDisabled}
                                   description={f.description}
                                   requiredLicense={f.requiredLicense}
                                   edited={!!edited}
@@ -1530,18 +1579,33 @@ export function FormShell<T>({
 
                   // Group
                   const group = item;
+                  const sole = soleField(group);
+                  const soleDisabled = sole && (sole.ignoreFormDisabled ? sole.disabled : disabled || sole.disabled);
                   return (
                     <section
                       id={group.id}
                       key={group.id}
-                      className={`relative min-w-0 rounded-lg border border-border bg-card p-(--surface-padding) shadow-xs ${group.direction === 'horizontal' ? 'flex-row' : 'flex-col'} scroll-mt-22 xl:scroll-mt-20`}>
-                      <div className="flex flex-col gap-4 w-full">
+                      className={cn(sectionItemClass, group.direction === 'horizontal' ? 'flex-row' : 'flex-col')}>
+                      <div className={cn('flex w-full flex-col', groupedSections ? 'gap-5' : 'gap-4')}>
                         {(group.title || group.label || group.description || group.requiredLicense) && (
-                          <div className="-mx-(--surface-padding) -mt-(--surface-padding) flex items-start justify-between gap-3 rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3">
+                          <div
+                            className={cn(
+                              'flex items-start justify-between gap-3',
+                              !groupedSections &&
+                                '-mx-(--surface-padding) -mt-(--surface-padding) rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
+                              groupedSections &&
+                                groupHeaderDivider &&
+                                '-mx-(--surface-padding) -mb-2 border-b px-(--surface-padding) pb-3 sm:-mx-6 sm:px-6',
+                            )}>
                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                               {(group.title || group.label) && (
-                                <h3 className="text-sm font-semibold tracking-tight text-foreground/90">
+                                <h3
+                                  className={cn(
+                                    'font-semibold tracking-tight',
+                                    groupedSections ? 'text-md' : 'text-sm text-foreground/90',
+                                  )}>
                                   {group.title || group.label}
+                                  {sole?.required && !soleDisabled && <span className="ml-1 text-destructive">*</span>}
                                 </h3>
                               )}
                               {typeof group.description === 'string' ? (
@@ -1572,8 +1636,11 @@ export function FormShell<T>({
                                 key={identity}
                                 disabled={fieldDisabled}
                                 className={cn(
-                                  `relative min-w-0 pb-6 last:pb-0 ${group.direction === 'horizontal' ? 'flex-1' : 'block border-b last:border-b-0'}`,
-                                  fieldDisabled && 'pointer-events-none opacity-60',
+                                  'relative min-w-0',
+                                  group.direction === 'horizontal' ? 'flex-1' : 'block',
+                                  !groupedSections && 'pb-5 last:pb-0',
+                                  !groupedSections && group.direction !== 'horizontal' && 'border-b last:border-b-0',
+                                  fieldDisabled && 'pointer-events-none',
                                 )}>
                                 <SmartField
                                   render={f.render}
@@ -1581,7 +1648,8 @@ export function FormShell<T>({
                                   onChange={getFieldHandler(key)}
                                   label={f.label}
                                   labelSuffix={f.labelSuffix}
-                                  required={f.required}
+                                  hideLabel={f === sole}
+                                  required={f.required && !fieldDisabled}
                                   description={f.description}
                                   requiredLicense={f.requiredLicense}
                                   edited={!!edited}
@@ -1616,7 +1684,7 @@ export function FormShell<T>({
                                       disabled={fieldDisabled}
                                       className={cn(
                                         'pb-1 last:pb-1 last:flex-1 scroll-mt-22 xl:scroll-mt-20',
-                                        fieldDisabled && 'pointer-events-none opacity-60',
+                                        fieldDisabled && 'pointer-events-none',
                                       )}>
                                       <SmartField
                                         render={f.render}
@@ -1624,7 +1692,7 @@ export function FormShell<T>({
                                         onChange={getFieldHandler(key)}
                                         label={f.label}
                                         labelSuffix={f.labelSuffix}
-                                        required={f.required}
+                                        required={f.required && !fieldDisabled}
                                         description={f.description}
                                         requiredLicense={f.requiredLicense}
                                         edited={!!edited}
@@ -1650,7 +1718,7 @@ export function FormShell<T>({
       </div>
 
       {/* Bottom action bar for small screens */}
-      <div className="xl:hidden sticky bottom-0 z-20 rounded-lg border bg-card p-3 shadow-sm">
+      <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 xl:hidden">
         <div className="flex flex-wrap justify-end gap-2">
           {mode === 'edit' && (
             <>

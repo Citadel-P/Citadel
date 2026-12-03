@@ -49,7 +49,7 @@ export function InstanceJobs() {
       <div
         role="region"
         aria-label="Job filters"
-        className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-xs">
+        className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-sidebar p-3">
         <SearchField placeholder="Search jobs…" className="mb-0 w-full sm:w-72" onSearch={setFilter} />
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto">
           <ResourceMultiFilter
@@ -82,15 +82,23 @@ export function InstanceJobs() {
         </p>
       )}
       {snapshot && (
-        <Table aria-label="Background jobs">
+        <Table aria-label="Background jobs" className="group/jobs">
           <TableHeader>
             <TableRow>
               <TableHead>Job</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead className="hidden lg:table-cell">Latest result</TableHead>
-              <TableHead className="hidden xl:table-cell">Last started</TableHead>
-              <TableHead className="hidden md:table-cell">Elapsed time</TableHead>
-              <TableHead className="hidden lg:table-cell">Next check</TableHead>
+              <TableHead className="not-group-has-[[aria-expanded=true]]/jobs:text-transparent">State</TableHead>
+              <TableHead className="not-group-has-[[aria-expanded=true]]/jobs:text-transparent hidden lg:table-cell">
+                Latest result
+              </TableHead>
+              <TableHead className="not-group-has-[[aria-expanded=true]]/jobs:text-transparent hidden xl:table-cell">
+                Last started
+              </TableHead>
+              <TableHead className="not-group-has-[[aria-expanded=true]]/jobs:text-transparent hidden md:table-cell">
+                Elapsed time
+              </TableHead>
+              <TableHead className="not-group-has-[[aria-expanded=true]]/jobs:text-transparent hidden lg:table-cell">
+                Next check
+              </TableHead>
             </TableRow>
           </TableHeader>
           {visible.map(({ group, jobs: matching }) => (

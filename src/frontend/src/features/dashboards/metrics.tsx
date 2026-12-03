@@ -155,7 +155,7 @@ function Chart({
             {keys
               .map((k) => {
                 const v = latest[k as keyof Sample];
-                return (keys.length > 1 ? labels[k] + ' ' : '') + (v == null ? '—' : format(v));
+                return (keys.length > 1 ? labels[k] + ' ' : '') + (v == null ? '-' : format(v));
               })
               .join(' · ')}
           </span>

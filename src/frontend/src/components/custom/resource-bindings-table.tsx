@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ResourceBindingKind, ResourceBindingView, SecretDefinitionView } from '@/api/generated/api.types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -139,7 +140,7 @@ const ValueCell = ({ entry, secretNames }: { entry: ResourceBindingView; secretN
 
 const DeliveryCell = ({ entry }: { entry: ResourceBindingView }) => {
   if (entry.kind !== ResourceBindingKind.Secret) {
-    return <span className="text-xs text-muted-foreground">-</span>;
+    return <EmptyValue className="text-xs" />;
   }
 
   if (entry.secretDeliveryMode === MOUNTED_FILE_DELIVERY_MODE) {

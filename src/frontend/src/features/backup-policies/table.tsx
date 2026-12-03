@@ -94,7 +94,7 @@ const columns = (
   },
   {
     accessorKey: 'latestRun',
-    header: ({ column }) => <SortableCell cellName="Last Run" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     cell: ({ row }) => (
       <LastRunCell status={row.original.latestRun?.status}>
         <Timestamp value={getBackupPolicyLastRunAt(row.original)} formatDateTime={formatDateTime} />

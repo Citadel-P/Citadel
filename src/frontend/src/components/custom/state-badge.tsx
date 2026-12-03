@@ -1,5 +1,5 @@
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
+import { capitalize, cn } from '@/lib/utils';
 import { ReactNode } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { statusBadgeClass, type StatusTone } from './status-tone';
@@ -18,7 +18,12 @@ export const StateBadge = ({
   tone,
 }: StateBadgeProps) => {
   const displayValue = value === null || value === undefined || value === '' ? 'Unknown' : String(value);
-  const displayLabel = kind === 'activity' && normalizeStatusValue(value) === 'information' ? 'Info' : displayValue;
+  const displayLabel =
+    kind === 'activity' && normalizeStatusValue(value) === 'information'
+      ? 'Info'
+      : kind === 'swarmTask'
+        ? capitalize(displayValue)
+        : displayValue;
   const content = isProcessing ? 'Processing' : (label ?? displayLabel.replace(/([a-z])([A-Z])/g, '$1 $2'));
   return (
     <Badge
@@ -27,7 +32,7 @@ export const StateBadge = ({
       className={cn(
         'min-h-6 gap-1.5 leading-4',
         statusBadgeClass[isProcessing ? 'info' : (tone ?? resolveBadgeTone(value, kind))],
-        kind === 'health' && 'min-h-5 gap-1 border-transparent bg-transparent px-1.5 py-0 font-normal',
+        kind === 'health' && 'min-h-5 gap-1 border-transparent bg-transparent px-0 py-0 font-normal',
         className,
       )}>
       {isProcessing ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : indicator}

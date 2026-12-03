@@ -15,7 +15,6 @@ import { ServiceAccountDropdownActions, ServiceAccountGroupActions } from './ser
 
 export const AccessComponents: TabbedResourceComponents = {
   Icon: CitadelIcons.Access,
-  tabsVariant: 'bordered',
   header: {
     subtitle: 'Manage users, teams, roles, and non-human access.',
     showSearch: false,
@@ -24,6 +23,7 @@ export const AccessComponents: TabbedResourceComponents = {
   Tabs: [
     {
       label: 'Users',
+      Icon: CitadelIcons.User,
       slug: 'users',
       Content: ({ items, isLoading, actions }) => {
         return <Users items={items} isLoading={isLoading} actions={actions} />;
@@ -45,6 +45,7 @@ export const AccessComponents: TabbedResourceComponents = {
     },
     {
       label: 'Teams',
+      Icon: CitadelIcons.Team,
       slug: 'teams',
       DropdownActions: TeamDropdownActions,
       GroupActions: ({ items }) => {
@@ -66,6 +67,7 @@ export const AccessComponents: TabbedResourceComponents = {
     },
     {
       label: 'Roles',
+      Icon: CitadelIcons.Role,
       slug: 'roles',
       Content: ({ items, isLoading }) => {
         return <Roles items={items} isLoading={isLoading} />;
@@ -81,6 +83,7 @@ export const AccessComponents: TabbedResourceComponents = {
     },
     {
       label: 'Service Accounts',
+      Icon: CitadelIcons.ServiceAccount,
       Label: ServiceAccountsTabLabel,
       slug: 'service-accounts',
       DropdownActions: ServiceAccountDropdownActions,

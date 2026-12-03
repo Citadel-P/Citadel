@@ -56,7 +56,13 @@ export function LicensedFeatureDescription({
 }) {
   return (
     <div className={cn('flex w-full min-w-0 items-start justify-between gap-3', className)}>
-      <div className={cn('min-w-0 text-sm leading-6 text-muted-foreground', descriptionClassName)}>{children}</div>
+      <div
+        className={cn(
+          'min-w-0 overflow-hidden text-sm leading-6 text-ellipsis text-muted-foreground',
+          descriptionClassName,
+        )}>
+        {children}
+      </div>
       <LicenseFeatureIndicator edition={requiredLicense} className={cn('mt-0.5 ml-auto', indicatorClassName)} />
     </div>
   );

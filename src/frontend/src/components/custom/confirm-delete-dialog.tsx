@@ -1,4 +1,5 @@
 import { ResourceType } from '@/api/types';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -53,25 +54,16 @@ export const ConfirmDeleteDialog = ({
         </DialogDescription>
       </DialogHeader>
 
-      {children && <div className="grid gap-4 py-4">{children}</div>}
+      {children && <div className="grid gap-4">{children}</div>}
 
       <DialogFooter>
-        <div className="flex items-center justify-end">
-          <button
-            type="button"
-            onClick={() => onOpenChange(false)}
-            className="text-foreground bg-secondary hover:bg-secondary/80 font-medium rounded-sm text-sm px-2 py-2">
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={onConfirm}
-            className="ml-2 bg-destructive hover:bg-destructive/85 text-background font-medium rounded-sm text-sm inline-flex items-center px-2 py-2">
-            {confirmLabel}
-            {isPending && <LoaderCircle className="ml-1 h-5 w-5 animate-spin" />}
-          </button>
-        </div>
+        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          Cancel
+        </Button>
+        <Button type="button" variant="destructive" disabled={isPending} onClick={onConfirm}>
+          {confirmLabel}
+          {isPending && <LoaderCircle aria-hidden="true" className="animate-spin" />}
+        </Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

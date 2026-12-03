@@ -8,8 +8,8 @@ import { useRead } from '@/lib/hooks';
 import { StateBadge } from '@/components/custom/state-badge';
 import { RequiredDockerInfoComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { Box, Info, Layers } from 'lucide-react';
-import { ImageInfoTable } from './image-info-table';
+import { Box, Layers } from 'lucide-react';
+import { ImageOverview } from './image-overview';
 import { ContainerInfoTable } from './container-info-table';
 import { ImageLayerTable } from './image-layer-table';
 import { ImageInfoActions, type ImageInfoActionTarget } from './actions';
@@ -48,14 +48,8 @@ export const ImageInfoComponents: RequiredDockerInfoComponents<ImageInspectionVi
     },
   },
 
-  Tabs: [
-    {
-      label: 'Inspect',
-      disabled: (resource: ImageInspectionView) => !hasCapability(resource, 'canRead'),
-      Content: ({ resource }: { resource: ImageInspectionView }) => <InspectImageWrapper resource={resource} />,
-    },
-  ],
-
+  SubHeader: ({ resource }) => (hasCapability(resource, 'canRead') ? <ImageOverview image={resource} /> : null),
+  Footer: ({ resource }) => (hasCapability(resource, 'canRead') ? <ImageDetails resource={resource} /> : null),
   useData: (platformId: string, resourceId: string) => {
     const [searchParams] = useSearchParams();
     const dockerNodeId = searchParams.get('dockerNodeId') ?? undefined;
@@ -89,13 +83,9 @@ export const ImageInfoComponents: RequiredDockerInfoComponents<ImageInspectionVi
   },
 };
 
-const InspectImageWrapper = ({ resource }: { resource: ImageInspectionView }) => {
+const ImageDetails = ({ resource }: { resource: ImageInspectionView }) => {
   return (
     <div className="flex flex-col gap-(--section-gap)">
-      <DetailSection title="Image details" description="Build platform, origin, and image size." icon={Info}>
-        <ImageInfoTable image={resource} />
-      </DetailSection>
-
       <div id="workloads">
         <ImageUsage
           key={`${resource.id}-${resource.dockerNodeId}`}

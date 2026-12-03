@@ -49,8 +49,9 @@ import {
 } from '@/components/custom/common';
 import { truncate } from '@/lib/truncate';
 import { formatId } from '@/lib/utils';
-import { TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TabsWithActions as Tabs, TabActionsSlot } from '@/components/custom/tab-actions';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
+import { resourceTabBarClassName } from '@/components/custom/resource-tabs';
 import { StackLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { StackInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
 import { StackExec } from '@/features/docker-resources/containers/container-info/container-exec';
@@ -72,6 +73,15 @@ import {
   RotateCcw,
   Settings,
   User,
+  Activity,
+  Boxes,
+  History,
+  SlidersHorizontal,
+  Waypoints,
+  Braces,
+  ChartNoAxesCombined,
+  ScrollText,
+  Terminal,
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -84,8 +94,9 @@ import { MonacoDiff } from '@/lib/monaco';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
+import { getStackGitUpdateState, getStackImageUpdateStates } from '../update-status';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
+import { EmptyValue, ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
 import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
@@ -120,8 +131,10 @@ export const StackFormComponents: RequiredFormComponents = {
             tags={resource.tags}
             disabled={!hasCapability(resource, 'canWrite')}
           />
-          <DuplicateStackConfigButton stack={resource} />
-          <StackActions.checkUpdates resource={resource} />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <DuplicateStackConfigButton stack={resource} />
+            <StackActions.checkUpdates resource={resource} />
+          </div>
         </div>
       ),
     },
@@ -138,12 +151,14 @@ export const StackFormComponents: RequiredFormComponents = {
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource, metadataChanged }: { resource: StackView; metadataChanged?: boolean }) => {
           return <StackConfigTab stack={resource} metadataChanged={metadataChanged} />;
         },
       },
       {
         label: 'Services',
+        Icon: Boxes,
         disabled: (resource: StackView): boolean => resource.status === StackReleaseStatus.Created,
         Content: ({ resource }: { resource: StackView }) => {
           return <StackRuntime key={resource.id} stack={resource} />;
@@ -151,6 +166,7 @@ export const StackFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Releases',
+        Icon: History,
         disabled: (resource: StackView): boolean => !hasCapability(resource, 'canViewReleases'),
         Content: ({ resource }: { resource: StackView }) => {
           return <StackReleasesTab stack={resource} />;
@@ -158,6 +174,7 @@ export const StackFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Bindings',
+        Icon: Waypoints,
         disabled: (resource: StackView): boolean => !hasCapability(resource, 'canViewResourceBindings'),
         Content: ({ resource }: { resource: StackView }) => {
           return (
@@ -171,6 +188,7 @@ export const StackFormComponents: RequiredFormComponents = {
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }: { resource: StackView }) => {
           return <ActivitiesTab resourceId={resource.id} resourceType="Stack" />;
         },
@@ -211,10 +229,8 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
 };
 
 const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
-  const updateState = stack.stackUpdateState;
-  const gitState =
-    updateState && 'recreateStackOnNewCommitState' in updateState ? updateState.recreateStackOnNewCommitState : null;
-  const deployedCommit = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
+  const gitState = getStackGitUpdateState(stack);
+  const deployedCommit = gitState?.currentCommitSha;
 
   if (gitState?.remoteCommitSha && deployedCommit && gitState.remoteCommitSha !== deployedCommit) {
     return (
@@ -244,11 +260,9 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
     );
   }
 
-  const updates = stack.stackUpdateState?.recreateStackOnNewImageState?.autoUpdateStates?.filter(
-    (state) => state.updateAvailable,
-  );
+  const updates = getStackImageUpdateStates(stack).filter((state) => state.updateAvailable);
 
-  if (!updates?.length) return null;
+  if (!updates.length) return null;
 
   return (
     <AlertMessage type="info" title={updates.length === 1 ? 'Image update available' : 'Image updates available'}>
@@ -344,7 +358,6 @@ const SwarmStackRuntime = ({ stack }: { stack: StackView }) => {
   );
   const canViewLogs = services.some((service) => service.capabilities?.canViewLogs === true);
   const canInspect = services.some((service) => service.capabilities?.canInspect === true);
-  const defaultTab = canViewLogs ? 'logs' : canInspect ? 'inspect' : tasks.length > 0 ? 'terminal' : 'stats';
 
   if (!platformId) {
     return (
@@ -375,35 +388,14 @@ const SwarmStackRuntime = ({ stack }: { stack: StackView }) => {
         }}
       />
       {services.length > 0 && (
-        <Tabs defaultValue={initialRuntimeTab(defaultTab, canViewLogs)} className="w-full">
-          <div className="flex min-w-0 items-center gap-2 border-b">
-            <TabsList className="min-w-0 flex-1 overflow-x-auto border-0">
-              <TabsTrigger value="logs" disabled={!canViewLogs}>
-                Logs
-              </TabsTrigger>
-              <TabsTrigger value="inspect" disabled={!canInspect}>
-                Inspect
-              </TabsTrigger>
-              <TabsTrigger value="terminal" disabled={tasks.length === 0}>
-                Terminal
-              </TabsTrigger>
-              <TabsTrigger value="stats">Stats</TabsTrigger>
-            </TabsList>
-            <TabActionsSlot />
-          </div>
-          <TabsContent value="logs" className="mt-2 w-full">
-            <StackLogs key={stack.id} stackId={stack.id} containers={containerNames} />
-          </TabsContent>
-          <TabsContent value="inspect" className="mt-2 w-full">
-            <SwarmStackInspect platformId={platformId} services={services} />
-          </TabsContent>
-          <TabsContent value="terminal" className="mt-2 w-full">
-            <ServiceTerminal platformId={platformId} tasks={tasks} tasksLoading={isLoading} />
-          </TabsContent>
-          <TabsContent value="stats" className="mt-2 w-full">
-            <StackStats key={stack.id} stackId={stack.id} containers={containers} />
-          </TabsContent>
-        </Tabs>
+        <StackRuntimeDiagnostics
+          logs={canViewLogs && <StackLogs key={stack.id} stackId={stack.id} containers={containerNames} />}
+          inspect={canInspect && <SwarmStackInspect platformId={platformId} services={services} />}
+          terminal={
+            tasks.length > 0 && <ServiceTerminal platformId={platformId} tasks={tasks} tasksLoading={isLoading} />
+          }
+          stats={<StackStats key={stack.id} stackId={stack.id} containers={containers} />}
+        />
       )}
     </div>
   );
@@ -518,7 +510,7 @@ const StackContainersRuntime = ({
         isLoading={isLoading}
         platformId={stack.platformId ?? undefined}
       />
-      <StackRuntimeTabs stack={stack} containers={containersInfo} />
+      <StackContainerDiagnostics stack={stack} containers={containersInfo} />
     </div>
   );
 };
@@ -606,7 +598,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           No rollback targets yet. Deploy a new successful version to make the previous release available here.
         </div>
       ) : (
-        <div className="rounded-sm border p-1 shadow-xs">
+        <div>
           <DataTable columns={columns} data={releases} isLoading={isLoading} />
         </div>
       )}
@@ -736,11 +728,11 @@ const StackReleaseSourceDetails = ({ release }: { release: StackReleaseView }) =
           icon={<Calendar className="size-3.5" />}
           value={<Timestamp value={release.createdAt} formatDateTime={formatDateTime} className="text-inherit" />}
         />
-        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.gitRepositoryName ?? '-'} />
-        <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.branch ?? '-'} />
+        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.gitRepositoryName ?? <EmptyValue />} />
+        <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.branch ?? <EmptyValue />} />
         <ReleaseMetaItem
           icon={<GitCommitHorizontal className="size-3.5" />}
-          value={source.resolvedCommitSha ? formatId(source.resolvedCommitSha) : '-'}
+          value={source.resolvedCommitSha ? formatId(source.resolvedCommitSha) : <EmptyValue />}
           title={source.resolvedCommitSha}
         />
       </div>
@@ -778,7 +770,7 @@ const SourcePathRow = ({ icon, paths }: { icon: ReactNode; paths: string[] }) =>
         ))}
       </div>
     ) : (
-      <span className="text-muted-foreground">-</span>
+      <EmptyValue />
     )}
   </div>
 );
@@ -858,7 +850,7 @@ const StackDriftPanel = ({ stack }: { stack: StackView }) => {
   );
 };
 
-const StackRuntimeTabs = ({ stack, containers }: { stack: StackView; containers: ContainerRuntimeView[] }) => {
+const StackContainerDiagnostics = ({ stack, containers }: { stack: StackView; containers: ContainerRuntimeView[] }) => {
   const canViewLogs = hasCapability(stack, 'canViewLogs');
   const canInspect = hasCapability(stack, 'canInspect');
   const canOpenTerminal = hasCapability(stack, 'canOpenTerminal');
@@ -877,48 +869,23 @@ const StackRuntimeTabs = ({ stack, containers }: { stack: StackView; containers:
     !terminalContainer ||
     terminalContainer.state !== ContainerStateStatus.Running ||
     !hasCapability(terminalContainer, 'canOpenTerminal');
-  const defaultValue = canViewLogs
-    ? 'logs'
-    : canInspect && hasContainers
-      ? 'inspect'
-      : canOpenTerminal && hasContainers
-        ? 'terminal'
-        : 'stats';
-
   return (
-    <Tabs defaultValue={initialRuntimeTab(defaultValue, canViewLogs)} className="w-full">
-      <div className="flex min-w-0 items-center gap-2 border-b">
-        <TabsList className="min-w-0 flex-1 overflow-x-auto border-0">
-          <TabsTrigger value="logs" disabled={!canViewLogs}>
-            Logs
-          </TabsTrigger>
-          <TabsTrigger value="inspect" disabled={!canInspect || !hasContainers}>
-            Inspect
-          </TabsTrigger>
-          <TabsTrigger value="terminal" disabled={!canOpenTerminal || !hasContainers}>
-            Terminal
-          </TabsTrigger>
-          <TabsTrigger value="stats">Stats</TabsTrigger>
-        </TabsList>
-        <TabActionsSlot />
-      </div>
-      {canViewLogs && (
-        <TabsContent value="logs" className="mt-2 w-full">
-          <StackLogs key={stack.id} stackId={stack.id} containers={containerNames} />
-        </TabsContent>
-      )}
-      {canInspect && (
-        <TabsContent value="inspect" className="mt-2 w-full">
+    <StackRuntimeDiagnostics
+      logs={canViewLogs && <StackLogs key={stack.id} stackId={stack.id} containers={containerNames} />}
+      inspect={
+        canInspect &&
+        hasContainers && (
           <StackContainerInspect
             stackId={stack.id}
             containers={containers}
             selectedContainer={inspectContainer}
             onSelectContainer={setInspectContainerId}
           />
-        </TabsContent>
-      )}
-      {canOpenTerminal && (
-        <TabsContent value="terminal" className="mt-2 w-full">
+        )
+      }
+      terminal={
+        canOpenTerminal &&
+        hasContainers && (
           <StackContainerTerminal
             stackId={stack.id}
             containers={containers}
@@ -926,12 +893,51 @@ const StackRuntimeTabs = ({ stack, containers }: { stack: StackView; containers:
             onSelectContainer={setTerminalContainerId}
             disabled={terminalDisabled}
           />
-        </TabsContent>
-      )}
-      <TabsContent value="stats" className="mt-2 w-full">
-        <StackStats key={stack.id} stackId={stack.id} containers={containers} />
-      </TabsContent>
-    </Tabs>
+        )
+      }
+      stats={<StackStats key={stack.id} stackId={stack.id} containers={containers} />}
+    />
+  );
+};
+
+const StackRuntimeDiagnostics = ({
+  logs,
+  inspect,
+  terminal,
+  stats,
+}: Record<'logs' | 'inspect' | 'terminal' | 'stats', ReactNode>) => {
+  const views = [
+    { value: 'logs', label: 'Logs', icon: ScrollText, content: logs },
+    { value: 'inspect', label: 'Inspect', icon: Braces, content: inspect },
+    { value: 'terminal', label: 'Terminal', icon: Terminal, content: terminal },
+    { value: 'stats', label: 'Stats', icon: ChartNoAxesCombined, content: stats },
+  ];
+  const defaultView = views.find((view) => view.content);
+  const [selected, setSelected] = useState(() => initialRuntimeTab(defaultView?.value ?? 'stats', Boolean(logs)));
+  const activeView = views.find((view) => view.value === selected && view.content) ?? defaultView;
+
+  return (
+    <TabActionsScope>
+      <div className="flex w-full min-w-0 flex-col gap-3">
+        <div className={cn(resourceTabBarClassName, 'gap-2 px-3 py-2')}>
+          <Select value={activeView?.value ?? 'stats'} onValueChange={setSelected}>
+            <SelectTrigger aria-label="Stack view" className="h-8 w-32 text-xs shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              {views.map(({ value, label, icon: Icon, content }) => (
+                <SelectItem key={value} value={value} disabled={!content}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <TabActionsSlot />
+        </div>
+        <div className="min-w-0">{activeView?.content}</div>
+      </div>
+    </TabActionsScope>
   );
 };
 
@@ -1067,7 +1073,7 @@ const StackRuntimeTargetFilter = ({
           <TooltipContent side="left">{tooltip}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" side="left" className="w-64 bg-background p-2">
+      <PopoverContent align="end" side="left" className="w-64 p-2">
         <div className="px-2 pb-2 text-xs font-medium text-muted-foreground">{label}</div>
         <div className="max-h-64 overflow-auto">
           {options.map((option) => {
@@ -1194,7 +1200,7 @@ const getStackContainerColumns = (platformId?: string): ColumnDef<StockFeatures,
   {
     accessorKey: 'ports',
     header: () => <span>Ports</span>,
-    cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} />,
+    cell: ({ row }) => <PortsDisplay ports={row.original.ports ?? {}} compact maxVisible={1} empty={<EmptyValue />} />,
   },
   {
     id: 'health',
@@ -1204,7 +1210,7 @@ const getStackContainerColumns = (platformId?: string): ColumnDef<StockFeatures,
   },
   {
     accessorKey: 'cpu',
-    header: () => <span>Cpu</span>,
+    header: () => <span>CPU</span>,
     cell: ({ row }) => <CPUCell state={row.original.state} stats={row.original.containerStat} />,
   },
   {

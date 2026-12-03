@@ -50,7 +50,7 @@ const Logs = memo(
     });
 
     return (
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 pt-2">
         {errorMessage && (
           <Alert variant="destructive">
             <AlertDescription>{errorMessage}</AlertDescription>

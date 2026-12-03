@@ -248,7 +248,8 @@ describe('SwarmServiceFormComponents', () => {
 
     const { user } = renderRuntime(<Runtime resource={resource} />);
 
-    await user.click(await screen.findByRole('tab', { name: 'Terminal' }));
+    await user.click(screen.getByRole('combobox', { name: 'Service view' }));
+    await user.click(screen.getByRole('option', { name: 'Terminal' }));
     expect(await screen.findByText('Terminal connected to redis.1')).toBeVisible();
 
     await user.click(screen.getByRole('combobox', { name: 'Task' }));
@@ -285,6 +286,7 @@ describe('SwarmServiceFormComponents', () => {
     expect(screen.getByRole('button', { name: 'Timestamps' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Container filter' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Wrap Lines' })).toBeVisible();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     const clear = screen.getByRole('button', { name: 'Clear Console' });
     expect(clear).toBeVisible();
     await user.click(clear);
@@ -323,7 +325,8 @@ describe('SwarmServiceFormComponents', () => {
     expect(await screen.findByText('2/2')).toBeVisible();
     expect(await screen.findByText('redis.2')).toBeVisible();
 
-    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.click(screen.getByRole('combobox', { name: 'Service view' }));
+    await user.click(screen.getByRole('option', { name: 'Terminal' }));
     expect(await screen.findByText('Terminal connected to redis.1')).toBeVisible();
 
     act(() => {
@@ -416,9 +419,10 @@ describe('SwarmServiceFormComponents', () => {
     const taskRow = taskLink.closest('tr');
     expect(taskRow).not.toBeNull();
     expect(await within(taskRow!).findByText(/^10(?:[.,])00\s*%$/)).toBeVisible();
-    expect(await within(taskRow!).findByText('128 B / 512 B')).toBeVisible();
+    expect(await within(taskRow!).findByRole('button', { name: 'Memory breakdown: 128 B / 512 B' })).toBeVisible();
 
-    await user.click(screen.getByRole('tab', { name: 'Stats' }));
+    await user.click(screen.getByRole('combobox', { name: 'Service view' }));
+    await user.click(screen.getByRole('option', { name: 'Stats' }));
     expect(await screen.findByText('CPU Usage')).toBeVisible();
     expect(await screen.findByText('Partial Service statistics')).toBeVisible();
     await waitFor(() => expect(fake.listenerCount('ContainersStatsUpdated')).toBe(2));

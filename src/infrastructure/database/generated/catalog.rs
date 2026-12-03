@@ -11,4 +11,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0009", name: "job_history_write_overhead", file: "0009_job_history_write_overhead.sql", sql: include_str!("0009_job_history_write_overhead.sql"), transactional: true },
     EmbeddedMigration { id: "0010", name: "image_update_schedule", file: "0010_image_update_schedule.sql", sql: include_str!("0010_image_update_schedule.sql"), transactional: true },
     EmbeddedMigration { id: "0011", name: "dashboards", file: "0011_dashboards.sql", sql: include_str!("0011_dashboards.sql"), transactional: true },
+    EmbeddedMigration { id: "0012", name: "default_ui_radius", file: "0012_default_ui_radius.sql", sql: include_str!("0012_default_ui_radius.sql"), transactional: true },
 ];

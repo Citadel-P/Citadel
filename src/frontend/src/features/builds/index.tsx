@@ -12,7 +12,8 @@ export const BuildComponents: RequiredComponents<AuthorizedProject> = {
   Icon: CitadelIcons.Build,
   Content: ({ items, actions, isLoading }) => <BuildsTable items={items} actions={actions} isLoading={isLoading} />,
   header: {
-    title: 'Builds',
+    joined: true,
+    title: 'Build Projects',
     subtitle: 'Build Docker images from Git repositories and push them to registries.',
     showSearch: true,
     showAdd: true,

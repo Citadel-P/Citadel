@@ -13,6 +13,7 @@ const isProcessing = (resource: AuthorizedGitRepositoryView) =>
 export const syncGitRepositoryAction: ActionConfig<AuthorizedGitRepositoryView, 'syncGitRepository'> = {
   key: 'sync',
   type: 'command',
+  emphasized: true,
   icon: RefreshCw,
   requiredCapabilities: ['canExecute'],
   useHandler: ({ resources, title }) => {

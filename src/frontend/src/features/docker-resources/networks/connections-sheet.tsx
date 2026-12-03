@@ -51,14 +51,14 @@ export function ConnectionsSheet({
         <Button
           variant="ghost"
           size="icon"
-          className="absolute top-2.5 right-10 size-8"
+          className="absolute top-3 right-13 size-8"
           aria-label={maximized ? 'Restore network sheet' : 'Maximize network sheet'}
           aria-pressed={maximized}
           onClick={() => setMaximized((value) => !value)}>
           {maximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </Button>
         {children(maximized)}
-        {footer && <SheetFooter className="shrink-0 border-t bg-background px-5 py-4">{footer}</SheetFooter>}
+        {footer && <SheetFooter className="px-5 py-4">{footer}</SheetFooter>}
       </SheetContent>
     </Sheet>
   );

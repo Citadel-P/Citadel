@@ -185,7 +185,7 @@ export const TeamForm = ({
                 label: 'Roles',
                 description: 'Assign roles to this team to define what it can access and manage.',
                 render: (value, set) => (
-                  <div className="max-w-100">
+                  <div className="max-w-lg">
                     <MultiSelect
                       options={roleOptions}
                       defaultValue={extractIds(value)}

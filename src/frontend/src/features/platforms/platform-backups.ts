@@ -28,24 +28,24 @@ export const getBackupSourceStates = (summary?: PlatformBackupSummary): Workload
   ...(Number(summary?.bindMountPolicyCount ?? 0) > 0
     ? [
         {
-          label: 'Bind mount policies',
+          label: 'Bind mount',
           value: summary?.bindMountPolicyCount,
           colorClassName: resourceColor('backups').fill,
         },
       ]
     : []),
   {
-    label: 'Volume policies',
+    label: 'Volume',
     value: summary?.dockerVolumePolicyCount,
     colorClassName: resourceColor('volumes').fill,
   },
   {
-    label: 'Stack policies',
+    label: 'Stack',
     value: summary?.stackPolicyCount,
     colorClassName: resourceColor('stacks').fill,
   },
   {
-    label: 'Deployment policies',
+    label: 'Deployment',
     value: summary?.deploymentPolicyCount,
     colorClassName: resourceColor('deployments').fill,
   },
@@ -67,13 +67,16 @@ export const getBackupMetric = (summary: PlatformBackupSummary | undefined, isLo
     policyCount === 0
       ? 'No policies'
       : attentionPolicyCount > 0
-        ? `${attentionPolicyCount} ${attentionPolicyCount === 1 ? 'needs' : 'need'} attention`
+        ? `${attentionPolicyCount} ${attentionPolicyCount === 1 ? 'issue' : 'issues'}`
         : `${enabledPolicyCount} active`;
 
   return {
     value: policyCount,
     detail,
     detailTitle: [
+      ...(attentionPolicyCount > 0
+        ? [`${attentionPolicyCount} ${attentionPolicyCount === 1 ? 'policy needs' : 'policies need'} attention`]
+        : []),
       `${Number(summary.dockerVolumePolicyCount)} volume`,
       ...(Number(summary.bindMountPolicyCount ?? 0) > 0 ? [`${Number(summary.bindMountPolicyCount)} bind mount`] : []),
       `${Number(summary.stackPolicyCount)} stack`,

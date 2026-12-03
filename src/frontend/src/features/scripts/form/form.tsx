@@ -344,7 +344,7 @@ export function ScriptForm({
                               : { kind: kind === 'Automatic' ? 'Automatic' : 'Core' },
                         })
                       }>
-                      <SelectTrigger aria-label="Run on" className="w-full max-w-100">
+                      <SelectTrigger aria-label="Run on" className="w-full max-w-lg">
                         <SelectValue>
                           <LicensedFeatureLabel
                             requiredLicense={
@@ -495,7 +495,7 @@ export function ScriptForm({
                     value={value ?? 'UTC'}
                     disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
                     onChange={(scheduleTimeZone) => set({ scheduleTimeZone })}
-                    className="w-full min-w-0 max-w-100"
+                    className="w-full min-w-0 max-w-lg"
                   />
                 ),
               }),

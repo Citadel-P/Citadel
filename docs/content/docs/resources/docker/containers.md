@@ -3,7 +3,7 @@ title: "Containers"
 description: "Inspect containers, read logs, open a terminal, and understand runtime actions."
 ---
 
-Open a **Platform**, then **Containers** to see its Docker workloads, including
+Open a **Platform**, select **Docker Resources**, and choose **Containers** to see its Docker workloads, including
 containers created outside Citadel. You need access to the Platform or owning
 workload; individual tools also require the relevant permissions.
 
@@ -15,7 +15,7 @@ Search the container table by name, full or partial container ID, image ID,
 image name or tag, or the name of an owning Deployment, Stack, or Service you
 can access. Search matches the loaded container list.
 
-Use search, **Health Filter**, **Backup Filter**, and **Unmanaged only** to refine
+Use search, the **Health** and **Backup** filters, and **Unmanaged only** to refine
 the list. Active health and backup filters appear as removable chips.
 **Columns** lets you show IDs or hide Image, Health, CPU, Memory, and Ports, and
 remembers your choices in this browser. Image and Health are visible by default.
@@ -66,7 +66,7 @@ backups require Platform write access and exact Node targeting on Swarm.
 Tmpfs, nested mounts, system/runtime paths, and writable layers remain excluded. See
 [Bind-mount backups and restores](/resources/backups#bind-mount-backups-and-restores).
 
-Use **Backup Filter** to filter by backup status.
+Use the **Backup** filter to filter by backup status.
 The resource table displays a **Backup** column. Hover over its shield to see
 the same coverage card as on the resource page. Managed stack rows show the full
 stack's coverage, matching the Stacks page, and update through realtime.
@@ -81,7 +81,7 @@ status meanings and scheduling requirements.
 
 ## Container health
 
-The **Health** column and **Health Filter** distinguish **Healthy**, **Unhealthy**,
+The **Health** column and filter distinguish **Healthy**, **Unhealthy**,
 **Starting**, **No check**, **Disabled**, **Not running**, and **Unknown**. Running
 means the container process is active; it does not mean its health check passes.
 No check, Disabled, Not running, and Unknown do not indicate successful checks.
@@ -120,8 +120,9 @@ Viewing health does not run a probe or restart a container.
 Citadel refreshes health in the background. Disconnected, stale, or unsupported
 observations show **Unknown**; evidence older than three minutes is not current.
 Stopping or pausing a container makes its current health **Not running**, shown as
-**—** in the overview and a neutral icon in the table. Open the health popup for
-an explanation.
+**-** in the overview and the table. The table also shows **-** when a container
+has no check or a disabled check; that **-** has no health card. Open the container
+to see its health summary and history.
 
 For enabled health checks, Citadel saves an unchanged observation at most once
 per minute. Containers with no check or a disabled check show an explanation and

@@ -11,13 +11,20 @@ import {
 import { useAppContext } from '@/lib/context/app-context';
 import { useDocumentTitle } from '@/lib/hooks';
 import { useSegmentTitle } from '@/lib/atoms';
-import { capitalize } from '@/lib/utils';
+import { capitalize, cn } from '@/lib/utils';
 import { ReversePluralResourceMap } from '@/api/types';
 
+const segmentTitles: Record<string, string> = {
+  'backup-policies': 'Backups',
+  builds: 'Build Projects',
+  'git-repos': 'Repositories',
+};
+
 const titleizeSegment = (segment: string) =>
+  segmentTitles[segment] ??
   segment
     .split('-')
-    .map((s) => capitalize(s))
+    .map((s) => (s === 'oidc' ? 'OIDC' : capitalize(s)))
     .join(' ');
 
 const singularizeSegment = (segment: string) => {
@@ -33,7 +40,7 @@ export function useBreadcrumbItems() {
 
   const segments = useMemo(() => {
     const pathSegments = pathname.split('/').filter(Boolean);
-    return pathSegments.length === 0 ? ['home'] : pathSegments;
+    return pathSegments.length === 0 ? ['dashboard'] : pathSegments;
   }, [pathname]);
 
   const { platformId, type, resourceId, id } = params;
@@ -124,10 +131,10 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
   const crumbs = useBreadcrumbItems();
   useDocumentTitle(...documentTitleParts(crumbs));
   const textClassName = compact
-    ? 'hover:text-primary text-xs cursor-pointer max-w-40 truncate sm:max-w-64'
+    ? 'text-xs cursor-pointer max-w-40 truncate sm:max-w-64'
     : 'hover:text-primary text-xs cursor-pointer';
   const pageClassName = compact
-    ? 'text-muted-foreground text-xs max-w-40 truncate sm:max-w-64'
+    ? 'text-foreground text-xs font-medium max-w-40 truncate sm:max-w-64'
     : 'text-muted-foreground text-xs';
 
   return (
@@ -135,7 +142,7 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
       <BreadcrumbList className={compact ? 'flex-nowrap overflow-hidden' : undefined}>
         {crumbs.map((crumb, i) => (
           <Fragment key={i}>
-            <BreadcrumbItem className={compact ? 'min-w-0' : undefined}>
+            <BreadcrumbItem className={compact ? cn('min-w-0', i < crumbs.length - 2 && 'max-sm:hidden') : undefined}>
               {crumb.link ? (
                 <BreadcrumbLink asChild className={textClassName}>
                   <Link to={crumb.link} title={crumb.title}>
@@ -149,7 +156,11 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
               )}
             </BreadcrumbItem>
 
-            {i < crumbs.length - 1 && <BreadcrumbSeparator className="shrink-0 text-[1px]" />}
+            {i < crumbs.length - 1 && (
+              <BreadcrumbSeparator
+                className={cn('shrink-0 text-[1px]', compact && i < crumbs.length - 2 && 'max-sm:hidden')}
+              />
+            )}
           </Fragment>
         ))}
       </BreadcrumbList>

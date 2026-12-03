@@ -12,7 +12,7 @@ const ResourceDockerInfoPage = () => {
   if (!Page) return <NotFound />;
 
   return (
-    <Suspense fallback={<ResourceSkeleton variant={'detail'} />}>
+    <Suspense fallback={<ResourceSkeleton variant={type === 'Container' ? 'runtime' : 'detail'} />}>
       <Page key={type} type={type as DockerResourceType} showHeaderId={false} />
     </Suspense>
   );

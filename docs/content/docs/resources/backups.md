@@ -448,7 +448,7 @@ backup workers are enabled; otherwise the indicator reports that automatic
 backups are paused.
 
 Deployment, stack, Swarm Service, and container tables display a **Backup** column
-and a **Backup Filter** dropdown at the right of the resource header. Select multiple
+and a **Backup** filter dropdown at the right of the resource header. Select multiple
 statuses to show resources matching any selected status. These combine with the
 platform, tag, search, and update filters. Remove individual status chips or
 clear the selection to show all backup statuses.

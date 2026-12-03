@@ -34,7 +34,7 @@ export const ContainerStatsCharts = ({ resource, query, liveStats }: StatsPanelP
   const stats = filterStatsRange(combined, query.range.bounds);
   const chartResource = query.range.live ? resource : { ...resource, state: 'Running', containerStat: stats.at(-1) };
   return (
-    <div className="flex flex-col gap-4">
+    <div data-slot="stats-panels" className="flex flex-col gap-4">
       <StatsChartRange range={query.range} error={query.error}>
         {!query.isLoading && stats.length === 0 ? (
           <div className="rounded-md border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">

@@ -3,7 +3,7 @@ title: "Images"
 description: "Pull and inspect Docker images on a Platform and remove images you no longer need."
 ---
 
-Open a **Platform**, then **Images** to view images available on its Docker host.
+Open a **Platform**, select **Docker Resources**, and choose **Images** to view images available on its Docker host.
 A [Registry](/resources/registries) supplies images; this page shows the
 copies stored on the host.
 
@@ -30,7 +30,8 @@ it, or the owning workload's update controls to apply a newer version.
 
 ## Inspect an image
 
-Use **Inspect** to review image metadata, layers, update status, and associated workloads.
+Expand **Image overview** for size, architecture, registry, and update status.
+The sections below list layers, labels, and workloads that use the image.
 Check which containers use an image before removing it. Tags can move to a new
 image over time; the image ID identifies the local image you are inspecting.
 
@@ -48,8 +49,8 @@ The **Update status** column uses a compact status icon and label. Hover, focus,
 or tap it to see cached results for each tag, check times, and errors. The check
 dialog and status card use the same result explanation. Expand **Technical details**
 to inspect configuration and manifest digests; these are hidden by default.
-The same indicator appears as an icon in **Image details**. Select an image
-and choose **Check for updates**, or use the action in image details. Choose the
+The same indicator appears as an icon in **Image overview**. Select an image
+and choose **Check for updates**, or use the action in the image page header. Choose the
 exact tag and an authorized matching Registry. Checks fetch metadata only; they
 do not download layers or redeploy workloads. Opening the table does not contact
 registries. A manual check requests a fresh observation.

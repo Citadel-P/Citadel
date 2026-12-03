@@ -1,24 +1,10 @@
 import { createPlatform as platformDefaults } from '@/test/factories/resources';
 import { PlatformConnectorType, PlatformStatus, PlatformType, PlatformView } from '@/api/generated/api.types';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
 import { useRead } from '@/lib/hooks';
-import {
-  DiskUsageChart,
-  formatPlatformConnector,
-  getCurrentDiskUsage,
-  normalizePlatformStats,
-  PlatformResourceSummary,
-  PlatformStatsTab,
-} from './platform-stats';
-
-/** Matches a workload status count rendered as visible text, e.g. "2 healthy". */
-const stateCount = (label: string, value: number) => (_: string, element: Element | null) =>
-  element?.tagName === 'SPAN' && element.textContent === `${value} ${label.toLowerCase()}`;
-
-vi.mock('@/features/swarm/hooks/useSwarmOverview', () => ({
-  useSwarmOverview: () => ({ overview: undefined, isLoading: false, error: undefined }),
-}));
+import { getCurrentDiskUsage } from '../platform-series';
+import { formatPlatformConnector, PlatformHostSummary } from './platform-host-summary';
+import { DiskUsageChart, normalizePlatformStats, PlatformStatsTab } from './platform-stats';
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
@@ -344,10 +330,14 @@ describe('platform disk statistics', () => {
     });
   });
 
-  it('renders the current disk summary with its filesystem tooltip', () => {
+  it('renders the host details with current disk capacity and its filesystem tooltip', () => {
     const platform = {
       ...platformDefaults(),
       id: 'platform-1',
+      cpuCount: 12,
+      memTotal: 16 * 1024 ** 3,
+      connectorType: PlatformConnectorType.Local,
+      serverVersion: '29.7.2',
       status: PlatformStatus.Online,
       stats: [
         {
@@ -363,124 +353,21 @@ describe('platform disk statistics', () => {
       ],
     } as PlatformView;
 
-    render(
-      <MemoryRouter>
-        <PlatformResourceSummary platform={platform} />
-      </MemoryRouter>,
-    );
+    const { rerender } = render(<PlatformHostSummary platform={platform} />);
 
+    expect(screen.getByText('12 cores')).toBeVisible();
+    expect(screen.getByText('16 GB')).toBeVisible();
+    expect(screen.getByText('Local')).toBeVisible();
+    expect(screen.getByText('29.7.2')).toBeVisible();
     expect(screen.getByText('75 B / 100 B')).toBeVisible();
     expect(screen.getByText('75 B / 100 B').closest('[title]')).toHaveAttribute(
       'title',
       'Docker storage filesystem, 75.00% used',
     );
-  });
 
-  it('renders workload status counts with the platform list icon colors', () => {
-    const platform = {
-      ...platformDefaults(),
-      id: 'platform-1',
-      status: PlatformStatus.Online,
-      deploymentStatusCounts: {
-        total: 4,
-        healthy: 2,
-        degraded: 1,
-        failed: 0,
-        stopped: 1,
-        paused: 0,
-        inProgress: 0,
-        unknown: 0,
-      },
-      stackStatusCounts: {
-        total: 5,
-        healthy: 3,
-        degraded: 0,
-        failed: 0,
-        stopped: 1,
-        paused: 1,
-        inProgress: 0,
-        unknown: 0,
-      },
-      imageCount: 12,
-      volumeCount: 8,
-      platformDescriptor: {
-        $type: 'Docker',
-        daemonId: 'daemon-id',
-        containerCount: 6,
-        containersRunning: 4,
-        containersStopped: 1,
-        containersPaused: 1,
-        imageUsedBytes: 20 * 1024 ** 3,
-        volumeUsedBytes: 3 * 1024 ** 3,
-      },
-      stats: [],
-    } as PlatformView;
-
-    render(
-      <MemoryRouter>
-        <PlatformResourceSummary
-          platform={platform}
-          backupSummary={{
-            platformId: platform.id,
-            policyCount: 3,
-            enabledPolicyCount: 3,
-            dockerVolumePolicyCount: 1,
-            stackPolicyCount: 1,
-            deploymentPolicyCount: 1,
-            swarmServicePolicyCount: 0,
-            attentionPolicyCount: 0,
-            lastRunStatus: null,
-            lastRunAt: null,
-          }}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText(stateCount('Running', 4))).toBeVisible();
-    expect(screen.getByText(stateCount('Healthy', 2))).toBeVisible();
-    expect(screen.getByText(stateCount('Healthy', 3))).toBeVisible();
-    expect(screen.getAllByText(stateCount('Paused', 1))).toHaveLength(2);
-    expect(screen.getByRole('link', { name: /Containers/ }).querySelector('svg')).toHaveClass('text-emerald-500');
-    expect(screen.getByRole('link', { name: /Deployments/ }).querySelector('svg')).toHaveClass('text-sky-500');
-    expect(screen.getByRole('link', { name: /Backups/ })).toHaveAttribute('href', '/backup-policies');
-    expect(screen.getByText(stateCount('Volume policies', 1))).toBeVisible();
-    expect(screen.getByText(stateCount('Stack policies', 1))).toBeVisible();
-    expect(screen.getByText(stateCount('Deployment policies', 1))).toBeVisible();
-    expect(screen.getByRole('link', { name: /Stacks/ }).querySelector('svg')).toHaveClass('text-violet-500');
-    expect(screen.getByRole('link', { name: /Images/ }).querySelector('svg')).toHaveClass('text-orange-500');
-    expect(screen.getByRole('link', { name: /Volumes/ }).querySelector('svg')).toHaveClass('text-amber-500');
-    expect(screen.getByRole('link', { name: /Networks/ }).querySelector('svg')).toHaveClass('text-cyan-500');
-    expect(screen.getByText('20 GB')).toHaveAttribute('title', 'Disk space used by Docker image layers');
-    expect(screen.getByText('3 GB')).toHaveAttribute('title', 'Disk space used by Docker local volumes');
-  });
-
-  it('leaves Swarm-specific backup and network cards for the upper summary', () => {
-    const platform = {
-      ...platformDefaults(),
-      id: 'swarm-1',
-      type: PlatformType.DockerSwarm,
-      status: PlatformStatus.Online,
-      platformDescriptor: {
-        $type: 'Docker',
-        daemonId: 'daemon-id',
-        containerCount: 1,
-        containersRunning: 1,
-        containersStopped: 0,
-        containersPaused: 0,
-      },
-      deploymentStatusCounts: platformDefaults().deploymentStatusCounts,
-      stackStatusCounts: platformDefaults().stackStatusCounts,
-      stats: [],
-    } as PlatformView;
-
-    render(
-      <MemoryRouter>
-        <PlatformResourceSummary platform={platform} />
-      </MemoryRouter>,
-    );
-
-    expect(screen.queryByRole('link', { name: /Backups/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Networks/ })).not.toBeInTheDocument();
+    rerender(<PlatformHostSummary platform={{ ...platform, status: PlatformStatus.Offline }} />);
+    expect(screen.getByText('Not available')).toBeVisible();
+    expect(screen.queryByText('75 B / 100 B')).not.toBeInTheDocument();
   });
 
   it('does not report valid current metrics as unavailable while history is empty', () => {

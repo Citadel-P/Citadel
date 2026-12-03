@@ -16,6 +16,7 @@ const EMPTY_DEPLOYMENTS: never[] = [];
 export const DeploymentComponents: RegularResourceComponents<DeploymentView> = {
   Icon: CitadelIcons.Deployment,
   header: {
+    joined: true,
     subtitle: 'Run and manage containers on your servers.',
     showSearch: true,
     showAdd: true,

@@ -67,7 +67,7 @@ export function TimelineItem({
       <span
         aria-hidden="true"
         className={
-          'pointer-events-none relative z-1 flex size-5 shrink-0 items-center justify-center rounded-full border bg-card ' +
+          'pointer-events-none relative z-1 flex size-5 shrink-0 items-center justify-center rounded-full border bg-sidebar ' +
           toneClasses[tone]
         }>
         <Icon className="size-3" />

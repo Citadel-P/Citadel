@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
@@ -61,7 +62,7 @@ export function BackupStatusFilter() {
           </ResourceFilterChip>
         ))}
       <ResourceFilterDropdown
-        label="Backup Filter"
+        label="Backup"
         icon={Shield}
         searchPlaceholder="Search backup statuses..."
         emptyMessage={available.length === 0 ? 'No more backup statuses.' : 'No backup statuses found.'}
@@ -104,11 +105,7 @@ type BackupCellTarget = {
 
 export function ResourceBackupCell(value: BackupCellTarget) {
   if (backupSummaryStatus(value.coverage) === BackupCoverageStatus.NotApplicable) {
-    return (
-      <span className="text-muted-foreground" title="No eligible storage">
-        —
-      </span>
-    );
+    return <EmptyValue centered className="size-6" title="No eligible storage" />;
   }
   return <ResourceBackupIndicator compact {...value} />;
 }
@@ -122,7 +119,7 @@ export function backupColumn<T extends object>(
     accessorFn: (row) => backupSummaryStatus(target(row)?.coverage),
     cell: ({ row }) => {
       const value = target(row.original);
-      return value ? <ResourceBackupCell {...value} /> : null;
+      return value ? <ResourceBackupCell {...value} /> : <EmptyValue centered className="size-6" />;
     },
   };
 }

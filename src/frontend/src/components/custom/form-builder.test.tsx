@@ -50,6 +50,99 @@ it.each(['field', 'row', 'group', 'group-row'])(
   },
 );
 
+it.each([
+  [false, 1],
+  [true, 0],
+])('marks a required field only while it can be changed (disabled: %s)', (disabled, marks) => {
+  const item = defineField<TestConfiguration>({
+    key: 'name',
+    label: 'Name',
+    required: true,
+    disabled,
+    render: (value, set) => <FieldInput value={value} onChange={(name) => set({ name })} />,
+  });
+
+  renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [item] } }} />);
+
+  expect(screen.queryAllByText('*')).toHaveLength(marks);
+});
+
+describe('a group around one field', () => {
+  const field = (label: string) =>
+    defineField<TestConfiguration>({
+      key: 'name',
+      label,
+      render: (value, set) => <FieldInput value={value} onChange={(name) => set({ name })} />,
+    });
+  const main = () => within(screen.getByRole('main'));
+
+  it.each([
+    ['shows a shared name once', {}, 1],
+    ['keeps both when the group has its own description', { description: 'How it connects.' }, 2],
+    ['keeps both when the group has its own title', { title: 'Connector' }, 2],
+  ])('%s', (_, config, count) => {
+    const group = defineGroupField<TestConfiguration>({
+      id: 'connector',
+      label: 'Connector',
+      items: [field('Connector')],
+      ...config,
+    });
+    renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [group] } }} />);
+
+    expect(main().getAllByText('Connector')).toHaveLength(count);
+    expect(screen.getByRole('textbox', { name: 'Connector' })).toHaveValue('api');
+    expect(document.getElementById('connector')).toContainElement(screen.getByRole('textbox'));
+  });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])('marks the shared name as required only while it can be changed (disabled: %s)', (disabled, marks) => {
+    const { field: config } = field('Connector');
+    const group = defineGroupField<TestConfiguration>({
+      id: 'connector',
+      label: 'Connector',
+      items: [{ kind: 'field', field: { ...config, required: true, disabled } }],
+    });
+    renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [group] } }} />);
+
+    expect(main().queryAllByText('*')).toHaveLength(marks);
+  });
+
+  it('keeps the same input when another field joins the group', () => {
+    const address = defineField<TestConfiguration>({
+      key: 'description',
+      label: 'Address',
+      render: (value, set) => <FieldInput value={value} onChange={(description) => set({ description })} />,
+    });
+    const connector = field('Connector');
+    const formSchema = (...items: (typeof connector)[]): FormSchema<TestConfiguration> => ({
+      general: { items: [defineGroupField({ id: 'connector', label: 'Connector', items })] },
+    });
+    const { rerender } = renderCitadel(<FormHarness onSave={vi.fn()} formSchema={formSchema(connector)} />);
+    const input = screen.getByRole('textbox', { name: 'Connector' });
+    input.focus();
+
+    rerender(<FormHarness onSave={vi.fn()} formSchema={formSchema(connector, address)} />);
+
+    expect(screen.getByRole('textbox', { name: 'Address' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Connector' })).toBe(input);
+    expect(input).toHaveFocus();
+  });
+
+  it('keeps both names when they differ', () => {
+    const group = defineGroupField<TestConfiguration>({
+      id: 'runtime',
+      label: 'Runtime',
+      items: [field('Platform Type')],
+    });
+    renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [group] } }} />);
+
+    expect(main().getByText('Runtime')).toBeVisible();
+    expect(main().getByText('Platform Type')).toBeVisible();
+  });
+});
+
 const schema: FormSchema<TestConfiguration> = {
   general: {
     title: 'General',

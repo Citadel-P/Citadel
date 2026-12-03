@@ -1,3 +1,4 @@
+import { SectionHeader } from '@/components/custom/page-header';
 import { Plus, KeyRound, LoaderCircle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
@@ -248,20 +249,16 @@ function GitAccountsSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex justify-between">
-        <div className="flex items-center gap-3">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <KeyRound className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="font-bold">Git Accounts</div>
-            <p className="text-xs text-muted-foreground">Authentication credentials for your Git providers.</p>
-          </div>
-        </div>
-        <Button variant="outline" disabled={!capabilities?.canWrite} onClick={openAdd}>
-          <Plus className="h-3 w-3" /> Add Account
-        </Button>
-      </div>
+      <SectionHeader
+        icon={<KeyRound />}
+        title="Git Accounts"
+        description="Authentication credentials for your Git providers."
+        actions={
+          <Button variant="outline" disabled={!capabilities?.canWrite} onClick={openAdd}>
+            <Plus className="h-3 w-3" /> Add Account
+          </Button>
+        }
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
         {accounts.map((a) => (
@@ -274,7 +271,9 @@ function GitAccountsSection() {
           />
         ))}
 
-        <IntegrationAddCard label="Add New Account" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        {accounts.length === 0 && (
+          <IntegrationAddCard label="Add New Account" disabled={!capabilities?.canWrite} onClick={openAdd} />
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -460,7 +459,8 @@ export const GitRepoComponents: RequiredComponents = {
     <ActionBar type="GitRepository" items={items} actions={Object.values(GitRepoGroupActions)} />
   ),
   header: {
-    title: 'Git Repositories',
+    joined: true,
+    title: 'Repositories',
     subtitle: 'Manage your Git repository and account configurations.',
     showSearch: true,
     showAdd: true,

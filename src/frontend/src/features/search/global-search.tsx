@@ -21,6 +21,9 @@ const statusToneClass: Record<SearchStatusTone, string> = {
   [SearchStatusTone.Neutral]: statusIndicatorClass.neutral,
 };
 
+const categoryLabel = (category: GlobalSearchCategory) =>
+  globalSearchCategories.find((item) => item.category === category)?.label ?? category;
+
 export function GlobalSearch() {
   const navigate = useNavigate();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -94,12 +97,12 @@ export function GlobalSearch() {
         aria-expanded={open}
         aria-keyshortcuts="Control+K Meta+K"
         data-state={open ? 'open' : 'closed'}
-        className="group h-9 w-9 justify-center overflow-hidden border-border/70 bg-muted/30 px-0 font-normal text-muted-foreground shadow-xs hover:border-border hover:bg-accent/60 hover:text-foreground data-[state=open]:border-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground sm:w-56 sm:justify-start sm:px-3 lg:w-64">
+        className="group h-9 w-9 justify-center overflow-hidden border-transparent bg-foreground/[0.04] px-0 font-normal text-muted-foreground shadow-none hover:bg-foreground/[0.07] hover:text-foreground data-[state=open]:bg-foreground/[0.07] dark:border-transparent dark:bg-foreground/[0.06] dark:hover:bg-foreground/[0.09] data-[state=open]:text-foreground sm:w-56 sm:justify-start sm:px-3 lg:w-64">
         <Search className="size-4 shrink-0 transition-colors group-hover:text-foreground" />
         <span className="sr-only min-w-0 flex-1 truncate text-left text-foreground/70 sm:not-sr-only">
           Search resources...
         </span>
-        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded border border-border/80 bg-background px-1.5 font-mono text-3xs font-medium text-muted-foreground shadow-xs lg:inline-flex">
+        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded bg-background/70 px-1.5 font-mono text-3xs font-medium text-muted-foreground lg:inline-flex">
           <span>{isMac ? '⌘' : 'Ctrl'}</span>
           <span>K</span>
         </kbd>
@@ -112,7 +115,7 @@ export function GlobalSearch() {
         description="Find resources you can access"
         shouldFilter={false}
         overlayClassName="bg-black/35 backdrop-blur-[2px] dark:bg-black/55"
-        className="top-[42%] border-border/80 bg-background shadow-2xl supports-[backdrop-filter]:bg-background sm:max-w-xl">
+        className="top-[42%] border-border/80 shadow-2xl sm:max-w-xl">
         <CommandInput value={query} onValueChange={setQuery} placeholder="Search resources..." />
         <CommandList className="max-h-[min(65vh,32rem)]">
           {!hasSearchQuery ? (
@@ -156,7 +159,7 @@ export function GlobalSearch() {
 
           {hasSearchQuery && queryIsSettled && !search.isError
             ? groups?.map((group) => (
-                <CommandGroup key={group.category} heading={group.category}>
+                <CommandGroup key={group.category} heading={categoryLabel(group.category)}>
                   {group.items.map((item) => (
                     <SearchResult
                       key={`${item.resourceType}:${item.id}`}
@@ -173,7 +176,7 @@ export function GlobalSearch() {
             : null}
 
           {hasSearchQuery && queryIsSettled && search.isFetching && groups ? (
-            <div className="sticky bottom-0 flex h-7 items-center justify-center gap-2 border-t bg-popover/95 text-xs text-muted-foreground">
+            <div className="sticky bottom-0 flex h-7 items-center justify-center gap-2 border-t bg-secondary text-xs text-muted-foreground">
               <LoaderCircle className="size-3 animate-spin" />
               Updating
             </div>
@@ -209,7 +212,7 @@ function SearchResult({
             <span className="shrink-0 text-2xs font-normal text-muted-foreground">{metadata.singularLabel}</span>
           ) : null}
         </div>
-        {item.secondaryText ? (
+        {item.secondaryText && item.secondaryText !== item.parent?.name ? (
           <div className="mt-0.5 truncate text-xs text-muted-foreground">{item.secondaryText}</div>
         ) : null}
       </div>

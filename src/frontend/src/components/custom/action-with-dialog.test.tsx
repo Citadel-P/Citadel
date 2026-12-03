@@ -23,4 +23,17 @@ describe('ActionWithDialog', () => {
     await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
+
+  it('outlines a destructive trigger and keeps its confirmation solid', async () => {
+    const { user } = renderCitadel(
+      <ActionWithDialog name="nginx" title="Delete" icon={<Rocket />} variant="destructive" onClick={vi.fn()} />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Delete' });
+    expect(trigger).toHaveAttribute('data-variant', 'destructive-outline');
+
+    await user.click(trigger);
+
+    const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' });
+    expect(confirm).toHaveAttribute('data-variant', 'destructive');
+  });
 });

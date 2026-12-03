@@ -12,7 +12,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar';
-import { SidebarPlatforms } from './sidebar-platforms';
 import { isSidebarRouteActive } from './sidebar-routes';
 
 export const SidebarMenu = () => {
@@ -22,14 +21,9 @@ export const SidebarMenu = () => {
   const sidebarMinimized = state === 'collapsed' && !isMobile;
   return (
     <>
-      <SidebarPlatforms />
       {MenuItems.map((menu) => (
-        <SidebarGroup key={menu.group} className="py-1">
-          {menu.group && (
-            <SidebarGroupLabel className="h-6 text-2xs font-medium text-muted-foreground">
-              {menu.group}
-            </SidebarGroupLabel>
-          )}
+        <SidebarGroup key={menu.group} className="py-0.5">
+          {menu.group && <SidebarGroupLabel className="h-5 tracking-normal">{menu.group}</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenuList>
               {menu.items.map((item) => (
@@ -56,8 +50,7 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
     <span
       data-sidebar-icon
       className={clsx(
-        'relative flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5',
-        item.active ? 'text-sidebar-foreground' : 'text-muted-foreground',
+        'relative flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5 [&>svg]:stroke-[1.75]',
       )}>
       {item.icon}
       {hasBadge && minimized && (
@@ -76,7 +69,9 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
           </span>
         </Link>
       </SidebarMenuButton>
-      {hasBadge && !minimized && <SidebarMenuBadge>{badgeLabel}</SidebarMenuBadge>}
+      {hasBadge && !minimized && (
+        <SidebarMenuBadge className="bg-transparent font-medium">{badgeLabel}</SidebarMenuBadge>
+      )}
     </>
   );
 }

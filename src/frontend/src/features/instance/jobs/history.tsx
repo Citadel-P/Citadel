@@ -180,7 +180,7 @@ function JobsHistory({ job, snapshot, isLive, formatDateTime }: HistoryProps) {
               value="sessions"
               className="pt-4 [&>[data-slot=table-container]]:max-h-80 [&>[data-slot=table-container]]:overflow-y-auto">
               <Table>
-                <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableHeader className="sticky top-0 z-10 bg-sidebar">
                   <TableRow>
                     <TableHead>Core / session</TableHead>
                     <TableHead>Version</TableHead>

@@ -54,8 +54,8 @@ Stack-owned Services remain visible from the Swarm Platform's **Services** and
 only the Services owned by that Stack, with their current Tasks as expandable
 rows. The table follows the live Swarm inventory stream. Select a Service to
 use the bounded log viewer, inspect its Docker definition, or open a terminal
-for a running Task on a covered Node. Citadel does not show aggregate Stack
-statistics.
+for a running Task on a covered Node. Choose **Stats** to see
+[Stack or service statistics](/resources/stacks#statistics).
 
 Rollback reapplies a selected healthy release's saved configuration through
 the same deployment checks. It does not restore application data. An unpinned

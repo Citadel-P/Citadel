@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { ActorType, AuthorizedProject, BuildLogEntry, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
 import { BuildRunRecovery } from './run-recovery';
 import { RunStatusBadge } from '@/components/custom/run-status-badge';
@@ -295,14 +296,16 @@ const runColumns = (
   {
     accessorKey: 'resolvedCommitSha',
     header: ({ column }) => <SortableCell cellName="Commit" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.resolvedCommitSha?.slice(0, 12) ?? '-'}</span>,
+    cell: ({ row }) => (
+      <span className="text-sm">{row.original.resolvedCommitSha?.slice(0, 12) ?? <EmptyValue />}</span>
+    ),
   },
   {
     accessorKey: 'imageReferences',
     header: ({ column }) => <SortableCell cellName="Images" column={column} />,
     cell: ({ row }) => (
       <span className="block max-w-96 truncate text-sm" title={row.original.imageReferences.join(', ')}>
-        {row.original.imageReferences.join(', ') || '-'}
+        {row.original.imageReferences.join(', ') || <EmptyValue />}
       </span>
     ),
   },
@@ -315,7 +318,7 @@ const runColumns = (
   {
     accessorKey: 'exitCode',
     header: ({ column }) => <SortableCell cellName="Exit" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.exitCode ?? '-'}</span>,
+    cell: ({ row }) => <span className="text-sm">{row.original.exitCode ?? <EmptyValue />}</span>,
     sortFn: (rowA, rowB) => Number(rowA.original.exitCode ?? -1) - Number(rowB.original.exitCode ?? -1),
   },
   {
@@ -453,15 +456,20 @@ function BuildRunLogsSheet({
                 <MetadataRow
                   icon={GitCommitHorizontal}
                   label="Commit"
-                  value={run.resolvedCommitSha?.slice(0, 12) ?? '-'}
+                  value={run.resolvedCommitSha?.slice(0, 12) ?? <EmptyValue />}
                   monospace
                 />
                 <MetadataRow icon={Package} label="Image" value={run.imageRepository} />
                 <MetadataRow icon={Server} label="Platform" value={run.platformSnapshot?.name ?? 'Not available'} />
                 <MetadataRow icon={FileCode2} label="Dockerfile" value={run.dockerfilePath} monospace />
                 <MetadataRow icon={Folder} label="Context" value={run.contextPath} monospace />
-                <MetadataRow icon={SquareTerminal} label="Exit code" value={run.exitCode ?? '-'} />
-                <MetadataRow icon={Fingerprint} label="Digest" value={run.imageDigest?.slice(0, 20) ?? '-'} monospace />
+                <MetadataRow icon={SquareTerminal} label="Exit code" value={run.exitCode ?? <EmptyValue />} />
+                <MetadataRow
+                  icon={Fingerprint}
+                  label="Digest"
+                  value={run.imageDigest?.slice(0, 20) ?? <EmptyValue />}
+                  monospace
+                />
               </div>
             ) : null}
 
@@ -472,7 +480,7 @@ function BuildRunLogsSheet({
               autoScroll
               allowWrap
               timeStamps
-              className="h-[min(48dvh,440px)] max-h-none bg-background"
+              className="h-[min(48dvh,440px)] max-h-none"
             />
           </div>
         </div>

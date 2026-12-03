@@ -10,6 +10,7 @@ export const BuildPoolComponents: RequiredComponents<AuthorizedPool> = {
   Icon: CitadelIcons.BuildAgentPool,
   Content: ({ items, actions, isLoading }) => <BuildPoolsTable items={items} actions={actions} isLoading={isLoading} />,
   header: {
+    joined: true,
     title: 'Build Pools',
     subtitle: 'Configure external builders for Citadel build projects.',
     showSearch: true,

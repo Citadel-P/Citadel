@@ -1,3 +1,4 @@
+import { Activity, History, SlidersHorizontal } from 'lucide-react';
 import { BackupPolicyView, ResourceControlState } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -53,6 +54,7 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
     Tabs: [
       {
         label: 'Config',
+        Icon: SlidersHorizontal,
         Content: ({ resource, metadataChanged }) => (
           <BackupPolicyForm
             mode="edit"
@@ -64,10 +66,12 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
       },
       {
         label: 'Runs',
+        Icon: History,
         Content: ({ resource }) => <BackupPolicyRunsTab resource={resource as BackupPolicyView} />,
       },
       {
         label: 'Activities',
+        Icon: Activity,
         Content: ({ resource }) => (
           <ActivitiesTab resourceId={(resource as BackupPolicyView).id} resourceType="BackupPolicy" />
         ),

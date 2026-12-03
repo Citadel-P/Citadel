@@ -15,7 +15,7 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { TagChips } from '@/features/tags/components';
+import { EmptyValue, TagChips } from '@/features/tags/components';
 import { useSelectedResources } from '@/lib/atoms';
 import { getTaskName } from '@/lib/utils';
 import { truncate } from '@/lib/truncate';
@@ -139,7 +139,7 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
   },
   {
     id: 'replicas',
-    header: 'Mode / Replicas',
+    header: 'Mode / replicas',
     cell: ({ row }) => {
       if (!isServiceRow(row.original)) return <StateBadge value={row.original.task.desiredState} kind="swarmTask" />;
       const service = row.original.service;
@@ -156,14 +156,14 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
     id: 'node',
     header: 'Node',
     cell: ({ row }) => {
-      if (isServiceRow(row.original)) return '-';
+      if (isServiceRow(row.original)) return <EmptyValue />;
       const { platformId, task } = row.original;
       return task.nodeId ? (
         <Link className="table-link" to={`/platforms/${platformId}/nodes/${task.nodeId}`}>
           {task.nodeHostname || task.nodeId.slice(0, 12)}
         </Link>
       ) : (
-        '-'
+        <EmptyValue />
       );
     },
   },
@@ -179,13 +179,13 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
           name={row.original.service.platformName ?? ''}
         />
       ) : (
-        '-'
+        <EmptyValue />
       ),
   },
   {
     id: 'tags',
     header: 'Tags',
-    cell: ({ row }) => (isServiceRow(row.original) ? <TagChips tags={row.original.service.tags} /> : null),
+    cell: ({ row }) => (isServiceRow(row.original) ? <TagChips tags={row.original.service.tags} /> : <EmptyValue />),
     enableSorting: false,
   },
   {
@@ -268,8 +268,6 @@ function TaskHealth({ row }: { row: ManagedTaskRow }) {
   return member ? (
     <WorkloadMemberHealthCard member={member} platformStatus={row.service.platformStatus} />
   ) : (
-    <span className="text-muted-foreground" title="No current container health observation">
-      —
-    </span>
+    <EmptyValue centered title="No current container health observation" />
   );
 }

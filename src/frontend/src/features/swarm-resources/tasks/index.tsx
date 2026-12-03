@@ -8,6 +8,7 @@ export const TaskComponents: RegularResourceComponents = {
   emptyState: { title: 'No tasks found', description: 'The Swarm manager returned no tasks.' },
   Icon: CitadelIcons.Task,
   header: {
+    joined: true,
     title: 'Tasks',
     subtitle: 'Current scheduler-owned tasks. Tasks are read-only.',
     showAdd: false,

@@ -38,15 +38,16 @@ export const DockerIcon = createLucideIcon('DockerIcon', [
   [
     'path',
     {
+      key: 'hull',
       d: 'M3 15c1 4 4 6 9 6 9 0 12-6 11-10h-5v-3h-4v3h-3v-5H7v5H3v4z',
       strokeWidth: '2',
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
     },
   ],
-  ['rect', { x: '7', y: '7', width: '3', height: '3', rx: '0.5' }],
-  ['rect', { x: '11', y: '7', width: '3', height: '3', rx: '0.5' }],
-  ['rect', { x: '15', y: '7', width: '3', height: '3', rx: '0.5' }],
+  ['rect', { key: 'container-left', x: '7', y: '7', width: '3', height: '3', rx: '0.5' }],
+  ['rect', { key: 'container-center', x: '11', y: '7', width: '3', height: '3', rx: '0.5' }],
+  ['rect', { key: 'container-right', x: '15', y: '7', width: '3', height: '3', rx: '0.5' }],
 ]);
 
 export const CitadelIcons: Record<ResourceType, React.ComponentType<{ className?: string }>> = {

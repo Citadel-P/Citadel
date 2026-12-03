@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ListTree } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -44,7 +45,7 @@ export function ContainerProcessList({ resourceId }: { resourceId: string }) {
               <TableRow key={index}>
                 {data.titles.map((_, column) => (
                   <TableCell key={column} className="font-mono text-xs whitespace-nowrap">
-                    {row[column] ?? '—'}
+                    {row[column] ?? <EmptyValue />}
                   </TableCell>
                 ))}
               </TableRow>
@@ -63,7 +64,7 @@ export function ContainerProcessList({ resourceId }: { resourceId: string }) {
 export function ProcessesSection({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border bg-background">
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border">
       <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-4 py-3 text-sm font-medium hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <ListTree className="size-4 text-muted-foreground" aria-hidden="true" />
         Processes

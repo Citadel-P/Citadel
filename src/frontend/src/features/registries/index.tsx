@@ -15,6 +15,7 @@ export const RegistryComponents: RequiredComponents = {
     return <RegistriesTable items={items} actions={actions} isLoading={isLoading} />;
   },
   header: {
+    joined: true,
     subtitle: 'Connect and configure container image registries.',
     showSearch: true,
     showAdd: true,

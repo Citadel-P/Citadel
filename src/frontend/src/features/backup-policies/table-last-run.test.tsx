@@ -38,7 +38,7 @@ it('shows the failed run separately from the enabled policy', async () => {
   const { user } = renderCitadel(
     <BackupPoliciesTable items={[policy(BackupRunStatus.Failed)]} actions={{}} isLoading={false} />,
   );
-  expect(screen.getByRole('columnheader', { name: 'Last Run' })).toBeVisible();
+  expect(screen.getByRole('columnheader', { name: 'Last run' })).toBeVisible();
   const enabled = screen.getByRole('link', { name: 'Enabled policy' }).previousElementSibling!;
   await user.hover(enabled);
   expect(await screen.findByRole('tooltip')).toHaveTextContent('Enabled');

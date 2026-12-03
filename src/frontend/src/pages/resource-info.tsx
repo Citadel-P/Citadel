@@ -37,7 +37,7 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
             <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} stale />
           )}
           {isLoading && !resource ? (
-            <ResourceSkeleton variant="detail" embedded />
+            <ResourceSkeleton variant={Components.Tabs?.length ? 'runtime' : 'detail'} embedded />
           ) : !resource ? (
             <ResourceReadError page error={error ?? { status: 404 }} refetch={refetch} isFetching={isFetching} />
           ) : (
@@ -68,11 +68,13 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
                   )}
                 </ResourceDetailHeader>
                 {Components.SubHeader && <Components.SubHeader resource={resource} />}
-                <ResourceTabs
-                  localKey={`${type}-info-${resourceId}`}
-                  resource={resource as any}
-                  tabs={Components.Tabs}
-                />
+                {!!Components.Tabs?.length && (
+                  <ResourceTabs
+                    localKey={`${type}-info-${resourceId}`}
+                    resource={resource as any}
+                    tabs={Components.Tabs}
+                  />
+                )}
                 {Components.Footer && <Components.Footer resource={resource} />}
               </>
             )

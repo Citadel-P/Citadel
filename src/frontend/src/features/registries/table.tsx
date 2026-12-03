@@ -29,7 +29,7 @@ const RenderProvider = ({ registry }: { registry: AuthorizedRegistryView }) => {
   return (
     <div className="flex flex-row gap-1 items-center">
       {Icon && <Icon className="h-4 w-4 text-foreground/50" />}
-      {registry.type}
+      {registry.type === 'DockerHub' ? 'Docker Hub' : registry.type}
     </div>
   );
 };

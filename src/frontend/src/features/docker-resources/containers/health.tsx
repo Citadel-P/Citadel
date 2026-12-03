@@ -132,7 +132,7 @@ export function ContainerHealthFilter() {
         </ResourceFilterChip>
       ))}
       <ResourceFilterDropdown
-        label="Health Filter"
+        label="Health"
         icon={Activity}
         searchPlaceholder="Search health states..."
         emptyMessage="No more health states.">

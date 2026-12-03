@@ -24,8 +24,8 @@ export function NetworkDetailsBody({
   const references = network.usage?.entries.filter((entry) => entry.relationship === 'SavedReference') ?? [];
   const properties = networkProperties(network);
   const facts = [
-    { label: 'Subnets', value: networkAddresses(network, 'subnet').join(', ') || '—' },
-    { label: 'Gateway', value: networkAddresses(network, 'gateway').join(', ') || '—' },
+    { label: 'Subnets', value: networkAddresses(network, 'subnet').join(', ') || '-' },
+    { label: 'Gateway', value: networkAddresses(network, 'gateway').join(', ') || '-' },
     ...(properties.length ? [{ label: 'Properties', value: properties.join(', ') }] : []),
     ...(network.dockerNodeId ? [{ label: 'Node', value: network.nodeHostname || network.dockerNodeId }] : []),
   ];

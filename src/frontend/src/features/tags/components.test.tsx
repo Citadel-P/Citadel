@@ -70,5 +70,5 @@ it('retains unresolved names and clears only the filter and paging when the cata
   expect(screen.getByRole('status')).toHaveTextContent('?sort=name&tags=Unknown');
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(screen.getByRole('status')).toHaveTextContent('?sort=name');
-  expect(screen.getByRole('button', { name: 'Tag Filter' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Tag filter' })).toBeVisible();
 });

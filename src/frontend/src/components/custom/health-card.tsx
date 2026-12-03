@@ -12,6 +12,7 @@ type HealthCardProps = {
   triggerVariant?: 'inline' | 'icon';
   triggerClassName?: string;
   trigger: ReactNode;
+  placeholder?: ReactNode;
   status: ReactNode;
   summary: ReactNode;
   renderDetails?: () => ReactNode;
@@ -26,6 +27,7 @@ export function HealthCard({
   triggerVariant = 'inline',
   triggerClassName,
   trigger: triggerContent,
+  placeholder,
   status,
   summary,
   renderDetails,
@@ -62,6 +64,8 @@ export function HealthCard({
     setOpen(value);
   };
 
+  if (placeholder && !open && !detailsOpen) return placeholder;
+
   return (
     <>
       <Popover open={open} onOpenChange={changeOpen}>
@@ -74,7 +78,7 @@ export function HealthCard({
             className={cn(
               triggerVariant === 'icon'
                 ? 'size-8'
-                : 'h-auto gap-1.5 rounded-sm p-0 hover:bg-transparent dark:hover:bg-transparent',
+                : 'flex h-auto w-fit gap-1.5 rounded-sm p-0 has-[>svg]:px-0 hover:bg-transparent dark:hover:bg-transparent',
               triggerClassName,
             )}
             aria-label={triggerLabel}

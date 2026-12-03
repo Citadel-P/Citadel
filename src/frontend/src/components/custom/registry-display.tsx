@@ -1,3 +1,4 @@
+import { EmptyValue } from '@/features/tags/components';
 import { RegistryView } from '@/api/generated/api.types';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Link } from 'lucide-react';
@@ -7,7 +8,7 @@ export function RegistryDisplay({
 }: {
   registry: Pick<RegistryView, 'name' | 'registryHost' | 'type'> | undefined;
 }) {
-  if (!registry) return <></>;
+  if (!registry) return <EmptyValue />;
   return (
     <div className="flex flex-wrap gap-2">
       {registry.name == '' ? (
@@ -19,7 +20,7 @@ export function RegistryDisplay({
               <span>{registry.name}</span>
             </div>
           </HoverCardTrigger>
-          <HoverCardContent className="flex flex-col gap-3 p-3 text-sm bg-background w-fit">
+          <HoverCardContent className="flex flex-col gap-3 p-3 text-sm w-fit">
             <a
               className="flex items-center justify-center gap-1 hover:underline"
               href={registry.registryHost === '' ? 'https://hub.docker.com' : 'https://' + registry.registryHost}

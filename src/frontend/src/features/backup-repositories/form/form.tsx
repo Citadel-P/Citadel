@@ -421,7 +421,7 @@ export function RepositoryTypeSelector({
 
   return (
     <Select value={value} onValueChange={(next) => onChange(next as BackupRepositoryType)} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-100">
+      <SelectTrigger className="w-full max-w-lg">
         <SelectValue>
           {selected ? (
             <div className="flex items-center gap-2">
@@ -433,7 +433,7 @@ export function RepositoryTypeSelector({
           )}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="bg-background">
+      <SelectContent>
         {Object.entries(repositoryTypes).map(([key, info]) => (
           <SelectItem key={key} value={key}>
             <div className="flex items-center gap-2">

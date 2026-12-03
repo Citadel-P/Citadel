@@ -26,6 +26,26 @@ describe('createActionsBuilder', () => {
     expect(screen.queryByRole('button', { name: /^sync$/i })).not.toBeInTheDocument();
   });
 
+  it.each([
+    [true, 'default'],
+    [false, 'outline'],
+  ])('emphasizes the primary action only when it is available (%s)', (canExecute, variant) => {
+    const { info } = createActionsBuilder<{ name: string }>()
+      .addAction({
+        key: 'start',
+        type: 'command',
+        icon: RefreshCw,
+        emphasized: true,
+        useHandler: () => ({ canExecute, run: vi.fn() }),
+      })
+      .build();
+    const Action = info.start;
+
+    render(<Action resource={{ name: 'demo' }} />);
+
+    expect(screen.getByRole('button', { name: 'Start' })).toHaveAttribute('data-variant', variant);
+  });
+
   it('shows command progress in the resource action bar', () => {
     const { info } = createActionsBuilder<{ name: string }>()
       .addAction({

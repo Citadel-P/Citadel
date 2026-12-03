@@ -8,6 +8,7 @@ import { ImageComponents } from './index';
 import { Provider } from 'jotai';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
 import { RegularResourceView } from '@/pages/regular-resource';
+import { ResourceInfoView } from '@/pages/resource-info';
 import type { ImageView, ImageInspectionView } from '@/api/generated/api.types';
 vi.mock('@/lib/context/app-context', () => ({
   useAppContext: () => ({ currentPlatform: { id: 'platform-1', name: 'Host' } }),
@@ -121,9 +122,8 @@ it('does not refetch profile preferences when toggling image columns', async () 
   expect(preferences).toHaveBeenCalledTimes(before + 1);
 });
 
-it('extends the existing details section with saved workloads instead of adding a Used by tab', async () => {
+it('shows image facts in the overview and saved workload references directly on the page', async () => {
   const requests = vi.fn();
-  expect(ImageInfoComponents.Tabs.map((tab) => tab.label)).toEqual(['Inspect']);
   server.use(
     http.get(`http://localhost/api/v1/images/platform-1/${image.dockerImageId}/usage`, () => {
       requests();
@@ -162,7 +162,6 @@ it('extends the existing details section with saved workloads instead of adding 
       });
     }),
   );
-  const Content = ImageInfoComponents.Tabs[0].Content;
   const resource = {
     id: image.dockerImageId,
     name: 'nginx',
@@ -183,11 +182,29 @@ it('extends the existing details section with saved workloads instead of adding 
     env: [],
     volumes: [],
     updates: image.updates ?? [],
+    capabilities: { canRead: true, canExecute: false, canInspect: false, canPull: false, canWrite: false },
   } as ImageInspectionView;
-  const { user } = renderCitadel(<Content resource={resource} />);
-  expect(screen.queryByRole('heading', { name: 'Update status' })).not.toBeInTheDocument();
+  const { user } = renderCitadel(
+    <ResourceInfoView
+      Components={{
+        ...ImageInfoComponents,
+        Header: { ...ImageInfoComponents.Header, ActionButtons: () => null },
+        useData: () => ({ resource, isLoading: false }),
+      }}
+      type="Image"
+      showHeaderId={false}
+    />,
+    { route: '/platforms/platform-1/images/image-1#inspect' },
+  );
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   const status = screen.getByRole('button', { name: 'Update status: Up to date' });
-  expect(status.closest('section')).toContainElement(screen.getByRole('heading', { name: 'Image details' }));
+  const overview = screen.getByRole('button', { name: 'Image overview' });
+  expect(overview).toHaveAttribute('aria-expanded', 'true');
+  expect(overview.closest('section')).toContainElement(status);
+  expect(screen.getAllByText('Update status', { exact: true })).toHaveLength(1);
+  await user.click(overview);
+  expect(overview).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Update status: Up to date' })).not.toBeInTheDocument();
   expect(status.textContent).toBe('');
   expect(screen.getByText('Workloads using this image')).toBeVisible();
   const runningContainer = screen.getByRole('link', { name: 'wordpress-db-1' });
@@ -274,9 +291,9 @@ it('filters fresh image updates from the URL, composes with search, and follows 
   for (const name of ['current', 'stale-result', 'stale-image', 'failed', 'unchecked'])
     expect(link(name)).not.toBeInTheDocument();
   const toolbar = within(screen.getByRole('region', { name: 'Images filters' }));
-  const filter = toolbar.getByRole('button', { name: 'Updates available' });
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
-  expect(filter.nextElementSibling).toBe(toolbar.getByRole('button', { name: 'Pull Image' }));
+  const filter = toolbar.getByRole('switch', { name: 'Updates available' });
+  expect(filter).toBeChecked();
+  expect(filter.parentElement?.nextElementSibling).toBe(toolbar.getByRole('button', { name: 'Pull Image' }));
   expect(toolbar.getByRole('button', { name: 'Pull Image' }).nextElementSibling).toBe(
     toolbar.getByRole('button', { name: 'Columns' }),
   );
@@ -284,7 +301,7 @@ it('filters fresh image updates from the URL, composes with search, and follows 
   expect(link('current')).toBeVisible();
   expect(screen.getByLabelText('Location')).toHaveTextContent('?view=compact');
   await user.click(screen.getByRole('button', { name: 'Back' }));
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  expect(filter).toBeChecked();
   expect(link('current')).not.toBeInTheDocument();
   const search = screen.getByPlaceholderText('Search images…');
   await user.type(search, 'mixed');
@@ -301,7 +318,7 @@ it('filters fresh image updates from the URL, composes with search, and follows 
     });
   });
   expect(await screen.findByText('No images match your search or filters')).toBeVisible();
-  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  expect(filter).toBeChecked();
   await user.click(filter);
   expect(link('ready-update')).toBeVisible();
   expect(requests).toHaveBeenCalledTimes(1);
