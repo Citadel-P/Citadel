@@ -27,15 +27,15 @@ REGISTRY = "registry@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae575
 POSTGRES = "postgres@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
 
 
-def run(args, *, timeout=120, check=True, stdin=None):
+def run(args, *, timeout=120, check=True, stdin=None, stdout=subprocess.PIPE):
     try:
-        result = subprocess.run(args, stdin=stdin, capture_output=True, timeout=timeout, check=False)
+        result = subprocess.run(args, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         raise RuntimeError("Fixture command timed out; arguments and output withheld") from None
     if check and result.returncode:
         # Compose, inspect and HTTP output can include fixture credentials/tokens.
         evidence = Path(tempfile.mkdtemp(prefix="citadel-fixture-command-failure-")) / "output.log"
-        evidence.write_bytes(result.stdout + b"\n" + result.stderr)
+        evidence.write_bytes((result.stdout or b"") + b"\n" + result.stderr)
         evidence.chmod(0o600)
         raise RuntimeError(f"Fixture command failed (exit {result.returncode}); private output: {evidence}")
     return result

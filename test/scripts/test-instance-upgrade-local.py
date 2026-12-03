@@ -99,11 +99,37 @@ class LocalUpgrade(upgrade.UpgradeFixture):
     interrupt_cleanup = False
     interruption = None
     concurrent_requests = False
+    reuse_fixture_images = False
     database_source = None
     # Set this to the immutable released source image when qualifying the next minor.
     database_source_image = None
     database_target = "19.0"
     database_target_num = b"190000"
+
+    def pull_fixture_images(self, registry):
+        if not (self.reuse_fixture_images and registry and not self.rootless):
+            super().pull_fixture_images(registry)
+            return
+
+        images = (registration.POSTGRES, registration.REGISTRY)
+        archive = self.directory / "fixture-images.tar"
+        if archive.exists():
+            with archive.open("rb") as source:
+                self.docker("image", "load", stdin=source, timeout=300)
+            for image in images:
+                self.docker("image", "inspect", image)
+            return
+
+        super().pull_fixture_images(registry)
+        # Docker's OCI store preserves manifest digests, but load needs a
+        # repository name to make each original name@digest resolvable.
+        tags = []
+        for image in images:
+            tag = image.split("@")[0] + ":citadel-fixture-cache"
+            self.docker("image", "tag", image, tag)
+            tags.append(tag)
+        with archive.open("xb") as destination:
+            self.docker("image", "save", *tags, stdout=destination, timeout=300)
 
     def start(self, *args, **kwargs):
         if self.database_source:
@@ -438,6 +464,7 @@ def main():
             for scenario in scenarios:
                 print(f"Running lifecycle scenario: {scenario}", flush=True)
                 fixture = LocalUpgrade(images[SOURCE], directory, rootless=args.rootless)
+                fixture.reuse_fixture_images = len(scenarios) > 1
                 fixture.compose_file = source_root / "deploy/install/docker-compose.yml"
                 fixture.database_source = args.database_source
                 fixture.concurrent_requests = scenario == "concurrent-requests"
