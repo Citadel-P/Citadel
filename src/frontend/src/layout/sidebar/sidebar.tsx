@@ -15,7 +15,6 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarRail,
-  SidebarSeparator,
   SidebarMenuButton,
   useSidebar,
 } from '@/components/ui/sidebar';
@@ -51,8 +50,7 @@ export const Sidebar = () => {
 
       <SidebarUtilities />
 
-      <SidebarSeparator />
-      <SidebarFooter className={cn('h-10 shrink-0 justify-center py-1', !sidebarMinimized && 'px-4')}>
+      <SidebarFooter className={cn('shrink-0 justify-center py-1', sidebarMinimized ? 'h-10' : 'h-9 px-4')}>
         {sidebarMinimized && update ? (
           <UpdateDetails update={update}>
             <SidebarMenuButton
@@ -74,7 +72,7 @@ export const Sidebar = () => {
             </a>
           </SidebarMenuButton>
         ) : (
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-2xs text-muted-foreground">
             {update ? (
               <Tooltip>
                 <TooltipTrigger asChild>

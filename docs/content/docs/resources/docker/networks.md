@@ -3,7 +3,7 @@ title: "Networks"
 description: "Create Docker networks, connect managed workloads, and inspect network usage."
 ---
 
-Open a **Platform**, then **Networks** to inspect or create Docker networks.
+Open a **Platform**, select **Docker Resources**, and choose **Networks** to inspect or create Docker networks.
 Containers use networks to communicate; publishing a container port separately
 makes that port reachable through the Docker host.
 

@@ -49,37 +49,46 @@ export const ResourceTabs = <T extends RequiredFormFields>({
   }, [firstTabLabel, resource?.name, setSegmentTitle]);
 
   const [activeTab, setActiveTab] = useLocalStorage(localKey, tabs[0]?.label ?? 'default');
-  const enabledTabs = useMemo(() => tabs.filter((tab) => !(tab.disabled?.(resource) ?? false)), [tabs, resource]);
+  const visibleTabs = useMemo(() => tabs.filter((tab) => !tab.hidden?.(resource)), [tabs, resource]);
+  const enabledTabs = useMemo(() => visibleTabs.filter((tab) => !tab.disabled?.(resource)), [visibleTabs, resource]);
+  const routeTab = enabledTabs.find((tab) => tab.route?.matches?.(location.pathname, resource));
   const hashTab = useMemo(() => {
     const hash = (location.hash || window.location.hash).replace(/^#/, '');
     if (!hash) return undefined;
 
-    return tabs.find((tab) => getTabHash(tab.label) === hash && !(tab.disabled?.(resource) ?? false));
-  }, [location.hash, resource, tabs]);
-  const currentTabEnabled = useMemo(
-    () => tabs.some((tab) => tab.label === activeTab && !(tab.disabled?.(resource) ?? false)),
-    [activeTab, resource, tabs],
-  );
-  const effectiveActiveTab = hashTab?.label ?? (currentTabEnabled ? activeTab : (enabledTabs[0]?.label ?? activeTab));
+    return enabledTabs.find((tab) => getTabHash(tab.label) === hash);
+  }, [location.hash, enabledTabs]);
+  const storedTab = enabledTabs.find((tab) => tab.label === activeTab && !tab.route?.matches);
+  const effectiveTab = routeTab ?? hashTab ?? storedTab ?? enabledTabs[0];
+  const effectiveActiveTab = effectiveTab?.label ?? activeTab;
 
   useEffect(() => {
-    if (effectiveActiveTab !== activeTab) {
+    if (!effectiveTab?.route?.matches && effectiveActiveTab !== activeTab) {
       setActiveTab(effectiveActiveTab);
     }
-  }, [activeTab, effectiveActiveTab, setActiveTab]);
+  }, [activeTab, effectiveActiveTab, effectiveTab, setActiveTab]);
 
   const handleTabChange = (tab: string) => {
-    setActiveTab(tab);
+    const route = enabledTabs.find((item) => item.label === tab)?.route;
+    if (!route?.matches) setActiveTab(tab);
+    const href = route?.href(resource);
+    if (href && !href.startsWith(`${location.pathname}#`)) {
+      navigate(href);
+      return;
+    }
     navigate(`${location.pathname}${location.search}#${getTabHash(tab)}`, { replace: true });
   };
 
   return (
-    <Tabs value={effectiveActiveTab} onValueChange={handleTabChange}>
+    <Tabs
+      value={effectiveActiveTab}
+      onValueChange={handleTabChange}
+      activationMode={visibleTabs.some((tab) => tab.route) ? 'manual' : undefined}>
       <div className={cn(resourceTabBarClassName, 'sticky top-0 z-30')}>
         <TabsList
           aria-label="Resource sections"
           className="h-auto min-w-0 flex-auto gap-0 overflow-x-auto border-0 sm:gap-1">
-          {tabs.map((tab) => (
+          {visibleTabs.map((tab) => (
             <TabsTrigger
               key={tab.label}
               value={tab.label}
@@ -94,13 +103,11 @@ export const ResourceTabs = <T extends RequiredFormFields>({
         {actions && <div className="ml-auto flex shrink-0 items-center py-1 sm:border-l sm:pl-3">{actions}</div>}
       </div>
 
-      {tabs
-        .filter((tab) => !(tab.disabled?.(resource) ?? false))
-        .map((tab) => (
-          <TabsContent key={tab.label} value={tab.label} className="scrollbar-transparent-track mt-3 min-w-0">
-            <tab.Content resource={resource} metadataChanged={metadataChanged} />
-          </TabsContent>
-        ))}
+      {enabledTabs.map((tab) => (
+        <TabsContent key={tab.label} value={tab.label} className="scrollbar-transparent-track mt-3 min-w-0">
+          <tab.Content resource={resource} metadataChanged={metadataChanged} />
+        </TabsContent>
+      ))}
     </Tabs>
   );
 };

@@ -130,9 +130,10 @@ Worker history is pruned only while that worker has a usable node data source.
 
 ## Use The Swarm Pages
 
-Selecting a Swarm Platform opens its Swarm navigation:
+Open the platform and select **Swarm**. Use the resource dropdown to switch
+between lists. Open **Config** for the cluster summary and node-agent coverage.
 
-- **Overview** shows connection/freshness health, manager quorum, and Node,
+- The cluster summary shows connection/freshness health, manager quorum, and Node,
   manager, Service, and running/desired Task counts. The Platforms list also
   shows quorum separately from the manager connection indicator.
 - **Nodes** shows manager/worker role, readiness, availability, reachability,
@@ -144,7 +145,6 @@ Selecting a Swarm Platform opens its Swarm navigation:
   Node, desired/current state, image, and Docker error details. A running Task
   can use inspect, logs, statistics, and Terminal when its
   owning Node is covered.
-- **Networks** shows Swarm-scoped Network metadata and attached Services.
 - **Secrets** uses one Inspect tab for details, referencing Services, and
   labels. Docker never returns stored Secret values, so the Edit dialog exposes
   labels only. Citadel can create Secrets, edit their labels, and delete unused
@@ -154,7 +154,8 @@ Selecting a Swarm Platform opens its Swarm navigation:
   read-only editor and keeps labels editable. Citadel can create Configs, edit
   their labels, and delete unused Configs.
 
-Images, Volumes, and local Networks are Node-local rather than cluster
+In **Docker Resources**, the **Networks** list shows Swarm-scoped Network metadata
+and attached Services. Images, Volumes, and local Networks are Node-local rather than cluster
 inventory. Their tables show the owning Node and can contain multiple entries
 with the same local name. Citadel does not infer that an Image present on one
 Node exists on another. Browsing a Volume targets its exact Node; destructive
@@ -225,7 +226,7 @@ form was opened. Citadel does not promote, demote, join, remove, or leave Nodes.
 
 ## Manage Overlay Networks
 
-Use the Swarm Platform's **Networks** page to create an overlay Network. The
+On the Swarm Platform, select **Docker Resources** and choose **Networks** to create an overlay Network. The
 form supports attachable and internal modes, IPAM settings, IPv6 where Docker
 supports it, driver options, and labels. Swarm scope requires the overlay
 driver and a Docker Swarm Platform.

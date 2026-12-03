@@ -257,7 +257,7 @@ describe('appearance provider and customizer', () => {
         theme: UserTheme.System,
         themeColor: UserThemeColor.Blue,
         font: UserUiFont.Geist,
-        radius: UserUiRadius.None,
+        radius: UserUiRadius.Small,
         contentLayout: UserContentLayout.Full,
         density: UserUiDensity.Compact,
       }),

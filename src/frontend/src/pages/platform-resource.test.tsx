@@ -11,13 +11,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/context/app-context', () => ({ useAppContext: mocks.useAppContext }));
 vi.mock('./resource-swarm', () => ({ default: () => <div>Swarm resource</div> }));
-vi.mock('./resource', () => ({ default: () => <div>Docker resource list</div> }));
+vi.mock('@/features', () => ({
+  ResourceFormPages: { Platform: () => <div>Platform inventory tabs</div> },
+}));
 vi.mock('./resource-docker-info', () => ({ default: () => <div>Docker resource details</div> }));
 
 describe('PlatformResourcePage', () => {
   beforeEach(() => mocks.useAppContext.mockReset());
 
-  it('uses the flattened Swarm route for a Swarm platform', () => {
+  it('opens the platform tab layout from a Swarm inventory link', () => {
     mocks.useAppContext.mockReturnValue({
       currentPlatform: { type: PlatformType.DockerSwarm },
       isLoading: false,
@@ -25,10 +27,10 @@ describe('PlatformResourcePage', () => {
 
     renderPage('/platforms/swarm-1/nodes');
 
-    expect(screen.getByText('Swarm resource')).toBeVisible();
+    expect(screen.getByText('Platform inventory tabs')).toBeVisible();
   });
 
-  it('keeps the same resource route available to Docker platforms', () => {
+  it('opens the platform tab layout from a Docker inventory link', () => {
     mocks.useAppContext.mockReturnValue({
       currentPlatform: { type: PlatformType.Docker },
       isLoading: false,
@@ -36,10 +38,10 @@ describe('PlatformResourcePage', () => {
 
     renderPage('/platforms/docker-1/networks');
 
-    expect(screen.getByText('Docker resource list')).toBeVisible();
+    expect(screen.getByText('Platform inventory tabs')).toBeVisible();
   });
 
-  it('uses the existing Docker network screen for a Swarm manager', () => {
+  it('keeps Docker network inventory available on a Swarm manager', () => {
     mocks.useAppContext.mockReturnValue({
       currentPlatform: { type: PlatformType.DockerSwarm },
       isLoading: false,
@@ -47,8 +49,19 @@ describe('PlatformResourcePage', () => {
 
     renderPage('/platforms/swarm-1/networks');
 
-    expect(screen.getByText('Docker resource list')).toBeVisible();
+    expect(screen.getByText('Platform inventory tabs')).toBeVisible();
     expect(screen.queryByText('Swarm resource')).not.toBeInTheDocument();
+  });
+
+  it('keeps Swarm resource detail routing intact', () => {
+    mocks.useAppContext.mockReturnValue({
+      currentPlatform: { type: PlatformType.DockerSwarm },
+      isLoading: false,
+    });
+
+    renderPage('/platforms/swarm-1/nodes/node-1');
+
+    expect(screen.getByText('Swarm resource')).toBeVisible();
   });
 
   it('keeps Docker resource detail routing intact', () => {

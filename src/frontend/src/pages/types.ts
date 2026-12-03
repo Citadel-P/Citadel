@@ -90,6 +90,7 @@ export interface RequiredFormComponents<T = any> {
       alignActions?: 'center' | 'start';
       Indicator: React.FC<{ resource: T }>;
       Tags?: React.FC<{ resource: T }>;
+      Footer?: React.FC<{ resource: T }>;
       ActionButtons: React.FC<{ resource: T }>;
     };
     skipMetadataUpdate?: boolean;
@@ -191,6 +192,12 @@ export interface ResourceTabElement<T> {
   Icon?: React.ComponentType<{ className?: string }>;
   /** Optional route segment used when a tab is represented in the URL */
   slug?: string;
+  /** Route-backed tabs can select and navigate to an existing resource URL. */
+  route?: {
+    href: (resource: T) => string;
+    matches?: (pathname: string, resource: T) => boolean;
+  };
+  hidden?(resource: T): boolean;
   /** Wether this tab is disabled */
   disabled?(resource: T): boolean;
   /** Content for tabs rendered from a single resource context */

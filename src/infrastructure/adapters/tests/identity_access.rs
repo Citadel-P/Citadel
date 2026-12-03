@@ -114,7 +114,7 @@ async fn identity_and_service_account_lifecycle_is_atomic_and_actor_scoped() {
         preferences.theme_color,
         citadel_identity::UserThemeColor::Blue
     );
-    assert_eq!(preferences.radius, citadel_identity::UserUiRadius::None);
+    assert_eq!(preferences.radius, citadel_identity::UserUiRadius::Small);
     assert_eq!(
         preferences.content_layout,
         citadel_identity::UserContentLayout::Full
@@ -154,7 +154,7 @@ async fn identity_and_service_account_lifecycle_is_atomic_and_actor_scoped() {
         preferences.theme_color,
         citadel_identity::UserThemeColor::Blue
     );
-    assert_eq!(preferences.radius, citadel_identity::UserUiRadius::None);
+    assert_eq!(preferences.radius, citadel_identity::UserUiRadius::Small);
     assert_eq!(
         preferences.content_layout,
         citadel_identity::UserContentLayout::Full

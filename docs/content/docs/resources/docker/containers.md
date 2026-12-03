@@ -3,7 +3,7 @@ title: "Containers"
 description: "Inspect containers, read logs, open a terminal, and understand runtime actions."
 ---
 
-Open a **Platform**, then **Containers** to see its Docker workloads, including
+Open a **Platform**, select **Docker Resources**, and choose **Containers** to see its Docker workloads, including
 containers created outside Citadel. You need access to the Platform or owning
 workload; individual tools also require the relevant permissions.
 

@@ -19,8 +19,6 @@ export async function capturePortal({ page, origin, expect, data }) {
       ["networks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
       ["dashboard", "/", data.dashboard],
     ]) {
-      if (page.url() !== "about:blank")
-        await page.evaluate(() => localStorage.removeItem("sidebar-platform-id"));
       await page.goto(origin + route, { waitUntil: "networkidle" });
       await expect(page.getByText(ready, { exact: true }).first()).toBeVisible();
       if (view === "dashboard") await expectDashboardCapture(page, expect);
@@ -34,6 +32,7 @@ export async function capturePortal({ page, origin, expect, data }) {
         await sheet.getByRole("button", { name: "Maximize network sheet" }).click();
         await sheet.getByRole("button", { name: "Expand Storefront", exact: true }).click();
         await expect(sheet.locator(".react-flow__edge")).toHaveCount(3);
+        await expect(sheet.locator(".react-flow")).toHaveClass(new RegExp(`\\b${theme}\\b`));
         await sheet.getByRole("button", { name: "Show details for storefront_backend", exact: true }).click();
         await expect(sheet.getByText("172.21.0.1", { exact: true })).toBeVisible();
       }

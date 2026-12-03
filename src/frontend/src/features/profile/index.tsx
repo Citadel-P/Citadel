@@ -23,7 +23,7 @@ export default function ProfilePage() {
   const formatDate = useProfileDateTimeFormatter();
 
   if (profileQuery.isLoading || preferencesQuery.isLoading) {
-    return <ResourceSkeleton variant="form" />;
+    return <ResourceSkeleton variant="profile" />;
   }
 
   if (!profile) {

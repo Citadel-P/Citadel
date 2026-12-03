@@ -12,7 +12,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar';
-import { SidebarPlatforms } from './sidebar-platforms';
 import { isSidebarRouteActive } from './sidebar-routes';
 
 export const SidebarMenu = () => {
@@ -22,14 +21,9 @@ export const SidebarMenu = () => {
   const sidebarMinimized = state === 'collapsed' && !isMobile;
   return (
     <>
-      <SidebarPlatforms />
       {MenuItems.map((menu) => (
-        <SidebarGroup key={menu.group} className="py-1">
-          {menu.group && (
-            <SidebarGroupLabel className="h-6 text-2xs font-normal tracking-normal text-muted-foreground">
-              {menu.group}
-            </SidebarGroupLabel>
-          )}
+        <SidebarGroup key={menu.group} className="py-0.5">
+          {menu.group && <SidebarGroupLabel className="h-5 tracking-normal">{menu.group}</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenuList>
               {menu.items.map((item) => (

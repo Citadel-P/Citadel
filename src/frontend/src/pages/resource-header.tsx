@@ -7,6 +7,7 @@ import { ResourceTagFilter } from '@/features/tags/components';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { cn } from '@/lib/utils';
 import { Plus } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 const singular = (label: string) => label.replace(/ies$/, 'y').replace(/s$/, '');
 
@@ -15,6 +16,8 @@ type ResourceHeaderProps = {
   variant?: 'plain' | 'card';
   joined?: boolean;
   Panel?: React.FC;
+  /** When embedded, the collection selector replaces the page heading. */
+  toolbarControl?: ReactNode;
   count?: number;
   total?: number;
   Details?: React.FC;
@@ -41,6 +44,7 @@ export const ResourceHeader = ({
   variant,
   joined = false,
   Panel,
+  toolbarControl,
   count,
   total,
   Details,
@@ -64,33 +68,34 @@ export const ResourceHeader = ({
   const defaultTitle = humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type);
   const countLabel = itemLabel ?? title ?? defaultTitle;
   const searchLabel = inSentence(countLabel);
+  const headerActions = (showAdd || Actions) && (
+    <>
+      {showAdd && (
+        <Button type="button" onClick={onAdd} disabled={addDisabled}>
+          <Plus className="h-3 w-3" /> {addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`}
+        </Button>
+      )}
+      {Actions && <Actions />}
+    </>
+  );
   return (
     <div className="space-y-(--section-gap)">
-      <div className={cn(variant === 'card' && 'rounded-lg border bg-sidebar p-(--surface-padding)')}>
-        <PageHeader
-          title={title ?? defaultTitle}
-          description={subtitle}
-          icon={Icon && <Icon className="size-5" />}
-          actions={
-            (showAdd || Actions) && (
-              <>
-                {showAdd && (
-                  <Button type="button" onClick={onAdd} disabled={addDisabled}>
-                    <Plus className="h-3 w-3" /> {addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`}
-                  </Button>
-                )}
-                {Actions && <Actions />}
-              </>
-            )
-          }
-        />
-        {Details && (
-          <div className="mt-3 sm:pl-14">
-            <Details />
-          </div>
-        )}
-      </div>
-      {(showSearch || showTagFilter || showPlatformFilter || Extra) && (
+      {!toolbarControl && (
+        <div className={cn(variant === 'card' && 'rounded-lg border bg-sidebar p-(--surface-padding)')}>
+          <PageHeader
+            title={title ?? defaultTitle}
+            description={subtitle}
+            icon={Icon && <Icon className="size-5" />}
+            actions={headerActions}
+          />
+          {Details && (
+            <div className="mt-3 sm:pl-14">
+              <Details />
+            </div>
+          )}
+        </div>
+      )}
+      {(toolbarControl || showSearch || showTagFilter || showPlatformFilter || Extra) && (
         <div
           role="region"
           aria-label={`${title ?? defaultTitle} filters`}
@@ -98,6 +103,7 @@ export const ResourceHeader = ({
             'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-sidebar p-3',
             joined && 'relative -mb-(--section-gap) rounded-b-none',
           )}>
+          {toolbarControl}
           {showSearch && (
             <SearchField
               key={searchKey}
@@ -117,6 +123,7 @@ export const ResourceHeader = ({
             {showTagFilter && <ResourceTagFilter />}
             {showPlatformFilter && <ResourcePlatformFilter />}
             {Extra && <Extra />}
+            {toolbarControl && headerActions}
           </div>
           {Panel && (
             <div className="-mt-2 basis-full">

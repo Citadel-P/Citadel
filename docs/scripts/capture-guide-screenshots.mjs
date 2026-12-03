@@ -242,7 +242,7 @@ const routes = {
   "/buildProjects": { projects: [], capabilities: caps },
   "/backupRepositories": { repositories: [backupRepo], capabilities: caps },
   [`/backupPolicies/${id(6)}`]: policy,
-  "/backupPolicies/platform-summaries": { summaries: [] },
+  "/backupPolicies/platform-summaries": { platforms: [] },
   [`/stacks/${id(2)}/backup-source-preview`]: {
     stackName: "Storefront",
     platformId: id(1),
@@ -298,6 +298,7 @@ const recoveryPolicy = {
   id: id(21),
   name: "Application volumes",
   source: { $type: "Stack", stackId: id(22) },
+  capabilities: { ...policy.capabilities, canRestore: true },
 };
 const backupRun = fixture("BackupRunView", {
   id: id(23),
@@ -456,14 +457,6 @@ await context.route("**/api/v1/**", async (route) => {
 });
 await mockScreenshotRealtime(context, snapshots);
 const page = await context.newPage();
-if (readmeData) {
-  await page.addInitScript((platformId) => {
-    if (window.location.pathname === "/") {
-      localStorage.setItem("sidebar-platform-id", JSON.stringify(platformId));
-      localStorage.setItem("sidebar-platform-expanded", "false");
-    }
-  }, readmeData.platforms[0].id);
-}
 await page.clock.setFixedTime(new Date(capturedAt));
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(15000);

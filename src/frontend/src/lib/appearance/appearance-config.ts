@@ -14,7 +14,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   mode: UserTheme.System,
   color: UserThemeColor.Blue,
   font: UserUiFont.Geist,
-  radius: UserUiRadius.None,
+  radius: UserUiRadius.Small,
   contentLayout: UserContentLayout.Full,
   density: UserUiDensity.Compact,
 };

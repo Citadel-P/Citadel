@@ -7,9 +7,12 @@ import { PlatformView } from '@/api/generated/api.types';
 import { PlatformStatsBatchView } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 
-export const usePlatformGroup = (id: string) => {
+export const usePlatformGroup = (id: string, refetchOnMount = true) => {
   const args = useMemo(() => ({ id }), [id]);
-  const { data, isLoading, error, refetch, isFetching } = useRead('getPlatfom', args, { enabled: Boolean(id) });
+  const { data, isLoading, error, refetch, isFetching } = useRead('getPlatfom', args, {
+    enabled: Boolean(id),
+    refetchOnMount,
+  });
   const snapshot = data?.data;
   const [lastSnapshot, setLastSnapshot] = useState(snapshot);
   const [platform, setPlatform] = useState(() => (snapshot ? normalizePlatform(snapshot) : undefined));

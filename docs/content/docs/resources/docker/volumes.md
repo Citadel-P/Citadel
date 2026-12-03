@@ -3,7 +3,7 @@ title: "Volumes"
 description: "Create Docker volumes, browse and download their contents, and protect application data."
 ---
 
-Open a **Platform**, then **Volumes** to see Docker-managed storage. Named volumes
+Open a **Platform**, select **Docker Resources**, and choose **Volumes** to see Docker-managed storage. Named volumes
 persist independently of a container. Bind mounts instead use paths on the host;
 they are not available in the volume browser.
 

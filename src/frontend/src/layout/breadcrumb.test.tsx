@@ -123,7 +123,7 @@ describe('Resource breadcrumbs', () => {
   });
 
   it.each<[string, string, string | undefined, string]>([
-    ['/', '/', undefined, 'Home · Citadel'],
+    ['/', '/', undefined, 'Dashboard · Citadel'],
     ['/registries', '/:type', undefined, 'Registries · Citadel'],
     ['/stacks/add', '/:type/add', undefined, 'Add Stack · Stacks · Citadel'],
     ['/platforms', '/platforms', undefined, 'Platforms · Citadel'],

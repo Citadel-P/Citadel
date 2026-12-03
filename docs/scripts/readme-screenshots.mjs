@@ -551,8 +551,6 @@ export async function captureReadme({
     ["platform-stats", `/platforms/edit/${data.platforms[0].id}/#stats`, "Production Docker"],
     ["platform-stats-dark", `/platforms/edit/${data.platforms[0].id}/#stats`, "Production Docker"],
   ]) {
-    if (page.url() !== "about:blank")
-      await page.evaluate(() => localStorage.removeItem("sidebar-platform-id"));
     data.preferences.theme = name.endsWith("-dark") ? "Dark" : "Light";
     if (page.url() === origin + path)
       await page.reload({ waitUntil: "networkidle" });

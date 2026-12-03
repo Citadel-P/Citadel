@@ -1,8 +1,6 @@
-import { House, KeyRound, Network, Settings, MonitorCog } from 'lucide-react';
+import { KeyRound, Settings, MonitorCog } from 'lucide-react';
 import { JSX } from 'react';
-import DockerIcon from '@/assets/docker.min.svg?react';
 import { CitadelIcons } from '@/lib/icons';
-import { PlatformType } from '@/api/generated/api.types';
 interface IMenuItem {
   group: string;
   separator?: boolean;
@@ -15,7 +13,6 @@ interface ISubMenuItem {
   route?: string | null;
   expanded?: boolean;
   active?: boolean;
-  isPlatform?: boolean;
   disabled?: boolean;
   disabledReason?: string;
   access?: 'administrator' | 'alertRules' | 'bindings' | 'tags';
@@ -30,7 +27,7 @@ const renderIcon = (Icon?: React.ComponentType<{ className?: string }>, classNam
 const MenuItems: IMenuItem[] = [
   {
     group: '',
-    items: [{ icon: renderIcon(House), label: 'Home', route: '/' }],
+    items: [{ icon: renderIcon(CitadelIcons.Dashboard), label: 'Dashboard', route: '/' }],
   },
   {
     group: 'Infrastructure',
@@ -129,38 +126,4 @@ export const UtilityItems: ISubMenuItem[] = [
   },
 ];
 
-const DockerPlatformMenu = (platform: { id: string; name: string }): ISubMenuItem => ({
-  icon: <DockerIcon />,
-  label: platform.name,
-  route: `/platforms/edit/${platform.id}`,
-  isPlatform: true,
-  children: [
-    { label: 'Containers', route: `/platforms/${platform.id}/containers` },
-    { label: 'Images', route: `/platforms/${platform.id}/images` },
-    { label: 'Networks', route: `/platforms/${platform.id}/networks` },
-    { label: 'Volumes', route: `/platforms/${platform.id}/volumes` },
-  ],
-});
-
-const SwarmPlatformMenu = (platform: { id: string; name: string }): ISubMenuItem => ({
-  icon: <Network className="h-3.5 w-3.5" aria-label="Docker Swarm" />,
-  label: platform.name,
-  route: `/platforms/edit/${platform.id}`,
-  isPlatform: true,
-  children: [
-    { label: 'Nodes', route: `/platforms/${platform.id}/nodes` },
-    { label: 'Services', route: `/platforms/${platform.id}/services` },
-    { label: 'Tasks', route: `/platforms/${platform.id}/tasks` },
-    { label: 'Secrets', route: `/platforms/${platform.id}/secrets` },
-    { label: 'Configs', route: `/platforms/${platform.id}/configs` },
-    { label: 'Containers', route: `/platforms/${platform.id}/containers` },
-    { label: 'Volumes', route: `/platforms/${platform.id}/volumes` },
-    { label: 'Networks', route: `/platforms/${platform.id}/networks` },
-    { label: 'Images', route: `/platforms/${platform.id}/images` },
-  ],
-});
-
-const PlatformMenu = (platform: { id: string; name: string; type: PlatformType }): ISubMenuItem =>
-  platform.type === PlatformType.DockerSwarm ? SwarmPlatformMenu(platform) : DockerPlatformMenu(platform);
-
-export { MenuItems, type IMenuItem, type ISubMenuItem, DockerPlatformMenu, SwarmPlatformMenu, PlatformMenu };
+export { MenuItems, type IMenuItem, type ISubMenuItem };

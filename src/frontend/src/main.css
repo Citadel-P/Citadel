@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:is(.dark *));
+/* A light preview can sit inside the document's dark theme. */
+@custom-variant dark (&:is(.dark *):not(:where(.dark .light, .dark .light *)));
 @plugin "tailwindcss-animate";
 
 /*
@@ -207,12 +208,11 @@
    */
   :root {
     --primary: #2563eb;
-    --primary-foreground: #ffffff;
 
     --app-font-sans: 'Geist Variable', system-ui, sans-serif;
     --app-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
 
-    --radius: 0rem;
+    --radius: 0.375rem;
     --content-max-width: none;
     --content-padding-x: 1.5rem;
     --content-padding-y: 1.5rem;
@@ -231,6 +231,7 @@
   :root,
   .light {
     /* Surfaces and text */
+    --primary-foreground: #ffffff;
     --background: var(--sidebar);
     --foreground: #171717;
     --card: var(--background);
@@ -546,7 +547,8 @@
   --surface-padding: 1rem;
   --section-gap: 1rem;
 }
-:root[data-theme-color='neutral'] {
+:root[data-theme-color='neutral'],
+.light[data-theme-color='neutral'] {
   --primary: oklch(0.269 0 0);
 }
 .dark[data-theme-color='neutral'] {
@@ -554,7 +556,8 @@
   --primary-foreground: oklch(0.145 0 0);
 }
 :root:not([data-theme-color]),
-:root[data-theme-color='blue'] {
+:root[data-theme-color='blue'],
+.light[data-theme-color='blue'] {
   --primary: #2563eb;
 }
 .dark:not([data-theme-color]),
@@ -562,28 +565,32 @@
   --primary: #60a5fa;
   --primary-foreground: #0f172a;
 }
-:root[data-theme-color='indigo'] {
+:root[data-theme-color='indigo'],
+.light[data-theme-color='indigo'] {
   --primary: oklch(0.511 0.262 276.966);
 }
 .dark[data-theme-color='indigo'] {
   --primary: var(--color-indigo-400);
   --primary-foreground: var(--color-indigo-950);
 }
-:root[data-theme-color='violet'] {
+:root[data-theme-color='violet'],
+.light[data-theme-color='violet'] {
   --primary: oklch(0.541 0.281 293.009);
 }
 .dark[data-theme-color='violet'] {
   --primary: var(--color-violet-400);
   --primary-foreground: var(--color-violet-950);
 }
-:root[data-theme-color='emerald'] {
+:root[data-theme-color='emerald'],
+.light[data-theme-color='emerald'] {
   --primary: oklch(0.508 0.118 165.612);
 }
 .dark[data-theme-color='emerald'] {
   --primary: var(--color-emerald-400);
   --primary-foreground: var(--color-emerald-950);
 }
-:root[data-theme-color='yellow'] {
+:root[data-theme-color='yellow'],
+.light[data-theme-color='yellow'] {
   --primary: #8a6d00;
   --primary-foreground: #ffffff;
 }
@@ -591,14 +598,16 @@
   --primary: #facc15;
   --primary-foreground: #171717;
 }
-:root[data-theme-color='orange'] {
+:root[data-theme-color='orange'],
+.light[data-theme-color='orange'] {
   --primary: oklch(0.553 0.195 38.402);
 }
 .dark[data-theme-color='orange'] {
   --primary: var(--color-orange-400);
   --primary-foreground: var(--color-orange-950);
 }
-:root[data-theme-color='rose'] {
+:root[data-theme-color='rose'],
+.light[data-theme-color='rose'] {
   --primary: oklch(0.514 0.222 16.935);
 }
 .dark[data-theme-color='rose'] {

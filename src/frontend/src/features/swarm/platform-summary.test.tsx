@@ -4,9 +4,7 @@ import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { SwarmInventoryUpdate } from '@/features/platforms/hooks/useDockerDaemonGroup';
-import { PlatformType, SwarmQuorumState } from '@/api/generated/api.types';
-import { PlatformResourceSummary } from '@/features/platforms/forms/platform-stats';
-import { createPlatform } from '@/test/factories/resources';
+import { SwarmQuorumState } from '@/api/generated/api.types';
 import { useHTTPErrorHandler } from '@/lib/hooks';
 import { toast } from 'sonner';
 import { createQueryClient } from '@/query-client-wrapper';
@@ -24,18 +22,18 @@ describe('SwarmPlatformSummary', () => {
     const fake = new FakeRealtimeConnection();
     const managerOnly = { ...healthyInventory().overview, imageCount: 1, volumeCount: 1 };
     server.use(http.get(`http://localhost/api/v1/platforms/${platformId}/swarm`, () => HttpResponse.json(managerOnly)));
-    renderCitadel(
-      <PlatformResourceSummary platform={{ ...createPlatform(), id: platformId, type: PlatformType.DockerSwarm }} />,
-      {
-        groups: {
-          connectionFactory: () => fake.asRealtimeConnection(),
-          startConnection: (connection) => connection.start(),
-        },
+    function LocalCounts() {
+      const { overview: value } = useSwarmOverview(platformId);
+      return <output>{value ? `${value.imageCount} images, ${value.volumeCount} volumes` : 'Loading'}</output>;
+    }
+    renderCitadel(<LocalCounts />, {
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
       },
-    );
+    });
     const expectCounts = (images: number, volumes: number) => {
-      expect(within(screen.getByRole('link', { name: /Images/ })).getByText(String(images))).toBeVisible();
-      expect(within(screen.getByRole('link', { name: /Volumes/ })).getByText(String(volumes))).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent(`${images} images, ${volumes} volumes`);
     };
     await waitFor(() => expectCounts(1, 1));
     await waitFor(() => expect(fake.listenerCount('SwarmInventoryUpdated')).toBeGreaterThan(0));

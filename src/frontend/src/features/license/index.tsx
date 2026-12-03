@@ -81,7 +81,7 @@ export default function LicensePage() {
   };
 
   if (licenseQuery.isLoading || requestQuery.isLoading) {
-    return <ResourceSkeleton variant="detail" />;
+    return <ResourceSkeleton variant="page" />;
   }
 
   return (

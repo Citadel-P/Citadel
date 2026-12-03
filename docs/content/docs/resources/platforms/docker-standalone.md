@@ -14,13 +14,15 @@ For cluster scheduling, use a [Docker Swarm Platform](/resources/platforms/docke
 3. Choose **Local**, **Agent**, or **Edge Agent** for the connection.
 4. Enter the connection settings and save the Platform.
 5. For Edge Agent connections, run the generated enrollment command on the Docker host.
-6. Open the Platform when it comes online to see its Docker resources.
+6. Open the Platform when it comes online and select **Docker Resources**.
 
 For a Local connection, Core needs access to the host's Docker socket. For a
 remote connection, follow [Agent setup](/operations/agent) or
 [Edge Agent setup](/operations/edge-agent).
 
 ## Explore Docker resources
+
+Use the dropdown in **Docker Resources** to switch between inventory lists.
 
 | Page | Common tasks |
 | --- | --- |

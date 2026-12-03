@@ -1,19 +1,19 @@
 import { Suspense } from 'react';
 import { ResourceSkeleton } from './resource-skeleton';
 import { SwarmResourcePathMap } from '@/api/types';
-import { SwarmResourcePages, SwarmResourceInfoPages } from '@/features';
+import { SwarmResourceInfoPages } from '@/features';
 import NotFound from './not-found';
 import { useParams } from 'react-router';
 
 const ResourceSwarmPage = () => {
   const { type = '', resourceId } = useParams<{ type: string; resourceId?: string }>();
   const swarmType = SwarmResourcePathMap[type as keyof typeof SwarmResourcePathMap];
-  if (!swarmType) return <NotFound />;
+  if (!swarmType || !resourceId) return <NotFound />;
 
-  const Page = resourceId ? SwarmResourceInfoPages[swarmType] : SwarmResourcePages[swarmType];
+  const Page = SwarmResourceInfoPages[swarmType];
   return (
-    <Suspense fallback={<ResourceSkeleton variant={resourceId ? 'detail' : 'list'} />}>
-      <Page key={`${swarmType}-${resourceId ?? 'list'}`} type={swarmType} showTaskSheet={false} />
+    <Suspense fallback={<ResourceSkeleton variant="runtime" />}>
+      <Page key={`${swarmType}-${resourceId}`} type={swarmType} />
     </Suspense>
   );
 };

@@ -2,6 +2,7 @@ use citadel_database::{MigrationError, MigrationRunner};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
+mod appearance;
 mod build_attempts;
 mod build_spec_references;
 mod coarse_history;
@@ -314,7 +315,7 @@ async fn initial_baseline_includes_appearance_defaults_and_restart_preserves_pre
             "Dark".into(),
             "Blue".into(),
             "Geist".into(),
-            "None".into(),
+            "Small".into(),
             "Full".into(),
             "Compact".into()
         )

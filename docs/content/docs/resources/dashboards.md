@@ -1,9 +1,9 @@
 ---
 title: Dashboards
-description: Build a live view of an application or fleet, investigate changes, and choose what opens on Home.
+description: Build a live view of an application or fleet, investigate changes, and choose which dashboard opens by default.
 ---
 
-Open **Home** for a live view of your resources. On a new instance, the **Overview** dashboard shows which platforms are online, which workloads need attention, and what changed recently. An administrator can edit, rename, or delete this starter dashboard.
+Open **Dashboard** for a live view of your resources. On a new instance, the **Overview** dashboard shows which platforms are online, which workloads need attention, and what changed recently. An administrator can edit, rename, or delete this starter dashboard.
 
 Use the dashboard name above the widgets to switch views. Open **Configuration → Dashboards** to browse all the dashboards you can read or create your own.
 
@@ -74,11 +74,11 @@ On Team, open the user or team in **Access**, select **Grant Access → Dashboar
 
 Everyone who can open the board can read its saved notes and links. Widgets respect each viewer’s resource permissions, so two people opening the same board can see different counts or events.
 
-## Choose what opens on Home
+## Choose your default dashboard
 
-Select **Set as home** on a saved dashboard to use it as your personal Home. Administrators can also choose **Instance default** on a shared or restricted board. Your personal choice takes precedence. If you have no personal choice, Home opens the instance default when you can read it. Otherwise, it prompts you to choose a dashboard.
+Select **Set as home** on a saved dashboard to make it your personal default. Administrators can also choose **Instance default** on a shared or restricted board. Your personal choice takes precedence. If you have no personal choice, **Dashboard** opens the instance default when you can read it. Otherwise, it prompts you to choose a dashboard.
 
-The dashboard list marks your **Current home**. Choose **Reset home** and confirm with **Save my home** to return to the instance default. An administrator who selects **Instance default** instead clears the shared default for people without a personal choice. Opening or duplicating a board leaves your Home choice in place.
+The dashboard list marks your **Current home**. Choose **Reset home** and confirm with **Save my home** to return to the instance default. An administrator who selects **Instance default** instead clears the shared default for people without a personal choice. Opening or duplicating a board leaves your personal default in place.
 
 ## Remove a dashboard
 

@@ -18,6 +18,10 @@ These affect personal display, including profile and session timestamps; a job's
 configured schedule and time zone remain separate. Appearance changes save
 automatically.
 
+The default corner radius is **Small**. Choose **None** under **Customize
+appearance** for square corners. Saved radius preferences carry forward on
+upgrade.
+
 **Date Display** defaults to **Relative**, such as “2 days ago”. Choose
 **Exact** to show full dates and times throughout Citadel, including tables,
 activity sheets, resource details, and profile sections. Hover over a date

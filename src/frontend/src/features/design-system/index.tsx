@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Palette } from 'lucide-react';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { AppContent } from '@/components/custom/app-content';
@@ -17,9 +17,13 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PortalContainer } from '@/components/ui/portal-container';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppearance } from '@/lib/appearance/appearance-context';
+import type { AppearancePreferences } from '@/lib/appearance/appearance-types';
 import { cn } from '@/lib/utils';
+import { PagePatterns } from './page-patterns';
 
 /**
  * Development-only catalog of Citadel's design tokens and shared components.
@@ -79,27 +83,74 @@ export default function DesignSystem() {
       <PageHeader
         icon={<Palette className="size-5" />}
         title="Design system"
-        description="Development-only catalog of tokens and shared components. Accent, font, radius and density follow your appearance preferences; switch them to compare. Light and dark render side by side."
+        description="Compare Citadel’s shared components and page patterns in light and dark mode."
         actions={<AppearanceCustomizer showLabel />}
       />
       <p className="text-xs text-muted-foreground">
-        Current: {preferences.color} accent · {preferences.font} · {preferences.radius} radius · {preferences.density}{' '}
-        density. Accent shades follow the app&apos;s active mode in both panels.
+        {preferences.color} accent · {preferences.font} · {preferences.radius} radius · {preferences.density} density
       </p>
-      <div className="grid gap-(--section-gap) 2xl:grid-cols-2">
-        <ModePanel mode="light" />
-        <ModePanel mode="dark" />
-      </div>
+      <Tabs defaultValue="foundations" className="gap-(--section-gap)">
+        <TabsList aria-label="Design system sections">
+          <TabsTrigger value="foundations">Foundations</TabsTrigger>
+          <TabsTrigger value="patterns">Page patterns</TabsTrigger>
+        </TabsList>
+        <TabsContent value="foundations">
+          <ModePanels color={preferences.color}>{() => <Foundations />}</ModePanels>
+        </TabsContent>
+        <TabsContent value="patterns">
+          <ModePanels color={preferences.color}>{(mode) => <PagePatterns mode={mode} />}</ModePanels>
+        </TabsContent>
+      </Tabs>
     </AppContent>
   );
 }
 
-function ModePanel({ mode }: { mode: 'light' | 'dark' }) {
+function ModePanels({
+  color,
+  children,
+}: {
+  color: AppearancePreferences['color'];
+  children: (mode: 'light' | 'dark') => ReactNode;
+}) {
+  return (
+    <div className="grid min-w-0 items-start gap-(--section-gap) 2xl:grid-cols-2">
+      {(['light', 'dark'] as const).map((mode) => (
+        <ModePanel key={mode} color={color} mode={mode}>
+          {children(mode)}
+        </ModePanel>
+      ))}
+    </div>
+  );
+}
+
+function ModePanel({
+  mode,
+  color,
+  children,
+}: {
+  mode: 'light' | 'dark';
+  color: AppearancePreferences['color'];
+  children: ReactNode;
+}) {
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   return (
     <section
       aria-label={`${mode} mode`}
-      className={cn(mode, 'flex flex-col gap-8 rounded-lg border bg-background p-(--surface-padding) text-foreground')}>
+      data-theme-color={color.toLowerCase()}
+      style={{ colorScheme: mode }}
+      className={cn(mode, 'min-w-0 rounded-lg border bg-background p-(--surface-padding) text-foreground')}>
       <h2 className="text-lg font-semibold capitalize">{mode}</h2>
+      <PortalContainer.Provider value={portalContainer}>
+        <div className="mt-4 flex min-w-0 flex-col gap-8">{children}</div>
+        <div ref={setPortalContainer} />
+      </PortalContainer.Provider>
+    </section>
+  );
+}
+
+function Foundations() {
+  return (
+    <>
       <Section title="Surfaces" note="Background tokens with their paired foreground.">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {SURFACES.map(([name, bg, fg]) => (
@@ -243,7 +294,7 @@ function ModePanel({ mode }: { mode: 'light' | 'dark' }) {
           <span className="text-sm text-primary">Primary text link</span>
         </div>
       </Section>
-    </section>
+    </>
   );
 }
 

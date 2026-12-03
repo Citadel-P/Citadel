@@ -3,7 +3,7 @@ title: "Images"
 description: "Pull and inspect Docker images on a Platform and remove images you no longer need."
 ---
 
-Open a **Platform**, then **Images** to view images available on its Docker host.
+Open a **Platform**, select **Docker Resources**, and choose **Images** to view images available on its Docker host.
 A [Registry](/resources/registries) supplies images; this page shows the
 copies stored on the host.
 

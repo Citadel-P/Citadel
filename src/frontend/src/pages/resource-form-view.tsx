@@ -59,7 +59,8 @@ const EditFormPage = ({
   Components: form,
   skipMetadataUpdate = false,
 }: Omit<ResourceFormViewProps, 'mode'> & { skipMetadataUpdate?: boolean }) => {
-  const { id } = useParams();
+  const { id: resourceId, platformId } = useParams();
+  const id = resourceId ?? platformId;
 
   const Components = form.EditForm;
   if (!Components?.useData) return <NotFound />;
@@ -93,7 +94,7 @@ const EditFormData = ({
 
   if (error && !canShowCachedResource(error))
     return <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} />;
-  if (!item && isLoading) return <ResourceSkeleton variant="form" embedded />;
+  if (!item && isLoading) return <ResourceSkeleton variant="edit" embedded />;
   if (!item)
     return <ResourceReadError page error={error ?? { status: 404 }} refetch={refetch} isFetching={isFetching} />;
 
@@ -206,6 +207,7 @@ const EditFormContent = ({
         item={item}
         Indicator={Header.Indicator}
         Tags={Header.Tags}
+        Footer={Header.Footer}
         Actions={Header.ActionButtons}
         onRename={(name) => handleRenameResource(name)}
         onChangeDescription={updateMetadata ? (description) => handleUpdateMetadata({ description }) : undefined}
@@ -253,6 +255,7 @@ type EditHeaderProps<T> = {
   item: T;
   Indicator: React.ComponentType<{ resource: T }>;
   Tags?: React.ComponentType<{ resource: T }>;
+  Footer?: React.ComponentType<{ resource: T }>;
   Actions: React.ComponentType<{ resource: T }>;
   onRename?: (name: string) => void;
   onChangeDescription?: (description: string) => void;
@@ -267,6 +270,7 @@ const EditHeader = <T extends RequiredFormFields>({
   item,
   Indicator,
   Tags,
+  Footer,
   Actions,
   onRename,
   onChangeDescription,
@@ -276,6 +280,7 @@ const EditHeader = <T extends RequiredFormFields>({
     <ResourceDetailHeader
       icon={<Icon className="size-5" />}
       actions={<Actions resource={item} />}
+      footer={Footer && <Footer resource={item} />}
       alignActions={alignActions}>
       <EditableTitle
         value={item.name}

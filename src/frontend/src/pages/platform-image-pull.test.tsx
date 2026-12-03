@@ -7,16 +7,17 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import PlatformResourcePage from './platform-resource';
 
+const platform = {
+  id: 'platform-1',
+  name: 'Host',
+  type: PlatformType.Docker,
+  status: 'Online',
+  tags: [],
+  capabilities: { canRead: true, canPull: true },
+};
+
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({
-    currentPlatform: {
-      id: 'platform-1',
-      name: 'Host',
-      type: PlatformType.Docker,
-      capabilities: { canRead: true, canPull: true },
-    },
-    isLoading: false,
-  }),
+  useAppContext: () => ({ currentPlatform: platform, isLoading: false }),
 }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => {} }));
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null, MonacoEditor: () => null }));
@@ -51,7 +52,11 @@ it('starts pulling from image details immediately and keeps one stream when navi
     finish = resolve;
   });
   server.use(
+    http.get('*/api/v1/platforms/platform-1', () => HttpResponse.json(platform)),
+    http.get('*/api/v1/backupPolicies/platform-summaries', () => HttpResponse.json({ platforms: [] })),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('*/api/v1/lookup', () => HttpResponse.json([])),
     http.get('*/api/v1/images/platform-1/:imageId', () => HttpResponse.json(image)),
     http.get('*/api/v1/images/platform-1/:imageId/usage', () =>
       HttpResponse.json({ entries: [], limitations: [], coverageComplete: true }),

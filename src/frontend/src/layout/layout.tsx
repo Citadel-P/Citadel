@@ -30,7 +30,7 @@ const LayoutPage = () => {
           <LicenseReminder />
           {location.pathname === '/' && <UpdateNotice />}
           <ErrorBoundary key={location.pathname}>
-            <Suspense fallback={<ResourceSkeleton variant="detail" />}>
+            <Suspense fallback={<ResourceSkeleton variant="page" />}>
               <Outlet />
             </Suspense>
           </ErrorBoundary>

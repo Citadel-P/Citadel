@@ -37,7 +37,7 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
             <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} stale />
           )}
           {isLoading && !resource ? (
-            <ResourceSkeleton variant="detail" embedded />
+            <ResourceSkeleton variant={Components.Tabs?.length ? 'runtime' : 'detail'} embedded />
           ) : !resource ? (
             <ResourceReadError page error={error ?? { status: 404 }} refetch={refetch} isFetching={isFetching} />
           ) : (
