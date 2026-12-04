@@ -291,8 +291,9 @@ impl StackRepository for PostgresStackRepository {
     fn release_state<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<citadel_stacks::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.release_state_impl(claims)
+        self.release_state_impl(claims, rejection)
     }
 
     fn stale_state_claims(

@@ -22,6 +22,7 @@ pub(super) fn allowed(kind: EdgeCommandKind) -> bool {
         PlatformCheckHealth
             | PlatformAgentUpdateDrain
             | PlatformAgentUpdateInfo
+            | PlatformRefreshHostUpdates
             | PlatformGetInfo
             | PlatformStatsStream
             | PlatformDaemonEventsStream
@@ -372,7 +373,7 @@ mod tests {
             assert_eq!(allowed(kind), columns[7] != "denied", "{kind:?}");
             count += 1;
         }
-        assert_eq!(count, 78);
+        assert_eq!(count, 80);
         assert!(!allowed(EdgeCommandKind::Unspecified));
     }
     #[test]

@@ -3655,3 +3655,73 @@ CREATE INDEX ix_swarmtasks_running_service ON swarmtaskprojections (platformid, 
     WHERE NOT isstale AND lower(state) = 'running' AND lower(desiredstate) = 'running';
 
 ALTER TABLE userpreferences ALTER COLUMN radius SET DEFAULT 'Small';
+
+ALTER TABLE platforms
+    ADD COLUMN workloadpolicy jsonb NOT NULL DEFAULT '{"mode":"Evaluate","protections":["Privileged","EngineControlMount","HostNamespaces","HostDevices","HostStorage","AdditionalCapabilities","ConfinementOverride","NoNewPrivileges","UnsafeSysctls"],"restrictLimits":false}'::jsonb,
+    ADD COLUMN policyrevision bigint NOT NULL DEFAULT 0,
+    ADD COLUMN policychangedat timestamptz,
+    ADD COLUMN policychangedby uuid;
+ALTER TABLE platforms ALTER COLUMN workloadpolicy SET DEFAULT '{"mode":"Enforced","protections":["Privileged","EngineControlMount","HostNamespaces","HostDevices","HostStorage","AdditionalCapabilities","ConfinementOverride","NoNewPrivileges","UnsafeSysctls"],"restrictLimits":false}'::jsonb;
+
+CREATE TABLE workloadassessments (
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    deploymentid uuid UNIQUE REFERENCES deployments(id) ON DELETE CASCADE,
+    stackid uuid UNIQUE REFERENCES stacks(id) ON DELETE CASCADE,
+    swarmserviceid uuid UNIQUE REFERENCES swarmservices(id) ON DELETE CASCADE,
+    policyrevision bigint NOT NULL,
+    evaluatedat timestamptz NOT NULL,
+    findings text[] NOT NULL CHECK (cardinality(findings) <= 64),
+    CHECK (num_nonnulls(deploymentid, stackid, swarmserviceid) = 1)
+);
+CREATE INDEX ix_workloadassessments_platform ON workloadassessments(platformid);
+ALTER TABLE swarmnoderuntimeprojectionstates ADD COLUMN hostupdates jsonb;
+
+CREATE TABLE workloadlimitexceptions (
+    id uuid PRIMARY KEY,
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    deploymentid uuid REFERENCES deployments(id) ON DELETE CASCADE,
+    stackid uuid REFERENCES stacks(id) ON DELETE CASCADE,
+    swarmserviceid uuid REFERENCES swarmservices(id) ON DELETE CASCADE,
+    servicename text,
+    metric text NOT NULL CHECK (metric IN ('Cpu','Memory')),
+    maximum bigint NOT NULL CHECK (maximum > 0),
+    principalid uuid REFERENCES actors(id) ON DELETE CASCADE,
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+    createdby uuid NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now(),
+    expiresat timestamptz,
+    revokedat timestamptz,
+    CHECK (num_nonnulls(deploymentid, stackid, swarmserviceid) = 1),
+    CHECK ((stackid IS NULL) = (servicename IS NULL))
+);
+CREATE INDEX ix_workloadlimitexceptions_target ON workloadlimitexceptions
+    (platformid, (COALESCE(deploymentid, stackid, swarmserviceid)), createdat DESC);
+
+-- Only hosts with a successful PackageKit observation have an evaluation deadline.
+CREATE TABLE hostupdatealertstates (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    nodeid text NOT NULL,
+    queriedat timestamptz NOT NULL,
+    refreshedat timestamptz NOT NULL,
+    securitycount bigint CHECK (securitycount >= 0),
+    dueat timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (platformid, nodeid)
+);
+CREATE INDEX ix_hostupdatealertstates_due ON hostupdatealertstates(dueat, id);
+
+INSERT INTO alertrules(id,name,type,severity,status,createdbyactorid,limitedto,quiethours,createdat)
+VALUES
+('019d0000-0001-7000-8001-000000000027', 'Host security updates available', 'PlatformHostSecurityUpdatesAvailable', 'Warning', 'Enabled', '00000000-0000-0000-0000-000000000001', '[]', '[]', TIMESTAMPTZ '2026-01-01T00:00:00Z'),
+('019d0000-0001-7000-8001-000000000028', 'Host update checks stale', 'PlatformHostUpdateChecksStale', 'Warning', 'Disabled', '00000000-0000-0000-0000-000000000001', '[]', '[]', TIMESTAMPTZ '2026-01-01T00:00:00Z');
+
+ALTER TABLE platforms ADD COLUMN policyreviewkey uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE workloadassessments ADD COLUMN hostrequests jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE workloadlimitexceptions
+    DROP CONSTRAINT workloadlimitexceptions_metric_check,
+    ALTER COLUMN maximum DROP NOT NULL,
+    ADD COLUMN hostrequest jsonb,
+    ADD CHECK (
+        (metric IN ('Cpu','Memory') AND maximum IS NOT NULL AND hostrequest IS NULL)
+        OR (metric IN ('HostNetwork','HostDevice') AND maximum IS NULL AND hostrequest IS NOT NULL)
+    );

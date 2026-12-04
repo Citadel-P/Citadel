@@ -1,3 +1,4 @@
+import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -898,6 +899,18 @@ export const SwarmServiceForm = ({
                   />
                 ),
               }),
+              defineField<FormValue, 'spec.readOnlyRoot'>({
+                key: 'spec.readOnlyRoot',
+                label: 'Read-only root filesystem',
+                description: 'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
+                render: (value, set) => (
+                  <FieldSwitch
+                    id="swarm-service-read-only-root"
+                    checked={!!value}
+                    onChange={(readOnlyRoot) => set((previous) => ({ spec: { ...previous.spec!, readOnlyRoot } }))}
+                  />
+                ),
+              }),
               defineField<FormValue, 'spec.workingDirectory'>({
                 key: 'spec.workingDirectory',
                 label: 'Working Directory',
@@ -1341,6 +1354,7 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
+      <PlatformProtectionSummary platformId={currentPlatformId} kind="SwarmService" resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined} />
       <FormShell
         schema={schema}
         original={original}

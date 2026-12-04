@@ -179,6 +179,10 @@ pub struct ResourceSpec {
 #[serde(rename_all = "camelCase")]
 pub struct LifeCycleSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_as_uid: Option<u32>,
+    #[serde(default)]
+    pub read_only_root: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_timeout: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_signal: Option<StopSignal>,
@@ -400,6 +404,10 @@ struct StoredResourceSpec {
 
 #[derive(Serialize, Deserialize)]
 struct StoredLifeCycleSpec {
+    #[serde(default, rename = "RunAsUid", alias = "runAsUid")]
+    run_as_uid: Option<u32>,
+    #[serde(default, rename = "ReadOnlyRoot", alias = "readOnlyRoot")]
+    read_only_root: bool,
     #[serde(rename = "StopTimeout", alias = "stopTimeout")]
     stop_timeout: Option<i32>,
     #[serde(rename = "StopSignal", alias = "stopSignal")]
@@ -418,6 +426,8 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
                 .as_ref()
                 .map(|item| StoredLifeCycleSpec {
                     stop_timeout: item.stop_timeout,
+                    run_as_uid: item.run_as_uid,
+                    read_only_root: item.read_only_root,
                     stop_signal: item.stop_signal,
                     restart_policy: item.restart_policy,
                 }),
@@ -482,6 +492,8 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             update_behavior: value.update_behavior,
             life_cycle_spec: value.life_cycle_spec.map(|item| LifeCycleSpec {
                 stop_timeout: item.stop_timeout,
+                run_as_uid: item.run_as_uid,
+                read_only_root: item.read_only_root,
                 stop_signal: item.stop_signal,
                 restart_policy: item.restart_policy,
             }),

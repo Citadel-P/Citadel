@@ -205,6 +205,7 @@ pub trait StackRepository: Send + Sync {
     fn release_state<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<crate::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn stale_state_claims(
         &self,

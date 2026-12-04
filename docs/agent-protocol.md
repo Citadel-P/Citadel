@@ -60,6 +60,8 @@ not wait for application healthchecks. The final `StackApplyResponse` carries
 health is observed separately by Core. Starting or unhealthy containers must not
 replace that command outcome. Command failures and interrupted streams still fail
 the apply, and successful Compose applies retain their mounted secret files.
+Stack admission sends reviewable host access requests separately from operator logs.
+Core records the access scope, immutable image and configuration fingerprint.
 
 ## Image metadata comparisons
 
@@ -487,6 +489,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.containers.v1.ContainerService/StreamContainerLogs | citadel.containers.v1.ContainerLogRequest | citadel.containers.v1.ContainerLogResponse | server | CONTAINER_LOGS_STREAM | 11 | allowed | client/transport/mod.rs:open_logs | G4 |
 | citadel.containers.v1.ContainerService/StreamContainersStats | citadel.containers.v1.StreamContainersStatsRequest | citadel.containers.v1.ContainersStatsResponse | server | CONTAINERS_STATS_STREAM | 21 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.containers.v1.ContainerService/StreamContainerStats | citadel.containers.v1.StreamContainerStatsRequest | citadel.shared_models.v1.ContainerMessage | server | CONTAINER_STATS_STREAM | 20 | allowed | client/transport/mod.rs:container_stats | G4 |
+| citadel.deployments.v1.DeploymentService/VerifyBindSources | citadel.deployments.v1.VerifyBindSourcesRequest | google.protobuf.Empty | unary | DEPLOYMENT_VERIFY_BIND_SOURCES | 124 | denied | client/volume_content_policy.rs:verify_workload_binds | G6 |
 | citadel.deployments.v1.DeploymentService/Apply | citadel.deployments.v1.ApplyDeploymentRequest | citadel.deployments.v1.ApplyDeploymentResponse | unary | DEPLOYMENT_APPLY | 80 | denied | client/deployments.rs:apply_container_config | G6 |
 | citadel.images.v1.ImageService/Get | citadel.images.v1.GetImageRequest | citadel.shared_models.v1.ImageReply | unary | IMAGE_GET | 30 | denied | client/finite.rs:list_images | G1 |
 | citadel.images.v1.ImageService/List | citadel.images.v1.ListImagesRequest | citadel.shared_models.v1.ListImageResponse | unary | IMAGE_LIST | 31 | allowed | client/finite.rs:list_images | G1 |
@@ -510,6 +513,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/UpdateAgent | citadel.platforms.v1.UpdateAgentRequest | citadel.platforms.v1.UpdateAgentResponse | unary | PLATFORM_UPDATE_AGENT | 7 | denied | agent/direct/updates/runtime.rs:start_agent_update | G1 |
 | citadel.platforms.v1.PlatformService/SetAgentUpdateDrain | citadel.platforms.v1.AgentUpdateDrainRequest | citadel.platforms.v1.AgentUpdateDrainResponse | unary | PLATFORM_AGENT_UPDATE_DRAIN | 8 | allowed | agent/direct/updates/runtime.rs:drain_agent_update | G1 |
 | citadel.platforms.v1.PlatformService/GetPlatformInfo | google.protobuf.Empty | citadel.shared_models.v1.PlatformInfoResponse | unary | PLATFORM_GET_INFO | 2 | allowed | client/finite.rs:info | G1 |
+| citadel.platforms.v1.PlatformService/RefreshHostUpdates | google.protobuf.Empty | google.protobuf.Empty | unary | PLATFORM_REFRESH_HOST_UPDATES | 123 | allowed | packagekit.rs:request_host_update_check | G1 |
 | citadel.platforms.v1.PlatformService/CheckHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | unary | PLATFORM_CHECK_HEALTH | 1 | allowed | client/transport/mod.rs:ping | G1 |
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
@@ -557,6 +561,8 @@ empty mount list is distinct from missing inventory; coverage reads do not issue
 additional Container inspection commands.
 
 ### Container health observations
+
+Platform info carries the security update count from the complete PackageKit result, including packages beyond the 100 displayed. An absent count means unknown.
 
 Container collection can request health metadata with the additive
 `ListContainersRequest.observe_health` flag. Local, Direct and Edge collection

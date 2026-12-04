@@ -132,6 +132,7 @@ message SwarmServiceMutationSpecMessage {
   SwarmRestartPolicySpecMessage restartPolicy = 18;
   SwarmUpdatePolicySpecMessage updatePolicy = 19;
   int32 forceUpdate = 20;
+  bool readOnlyRoot = 21;
 }
 
 message SwarmHealthCheckSpecMessage {
@@ -183,6 +184,7 @@ message CreateManagedSwarmServiceRequest {
   SwarmServiceMutationSpecMessage spec = 3;
   map<string, string> labels = 4;
   string registryAuth = 5;
+  string workloadAdmissionJson = 6;
 }
 
 message UpdateManagedSwarmServiceRequest {
@@ -192,6 +194,7 @@ message UpdateManagedSwarmServiceRequest {
   SwarmServiceMutationSpecMessage spec = 4;
   map<string, string> labels = 5;
   string registryAuth = 6;
+  string workloadAdmissionJson = 7;
 }
 
 message DeleteManagedSwarmServiceRequest { string operationId = 1; string serviceId = 2; }

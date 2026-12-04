@@ -65,6 +65,20 @@ pub async fn spawn_all(
     } = services;
     let license_changes = license_realtime_hub.changes();
     let mut supervisor = TaskSupervisor::new(cancellation.clone()).with_jobs(state.jobs.clone());
+    if let Some(address) = docker.packagekit_address() {
+        supervisor.spawn(
+            "host-package-updates",
+            citadel_primitives::JobCategory::Platform,
+            {
+                let host = docker.clone();
+                let stop = cancellation.child_token();
+                async move {
+                    host.monitor_host_updates(address, stop).await;
+                    Ok::<(), std::io::Error>(())
+                }
+            },
+        );
+    }
     supervisor.spawn(
         "agent-updates",
         citadel_primitives::JobCategory::Updates,

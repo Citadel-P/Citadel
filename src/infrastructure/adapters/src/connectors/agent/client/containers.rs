@@ -26,6 +26,7 @@ impl AgentClient {
             let request = self.signer.sign(
                 InspectContainerRequest {
                     container_id: id.into(),
+                    ..Default::default()
                 },
                 "/citadel.containers.v1.ContainerService/Processes",
                 Some(self.operation_timeout),
@@ -44,10 +45,20 @@ impl AgentClient {
         id: &str,
         cancellation: &CancellationToken,
     ) -> Result<InspectContainerResponse, RuntimeCapabilityError> {
+        self.inspect_container_with_policy(id, None, cancellation)
+            .await
+    }
+    pub async fn inspect_container_with_policy(
+        &self,
+        id: &str,
+        policy: Option<&str>,
+        cancellation: &CancellationToken,
+    ) -> Result<InspectContainerResponse, RuntimeCapabilityError> {
         self.retry_unary(cancellation, || async {
             let request = self.signer.sign(
                 InspectContainerRequest {
                     container_id: id.into(),
+                    workload_admission_json: policy.map(str::to_owned),
                 },
                 "/citadel.containers.v1.ContainerService/Inspect",
                 Some(self.operation_timeout),

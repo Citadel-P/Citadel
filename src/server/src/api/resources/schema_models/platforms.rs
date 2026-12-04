@@ -26,6 +26,8 @@ schema_model! {
     #[serde(rename_all = "camelCase")]
     #[schema(as = NodeAgentCoverage)]
     pub struct NodeAgentCoverageSchema {
+        #[schema(value_type = Option<crate::api::resources::platforms::descriptor_views::HostUpdatesSummary>)]
+        pub host_updates: Option<citadel_platforms::host_updates::HostUpdatesSummary>,
         pub docker_node_id: String,
         pub hostname: String,
         pub role: String,
@@ -406,5 +408,45 @@ schema_model! {
         pub is_completed: bool,
         pub is_warning: bool,
         pub error_message: Option<String>,
+    }
+}
+
+enum_schema!(
+    PlatformPolicyModeSchema,
+    "PlatformPolicyMode",
+    citadel_platforms::security::PolicyMode,
+    [Enforced, Evaluate, Disabled]
+);
+enum_schema!(
+    PlatformProtectionSchema,
+    "PlatformProtection",
+    citadel_platforms::security::Protection,
+    [
+        Privileged,
+        EngineControlMount,
+        HostNamespaces,
+        HostDevices,
+        HostStorage,
+        AdditionalCapabilities,
+        ConfinementOverride,
+        NoNewPrivileges,
+        NonRoot,
+        ReadOnlyRoot,
+        UnsafeSysctls
+    ]
+);
+schema_model! {
+    citadel_platforms::security::WorkloadPolicy =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all = "camelCase")]
+    #[schema(as = PlatformWorkloadPolicy)]
+    pub struct WorkloadPolicySchema {
+        #[schema(value_type = PlatformPolicyModeSchema)]
+        pub mode: citadel_platforms::security::PolicyMode,
+        #[schema(value_type = Vec<PlatformProtectionSchema>)]
+        pub protections: std::collections::BTreeSet<citadel_platforms::security::Protection>,
+        pub restrict_limits: bool,
+        pub max_nano_cpus: Option<i64>,
+        pub max_memory_bytes: Option<i64>,
     }
 }

@@ -202,6 +202,8 @@ impl StackService {
             .runtime
             .reconcile(
                 stack.platform_id.ok_or(StackError::NotFound)?,
+                id,
+                actor.value(),
                 &before.drifts,
                 &policy,
                 &self.shutdown.child_token(),

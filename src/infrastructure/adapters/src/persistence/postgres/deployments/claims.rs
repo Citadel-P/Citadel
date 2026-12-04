@@ -297,6 +297,7 @@ impl PostgresDeploymentRepository {
             }
             let spec = DeploymentSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
             let claim = ApplyClaim {
+                admission_messages: Vec::new(),
                 id,
                 platform_id,
                 platform_address: row.try_get("address").map_err(storage)?,
@@ -403,7 +404,8 @@ impl PostgresDeploymentRepository {
                 ActivityStatus::Success,
                 apply_result(
                     Some(vec![result.docker_container_id.clone()]),
-                    None,
+                    (!claim.admission_messages.is_empty())
+                        .then(|| claim.admission_messages.join(" ")),
                     bindings,
                 )?,
                 Some(&spec),
@@ -533,6 +535,7 @@ impl PostgresDeploymentRepository {
                     Ok((
                         actor_id,
                         ApplyClaim {
+                            admission_messages: Vec::new(),
                             id: row.try_get("id").map_err(storage)?,
                             platform_id: row.try_get("platformid").map_err(storage)?,
                             platform_address: row.try_get("address").map_err(storage)?,

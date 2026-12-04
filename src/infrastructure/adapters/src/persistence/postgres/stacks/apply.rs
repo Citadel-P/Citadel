@@ -93,6 +93,7 @@ impl PostgresStackRepository {
             } else {
                 "Apply"
             };
+            authorize_host_commands(&mut tx, actor, administrator, &spec).await?;
             if rollback_release_id.is_some() || create_next {
                 // The preserved snapshot is the deployed definition. The edited
                 // row must never become a healthy historical release itself.
@@ -309,13 +310,27 @@ impl PostgresStackRepository {
                 actor,
                 row.try_get("version").map_err(storage)?,
             );
+            let action = if claim.operation == "Rollback" {
+                "rollback"
+            } else {
+                "deployment"
+            };
+            let mut message = format!("Stack {action} completed.");
+            if result.messages.iter().any(|m| {
+                m.event_type == citadel_stacks::StackApplyEventType::SystemMessage
+                    && m.message.as_deref()
+                        == Some(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE)
+            }) {
+                message.push(' ');
+                message.push_str(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE);
+            }
             let info = if claim.operation == "Rollback" {
                 ActivityEventInfo::StackRollback {
                     old_stack: None,
                     new_stack: Some(snapshot),
                     result: StackResultActivitySnapshot {
                         container_ids: container_ids.map(<[String]>::to_vec),
-                        message: Some("Stack rollback completed.".to_owned()),
+                        message: Some(message),
                         resource_bindings: serde_json::to_value(bindings).ok(),
                     },
                 }
@@ -324,7 +339,7 @@ impl PostgresStackRepository {
                     stack: Some(snapshot),
                     result: StackResultActivitySnapshot {
                         container_ids: container_ids.map(<[String]>::to_vec),
-                        message: Some("Stack deployment completed.".to_owned()),
+                        message: Some(message),
                         resource_bindings: serde_json::to_value(bindings).ok(),
                     },
                 }

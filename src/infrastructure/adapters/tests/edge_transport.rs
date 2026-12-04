@@ -927,7 +927,8 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     )
     .with_edge(registry.clone());
     let command = RuntimeDeploymentCommand {
-        deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
+        no_new_privileges: false,
+            deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
         spec: serde_json::from_value(serde_json::json!({"image":{"$type":"External","registryId":Uuid::nil(),"imageTag":"nginx"},"networks":["bridge"]})).unwrap(),
     };
     let cancellation = CancellationToken::new();

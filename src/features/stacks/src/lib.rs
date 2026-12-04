@@ -30,8 +30,8 @@ pub use model::{
     StackReconciliationActionType, StackReconciliationResult, StackReconciliationStatus,
     StackRelease, StackReleaseSource, StackReleaseStatus, StackRuntimeContainer,
     StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot, StackSource, StackSourceFile,
-    StackSpec, StackSpecCommon, StackStateClaim, StackUpdateBehavior, StackUpdateState,
-    StackWebhookConfig, normalize_project_name,
+    StackSpec, StackSpecCommon, StackStateClaim, StackStateRejection, StackUpdateBehavior,
+    StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
 
 pub use commands::{

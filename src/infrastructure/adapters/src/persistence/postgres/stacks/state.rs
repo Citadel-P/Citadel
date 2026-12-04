@@ -175,6 +175,7 @@ impl PostgresStackRepository {
     pub(super) fn release_state_impl<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<citadel_stacks::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -203,6 +204,22 @@ impl PostgresStackRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
+                if let Some(rejected) = rejection.as_ref().filter(|r| r.stack_id == claim.stack_id)
+                {
+                    insert_stack_activity(
+                        &mut tx,
+                        claim.stack_id,
+                        &claim.name,
+                        claim.platform_id,
+                        ActorId::new(claim.actor_id),
+                        ActivityEventInfo::StackOperationRejected {
+                            action: format!("{:?}", rejected.action),
+                            reason: rejected.reason.to_owned(),
+                        },
+                        ActivityStatus::Failure,
+                    )
+                    .await?;
+                }
             }
             tx.commit().await.map_err(storage)?;
             Ok(())

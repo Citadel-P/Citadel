@@ -368,19 +368,31 @@ impl SwarmService for Runtime {
         r: Request<CreateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
         let r = r.into_inner();
-        let spec = super::swarm_spec::managed(
-            r.spec
-                .ok_or_else(|| Status::invalid_argument("Service spec required"))?,
-            r.docker_name,
-            r.labels,
-            None,
-        )?;
+        let request = r
+            .spec
+            .ok_or_else(|| Status::invalid_argument("Service spec required"))?;
+        let admission = serde_json::from_str(&r.workload_admission_json)
+            .map_err(|_| Status::invalid_argument("Platform protections required."))?;
+        let mut spec = super::swarm_spec::managed(request, r.docker_name, r.labels, None)?;
+        let mut findings = citadel_docker::swarm::protections::admit(
+            &mut spec,
+            &admission,
+            self.docker.endpoint(),
+        )
+        .map_err(Status::failed_precondition)?;
+        findings.extend(
+            citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker)
+                .await
+                .map_err(Status::failed_precondition)?,
+        );
         let result = self
             .docker
             .create_swarm_service_authenticated(&spec, Some(&r.registry_auth))
             .await
             .map_err(docker_error)?;
-        mutation(result, None)
+        let mut result = mutation(result, None)?;
+        result.get_mut().warnings.extend(findings);
+        Ok(result)
     }
     async fn update_service(
         &self,
@@ -396,13 +408,28 @@ impl SwarmService for Runtime {
         if live.version.index != r.version_index {
             return Err(Status::failed_precondition("Service version changed"));
         }
-        let spec = super::swarm_spec::managed(
-            r.spec
-                .ok_or_else(|| Status::invalid_argument("Service spec required"))?,
+        let request = r
+            .spec
+            .ok_or_else(|| Status::invalid_argument("Service spec required"))?;
+        let admission = serde_json::from_str(&r.workload_admission_json)
+            .map_err(|_| Status::invalid_argument("Platform protections required."))?;
+        let mut spec = super::swarm_spec::managed(
+            request,
             text(&live.spec, "Name"),
             r.labels,
             Some(live.spec),
         )?;
+        let mut findings = citadel_docker::swarm::protections::admit(
+            &mut spec,
+            &admission,
+            self.docker.endpoint(),
+        )
+        .map_err(Status::failed_precondition)?;
+        findings.extend(
+            citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker)
+                .await
+                .map_err(Status::failed_precondition)?,
+        );
         let result = self
             .docker
             .update_swarm_service_authenticated(
@@ -413,7 +440,9 @@ impl SwarmService for Runtime {
             )
             .await
             .map_err(docker_error)?;
-        mutation(result, Some(r.service_id))
+        let mut result = mutation(result, Some(r.service_id))?;
+        result.get_mut().warnings.extend(findings);
+        Ok(result)
     }
     async fn create_system_service(
         &self,

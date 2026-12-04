@@ -1,0 +1,318 @@
+//! Preflight an existing immutable container on the daemon that owns its mounts.
+use crate::client::DockerClient;
+use citadel_platforms::{
+    RuntimeCapabilityError, RuntimeErrorKind,
+    security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root},
+};
+use serde_json::Value;
+
+fn denied(message: &str) -> RuntimeCapabilityError {
+    RuntimeCapabilityError::new(RuntimeErrorKind::Conflict, message, false)
+}
+impl DockerClient {
+    pub async fn check_existing_container(
+        &self,
+        id: &str,
+        admission: &WorkloadAdmission,
+    ) -> Result<Vec<String>, RuntimeCapabilityError> {
+        let doc = self.inspect_container_document(id).await.map_err(|error| {
+            let error = crate::client::runtime::normalize_docker_error(error);
+            RuntimeCapabilityError::new(
+                error.kind,
+                "Docker could not inspect the container to verify Platform protections.",
+                error.retryable,
+            )
+        })?;
+        if doc["Id"].as_str() != Some(id) {
+            return Err(denied(
+                "Could not verify Platform protections for this container on its owning daemon.",
+            ));
+        }
+        self.admit_existing_container(&doc, admission).await
+    }
+
+    async fn admit_existing_container(
+        &self,
+        doc: &Value,
+        admission: &WorkloadAdmission,
+    ) -> Result<Vec<String>, RuntimeCapabilityError> {
+        let mounts = doc["Mounts"]
+            .as_array()
+            .ok_or_else(|| denied("Docker did not report this container's mounts. Check the container on its owning daemon before retrying."))?;
+        let mut binds = Vec::new();
+        for mount in mounts {
+            match mount["Type"].as_str() {
+                Some("bind") => {
+                    let path = mount["Source"]
+                        .as_str()
+                        .ok_or_else(|| denied("Mounts: Docker did not report the bind source. Recreate the container with an explicit source or a named volume."))?;
+                    binds.push(path.to_owned());
+                    if crate::stacks::exposes_socket(path, self.endpoint())
+                        .map_err(|_| denied("Mounts: Citadel could not verify the bind source. Use a verifiable host path or a named volume."))?
+                    {
+                        return Err(denied(
+                            "Mounts: this container exposes the Docker control socket. Recreate it without that mount.",
+                        ));
+                    }
+                }
+                Some("volume") => {
+                    if !admission.storage.allows(mount["RW"] == false) {
+                        return Err(denied(
+                            "Attaching an existing volume requires Platform Read and Volume Download. Writable mounts also require Volume Write.",
+                        ));
+                    }
+                    let name = mount["Name"]
+                        .as_str()
+                        .ok_or_else(|| denied("Mounts: Docker did not report the mounted volume name. Check the volume attachment on the owning daemon."))?;
+                    let volume = self
+                        .observe_volume(
+                            name,
+                            citadel_platforms::VolumeObservation::ContentProtection,
+                        )
+                        .await
+                        .map_err(|_| denied("Mounts: Citadel could not inspect an attached volume. Verify that it exists and is accessible on the owning daemon."))?;
+                    if volume.content_access_allowed != Some(true) {
+                        return Err(denied(
+                            "A mount uses protected storage or a volume whose backing store could not be verified. Choose a dedicated local application volume.",
+                        ));
+                    }
+                }
+                Some("tmpfs") => {}
+                _ => {
+                    return Err(denied(
+                        "Mounts: Docker did not report a supported mount type. Recreate the container with permitted bind, volume or tmpfs mounts.",
+                    ));
+                }
+            }
+        }
+        if !binds.is_empty() && !admission.storage.use_host_binds {
+            return Err(denied(
+                "Host bind mounts require an administrator to start this container.",
+            ));
+        }
+        self.verify_workload_binds(&binds).await.map_err(denied)?;
+        let policy = admission.effective_policy(
+            doc["Config"]["Labels"]["com.docker.compose.service"].as_str(),
+            chrono::Utc::now(),
+        );
+        if policy.mode == PolicyMode::Disabled {
+            return Ok(vec![]);
+        }
+        let h = &doc["HostConfig"];
+        if !h.is_object() {
+            return Err(denied(
+                "Docker did not report HostConfig. Verify that the owning daemon can inspect the container before retrying.",
+            ));
+        }
+        let support = if policy.restrict_limits {
+            self.info().await.map(|i| i.security).unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let mut findings =
+            policy.limit_violations(h["NanoCpus"].as_i64(), h["Memory"].as_i64(), &support);
+        let mut shared_namespace = false;
+        for (key, namespace, remedy) in [
+            (
+                "NetworkMode",
+                "network",
+                "Choose an isolated Docker network.",
+            ),
+            (
+                "PidMode",
+                "PID",
+                "Remove the shared PID mode when recreating the container.",
+            ),
+            ("IpcMode", "IPC", "Recreate the container with private IPC."),
+            (
+                "UTSMode",
+                "UTS (hostname)",
+                "Remove the shared UTS mode when recreating the container.",
+            ),
+            (
+                "UsernsMode",
+                "user",
+                "Remove the host user namespace override when recreating the container.",
+            ),
+            (
+                "CgroupnsMode",
+                "cgroup",
+                "Recreate the container with --cgroupns=private.",
+            ),
+        ] {
+            let mode = h[key].as_str().unwrap_or_default();
+            let owner = match mode {
+                "host" => "the host",
+                joined if joined.starts_with("container:") => "another container",
+                _ => continue,
+            };
+            shared_namespace = true;
+            if policy.protections.contains(&Protection::HostNamespaces) {
+                findings.push(format!(
+                    "This container shares its {namespace} namespace with {owner} ({key}). {remedy}"
+                ));
+            }
+        }
+        let has_entries = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+        let opts = h["SecurityOpt"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        let nnp = |v: &str| {
+            matches!(
+                v,
+                "no-new-privileges" | "no-new-privileges=true" | "no-new-privileges:true"
+            )
+        };
+        for (rule, violated, message) in [
+            (
+                Protection::Privileged,
+                h["Privileged"] == true,
+                "Privileged mode is enabled. Recreate the container without --privileged.",
+            ),
+            (
+                Protection::HostStorage,
+                !binds.is_empty(),
+                "Replace host bind mounts with managed volumes or tmpfs.",
+            ),
+            (
+                Protection::HostStorage,
+                has_entries(&h["VolumesFrom"]),
+                "Remove inherited mounts (VolumesFrom) and attach the required managed volumes directly.",
+            ),
+            (
+                Protection::HostDevices,
+                has_entries(&h["Devices"]),
+                "Remove host device mappings (Devices) from the container configuration.",
+            ),
+            (
+                Protection::HostDevices,
+                has_entries(&h["DeviceRequests"]),
+                "Remove the container's device requests (DeviceRequests).",
+            ),
+            (
+                Protection::HostDevices,
+                has_entries(&h["DeviceCgroupRules"]),
+                "Remove the container's device access rules (DeviceCgroupRules).",
+            ),
+            (
+                Protection::AdditionalCapabilities,
+                has_entries(&h["CapAdd"]),
+                "Remove added Linux capabilities (CapAdd) from the container configuration.",
+            ),
+            (
+                Protection::ConfinementOverride,
+                opts.clone().any(|v| !nnp(v)),
+                "Remove security options (SecurityOpt) other than no-new-privileges.",
+            ),
+            (
+                Protection::ConfinementOverride,
+                h["Runtime"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && v != "runc"),
+                "Use the standard runc container runtime (Runtime).",
+            ),
+            (
+                Protection::NoNewPrivileges,
+                !opts.clone().any(nnp),
+                "Enable no-new-privileges on the replacement container (--security-opt=no-new-privileges).",
+            ),
+            (
+                Protection::NonRoot,
+                !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
+                "Set the container user to a numeric, non-zero UID.",
+            ),
+            (
+                Protection::ReadOnlyRoot,
+                h["ReadonlyRootfs"] != true,
+                "Recreate the container with a read-only root filesystem (--read-only).",
+            ),
+            (
+                Protection::UnsafeSysctls,
+                h["Sysctls"].as_object().is_some_and(|s| {
+                    s.keys().any(|k| {
+                        shared_namespace
+                            || !matches!(
+                                k.as_str(),
+                                "net.ipv4.ip_unprivileged_port_start"
+                                    | "net.ipv4.ip_local_port_range"
+                                    | "net.ipv4.tcp_syncookies"
+                            )
+                    })
+                }),
+                if shared_namespace {
+                    "Sysctls: remove the sysctl settings or recreate the container with isolated namespaces before using approved network sysctls."
+                } else {
+                    "Sysctls: use only net.ipv4.ip_unprivileged_port_start, net.ipv4.ip_local_port_range or net.ipv4.tcp_syncookies."
+                },
+            ),
+        ] {
+            if violated && policy.protections.contains(&rule) {
+                findings.push(message.into());
+            }
+        }
+        if policy.mode == PolicyMode::Enforced && !findings.is_empty() {
+            return Err(denied(&format!(
+                "Blocked by platform protections. {}",
+                findings.join(" ")
+            )));
+        }
+        Ok(findings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn adopted_container_reports_each_conflict_and_keeps_join_targets_private() {
+        let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
+        let mut admission = WorkloadAdmission::default();
+        let mut doc = json!({
+            "Mounts": [],
+            "HostConfig": {"NetworkMode": "bridge", "IpcMode": "private", "CgroupnsMode": "host"}
+        });
+
+        let error = client
+            .admit_existing_container(&doc, &admission)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, RuntimeErrorKind::Conflict);
+        assert!(
+            error
+                .message
+                .contains("cgroup namespace with the host (CgroupnsMode)")
+        );
+        assert!(error.message.contains("--cgroupns=private"));
+        assert!(error.message.contains("--security-opt=no-new-privileges"));
+        assert!(!error.message.contains("NetworkMode"));
+
+        admission.policy.mode = PolicyMode::Evaluate;
+        doc["HostConfig"]["PidMode"] = json!("container:private-target");
+        let findings = client
+            .admit_existing_container(&doc, &admission)
+            .await
+            .unwrap();
+        assert_eq!(findings.len(), 3);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("PID namespace with another container (PidMode)"))
+        );
+        assert!(findings.iter().all(|f| !f.contains("private-target")));
+
+        admission.policy.mode = PolicyMode::Enforced;
+        doc["HostConfig"] = json!({"NetworkMode":"bridge", "CgroupnsMode":"private", "SecurityOpt":["no-new-privileges:true"]});
+        assert!(
+            client
+                .admit_existing_container(&doc, &admission)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

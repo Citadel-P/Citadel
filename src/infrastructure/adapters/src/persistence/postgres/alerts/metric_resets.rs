@@ -39,7 +39,7 @@ impl PostgresAlertRepository {
             .await?;
         for ordinal in pending {
             let (rule, observation) = locked[(ordinal - 1) as usize];
-            self.process_rule_in(evaluation, rule, observation, None)
+            self.process_rule_in(evaluation, rule, observation, None, observation.resource_id)
                 .await
                 .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
         }

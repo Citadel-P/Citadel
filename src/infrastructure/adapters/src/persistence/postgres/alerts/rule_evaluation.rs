@@ -29,12 +29,15 @@ impl<'a, 'c> RuleEvaluation<'a, 'c> {
 }
 
 impl PostgresAlertRepository {
+    /// Host alerts track counters and cooldown per host while authorizing and
+    /// delivering against the owning Platform. Other observations use their resource ID.
     pub(super) async fn process_rule_in(
         &self,
         evaluation: &mut RuleEvaluation<'_, '_>,
         rule: &AlertRule,
         observation: &AlertObservation,
         receipt: Option<Uuid>,
+        state_resource: Uuid,
     ) -> Result<Option<AlertEvent>, AlertError> {
         let transaction = &mut *evaluation.transaction;
         let instance_update = super::instance_updates::is_instance_update(&observation.alert_type);
@@ -87,7 +90,7 @@ impl PostgresAlertRepository {
             "SELECT consecutivematches,lasttriggeredat,lastobservedat FROM alertrulestates WHERE alertruleid=$1 AND resourceid=$2",
         )
         .bind(rule.id)
-        .bind(observation.resource_id)
+        .bind(state_resource)
         .fetch_optional(&mut **transaction)
         .await
         .map_err(storage)?;
@@ -133,7 +136,7 @@ impl PostgresAlertRepository {
             if state.is_none() || consecutive != 0 {
                 sqlx::query("INSERT INTO alertrulestates(alertruleid,resourceid,consecutivematches,createdbyactorid,lasttriggeredat) VALUES($1,$2,0,$3,$4) ON CONFLICT(alertruleid,resourceid) DO UPDATE SET consecutivematches=0")
                     .bind(rule.id)
-                    .bind(observation.resource_id)
+                    .bind(state_resource)
                     .bind(rule.audit.created_by_actor_id.value())
                     .bind(last_triggered)
                     .execute(&mut **transaction)
@@ -154,7 +157,7 @@ impl PostgresAlertRepository {
         let next_consecutive = consecutive.saturating_add(1);
         sqlx::query("INSERT INTO alertrulestates(alertruleid,resourceid,consecutivematches,createdbyactorid,lasttriggeredat,lastobservedat) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(alertruleid,resourceid) DO UPDATE SET consecutivematches=EXCLUDED.consecutivematches,lastobservedat=EXCLUDED.lastobservedat")
             .bind(rule.id)
-            .bind(observation.resource_id)
+            .bind(state_resource)
             .bind(next_consecutive)
             .bind(rule.audit.created_by_actor_id.value())
             .bind(last_triggered)
@@ -196,7 +199,7 @@ impl PostgresAlertRepository {
             false
         };
         if inserted.is_none() {
-            let refreshed = if instance_update {
+            let refreshed = if instance_update || state_resource != observation.resource_id {
                 sqlx::query("UPDATE alertevents SET info=$2,updatedat=$3 WHERE openincidentkey=$1 AND info::jsonb IS DISTINCT FROM $2::jsonb")
                     .bind(&deduplication_key).bind(&observation.info).bind(observation.observed_at)
                     .execute(&mut **transaction).await.map_err(storage)?.rows_affected() > 0
@@ -212,7 +215,7 @@ impl PostgresAlertRepository {
             "UPDATE alertrulestates SET lasttriggeredat=$3,consecutivematches=0 WHERE alertruleid=$1 AND resourceid=$2",
         )
         .bind(rule.id)
-        .bind(observation.resource_id)
+        .bind(state_resource)
         .bind(observation.observed_at)
         .execute(&mut **transaction)
         .await
@@ -244,7 +247,13 @@ impl PostgresAlertRepository {
             changed: false,
         };
         let event = self
-            .process_rule_in(&mut evaluation, rule, observation, receipt)
+            .process_rule_in(
+                &mut evaluation,
+                rule,
+                observation,
+                receipt,
+                observation.resource_id,
+            )
             .await?;
         let changed = evaluation.changed;
         tx.commit().await.map_err(storage)?;

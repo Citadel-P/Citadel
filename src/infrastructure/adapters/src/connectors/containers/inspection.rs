@@ -51,6 +51,7 @@ impl ContainerInspectionPort for EdgeRuntime {
                 citadel_contracts::citadel::edge::v1::EdgeCommandKind::ContainerProcesses,
                 InspectContainerRequest {
                     container_id: id.into(),
+                    ..Default::default()
                 },
                 cancel,
             )
@@ -70,6 +71,7 @@ impl ContainerInspectionPort for EdgeRuntime {
                 citadel_contracts::citadel::edge::v1::EdgeCommandKind::ContainerInspect,
                 InspectContainerRequest {
                     container_id: id.into(),
+                    ..Default::default()
                 },
                 cancel,
             )

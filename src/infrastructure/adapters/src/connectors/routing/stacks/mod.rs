@@ -104,8 +104,10 @@ impl StackRuntimeRouter {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn apply_local(
         &self,
+        admission: citadel_platforms::security::WorkloadAdmission,
         claim: &StackOperationClaim,
         source: &StackApplySource,
         environment: &[String],
@@ -115,6 +117,7 @@ impl StackRuntimeRouter {
     ) -> Result<StackRuntimeResult, StackError> {
         let common = claim.spec.common();
         citadel_docker::stacks::LocalStackApply {
+            admission,
             docker: "docker".into(),
             endpoint: self.docker.endpoint().clone(),
             project_name: claim.project_name.clone(),
@@ -176,6 +179,78 @@ impl StackRuntimeRouter {
         }
     }
 
+    async fn check_existing(
+        &self,
+        platform: Uuid,
+        stack: Uuid,
+        actor: Uuid,
+        ids: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<(), StackError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let (revision, admission) =
+            crate::persistence::postgres::platforms::security::execution_admission(
+                &self.pool,
+                platform,
+                citadel_primitives::ResourceType::Stack,
+                stack,
+                actor,
+            )
+            .await
+            .map_err(storage)?;
+        let runtime = self
+            .runtime
+            .resolve(platform, None, true, cancel)
+            .await
+            .map_err(agent_error)?;
+        let started = chrono::Utc::now();
+        let mut findings = Vec::new();
+        for id in ids {
+            let result = runtime
+                .check_workload_container(id, &admission, cancel)
+                .await;
+            match result {
+                Ok(items) => findings.extend(items.into_iter().take(64 - findings.len())),
+                Err(e)
+                    if matches!(
+                        e.kind,
+                        citadel_platforms::RuntimeErrorKind::Conflict
+                            | citadel_platforms::RuntimeErrorKind::InvalidRequest
+                    ) =>
+                {
+                    findings.truncate(63);
+                    findings.push("Container start or resume denied. Review the container settings against the Platform policy.".into());
+                    crate::persistence::postgres::platforms::security::record_workload_check(
+                        &self.pool,
+                        platform,
+                        citadel_primitives::ResourceType::Stack,
+                        stack,
+                        revision,
+                        started,
+                        (&findings, &[]),
+                    )
+                    .await
+                    .map_err(storage)?;
+                    return Err(StackError::RuntimeRejected(e.to_string()));
+                }
+                Err(e) => return Err(agent_error(e)),
+            }
+        }
+        crate::persistence::postgres::platforms::security::record_workload_check(
+            &self.pool,
+            platform,
+            citadel_primitives::ResourceType::Stack,
+            stack,
+            revision,
+            started,
+            (&findings, &[]),
+        )
+        .await
+        .map_err(storage)
+    }
+
     async fn compose_container_ids(
         &self,
         platform_id: Uuid,
@@ -233,32 +308,140 @@ impl StackRuntime for StackRuntimeRouter {
         cancellation: &'a CancellationToken,
         progress: Option<&'a citadel_stacks::StackProgress>,
     ) -> BoxFuture<'a, Result<StackRuntimeResult, StackError>> {
-        async move {
-            crate::connectors::routing::resource_copies::verify_destination(&self.pool, &self.runtime, claim.stack_id, claim.platform_id, None, cancellation).await.map_err(StackError::Runtime)?;
+        Box::pin(async move {
+            crate::connectors::routing::resource_copies::verify_destination(
+                &self.pool,
+                &self.runtime,
+                claim.stack_id,
+                claim.platform_id,
+                None,
+                cancellation,
+            )
+            .await
+            .map_err(StackError::Runtime)?;
             validate_stack_execution(claim)?;
+            if claim.spec.common().pre_deploy.is_some() {
+                crate::persistence::postgres::platforms::security::wait_for_prior_policy_write(
+                    &self.pool,
+                    claim.platform_id,
+                )
+                .await
+                .map_err(storage)?;
+            }
+            let checked_at = chrono::Utc::now();
+            let (revision, admission) =
+                crate::persistence::postgres::platforms::security::execution_admission(
+                    &self.pool,
+                    claim.platform_id,
+                    citadel_primitives::ResourceType::Stack,
+                    claim.stack_id,
+                    claim.actor_id,
+                )
+                .await
+                .map_err(storage)?;
             let target = self.platform(claim.platform_id).await?;
             let registry = self.stack_registry(claim.spec.common().registry_id).await?;
-            let result = if target.connector == citadel_platforms::ConnectorKind::Local  {
-                self.apply_local(claim, source, environment, registry.as_ref(), cancellation, progress).await
-            } else if matches!(target.connector, citadel_platforms::ConnectorKind::Agent | citadel_platforms::ConnectorKind::EdgeAgent) {
-                self.agent_for(&target, cancellation).await?.apply_stack(claim, source, environment, registry.as_ref(), cancellation, progress).await.map_err(agent_error)
+            let mut result = if target.connector == citadel_platforms::ConnectorKind::Local {
+                self.apply_local(
+                    admission,
+                    claim,
+                    source,
+                    environment,
+                    registry.as_ref(),
+                    cancellation,
+                    progress,
+                )
+                .await
+            } else if matches!(
+                target.connector,
+                citadel_platforms::ConnectorKind::Agent
+                    | citadel_platforms::ConnectorKind::EdgeAgent
+            ) {
+                self.agent_for(&target, cancellation)
+                    .await?
+                    .apply_stack(
+                        &admission,
+                        claim,
+                        source,
+                        environment,
+                        registry.as_ref(),
+                        cancellation,
+                        progress,
+                    )
+                    .await
+                    .map_err(agent_error)
             } else {
                 Err(StackError::Runtime("Edge Agent Stack mutations are not available until the inbound command transport migrates.".to_owned()))
             }?;
-            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm && result.status == StackReleaseStatus::Healthy {
-                let runtime: Box<dyn PlatformInventoryPort> = if target.connector == citadel_platforms::ConnectorKind::Local {
-                    Box::new(self.docker.clone())
-                } else {
-                    match self.agent_for(&target, cancellation).await? {
-                        crate::connectors::agent::execution::AgentExecutionClient::Direct(agent) => Box::new((*agent).clone()),
-                        crate::connectors::agent::execution::AgentExecutionClient::Edge(session) => Box::new(crate::connectors::edge::EdgeRuntime { session }),
+            let mut requests = Vec::new();
+            result.messages.retain_mut(|item| {
+                if let Some(request) = item.host_request.take() {
+                    if requests.len() < 64 {
+                        requests.push(request);
                     }
-                };
-                tokio::time::timeout(std::time::Duration::from_secs(30), release_resources::capture(&self.pool, claim, runtime.as_ref(), cancellation))
-                    .await.map_err(|_| StackError::Runtime("Timed out recording immutable Swarm release resources.".into()))??;
+                    return false;
+                }
+                true
+            });
+            let mut checked = false;
+            let mut findings = Vec::new();
+            for message in &result.messages {
+                if message.event_type == citadel_stacks::StackApplyEventType::PolicyFinding {
+                    checked = true;
+                    if let Some(reason) = &message.message
+                        && findings.len() < 64
+                    {
+                        findings.push(reason.clone());
+                    }
+                }
+            }
+            if checked {
+                // The runtime has already acted. A reporting failure must not
+                // turn a completed apply into an ambiguous retry.
+                if let Err(e) =
+                    crate::persistence::postgres::platforms::security::record_workload_check(
+                        &self.pool,
+                        claim.platform_id,
+                        citadel_primitives::ResourceType::Stack,
+                        claim.stack_id,
+                        revision,
+                        checked_at,
+                        (&findings, &requests),
+                    )
+                    .await
+                {
+                    tracing::warn!(platform_id=%claim.platform_id,stack_id=%claim.stack_id,error=%e,"Could not record Stack workload assessment");
+                }
+            }
+            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm
+                && result.status == StackReleaseStatus::Healthy
+            {
+                let runtime: Box<dyn PlatformInventoryPort> =
+                    if target.connector == citadel_platforms::ConnectorKind::Local {
+                        Box::new(self.docker.clone())
+                    } else {
+                        match self.agent_for(&target, cancellation).await? {
+                            crate::connectors::agent::execution::AgentExecutionClient::Direct(
+                                agent,
+                            ) => Box::new((*agent).clone()),
+                            crate::connectors::agent::execution::AgentExecutionClient::Edge(
+                                session,
+                            ) => Box::new(crate::connectors::edge::EdgeRuntime { session }),
+                        }
+                    };
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    release_resources::capture(&self.pool, claim, runtime.as_ref(), cancellation),
+                )
+                .await
+                .map_err(|_| {
+                    StackError::Runtime(
+                        "Timed out recording immutable Swarm release resources.".into(),
+                    )
+                })??;
             }
             Ok(result)
-        }.boxed()
+        })
     }
 
     fn observe<'a>(
@@ -419,27 +602,50 @@ impl StackRuntime for StackRuntimeRouter {
         .boxed()
     }
 
-    fn change_state<'a>(
+    fn prepare_state<'a>(
         &'a self,
-        platform_id: Uuid,
-        project_name: &'a str,
-        orchestration: StackOrchestrationMode,
+        claim: &'a citadel_stacks::StackStateClaim,
         action: StackAction,
-        cancellation: &'a CancellationToken,
+        cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
-        async move {
-            if orchestration == StackOrchestrationMode::DockerSwarm {
+        Box::pin(async move {
+            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
                 return Err(StackError::Validation(
-                    "Container state actions are not available for Docker Swarm stacks.".to_owned(),
+                    "Container state actions are unavailable for Swarm Stacks.".into(),
                 ));
             }
-            let target = self.platform(platform_id).await?;
             let ids = self
-                .compose_container_ids(platform_id, project_name)
+                .compose_container_ids(claim.platform_id, &claim.project_name)
                 .await?;
             if ids.is_empty() {
                 return Err(StackError::NotFound);
             }
+            if matches!(
+                action,
+                StackAction::Start | StackAction::Restart | StackAction::Resume
+            ) {
+                self.check_existing(
+                    claim.platform_id,
+                    claim.stack_id,
+                    claim.actor_id,
+                    &ids,
+                    cancel,
+                )
+                .await?;
+            }
+            Ok(ids)
+        })
+    }
+
+    fn change_state<'a>(
+        &'a self,
+        platform_id: Uuid,
+        ids: &'a [String],
+        action: StackAction,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
+        async move {
+            let target = self.platform(platform_id).await?;
             if target.connector == citadel_platforms::ConnectorKind::Local {
                 let command = match action {
                     StackAction::Start => "start",
@@ -461,7 +667,7 @@ impl StackRuntime for StackRuntimeRouter {
                 )
                 .await?;
                 if result.status == StackReleaseStatus::Healthy {
-                    Ok(ids)
+                    Ok(ids.to_vec())
                 } else {
                     Err(StackError::RuntimeRejected(last_message(&result)))
                 }
@@ -475,10 +681,10 @@ impl StackRuntime for StackRuntimeRouter {
                 };
                 self.agent_for(&target, cancellation)
                     .await?
-                    .change_containers_state(&ids, action, cancellation)
+                    .change_containers_state(ids, action, cancellation)
                     .await
                     .map_err(agent_error)?;
-                Ok(ids)
+                Ok(ids.to_vec())
             }
         }
         .boxed()
@@ -513,12 +719,32 @@ impl StackRuntime for StackRuntimeRouter {
     fn reconcile<'a>(
         &'a self,
         platform_id: Uuid,
+        stack_id: Uuid,
+        actor: Uuid,
         drifts: &'a [StackDrift],
         policy: &'a StackDriftPolicy,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<StackReconciliationAction>, StackError>> {
         async move {
             let target = self.platform(platform_id).await?;
+            let ids = drifts
+                .iter()
+                .filter_map(|drift| match drift {
+                    StackDrift::ContainerStopped { container_id, .. }
+                        if policy.auto_start_stopped_containers =>
+                    {
+                        Some(container_id.clone())
+                    }
+                    StackDrift::ContainerPaused { container_id, .. }
+                        if policy.auto_resume_paused_containers =>
+                    {
+                        Some(container_id.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            self.check_existing(platform_id, stack_id, actor, &ids, cancellation)
+                .await?;
             let mut actions = Vec::new();
             for drift in drifts {
                 let selected = match drift {

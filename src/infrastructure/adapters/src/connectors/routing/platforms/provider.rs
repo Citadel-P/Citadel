@@ -4,6 +4,19 @@ use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 impl PlatformRuntimeProvider for PlatformRuntimeRouter {
+    fn request_host_update_check<'a>(
+        &'a self,
+        platform: Uuid,
+        node: Option<&'a str>,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async move {
+            self.resolve(platform, node, true, cancel)
+                .await?
+                .refresh_host_updates(cancel)
+                .await
+        })
+    }
     fn swarm<'a>(
         &'a self,
         platform: Uuid,

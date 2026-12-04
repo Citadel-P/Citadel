@@ -865,6 +865,7 @@ fn config() -> RealtimeConfig {
 
 fn platform(id: Uuid) -> PlatformView {
     PlatformView {
+    policy_revision: None,
         tags: Vec::new(),
         id,
         name: "fixture".to_owned(),

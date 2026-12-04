@@ -80,13 +80,40 @@ impl StackService {
             .claim_state(actor, administrator, &ids, action)
             .await?;
         let cancellation = self.shutdown.child_token();
+        let mut members = Vec::with_capacity(claims.len());
+        for claim in &claims {
+            let result = tokio::time::timeout(
+                self.timeout.min(Duration::from_secs(120)),
+                self.runtime.prepare_state(claim, action, &cancellation),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(StackError::RuntimeRejected(
+                    "Stack preflight timed out.".into(),
+                ))
+            });
+            match result {
+                Ok(ids) => members.push(ids),
+                Err(error) => {
+                    let rejection = match &error {
+                        StackError::RuntimeRejected(reason) => Some(crate::StackStateRejection {
+                            stack_id: claim.stack_id,
+                            action,
+                            reason,
+                        }),
+                        _ => None,
+                    };
+                    self.release_state(&claims, rejection).await?;
+                    return Err(error);
+                }
+            }
+        }
         for (index, claim) in claims.iter().enumerate() {
             let outcome = tokio::time::timeout(
                 self.timeout.min(Duration::from_secs(120)),
                 self.runtime.change_state(
                     claim.platform_id,
-                    &claim.project_name,
-                    orchestration(&claim.platform_type),
+                    &members[index],
                     action,
                     &cancellation,
                 ),
@@ -103,13 +130,13 @@ impl StackService {
                     let ambiguous = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
                     let release_from = if ambiguous { index + 1 } else { index };
                     if release_from < claims.len() {
-                        self.store.release_state(&claims[release_from..]).await?;
+                        self.release_state(&claims[release_from..], None).await?;
                     }
                     return Err(error);
                 }
                 Err(_) => {
                     if index + 1 < claims.len() {
-                        self.store.release_state(&claims[index + 1..]).await?;
+                        self.release_state(&claims[index + 1..], None).await?;
                     }
                     return Err(StackError::Runtime(
                         "The Stack state operation timed out. Citadel will reconcile its runtime outcome."
@@ -117,6 +144,18 @@ impl StackService {
                     ));
                 }
             }
+        }
+        Ok(())
+    }
+
+    async fn release_state(
+        &self,
+        claims: &[crate::StackStateClaim],
+        rejection: Option<crate::StackStateRejection<'_>>,
+    ) -> Result<(), StackError> {
+        self.store.release_state(claims, rejection).await?;
+        for claim in claims {
+            self.notifier.changed(claim.stack_id, "stateChanged");
         }
         Ok(())
     }

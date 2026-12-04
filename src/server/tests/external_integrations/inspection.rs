@@ -103,6 +103,7 @@ pub async fn verify(
         registries: Arc::new(
             citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone()),
         ),
+        security: Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),
         platform_metadata: Arc::new(
             citadel_adapters::persistence::postgres::platforms::PostgresPlatformMetadataRepository::new(
                 pool.clone(),

@@ -375,6 +375,8 @@ mod tests {
                     containers_paused: 0,
                     containers_stopped: 0,
                     api_version: "1.49".into(),
+                    security: Default::default(),
+                    host_updates: None,
                     minimum_api_version: "1.41".into(),
                     agent_version: None,
                     swarm: None,

@@ -1,0 +1,330 @@
+use super::*;
+use citadel_activities::{ActivityEvent, ActivityEventInfo};
+use citadel_platforms::security::{
+    PlatformSecurityRepository, PolicyError, StoredPolicy, WorkloadPolicy,
+};
+use citadel_primitives::{PermissionLevel, ResourceType};
+use sqlx::types::Json;
+
+mod exceptions;
+use citadel_platforms::security::{ExceptionChange, LimitException, WorkloadTarget};
+pub(crate) use exceptions::{execution_admission, workload_storage_access};
+
+pub struct PostgresPlatformSecurity(pub PgPool);
+
+fn storage(e: impl std::fmt::Display) -> PolicyError {
+    PolicyError::Storage(e.to_string())
+}
+
+fn policy_from(row: &PgRow) -> Result<StoredPolicy, PolicyError> {
+    Ok(StoredPolicy {
+        policy: row
+            .try_get::<Json<WorkloadPolicy>, _>("workloadpolicy")
+            .map_err(storage)?
+            .0,
+        revision: row.try_get("policyrevision").map_err(storage)?,
+        changed_at: row.try_get("policychangedat").map_err(storage)?,
+        changed_by: row.try_get("policychangedby").map_err(storage)?,
+    })
+}
+
+// A pre-deploy hook runs on the target and can outlive the dispatch request.
+// Serialize its policy snapshot with edits using the existing durable Stack claim.
+// No transaction or database connection remains held while Docker executes the hook.
+pub(crate) async fn wait_for_prior_policy_write(
+    pool: &PgPool,
+    platform: Uuid,
+) -> Result<(), PolicyError> {
+    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR SHARE")
+        .bind(platform)
+        .fetch_optional(pool)
+        .await
+        .map_err(storage)?
+        .ok_or(PolicyError::NotFound)?;
+    Ok(())
+}
+
+async fn require_hook_idle(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    platform: Uuid,
+    stack: Option<Uuid>,
+) -> Result<(), PolicyError> {
+    let busy: bool = sqlx::query_scalar("SELECT EXISTS (
+        SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id AND s.currentstackreleaseid=r.id
+        WHERE r.platformid=$1 AND ($2::uuid IS NULL OR s.id=$2) AND s.controlstate='Processing'
+        AND r.status='Applying' AND jsonb_typeof(r.spec->'PreDeploy')='object')")
+        .bind(platform).bind(stack).fetch_one(&mut **tx).await.map_err(storage)?;
+    if busy {
+        Err(PolicyError::ApplyingHook)
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) async fn admission_policy(
+    pool: &PgPool,
+    platform: Uuid,
+) -> Result<(StoredPolicy, citadel_platforms::DockerSecurityObservation), PolicyError> {
+    let row = sqlx::query("SELECT workloadpolicy,policyrevision,policychangedat,policychangedby,platformdescriptor->'security' AS support FROM platforms WHERE id=$1")
+        .bind(platform).fetch_optional(pool).await.map_err(storage)?.ok_or(PolicyError::NotFound)?;
+    let support = row
+        .try_get::<Option<Json<citadel_platforms::DockerSecurityObservation>>, _>("support")
+        .map_err(storage)?
+        .unwrap_or_default()
+        .0;
+    Ok((policy_from(&row)?, support))
+}
+
+pub(crate) async fn record_workload_check(
+    pool: &PgPool,
+    platform: Uuid,
+    kind: citadel_primitives::ResourceType,
+    id: Uuid,
+    revision: i64,
+    started: chrono::DateTime<chrono::Utc>,
+    evidence: (&[String], &[citadel_platforms::security::HostRequest]),
+) -> Result<(), PolicyError> {
+    use citadel_primitives::ResourceType;
+    // Column and table names come only from the fixed resource catalog.
+    let (column, table) = match kind {
+        ResourceType::Deployment => ("deploymentid", "deployments"),
+        ResourceType::Stack => (
+            "stackid",
+            "(SELECT s.id,r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.stackid=s.id)",
+        ),
+        ResourceType::SwarmService => ("swarmserviceid", "swarmservices"),
+        _ => return Err(PolicyError::Invalid("Unsupported workload.")),
+    };
+    let (findings, requests) = evidence;
+    let statement = format!("INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests)
+        SELECT p.id,w.id,p.policyrevision,$4,$5,$6 FROM platforms p JOIN {table} w ON w.platformid=p.id
+        WHERE p.id=$1 AND w.id=$2 AND p.policyrevision=$3
+        ON CONFLICT ({column}) DO UPDATE SET platformid=EXCLUDED.platformid,policyrevision=EXCLUDED.policyrevision,
+        evaluatedat=EXCLUDED.evaluatedat,findings=EXCLUDED.findings,hostrequests=EXCLUDED.hostrequests
+        WHERE workloadassessments.evaluatedat<=EXCLUDED.evaluatedat");
+    let result = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+        .bind(platform)
+        .bind(id)
+        .bind(revision)
+        .bind(started)
+        .bind(findings)
+        .bind(Json(requests))
+        .execute(pool)
+        .await
+        .map_err(storage)?;
+    if result.rows_affected() == 0 {
+        return Err(PolicyError::Conflict);
+    }
+    Ok(())
+}
+
+impl PlatformSecurityRepository for PostgresPlatformSecurity {
+    fn exception_workloads(
+        &self,
+        platform: Uuid,
+        actor: ActorId,
+        administrator: bool,
+    ) -> BoxFuture<
+        '_,
+        Result<Vec<citadel_platforms::security::WorkloadExceptionSummary>, PolicyError>,
+    > {
+        Box::pin(async move {
+            let rows = sqlx::query(concat!(
+                include_str!("../enabled_actor_scope.sql"),
+                include_str!("security/exception_workloads.sql")
+            ))
+            .bind(actor.value())
+            .bind(platform)
+            .bind(administrator)
+            .bind(PermissionLevel::Read.accepted_database_levels())
+            .fetch_all(&self.0)
+            .await
+            .map_err(storage)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(citadel_platforms::security::WorkloadExceptionSummary {
+                        id: row.try_get("id").map_err(storage)?,
+                        kind: match row.try_get::<i32, _>("kind").map_err(storage)? {
+                            1 => ResourceType::Deployment,
+                            2 => ResourceType::Stack,
+                            20 => ResourceType::SwarmService,
+                            _ => return Err(storage("Invalid workload kind")),
+                        },
+                        name: row.try_get("name").map_err(storage)?,
+                        expires_at: row.try_get("expiresat").map_err(storage)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn host_requests(
+        &self,
+        target: WorkloadTarget,
+    ) -> BoxFuture<'_, Result<Vec<citadel_platforms::security::HostRequest>, PolicyError>> {
+        Box::pin(async move {
+            let records = sqlx::query_scalar::<_,Json<Vec<_>>>("SELECT hostrequests FROM workloadassessments WHERE platformid=$1 AND COALESCE(deploymentid,stackid,swarmserviceid)=$2 AND CASE WHEN deploymentid IS NOT NULL THEN 1 WHEN stackid IS NOT NULL THEN 2 ELSE 20 END=$3")
+                .bind(target.platform).bind(target.id).bind(target.kind as i32).fetch_optional(&self.0).await.map_err(storage)?;
+            Ok(records.map(|v| v.0).unwrap_or_default())
+        })
+    }
+    fn limit_exceptions(
+        &self,
+        target: WorkloadTarget,
+        actor: Uuid,
+        manage: bool,
+    ) -> BoxFuture<'_, Result<Vec<LimitException>, PolicyError>> {
+        Box::pin(exceptions::list(&self.0, target, actor, manage))
+    }
+    fn change_exception(
+        &self,
+        target: WorkloadTarget,
+        actor: Uuid,
+        revision: i64,
+        change: ExceptionChange,
+    ) -> BoxFuture<'_, Result<(), PolicyError>> {
+        Box::pin(exceptions::change(&self.0, target, actor, revision, change))
+    }
+    fn host_updates<'a>(
+        &'a self,
+        platform: Uuid,
+        node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<citadel_platforms::host_updates::HostUpdates>, PolicyError>>
+    {
+        Box::pin(async move {
+            let value: Option<Json<citadel_platforms::host_updates::HostUpdates>> = if let Some(
+                node,
+            ) = node
+            {
+                sqlx::query_scalar("SELECT r.hostupdates FROM swarmnodeprojections n LEFT JOIN swarmnoderuntimeprojectionstates r USING(platformid,dockernodeid) WHERE n.platformid=$1 AND n.dockernodeid=$2")
+                    .bind(platform).bind(node).fetch_optional(&self.0).await.map_err(storage)?.ok_or(PolicyError::NotFound)?
+            } else {
+                sqlx::query_scalar(
+                "SELECT NULLIF(platformdescriptor::jsonb->'hostUpdates','null'::jsonb) FROM platforms WHERE id=$1")
+                .bind(platform).fetch_optional(&self.0).await.map_err(storage)?.ok_or(PolicyError::NotFound)?
+            };
+            Ok(value.map(|v| v.0))
+        })
+    }
+
+    fn findings(
+        &self,
+        platform: Uuid,
+        actor: ActorId,
+        administrator: bool,
+    ) -> BoxFuture<'_, Result<citadel_platforms::security::WorkloadFindings, PolicyError>> {
+        Box::pin(async move {
+            use citadel_primitives::{PermissionLevel, ResourceType};
+            let rows = sqlx::query(concat!(
+                include_str!("../enabled_actor_scope.sql"),
+                include_str!("assessment_list.sql")
+            ))
+            .bind(actor.value())
+            .bind(platform)
+            .bind(administrator)
+            .bind(PermissionLevel::Read.accepted_database_levels())
+            .fetch_all(&self.0)
+            .await
+            .map_err(storage)?;
+            let unevaluated = rows[0].try_get("unevaluated").map_err(storage)?;
+            let mut items = Vec::new();
+            for row in rows {
+                let Some(resource_id) = row.try_get::<Option<Uuid>, _>("id").map_err(storage)?
+                else {
+                    continue;
+                };
+                items.push(citadel_platforms::security::WorkloadFinding {
+                    resource_id,
+                    resource_type: match row.try_get::<i32, _>("kind").map_err(storage)? {
+                        1 => ResourceType::Deployment,
+                        20 => ResourceType::SwarmService,
+                        2 => ResourceType::Stack,
+                        _ => return Err(storage("Invalid workload kind")),
+                    },
+                    name: row.try_get("name").map_err(storage)?,
+                    revision: row.try_get("policyrevision").map_err(storage)?,
+                    evaluated_at: row.try_get("evaluatedat").map_err(storage)?,
+                    reasons: row.try_get("findings").map_err(storage)?,
+                });
+            }
+            Ok(citadel_platforms::security::WorkloadFindings { items, unevaluated })
+        })
+    }
+
+    fn read_policy(&self, platform: Uuid) -> BoxFuture<'_, Result<StoredPolicy, PolicyError>> {
+        Box::pin(async move { admission_policy(&self.0, platform).await.map(|p| p.0) })
+    }
+
+    fn workload_policy(
+        &self,
+        platform: Uuid,
+        kind: citadel_primitives::ResourceType,
+        workload: Uuid,
+    ) -> BoxFuture<'_, Result<StoredPolicy, PolicyError>> {
+        use citadel_primitives::ResourceType;
+        Box::pin(async move {
+            let query = match kind {
+                ResourceType::Deployment => {
+                    "SELECT p.workloadpolicy,p.policyrevision,p.policychangedat,p.policychangedby FROM platforms p JOIN deployments d ON d.platformid=p.id WHERE p.id=$1 AND d.id=$2"
+                }
+                ResourceType::SwarmService => {
+                    "SELECT p.workloadpolicy,p.policyrevision,p.policychangedat,p.policychangedby FROM platforms p JOIN swarmservices s ON s.platformid=p.id WHERE p.id=$1 AND s.id=$2"
+                }
+                ResourceType::Stack => {
+                    "SELECT p.workloadpolicy,p.policyrevision,p.policychangedat,p.policychangedby FROM platforms p JOIN stackreleases r ON r.platformid=p.id JOIN stacks s ON s.currentstackreleaseid=r.id AND r.stackid=s.id WHERE p.id=$1 AND s.id=$2"
+                }
+                _ => return Err(PolicyError::NotFound),
+            };
+            let row = sqlx::query(query)
+                .bind(platform)
+                .bind(workload)
+                .fetch_optional(&self.0)
+                .await
+                .map_err(storage)?
+                .ok_or(PolicyError::NotFound)?;
+            policy_from(&row)
+        })
+    }
+
+    fn replace_policy(
+        &self,
+        platform: Uuid,
+        revision: i64,
+        actor: Uuid,
+        policy: WorkloadPolicy,
+    ) -> BoxFuture<'_, Result<StoredPolicy, PolicyError>> {
+        Box::pin(async move {
+            policy.validate().map_err(PolicyError::Invalid)?;
+            let mut tx = self.0.begin().await.map_err(storage)?;
+            let before = sqlx::query("SELECT name,workloadpolicy,policyrevision,policychangedat,policychangedby FROM platforms WHERE id=$1 FOR UPDATE")
+                .bind(platform).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(PolicyError::NotFound)?;
+            let previous = policy_from(&before)?;
+            if previous.revision != revision {
+                return Err(PolicyError::Conflict);
+            }
+            if previous.policy == policy {
+                return Ok(previous);
+            }
+            require_hook_idle(&mut tx, platform, None).await?;
+            let row = sqlx::query("UPDATE platforms SET workloadpolicy=$2,policyrevision=policyrevision+1,policychangedat=now(),policychangedby=$3 WHERE id=$1 RETURNING workloadpolicy,policyrevision,policychangedat,policychangedby")
+                .bind(platform).bind(Json(&policy)).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
+            let after = policy_from(&row)?;
+            let event = ActivityEvent::new_platform_event(
+                platform,
+                before.try_get("name").map_err(storage)?,
+                ActorId::new(actor),
+                ActivityEventInfo::PlatformProtectionsChanged {
+                    previous: serde_json::to_value(previous.policy).map_err(storage)?,
+                    policy: serde_json::to_value(policy).map_err(storage)?,
+                },
+                chrono::Utc::now(),
+            )
+            .map_err(storage)?;
+            crate::persistence::postgres::activities::store::insert_activity(&mut tx, &event)
+                .await
+                .map_err(storage)?;
+            tx.commit().await.map_err(storage)?;
+            Ok(after)
+        })
+    }
+}

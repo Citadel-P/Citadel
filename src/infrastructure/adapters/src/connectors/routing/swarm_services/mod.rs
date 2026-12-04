@@ -198,6 +198,50 @@ impl SwarmServiceRuntimeRouter {
         Ok(hash)
     }
 
+    async fn admit_spec(
+        &self,
+        claim: &ServiceOperationClaim,
+        spec: &mut Value,
+    ) -> Result<(citadel_platforms::security::WorkloadAdmission, Vec<String>), SwarmServiceError>
+    {
+        use crate::persistence::postgres::platforms::security::{
+            execution_admission, record_workload_check,
+        };
+        let started = chrono::Utc::now();
+        let (revision, admission) = execution_admission(
+            &self.pool,
+            claim.platform_id,
+            citadel_primitives::ResourceType::SwarmService,
+            claim.id,
+            claim.actor_id,
+        )
+        .await
+        .map_err(storage)?;
+        let evaluation =
+            citadel_docker::swarm::protections::admit(spec, &admission, self.docker.endpoint());
+        if admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled {
+            // Only persist diagnostics produced by the typed admission checks.
+            let reasons = match &evaluation {
+                Ok(reasons) => reasons.as_slice(),
+                Err(reason) => std::slice::from_ref(reason),
+            };
+            record_workload_check(
+                &self.pool,
+                claim.platform_id,
+                citadel_primitives::ResourceType::SwarmService,
+                claim.id,
+                revision,
+                started,
+                (reasons, &[]),
+            )
+            .await
+            .map_err(storage)?;
+        }
+        Ok((
+            admission,
+            evaluation.map_err(SwarmServiceError::Validation)?,
+        ))
+    }
     async fn mutate_local(
         &self,
         claim: &ServiceOperationClaim,
@@ -221,6 +265,8 @@ impl SwarmServiceRuntimeRouter {
             force_increment,
             existing.as_ref().map(|value| &value.spec),
         );
+        let (admission, mut findings) = self.admit_spec(claim, &mut spec).await?;
+        findings.extend(tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled), result = citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker) => result.map_err(SwarmServiceError::Validation)?, });
         let target_hash = self.record_target(claim, &spec).await?;
         let response = if let Some(existing) = &existing {
             tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
@@ -241,16 +287,17 @@ impl SwarmServiceRuntimeRouter {
                     "Docker did not return an ID for the Service mutation.".to_owned(),
                 )
             })?;
-        let warnings = response
-            .get("Warnings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        findings.extend(
+            response
+                .get("Warnings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
         let observed=tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.inspect_swarm_service(&service_id)=>result}.map_err(runtime)?;
-        let mut result = observed_result(observed, warnings, true);
+        let mut result = observed_result(observed, findings, true);
         result.rollout_complete &= result.runtime_hash == target_hash;
         Ok(result)
     }
@@ -273,7 +320,7 @@ impl SwarmServiceRuntimeRouter {
         } else {
             None
         };
-        let target_spec = docker_spec(
+        let mut target_spec = docker_spec(
             &claim.spec,
             &claim.docker_name,
             claim.id,
@@ -282,6 +329,7 @@ impl SwarmServiceRuntimeRouter {
             i64::from(force_increment),
             current.as_ref(),
         );
+        let (admission, _) = self.admit_spec(claim, &mut target_spec).await?;
         let target_hash = self.record_target(claim, &target_spec).await?;
         let mut labels = std::collections::HashMap::from([
             (MANAGED_LABEL.to_owned(), "true".to_owned()),
@@ -290,10 +338,12 @@ impl SwarmServiceRuntimeRouter {
         ]);
         labels.extend(claim.spec.labels.clone());
         let spec = proto_spec(&claim.spec, image, force_increment);
+        let workload_admission_json = serde_json::to_string(&admission).map_err(storage)?;
         let response = if let Some(service_id) = &claim.docker_service_id {
             agent
                 .update_managed_swarm_service(
                     UpdateManagedSwarmServiceRequest {
+                        workload_admission_json,
                         operation_id: claim.operation_id.to_string(),
                         service_id: service_id.clone(),
                         version_index: claim
@@ -311,6 +361,7 @@ impl SwarmServiceRuntimeRouter {
             agent
                 .create_managed_swarm_service(
                     CreateManagedSwarmServiceRequest {
+                        workload_admission_json,
                         operation_id: claim.operation_id.to_string(),
                         docker_name: claim.docker_name.clone(),
                         spec: Some(spec),
@@ -508,7 +559,7 @@ fn docker_spec(
         .and_then(|value| value.pointer("/TaskTemplate/ForceUpdate"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let container = json!({"Image":image,"Command":spec.command,"Args":spec.arguments,"Env":spec.environment,"User":spec.user,"Dir":spec.working_directory,"StopGracePeriod":spec.stop_grace_period_nanoseconds,
+    let container = json!({"Image":image,"Command":spec.command,"Args":spec.arguments,"Env":spec.environment,"User":spec.user,"ReadOnly":spec.read_only_root,"Dir":spec.working_directory,"StopGracePeriod":spec.stop_grace_period_nanoseconds,
         "Healthcheck":spec.health_check.as_ref().map(|value|json!({"Test":value.test,"Interval":value.interval_nanoseconds,"Timeout":value.timeout_nanoseconds,"Retries":value.retries,"StartPeriod":value.start_period_nanoseconds})),
         "Mounts":spec.mounts.iter().map(|value|json!({"Type":match value.kind{MountKind::Bind=>"bind",MountKind::Tmpfs=>"tmpfs",MountKind::Volume=>"volume"},"Source":value.source,"Target":value.target,"ReadOnly":value.read_only})).collect::<Vec<_>>(),
         "Secrets":spec.secrets.iter().map(|value|json!({"SecretID":value.secret_id,"SecretName":value.secret_name,"File":{"Name":value.target_name,"UID":"0","GID":"0","Mode":292}})).collect::<Vec<_>>(),
@@ -552,6 +603,7 @@ fn proto_spec(
         arguments: spec.arguments.clone(),
         environment: spec.environment.clone(),
         user: spec.user.clone().unwrap_or_default(),
+        read_only_root: spec.read_only_root,
         working_directory: spec.working_directory.clone().unwrap_or_default(),
         health_check: spec
             .health_check
@@ -792,6 +844,7 @@ mod tests {
     #[test]
     fn docker_spec_uses_valid_file_defaults_and_restart_condition() {
         let mut spec = minimal_spec();
+        spec.read_only_root = true;
         spec.secrets.push(SwarmServiceSecretReference {
             secret_id: "secret-id".to_owned(),
             secret_name: "secret".to_owned(),
@@ -819,6 +872,10 @@ mod tests {
             None,
         );
 
+        assert_eq!(
+            payload.pointer("/TaskTemplate/ContainerSpec/ReadOnly"),
+            Some(&json!(true))
+        );
         assert_eq!(
             payload.pointer("/TaskTemplate/RestartPolicy/Condition"),
             Some(&json!("on-failure"))
@@ -848,6 +905,7 @@ mod tests {
             environment: Vec::new(),
             labels: BTreeMap::new(),
             user: None,
+            read_only_root: false,
             working_directory: None,
             health_check: None,
             stop_grace_period_nanoseconds: None,

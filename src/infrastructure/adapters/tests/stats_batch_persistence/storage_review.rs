@@ -156,6 +156,7 @@ async fn swarm_manager_handover_reuses_a_verified_physical_task_with_both_projec
     )
     .unwrap();
     let info = RuntimePlatformInfo {
+        host_updates: None,
         daemon_id: "daemon-n".into(),
         server_version: "29".into(),
         operating_system: "Linux".into(),
@@ -168,6 +169,7 @@ async fn swarm_manager_handover_reuses_a_verified_physical_task_with_both_projec
         containers_paused: 0,
         containers_stopped: 0,
         api_version: "1.49".into(),
+        security: Default::default(),
         minimum_api_version: "1.24".into(),
         agent_version: None,
         swarm: Some(RuntimeSwarmInfo {

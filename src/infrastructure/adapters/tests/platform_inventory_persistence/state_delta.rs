@@ -388,6 +388,7 @@ async fn operation_finish_and_stale_recovery_create_parent_activities_once() {
     impl ContainerMutationRuntime for ExitedRuntime {
         fn mutate<'a>(
             &'a self,
+            _: citadel_primitives::ActorId,
             _: &'a citadel_platforms::containers::ContainerTarget,
             _: ContainerAction,
             _: &'a CancellationToken,
@@ -734,6 +735,7 @@ async fn inspection_fence_and_standalone_finish_avoid_stale_state_and_parent_tab
         .unwrap();
     assert_eq!(state, "Exited");
     let claim = ContainerClaim {
+        previous_stop_requests: vec![],
         operation_id: operation,
         started_at: 1,
         targets: vec![target],

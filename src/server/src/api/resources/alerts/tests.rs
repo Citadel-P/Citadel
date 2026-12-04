@@ -182,6 +182,18 @@ fn event_view_preserves_runtime_details_and_native_actor_type() {
         created_at: now,
         updated_at: now,
     };
+    for kind in [
+        "PlatformHostSecurityUpdatesAvailable",
+        "PlatformHostUpdateChecksStale",
+    ] {
+        let mut host_alert = event.clone();
+        host_alert.alert_type = kind.into();
+        let path = format!("/platforms/edit/{}#security", event.resource_id.unwrap());
+        assert_eq!(
+            AlertEventView::try_from(host_alert).unwrap().resource_path,
+            Some(path)
+        );
+    }
     for kind in ["CoreUpdateAvailable", "AgentUpdatesAvailable"] {
         let mut update = event.clone();
         update.alert_type = kind.into();

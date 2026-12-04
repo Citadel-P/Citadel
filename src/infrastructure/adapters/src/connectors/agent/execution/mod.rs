@@ -128,6 +128,26 @@ impl AgentExecutionClient {
         Ok(info.agent_runtime_image)
     }
 
+    pub async fn verify_bind_sources(
+        &self,
+        sources: Vec<String>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
+        let req = citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest { sources };
+        match self {
+            Self::Direct(client) => client.verify_bind_sources(req, cancellation).await,
+            Self::Edge(session) => {
+                unary(
+                    session,
+                    EdgeCommandKind::DeploymentVerifyBindSources,
+                    req,
+                    cancellation,
+                )
+                .await
+            }
+        }
+    }
+
     pub async fn apply_deployment(
         &self,
         command: &citadel_deployments::RuntimeDeploymentCommand,
@@ -152,8 +172,10 @@ impl AgentExecutionClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_stack(
         &self,
+        admission: &citadel_platforms::security::WorkloadAdmission,
         claim: &citadel_stacks::StackOperationClaim,
         source: &citadel_stacks::StackApplySource,
         environment: &[String],
@@ -164,7 +186,15 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .apply_stack(claim, source, environment, registry, cancellation, progress)
+                    .apply_stack(
+                        admission,
+                        claim,
+                        source,
+                        environment,
+                        registry,
+                        cancellation,
+                        progress,
+                    )
                     .await
             }
             Self::Edge(session) => {
@@ -172,6 +202,7 @@ impl AgentExecutionClient {
                     session,
                     EdgeCommandKind::StackApplyStream,
                     crate::connectors::agent::client::workloads::stack_request(
+                        admission,
                         claim,
                         source,
                         environment,

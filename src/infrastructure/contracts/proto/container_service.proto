@@ -56,6 +56,7 @@ message ContainersStatsResponse {
 }
 
 message InspectContainerRequest {
+    optional string workload_admission_json = 2;
     string containerId = 1;
 }
 

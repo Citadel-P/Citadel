@@ -16,6 +16,22 @@ impl TryFrom<wire::SystemInfo> for DockerInfo {
     type Error = DockerError;
     fn try_from(v: wire::SystemInfo) -> Result<Self, Self::Error> {
         Ok(Self {
+            security: citadel_platforms::DockerSecurityObservation {
+                kernel_version: v.kernel_version,
+                cgroup_version: v.cgroup_version.map(|value| match value {
+                    wire::system_info::CgroupVersion::Variant1 => "1".into(),
+                    wire::system_info::CgroupVersion::Variant2 => "2".into(),
+                }),
+                cgroup_driver: v.cgroup_driver.map(|value| match value {
+                    wire::system_info::CgroupDriver::Systemd => "systemd".into(),
+                    wire::system_info::CgroupDriver::Cgroupfs => "cgroupfs".into(),
+                    wire::system_info::CgroupDriver::None => "none".into(),
+                }),
+                cpu_cfs_quota: v.cpu_cfs_quota,
+                memory_limit: v.memory_limit,
+                security_options: v.security_options,
+                authorization_plugins: v.plugins.and_then(|p| p.authorization),
+            },
             hostname: v.name.unwrap_or_default(),
             server_version: v.server_version.unwrap_or_default(),
             driver: v.driver.unwrap_or_default(),

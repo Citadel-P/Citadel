@@ -30,6 +30,7 @@ pub use vocabulary::{AlertResourceType, AlertSeverity, AlertType};
 #[cfg(test)]
 mod tests;
 
+pub mod host_updates;
 pub mod platform_metrics;
 pub mod update_resolution;
 

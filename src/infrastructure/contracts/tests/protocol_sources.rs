@@ -20,32 +20,32 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "78a0b999195399f3fedf18ba49f86902438e718ced499c958430338719329fd1",
+            "2403cb1ac63963b3c1e9d1b71ff4f73111b6df498f803c4fbf38822a3d25dd1d",
         ),
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "3df9c2f861431bcf7dac2c20cb4932ff100c05989dc36206b3474011ca9305b9",
+            "6bd8f4301fa474e760f8265307b98c6bfb37ce67a5736bd1032ba6ebde72501c",
         ),
         (
             "platform_service.proto",
             include_str!("../proto/platform_service.proto"),
-            "efe4795c779abb7c485aaea7b790206d380309cf2304e4b9e9976cda86d364b1",
+            "fda967113675c76d25bb5b8d2303ed130f995afb3c37bacef8248678f1ffb623",
         ),
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "57fe33f22bf8afafd764500c389cbb4e0a7284175f789279c392cc45e4d43934",
+            "90079b1ed6791afa9d90a111d16c19e27e30add4c651c2b612f8bc664bf5e07b",
         ),
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "df073b4604ff9f8242535ba6661f37e3f811b36a67c9b84da2a4256bb9720cbc",
+            "2d6d1e7553c4d5c58fb5919c3854834b546410a04b060ce0706dca182de7ebd1",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "4deb6439dccc4d2e659af7be12f81c90969fa165bbc9cf7f35a5b66dca89f9de",
+            "47df5c77a2680d36ac45e094633eb36c34e6235c240bdaadc0e8826382387bfb",
         ),
         (
             "image_service.proto",
@@ -65,7 +65,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "994ef109395cfaf35d4491ab1fdd8931829fe3665dd4ba38670277285471dfbe",
+            "3adeea9f2b6db0d187e9eb2aebe4e69241d442bccc6a07a3798766e3f7e70f8e",
         ),
     ];
     for (name, source, expected) in sources {
@@ -80,6 +80,24 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         );
     }
     assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+}
+
+#[test]
+fn missing_platform_security_observations_do_not_imply_successful_checks() {
+    use citadel_contracts::citadel::edge::v1::EdgeCommandKind;
+    use citadel_contracts::citadel::shared_models::v1::{
+        InspectContainerResponse, PlatformInfoResponse,
+    };
+    use prost::Message;
+
+    let info = PlatformInfoResponse::decode(&[][..]).unwrap();
+    assert!(info.security.is_none());
+    assert!(info.host_updates.is_none());
+    let container = InspectContainerResponse::decode(&[][..]).unwrap();
+    assert!(!container.admission_evaluated);
+    assert!(container.admission_findings.is_empty());
+    assert_eq!(EdgeCommandKind::PlatformRefreshHostUpdates as i32, 123);
+    assert_eq!(EdgeCommandKind::DeploymentVerifyBindSources as i32, 124);
 }
 
 // The accepted additions use new field numbers and preserve old-peer defaults.

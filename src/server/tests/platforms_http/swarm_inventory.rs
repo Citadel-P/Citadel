@@ -22,7 +22,7 @@ pub(super) async fn fixture_swarm() -> (Fixture, Arc<Mutex<DockerState>>) {
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(&f.docker_socket).await;
     let cluster = format!("cluster-{}", f.platform_id);
-    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','clusterId',$2::text,'nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE swarmsecretprojections SET servicenames='[]' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)

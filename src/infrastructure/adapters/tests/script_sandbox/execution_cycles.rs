@@ -19,6 +19,7 @@ async fn repeated_stack_build_and_deno_cycles_release_execution_resources() {
         &executable,
         r#"#!/bin/sh
 set -eu
+case " $* " in *' config --format json '*) echo '{"services":{}}'; exit 0;; esac
 if [ "$1" = build ]; then
     (head -c 2097152 /dev/zero | tr '\0' x) &
     (head -c 2097152 /dev/zero | tr '\0' y >&2) &
@@ -78,6 +79,13 @@ fi
                 source.env_file_paths.push("settings.env".into());
             }
             let runtime = LocalStackApply {
+                admission: citadel_platforms::security::WorkloadAdmission {
+                    policy: citadel_platforms::security::WorkloadPolicy {
+                        mode: citadel_platforms::security::PolicyMode::Evaluate,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 docker: executable.to_str().unwrap().into(),
                 endpoint: "unix:///fixture-no-daemon.sock".parse().unwrap(),
                 project_name: format!("fixture-{cycle}"),

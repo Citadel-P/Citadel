@@ -79,7 +79,7 @@ impl PostgresContainerAdoption {
             )
             .map_err(|_| DeploymentError::Runtime("Invalid Container inspection.".into()))?,
             Runtime::Edge(edge) => {
-                let response:citadel_contracts::citadel::shared_models::v1::InspectContainerResponse=crate::connectors::agent::execution::unary(&edge.session,citadel_contracts::citadel::edge::v1::EdgeCommandKind::ContainerInspect,citadel_contracts::citadel::containers::v1::InspectContainerRequest{container_id:target.docker_id.clone()},cancel).await.map_err(runtime_error)?;
+                let response:citadel_contracts::citadel::shared_models::v1::InspectContainerResponse=crate::connectors::agent::execution::unary(&edge.session,citadel_contracts::citadel::edge::v1::EdgeCommandKind::ContainerInspect,citadel_contracts::citadel::containers::v1::InspectContainerRequest{container_id:target.docker_id.clone(),..Default::default()},cancel).await.map_err(runtime_error)?;
                 serde_json::to_value(response)
                     .map_err(|_| DeploymentError::Runtime("Invalid Container inspection.".into()))?
             }

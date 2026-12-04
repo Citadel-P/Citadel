@@ -8,6 +8,9 @@ const CONTAINER_START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Inputs are already in Docker units. The boundaries retain field presence
 /// and resolve deployment ownership before constructing this configuration.
 pub struct CreateConfig<'a> {
+    pub run_as_uid: Option<u32>,
+    pub read_only_root: bool,
+    pub no_new_privileges: bool,
     pub image: &'a str,
     pub labels: std::collections::BTreeMap<String, String>,
     pub command: Option<&'a [String]>,
@@ -46,13 +49,29 @@ impl CreateConfig<'_> {
             .iter()
             .map(|name| (name.clone(), json!({})))
             .collect::<Map<_, _>>();
-        Ok(
-            json!({"Image":self.image,"Labels":self.labels,"Cmd":self.command,"Env":self.environment,
+        let mut body = json!({"Image":self.image,"Labels":self.labels,"Cmd":self.command,"Env":self.environment,
             "StopSignal":self.stop_signal,"StopTimeout":self.stop_timeout,"ExposedPorts":exposed,
             "HostConfig":{"PortBindings":bindings,"Mounts":mounts,"Memory":self.memory,
                 "NanoCpus":self.nano_cpus,"RestartPolicy":self.restart.map(|v|json!({"Name":v}))},
-            "NetworkingConfig":{"EndpointsConfig":endpoints}}),
-        )
+            "NetworkingConfig":{"EndpointsConfig":endpoints}});
+        if self.networks.iter().any(|name| name == "host") {
+            if self.networks.len() != 1 {
+                return Err(DeploymentError::Validation(
+                    "Host networking must be the only network.".into(),
+                ));
+            }
+            body["HostConfig"]["NetworkMode"] = json!("host");
+        }
+        if let Some(uid) = self.run_as_uid {
+            body["User"] = json!(uid.to_string());
+        }
+        if self.read_only_root {
+            body["HostConfig"]["ReadonlyRootfs"] = json!(true);
+        }
+        if self.no_new_privileges {
+            body["HostConfig"]["SecurityOpt"] = json!(["no-new-privileges:true"]);
+        }
+        Ok(body)
     }
 }
 

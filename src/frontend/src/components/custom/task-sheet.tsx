@@ -267,6 +267,7 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
               resourceType={event.resourceType}
               resourceId={event.resourceId ?? ''}
               resourceName={event.resourceName}
+              resourcePath={event.resourcePath}
             />
             <div className="flex flex-row gap-4">
               <AlertEventActions
@@ -294,7 +295,7 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
           </DetailSection>
         )}
         <MonacoEditor
-          value={serializeData(data!.data.info)}
+          value={serializeData(event.info)}
           filename={`alert-event-info-${event.id}.json`}
           className="my-0 mx-0 min-h-55"
           title="Info"
@@ -470,6 +471,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
+  DeploymentOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
   DeploymentRenamed: (info) => (
@@ -632,6 +634,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       </div>
     );
   },
+  StackOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   StackDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftDetected: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftResolved: (info) => <KeyValueBlock label="Resolved drift fingerprint" value={info.previousFingerprint} />,
@@ -772,6 +775,10 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   PlatformCreated: (info, activity) => (
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Initial configuration" />
+  ),
+
+  PlatformProtectionsChanged: (info) => (
+    <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
   ),
 
   PlatformDeleted: (info, activity) => (
@@ -937,6 +944,8 @@ export function ActivityAlertZone({
     | InfoOf<'GitRepoPulled'>
     | InfoOf<'GitRepoCloned'>
     | InfoOf<'DeploymentApplied'>
+    | InfoOf<'DeploymentOperationRejected'>
+    | InfoOf<'StackOperationRejected'>
     | InfoOf<'StackApplied'>
     | InfoOf<'StackRollback'>
     | null
@@ -954,7 +963,7 @@ export function ActivityAlertZone({
       date={date}
       action={action}
       type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'}>
-      <span className="whitespace-pre-wrap break-words">{info.result?.message}</span>
+      <span className="whitespace-pre-wrap break-words">{'reason' in info ? info.reason : info.result?.message}</span>
     </AlertMessage>
   );
 }

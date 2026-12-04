@@ -1,4 +1,10 @@
 //! Shared local Compose/Swarm execution with no database or Core routing dependency.
+mod engine_access;
+mod environment;
+mod source_access;
+pub use engine_access::exposes_socket;
+mod protections;
+
 use crate::client::DockerEndpoint;
 use citadel_stacks::{
     StackApplyEventType, StackApplySource, StackCommand, StackError, StackOrchestrationMode,
@@ -20,14 +26,8 @@ impl Drop for TransientDirectory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-struct TransientFile(PathBuf);
-impl Drop for TransientFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 pub struct LocalStackApply {
+    pub admission: citadel_platforms::security::WorkloadAdmission,
     pub docker: String,
     pub endpoint: DockerEndpoint,
     pub project_name: String,
@@ -95,17 +95,30 @@ impl LocalStackApply {
                 "Compose conversion requires Swarm orchestration.".into(),
             ));
         }
-        let environment = docker_environment(&self.endpoint, environment)?;
-        let environment = environment.as_slice();
+        let files = source
+            .env_file_paths
+            .iter()
+            .map(|path| resolve_source_path(root, path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let working_directory = resolve_source_path(root, &source.working_directory)?;
+        source_access::input_paths(&files, &working_directory, root).await?;
+        let (mut contents, mut entries) = environment::repository_inputs(&files).await?;
+        entries.extend_from_slice(environment);
+        let (_, native) = environment::inputs(&entries)?;
+        contents.push_str(&environment::inputs(environment)?.0);
+        let private = tempfile::tempdir().map_err(runtime_io)?;
+        let mut process_env = docker_environment(&self.endpoint, &[])?;
+        process_env.push(format!("HOME={}", private.path().display()));
+        process_env.push(format!("DOCKER_CONFIG={}", private.path().display()));
+        process_env.push("COMPOSE_DISABLE_ENV_FILE=1".into());
+        if swarm {
+            process_env.extend(native);
+        }
+        let hook_env = [entries.as_slice(), process_env.as_slice()].concat();
+        let environment = process_env.as_slice();
         async {
-            let working_directory = resolve_source_path(root, &source.working_directory)?;
             let compose_paths = source
                 .compose_paths
-                .iter()
-                .map(|path| resolve_source_path(root, path))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut env_paths = source
-                .env_file_paths
                 .iter()
                 .map(|path| resolve_source_path(root, path))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -114,29 +127,13 @@ impl LocalStackApply {
                 .as_deref()
                 .map(|path| resolve_source_path(root, path))
                 .transpose()?;
-            let generated_env = root.join(".citadel/environment.env");
-            let _env_cleanup = TransientFile(generated_env.clone());
-            let _credentials_cleanup = TransientDirectory(root.join(".citadel/docker"));
-            if !environment.is_empty() {
-                let mut contents = environment.join("\n");
-                contents.push('\n');
-                if let Some(parent) = generated_env.parent() {
-                    tokio::fs::create_dir_all(parent)
-                        .await
-                        .map_err(runtime_io)?;
-                }
-                tokio::fs::write(&generated_env, contents)
-                    .await
-                    .map_err(runtime_io)?;
-                set_private_file(&generated_env).await?;
-                env_paths.push(generated_env);
-            }
+            let generated_env = private.path().join("environment.env");
+            tokio::fs::write(&generated_env, contents)
+                .await
+                .map_err(runtime_io)?;
+            let env_paths = [generated_env];
             let docker_config = if let Some(registry) = registry {
-                let directory = root.join(".citadel/docker");
-                tokio::fs::create_dir_all(&directory)
-                    .await
-                    .map_err(runtime_io)?;
-                set_private_directory(&directory).await?;
+                let directory = private.path().to_owned();
                 let config = serde_json::to_vec(&serde_json::json!({
                     "auths": {
                         registry.0: { "auth": registry.1 }
@@ -156,7 +153,7 @@ impl LocalStackApply {
                 let command_result = run_stack_commands(
                     command,
                     &working_directory,
-                    environment,
+                    &hook_env,
                     cancellation,
                     progress,
                 )
@@ -167,7 +164,63 @@ impl LocalStackApply {
                     return Ok(StackRuntimeResult { status, messages });
                 }
             }
+            let source_paths = compose_paths
+                .iter()
+                .chain(labels_override.iter())
+                .cloned()
+                .collect::<Vec<_>>();
+            source_access::check(&source_paths, &working_directory, root).await?;
+            if !swarm || convert_compose_to_swarm {
+                let mut config = compose_args(
+                    &compose_paths,
+                    labels_override.as_deref(),
+                    &env_paths,
+                    &self.project_name,
+                    &["config", "--format", "json"],
+                );
+                config.extend(self.service_names.iter().cloned());
+                prepend_docker_config(&mut config, docker_config.as_deref());
+                let findings = engine_access::check_rendered(
+                    self,
+                    StackOrchestrationMode::DockerCompose,
+                    config,
+                    &working_directory,
+                    environment,
+                    cancellation,
+                )
+                .await?;
+                if let Some(rejected) =
+                    report_assessment(findings, &self.admission, &mut messages, progress).await
+                {
+                    return Ok(rejected);
+                }
+            }
             if self.orchestration == StackOrchestrationMode::DockerSwarm {
+                let mut staged = Vec::new();
+                for path in compose_paths.iter().chain(labels_override.iter()) {
+                    staged.push(environment::native_file(path).await?);
+                }
+                let files = staged
+                    .iter()
+                    .flat_map(|file| ["-c".to_owned(), file.path().display().to_string()])
+                    .collect::<Vec<_>>();
+                let mut config = vec!["stack".to_owned(), "config".to_owned()];
+                config.extend_from_slice(&files);
+                prepend_docker_config(&mut config, docker_config.as_deref());
+                let findings = engine_access::check_rendered(
+                    self,
+                    StackOrchestrationMode::DockerSwarm,
+                    config,
+                    &working_directory,
+                    environment,
+                    cancellation,
+                )
+                .await?;
+                if let Some(rejected) =
+                    report_assessment(findings, &self.admission, &mut messages, progress).await
+                {
+                    return Ok(rejected);
+                }
                 let mut restore = compose_args(
                     &compose_paths,
                     labels_override.as_deref(),
@@ -225,12 +278,7 @@ impl LocalStackApply {
                         "changed".into()
                     },
                 ];
-                for path in &compose_paths {
-                    args.extend(["-c".to_owned(), path.display().to_string()]);
-                }
-                if let Some(path) = labels_override.as_ref() {
-                    args.extend(["-c".to_owned(), path.display().to_string()]);
-                }
+                args.extend(files);
                 if registry.is_some() {
                     args.push("--with-registry-auth".to_owned());
                 }
@@ -252,6 +300,7 @@ impl LocalStackApply {
                     Ok(result) => result?,
                     Err(_) => {
                         let item = StackProgressItem {
+                            host_request: None,
                             event_type: StackApplyEventType::StdErr,
                             message: Some("Swarm deployment timed out after 5 minutes.".into()),
                             exit_code: None,
@@ -356,7 +405,7 @@ impl LocalStackApply {
                     let command_result = run_stack_commands(
                         command,
                         &working_directory,
-                        environment,
+                        &hook_env,
                         cancellation,
                         progress,
                     )
@@ -520,6 +569,7 @@ pub(crate) async fn run_stack_commands(
         .map_err(runtime_io)?
     {
         let item = StackProgressItem {
+            host_request: None,
             event_type: StackApplyEventType::StdErr,
             message: Some(format!("Command path '{}' does not exist.", command.path)),
             exit_code: None,
@@ -563,6 +613,73 @@ pub(crate) async fn run_stack_commands(
         status: StackReleaseStatus::Healthy,
         messages,
     })
+}
+
+async fn report_assessment(
+    assessment: protections::Assessment,
+    admission: &citadel_platforms::security::WorkloadAdmission,
+    messages: &mut Vec<StackProgressItem>,
+    progress: Option<&citadel_stacks::StackProgress>,
+) -> Option<StackRuntimeResult> {
+    use citadel_platforms::security::PolicyMode;
+    if admission.policy.mode == PolicyMode::Disabled {
+        return None;
+    }
+    let findings = assessment.findings;
+    if assessment.used_exception && findings.is_empty() {
+        let item = StackProgressItem::system(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE);
+        if let Some(progress) = progress {
+            progress.send(item.clone()).await;
+        }
+        messages.push(item);
+    }
+    let denial = findings
+        .first()
+        .filter(|_| admission.policy.mode == PolicyMode::Enforced)
+        .cloned();
+    // An explicit successful check distinguishes a clean assessment from a hook
+    // or transport failure before Compose produced a model.
+    let items = if findings.is_empty() {
+        vec![None]
+    } else {
+        findings.into_iter().map(Some).collect()
+    };
+    for request in assessment.requests.into_iter().take(64) {
+        messages.push(StackProgressItem {
+            host_request: Some(request),
+            event_type: StackApplyEventType::PolicyFinding,
+            message: None,
+            exit_code: None,
+            stack_status: None,
+            severity: None,
+        });
+    }
+    for message in items {
+        let item = StackProgressItem {
+            host_request: None,
+            event_type: StackApplyEventType::PolicyFinding,
+            message,
+            exit_code: None,
+            stack_status: None,
+            severity: None,
+        };
+        if let Some(progress) = progress {
+            progress.send(item.clone()).await;
+        }
+        messages.push(item);
+    }
+    if let Some(reason) = denial {
+        let last = StackProgressItem::completed(StackReleaseStatus::Failed, reason);
+        if let Some(progress) = progress {
+            progress.send(last.clone()).await;
+        }
+        messages.push(last);
+        return Some(StackRuntimeResult {
+            status: StackReleaseStatus::Failed,
+            messages: std::mem::take(messages),
+        });
+    }
+    None
 }
 
 pub(crate) fn append_messages_bounded(
@@ -676,6 +793,7 @@ pub(crate) async fn collect_process(
     let mut messages = stdout;
     append_messages_bounded(&mut messages, stderr);
     let completed = StackProgressItem {
+        host_request: None,
         event_type: StackApplyEventType::CommandCompleted,
         message: None,
         exit_code: status.code(),
@@ -748,6 +866,7 @@ pub(crate) async fn emit_process_line(
         return;
     }
     let item = StackProgressItem {
+        host_request: None,
         event_type,
         message: Some(line.into_owned()),
         exit_code: None,

@@ -1,0 +1,481 @@
+use super::{DockerEndpoint, LocalStackApply, StackError, StackOrchestrationMode};
+use citadel_execution::{ProcessError, ProcessLimits, ProcessRequest};
+use serde::Deserialize;
+use std::{collections::BTreeMap, path::Path};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Deserialize)]
+struct Project {
+    services: BTreeMap<String, Service>,
+    #[serde(default)]
+    volumes: BTreeMap<String, Volume>,
+}
+
+#[derive(Deserialize)]
+struct Service {
+    #[serde(default)]
+    use_api_socket: bool,
+    #[serde(default)]
+    volumes_from: Vec<String>,
+    #[serde(default)]
+    volumes: Vec<Mount>,
+}
+
+#[derive(Deserialize)]
+struct Mount {
+    #[serde(rename = "type")]
+    kind: String,
+    source: Option<String>,
+    #[serde(default)]
+    read_only: bool,
+}
+
+#[derive(Deserialize)]
+struct Volume {
+    driver: Option<String>,
+    #[serde(default)]
+    driver_opts: BTreeMap<String, String>,
+    name: Option<String>,
+    #[serde(default)]
+    external: bool,
+}
+
+fn unreadable() -> StackError {
+    StackError::Validation(
+        "Could not verify engine socket access. Check that Docker can render the Stack configuration on this Platform.".into(),
+    )
+}
+
+pub(super) async fn check_rendered(
+    runtime: &LocalStackApply,
+    mode: StackOrchestrationMode,
+    args: Vec<String>,
+    directory: &Path,
+    environment: &[String],
+    cancellation: &CancellationToken,
+) -> Result<super::protections::Assessment, StackError> {
+    // The resolved project and Compose errors may contain interpolated secrets.
+    // Capture privately, with bounded output and without a progress subscriber.
+    let mut request = ProcessRequest::new(&runtime.docker)
+        .args(args)
+        .current_dir(directory)
+        .env("HOME", directory)
+        .env("DOCKER_CONFIG", directory.join(".citadel/docker"))
+        .limits(ProcessLimits {
+            maximum_stdout_bytes: 16 * 1024 * 1024,
+            ..ProcessLimits::default()
+        });
+    for entry in environment {
+        if let Some((name, value)) = entry.split_once('=') {
+            request = request.env(name, value);
+        }
+    }
+    let output = citadel_processes::run(request, cancellation)
+        .await
+        .map_err(|error| match error {
+            ProcessError::Cancelled => StackError::Cancelled,
+            _ => unreadable(),
+        })?;
+    if !output.succeeded() || output.stdout_truncated {
+        return Err(unreadable());
+    }
+    let document: serde_json::Value = match mode {
+        StackOrchestrationMode::DockerCompose => {
+            serde_json::from_slice(&output.stdout).map_err(|_| unreadable())?
+        }
+        StackOrchestrationMode::DockerSwarm => {
+            serde_yaml_ng::from_slice(&output.stdout).map_err(|_| unreadable())?
+        }
+    };
+    let mut project: Project =
+        serde_json::from_value(document.clone()).map_err(|_| unreadable())?;
+    if !runtime.service_names.is_empty() {
+        // Compose config includes depends_on services. A service-scoped up uses
+        // --no-deps and only changes the explicitly requested services.
+        let selected = runtime
+            .service_names
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        if selected
+            .iter()
+            .any(|name| !project.services.contains_key(*name))
+        {
+            return Err(unreadable());
+        }
+        project.services.retain(|name, _| selected.contains(name));
+    }
+    let names = project.services.keys().cloned().collect::<Vec<_>>();
+    check_project(&project, &runtime.endpoint)?;
+    let mut referenced = BTreeMap::new();
+    let mut bind_sources = std::collections::BTreeSet::new();
+    let mut placements = Vec::new();
+    for (name, service) in &project.services {
+        let binds = service
+            .volumes
+            .iter()
+            .filter(|mount| mount.kind == "bind" || mount.kind == "npipe");
+        bind_sources.extend(binds.map(|mount| mount.source.clone().unwrap_or_default()));
+        if mode == StackOrchestrationMode::DockerSwarm
+            && service.volumes.iter().any(|m| {
+                matches!(m.kind.as_str(), "bind" | "npipe" | "volume") && m.source.is_some()
+            })
+        {
+            placements.push(&document["services"][name]["deploy"]["placement"]["constraints"]);
+        }
+        for mount in service
+            .volumes
+            .iter()
+            .filter(|mount| mount.kind == "volume")
+        {
+            let Some(key) = &mount.source else { continue };
+            let volume = project.volumes.get(key).ok_or_else(unreadable)?;
+            let name = volume.name.clone().unwrap_or_else(|| {
+                if volume.external {
+                    key.clone()
+                } else {
+                    format!("{}_{}", runtime.project_name, key)
+                }
+            });
+            let (required, read_only) = referenced.entry(name).or_insert((false, true));
+            *required |= volume.external;
+            *read_only &= mount.read_only;
+        }
+    }
+    if !bind_sources.is_empty() && !runtime.admission.storage.use_host_binds {
+        return Err(StackError::Validation(
+            "Host bind mounts require an administrator to execute this Stack.".into(),
+        ));
+    }
+    if !referenced.is_empty() || !bind_sources.is_empty() {
+        let client = crate::client::DockerClient::with_endpoint(
+            runtime.endpoint.clone(),
+            std::time::Duration::from_secs(10),
+            "/host",
+        )
+        .map_err(|_| unreadable())?;
+        let sources = bind_sources.into_iter().collect::<Vec<_>>();
+        let verify = async {
+            for constraints in placements {
+                client.verify_swarm_storage_placement(constraints).await?;
+            }
+            client.verify_workload_binds(&sources).await?;
+            client
+                .verify_workload_volumes(&referenced, runtime.admission.storage)
+                .await
+        };
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(StackError::Cancelled),
+            verified = verify => verified.map_err(|reason| StackError::Validation(reason.into()))?,
+        }
+    }
+    let mut admission = runtime.admission.clone();
+    if admission.policy.restrict_limits
+        && admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
+    {
+        let docker = crate::client::DockerClient::with_endpoint(
+            runtime.endpoint.clone(),
+            std::time::Duration::from_secs(10),
+            "/host",
+        )
+        .map_err(|_| unreadable())?;
+        let support = async {
+            let info = docker.info().await.ok()?;
+            if mode == StackOrchestrationMode::DockerSwarm {
+                let mut placements = std::collections::BTreeSet::new();
+                for name in &names {
+                    let constraints =
+                        &document["services"][name]["deploy"]["placement"]["constraints"];
+                    if placements.insert(constraints.to_string()) {
+                        docker
+                            .verify_manager_placement(constraints, &info)
+                            .await
+                            .ok()?;
+                    }
+                }
+            }
+            Some(info.security)
+        };
+        admission.support = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(StackError::Cancelled),
+            result = support => result.unwrap_or_default(),
+        };
+    }
+    let mut assessment = super::protections::Assessment::default();
+    let findings = &mut assessment.findings;
+    let mut external_networks = std::collections::BTreeSet::new();
+    for name in names {
+        let service = &document["services"][&name];
+        if !runtime.admission.storage.use_swarm_objects && uses_external_object(service, &document)
+        {
+            return Err(StackError::Validation(format!(
+                "Service {name}: attaching an existing secret or config requires Execute on its Platform."
+            )));
+        }
+        if runtime.admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
+            && runtime
+                .admission
+                .policy
+                .protections
+                .contains(&citadel_platforms::security::Protection::HostNamespaces)
+        {
+            for (key, _) in service["networks"].as_object().into_iter().flatten() {
+                let definition = &document["networks"][key];
+                if definition["external"] == true {
+                    external_networks.insert(definition["name"].as_str().unwrap_or(key));
+                }
+            }
+        }
+        let evaluated = super::protections::evaluate(
+            &name,
+            &document["services"][&name],
+            &document["volumes"],
+            &document["networks"],
+            &admission,
+            mode,
+        );
+        assessment.used_exception |= evaluated.used_exception;
+        assessment.requests.extend(
+            evaluated
+                .requests
+                .into_iter()
+                .take(64 - assessment.requests.len()),
+        );
+        for reason in evaluated.findings {
+            let message = format!("Service {name}: {}.", reason.trim_end_matches('.'));
+            if findings.len() < 64 {
+                findings.push(message);
+            }
+        }
+    }
+    if !external_networks.is_empty() {
+        let docker = crate::client::DockerClient::with_endpoint(
+            runtime.endpoint.clone(),
+            std::time::Duration::from_secs(10),
+            "/host",
+        )
+        .map_err(|_| unreadable())?;
+        for network in external_networks {
+            let observed = tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return Err(StackError::Cancelled),
+                result = docker.inspect_network(network) => result.ok(),
+            };
+            if let Some(reason) = citadel_platforms::security::network_isolation_finding(
+                observed.as_ref().map(|network| network.driver.as_str()),
+            ) {
+                findings.push(reason.into());
+                break;
+            }
+        }
+    }
+    Ok(assessment)
+}
+
+fn uses_external_object(service: &serde_json::Value, project: &serde_json::Value) -> bool {
+    ["configs", "secrets"].iter().any(|kind| {
+        service[*kind]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|attachment| {
+                let source = attachment
+                    .as_str()
+                    .or_else(|| attachment["source"].as_str());
+                source.is_none_or(|key| {
+                    let definition = &project[*kind][key];
+                    !definition.is_object()
+                        || definition["external"] == true
+                        || definition["external"].is_object()
+                })
+            })
+    })
+}
+
+fn check_project(project: &Project, endpoint: &DockerEndpoint) -> Result<(), StackError> {
+    for (name, service) in &project.services {
+        let denial = |field: &str| {
+            StackError::Validation(format!(
+                "Stack service {name} grants engine control through {field}. Remove that setting before applying the Stack."
+            ))
+        };
+        if service.use_api_socket {
+            return Err(denial("use_api_socket"));
+        }
+        if !service.volumes_from.is_empty() {
+            return Err(StackError::Validation(format!(
+                "Service {name}: volumes_from inherits unverified mounts. Remove volumes_from and declare the required mounts under volumes."
+            )));
+        }
+        for mount in &service.volumes {
+            let path = match mount.kind.as_str() {
+                "bind" | "npipe" => Some(mount.source.as_deref().ok_or_else(unreadable)?),
+                "volume" => mount
+                    .source
+                    .as_ref()
+                    .and_then(|v| project.volumes.get(v))
+                    .and_then(|v| v.driver_opts.get("device"))
+                    .map(String::as_str),
+                "tmpfs" | "image" => None,
+                _ => {
+                    return Err(StackError::Validation(format!(
+                        "Service {name}: volumes contains an unsupported mount type. Use a managed local volume or tmpfs."
+                    )));
+                }
+            };
+            if let Some(path) = path
+                && exposes_socket(path, endpoint)?
+            {
+                return Err(denial("volumes"));
+            }
+            if mount.kind == "volume"
+                && let Some(volume) = mount
+                    .source
+                    .as_ref()
+                    .and_then(|key| project.volumes.get(key))
+                && (volume
+                    .driver
+                    .as_deref()
+                    .is_some_and(|driver| driver != "local")
+                    || !volume.driver_opts.is_empty())
+            {
+                return Err(StackError::Validation(format!(
+                    "Service {name}: volumes references a custom driver or driver options. Use a local volume without driver_opts."
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn exposes_socket(source: &str, endpoint: &DockerEndpoint) -> Result<bool, StackError> {
+    let pipe = source.replace('\\', "/");
+    if pipe.eq_ignore_ascii_case("//./pipe/docker_engine") {
+        return Ok(true);
+    }
+    let path = Path::new(source);
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(unreadable());
+    }
+    if !path.is_absolute() {
+        return Ok(false);
+    }
+    if matches!(endpoint, DockerEndpoint::Unix(socket) if socket.starts_with(path)) {
+        return Ok(true);
+    }
+    for run in [Path::new("/run"), Path::new("/var/run")] {
+        if ["docker.sock", "podman/podman.sock", "user"]
+            .iter()
+            .any(|suffix| run.join(suffix).starts_with(path))
+        {
+            return Ok(true);
+        }
+        if let Ok(relative) = path.strip_prefix(run.join("user")) {
+            let mut components = relative.iter();
+            if components
+                .next()
+                .and_then(|v| v.to_str())
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            {
+                let remainder = components.as_path();
+                if ["docker.sock", "podman/podman.sock"]
+                    .iter()
+                    .any(|s| Path::new(s).starts_with(remainder))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn checks_external_objects_attached_to_the_selected_service() {
+        let project = json!({"secrets":{"shared":{"external":true}, "local":{"file":"./data"}}});
+        for service in [
+            json!({"secrets":["shared"]}),
+            json!({"secrets":[{"source":"shared"}]}),
+            json!({"configs":["unknown"]}),
+        ] {
+            assert!(uses_external_object(&service, &project));
+        }
+        assert!(!uses_external_object(
+            &json!({"secrets":["local"]}),
+            &project
+        ));
+        assert!(!uses_external_object(&json!({}), &project));
+    }
+
+    #[test]
+    fn checks_mount_sources_and_ancestors_on_component_boundaries() {
+        let endpoint = DockerEndpoint::Unix("/custom/engine.sock".into());
+        for path in [
+            "/",
+            "/var",
+            "/run",
+            "/var/run/docker.sock",
+            "/run/podman",
+            "/run/user/1500",
+            "/var/run/user/1500/podman/podman.sock",
+            "/custom",
+            r"\\.\pipe\docker_engine",
+        ] {
+            assert!(exposes_socket(path, &endpoint).unwrap(), "{path}");
+        }
+        for path in [
+            "/var/lib/app",
+            "/var/run/docker.sock.backup",
+            "/custom/data",
+            "/run/user/1500/app",
+            "/run/user/example",
+        ] {
+            assert!(!exposes_socket(path, &endpoint).unwrap(), "{path}");
+        }
+    }
+
+    #[test]
+    fn checks_referenced_driver_devices_and_api_delegation() {
+        let endpoint = DockerEndpoint::Unix("/run/docker.sock".into());
+        let mut project = json!({
+            "services":{"web":{"volumes":[{"type":"volume","source":"app-data","target":"/data"}]}},
+            "volumes":{"app-data":{}, "runtime":{"driver_opts":{"o":"bind","device":"/run"}}}
+        });
+        let check = |p: &serde_json::Value| {
+            check_project(&serde_json::from_value(p.clone()).unwrap(), &endpoint)
+        };
+        check(&project).unwrap();
+        let mount_type = &mut project["services"]["web"]["volumes"][0]["type"];
+        *mount_type = json!("cluster");
+        assert!(
+            check(&project)
+                .unwrap_err()
+                .to_string()
+                .contains("mount type")
+        );
+        project["services"]["web"]["volumes"][0]["type"] = json!("volume");
+        project["services"]["web"]["volumes"][0]["source"] = json!("runtime");
+        assert!(
+            check(&project)
+                .unwrap_err()
+                .to_string()
+                .contains("web grants engine control through volumes")
+        );
+        project["services"]["web"] = json!({"use_api_socket":true});
+        assert!(
+            check(&project)
+                .unwrap_err()
+                .to_string()
+                .contains("use_api_socket")
+        );
+    }
+}

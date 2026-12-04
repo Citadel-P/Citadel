@@ -62,7 +62,7 @@ pub(super) fn managed(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let desired = json!({"Image":s.image,"Command":s.command,"Args":s.arguments,"Env":s.environment,"User":s.user,"Dir":s.working_directory,"StopGracePeriod":s.stop_grace_period_nanoseconds,
+    let desired = json!({"Image":s.image,"Command":s.command,"Args":s.arguments,"Env":s.environment,"User":s.user,"ReadOnly":s.read_only_root,"Dir":s.working_directory,"StopGracePeriod":s.stop_grace_period_nanoseconds,
         "Healthcheck":s.health_check.map(|v|json!({"Test":v.test,"Interval":v.interval_nanoseconds,"Timeout":v.timeout_nanoseconds,"Retries":v.retries,"StartPeriod":v.start_period_nanoseconds})),
         "Mounts":s.mounts.into_iter().map(|v|json!({"Type":v.kind.to_ascii_lowercase(),"Source":v.source,"Target":v.target,"ReadOnly":v.read_only})).collect::<Vec<_>>(),
         "Secrets":s.secrets.into_iter().map(|v|json!({"SecretID":v.id,"SecretName":v.name,"File":{"Name":v.target_name,"UID":"0","GID":"0","Mode":292}})).collect::<Vec<_>>(),
@@ -129,7 +129,7 @@ pub(super) fn system(
     Ok(
         json!({"Name":name,"Labels":labels,"Mode":{"Global":{}},"EndpointSpec":{"Mode":"vip","Ports":[]},"Networks":[],
         "TaskTemplate":{"ContainerSpec":{"Image":s.image,"Env":s.environment,"Labels":container_labels,"User":"0","ReadOnly":true,"Init":true,"Privileges":{"NoNewPrivileges":true},"CapabilityDrop":["ALL"],"StopGracePeriod":s.stop_grace_period_nanoseconds,
-            "Mounts":[{"Type":"bind","Source":"/var/run/docker.sock","Target":"/var/run/docker.sock","ReadOnly":false},{"Type":"volume","Source":s.state_volume_name,"Target":"/app/data","ReadOnly":false},{"Type":"tmpfs","Target":"/tmp","ReadOnly":false,"TmpfsOptions":{"SizeBytes":67108864,"Mode":448}}],
+            "Mounts":citadel_docker::swarm::node_agent_mounts(&s.state_volume_name, &s.environment),
             "Secrets":[{"SecretID":s.bootstrap_secret_id,"SecretName":s.bootstrap_secret_name,"File":{"Name":"citadel-edge-bootstrap","UID":"0","GID":"0","Mode":256}}],"Configs":configs,
             "Healthcheck":{"Test":["CMD-SHELL","wget -q -O - http://127.0.0.1:9000/health >/dev/null || exit 1"],"Interval":30_000_000_000i64,"Timeout":5_000_000_000i64,"Retries":3,"StartPeriod":10_000_000_000i64}},
             "Resources":{"Limits":{"NanoCPUs":s.limit_nano_cpus,"MemoryBytes":s.limit_memory_bytes,"Pids":s.pids_limit}},"Placement":{"Constraints":["node.platform.os == linux",format!("node.id != {}",s.manager_node_id)],"Platforms":s.supported_architectures.into_iter().map(|a|json!({"OS":"linux","Architecture":a})).collect::<Vec<_>>()},"RestartPolicy":{"Condition":"any","Delay":5_000_000_000i64},"LogDriver":{"Name":"json-file","Options":{"max-size":"10m","max-file":"3"}}},

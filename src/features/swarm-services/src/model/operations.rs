@@ -50,6 +50,7 @@ impl SwarmServiceProgressItem {
 
 #[derive(Debug, Clone)]
 pub struct ServiceOperationClaim {
+    pub actor_id: Uuid,
     pub operation_id: Uuid,
     pub id: Uuid,
     pub platform_id: Uuid,

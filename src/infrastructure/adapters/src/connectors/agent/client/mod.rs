@@ -1204,8 +1204,10 @@ impl AgentClient {
     }
 
     /// Stack Apply is a mutation and is deliberately dispatched at most once.
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_stack(
         &self,
+        admission: &citadel_platforms::security::WorkloadAdmission,
         claim: &citadel_stacks::StackOperationClaim,
         source: &citadel_stacks::StackApplySource,
         environment: &[String],
@@ -1214,7 +1216,7 @@ impl AgentClient {
         progress: Option<&citadel_stacks::StackProgress>,
     ) -> Result<citadel_stacks::StackRuntimeResult, RuntimeCapabilityError> {
         let request = self.signer.sign(
-            workloads::stack_request(claim, source, environment, registry),
+            workloads::stack_request(admission, claim, source, environment, registry),
             APPLY_STACK_METHOD,
             None,
         )?;
@@ -1301,6 +1303,24 @@ impl AgentClient {
     }
 
     /// Apply is deliberately not retried for the same mutation-safety reason as Pull.
+    pub async fn verify_bind_sources(
+        &self,
+        req: citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
+        let req = self.signer.sign(
+            req,
+            "/citadel.deployments.v1.DeploymentService/VerifyBindSources",
+            Some(self.operation_timeout),
+        )?;
+        let mut client = self.deployment_client();
+        tokio::select! {
+            biased;
+            ()=cancellation.cancelled()=>Err(cancelled_error()),
+            result=tokio::time::timeout(self.operation_timeout,client.verify_bind_sources(req))=>result.map_err(|_|timeout_error("verifying Deployment bind mounts"))?.map(|_|()).map_err(normalize_status)
+        }
+    }
+
     pub async fn apply_deployment(
         &self,
         command: &RuntimeDeploymentCommand,
@@ -1845,6 +1865,21 @@ impl citadel_platforms::PlatformHealthPort for AgentClient {
 }
 
 impl citadel_platforms::PlatformInfoPort for AgentClient {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), citadel_platforms::RuntimeCapabilityError>> {
+        Box::pin(async move {
+            let request = self.signer.sign(
+                (),
+                "/citadel.platforms.v1.PlatformService/RefreshHostUpdates",
+                Some(self.operation_timeout),
+            )?;
+            tokio::select! {biased; ()=cancel.cancelled()=>Err(RuntimeCapabilityError::new(citadel_platforms::RuntimeErrorKind::Cancelled,"Request cancelled.",false)),
+            result=async {self.platform_client().refresh_host_updates(request).await}=>result.map(|_|()).map_err(normalize_status)}
+        })
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,
@@ -2529,6 +2564,43 @@ pub(crate) fn map_platform_info(value: PlatformInfoResponse) -> RuntimePlatformI
         containers_stopped: i64::from(stats.containers_stopped),
         api_version: value.api_version,
         minimum_api_version: value.minimum_api_version,
+        host_updates: value
+            .host_updates
+            .map(|v| citadel_platforms::host_updates::HostUpdates {
+                checking: v.checking,
+                unavailable: v.unavailable,
+                queried_at: v
+                    .queried_at
+                    .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+                refreshed_at: v
+                    .refreshed_at
+                    .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+                total: v.total,
+                security_count: v.security_count.filter(|count| *count <= v.total),
+                packages: v
+                    .packages
+                    .into_iter()
+                    .take(100)
+                    .map(|p| citadel_platforms::host_updates::HostPackage {
+                        name: p.name,
+                        version: p.version,
+                        architecture: p.architecture,
+                        classification: p.classification,
+                    })
+                    .collect(),
+            }),
+        security: value
+            .security
+            .map(|s| citadel_platforms::DockerSecurityObservation {
+                kernel_version: s.kernel_version,
+                cgroup_version: s.cgroup_version,
+                cgroup_driver: s.cgroup_driver,
+                cpu_cfs_quota: s.cpu_cfs_quota,
+                memory_limit: s.memory_limit,
+                security_options: s.security_options.map(|v| v.names),
+                authorization_plugins: s.authorization_plugins.map(|v| v.names),
+            })
+            .unwrap_or_default(),
         agent_version: Some(value.agent_version),
         swarm,
     }

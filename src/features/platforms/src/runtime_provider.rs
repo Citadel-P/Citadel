@@ -57,6 +57,26 @@ impl<T: logs::ContainerLogPort + terminal::ContainerTerminalPort + ?Sized> Conta
 {
 }
 pub trait PlatformRuntimeProvider: swarm_mutations::SwarmSnapshotPort + Send + Sync {
+    fn request_host_update_check<'a>(
+        &'a self,
+        platform: Uuid,
+        node: Option<&'a str>,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async move {
+            if node.is_some() {
+                return Err(RuntimeCapabilityError::new(
+                    RuntimeErrorKind::Unavailable,
+                    "Node package monitoring is unavailable.",
+                    false,
+                ));
+            }
+            self.swarm(platform, cancel)
+                .await?
+                .refresh_host_updates(cancel)
+                .await
+        })
+    }
     fn swarm<'a>(
         &'a self,
         platform: Uuid,

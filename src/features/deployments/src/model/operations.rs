@@ -60,6 +60,7 @@ pub struct DeletionClaim {
 
 #[derive(Debug, Clone)]
 pub struct ApplyClaim {
+    pub admission_messages: Vec<String>,
     pub id: Uuid,
     pub platform_id: Uuid,
     pub platform_address: String,
@@ -87,6 +88,7 @@ pub struct ResolvedDeploymentBuild {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeDeploymentCommand {
+    pub no_new_privileges: bool,
     pub deployment_id: Uuid,
     pub name: String,
     pub image_id: String,

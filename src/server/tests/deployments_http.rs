@@ -53,6 +53,15 @@ struct RecordingRuntime {
 }
 
 impl DeploymentRuntime for RecordingRuntime {
+    fn admit_container<'a>(
+        &'a self,
+        _platform: Uuid,
+        _actor: Uuid,
+        _command: &'a mut citadel_deployments::RuntimeDeploymentCommand,
+        _cancel: &'a tokio_util::sync::CancellationToken,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     fn image_content_changed<'a>(
         &'a self,
         _: &'a citadel_deployments::Deployment,

@@ -51,6 +51,87 @@ type RuntimeCall = (Uuid, String, Option<String>, ContainerAction);
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_error() {
+    let f = fixture().await;
+    let deployment = Uuid::now_v7();
+    sqlx::query("UPDATE platforms SET platformdescriptor='{\"$type\":\"Docker\"}' WHERE id=$1")
+        .bind(f.platform_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'blocked-start',$2,$3,'Stopped','{}')")
+        .bind(deployment).bind(f.platform_id).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE containers SET deploymentid=$2, dockercontainerid='rejected-start', dockernodeid=NULL, isswarmtask=false, state='Exited', healthstoprequestedat=123 WHERE platformid=$1")
+        .bind(f.platform_id).bind(deployment).execute(&f.pool).await.unwrap();
+    let skipped = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'skipped-start',$2,$3,'Stopped','{}')")
+        .bind(skipped).bind(f.platform_id).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO containers(id,deploymentid,platformid,created,updated,dockercontainerid,dockerimageid,name,ports,state) VALUES($1,$2,$3,0,0,'allowed-start','image','allowed','[]','Exited')")
+        .bind(Uuid::now_v7()).bind(skipped).bind(f.platform_id).execute(&f.pool).await.unwrap();
+    for _ in 0..2 {
+        let response = send_json(
+            &f,
+            Method::POST,
+            "/api/v1/deployments/start",
+            f.administrator.clone(),
+            json!([deployment, skipped]),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let problem: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(
+            problem["detail"].as_str().unwrap().contains("CgroupnsMode"),
+            "{problem}"
+        );
+        let state: (String, String, String, String, Option<i64>, bool) = sqlx::query_as(
+            "SELECT d.status,d.controlstate,c.state,c.controlstate,c.healthstoprequestedat,
+                d.containeroperationid IS NULL AND c.containeroperationid IS NULL AND c.projectionstalesince IS NULL
+             FROM deployments d JOIN containers c ON c.deploymentid=d.id WHERE d.id=$1")
+            .bind(deployment).fetch_one(&f.pool).await.unwrap();
+        assert_eq!(
+            state,
+            (
+                "Stopped".into(),
+                "Idle".into(),
+                "Exited".into(),
+                "Idle".into(),
+                Some(123),
+                true
+            )
+        );
+    }
+    let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
+        "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
+         WHERE resourceid=ANY($1) AND eventtype='DeploymentOperationRejected'",
+    )
+    .bind(&[deployment, skipped][..])
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(failures.len(), 2);
+    for (resource_id, actor_id, status, info) in failures {
+        assert_eq!(resource_id, deployment);
+        assert_eq!(actor_id, f.administrator.actor_id.value());
+        assert_eq!(status, "Failure");
+        assert_eq!(info["Action"], "Start");
+        assert!(info["Reason"].as_str().unwrap().contains("CgroupnsMode"));
+    }
+    let started: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentStarted'",
+    )
+    .bind(deployment)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(started, 0);
+    f.docker_server.abort();
+    f.pool.close().await;
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn six_container_http_selection_sends_one_edge_mutation_then_verifies_each_target() {
     use citadel_adapters::connectors::edge::EdgeTarget;
     use citadel_contracts::citadel::{
@@ -321,6 +402,7 @@ struct Runtime {
 impl ContainerMutationRuntime for Runtime {
     fn mutate<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
         target: &'a ContainerTarget,
         action: ContainerAction,
         _: &'a CancellationToken,
@@ -841,7 +923,7 @@ async fn container_claims_are_atomic_parent_aware_and_recovered_without_replayin
             .unwrap(),
         "Stopped"
     );
-    // A rejected mutation retains a fenced claim for recovery instead of pretending the old state is current.
+    // A runtime failure after dispatch retains the claim for recovery.
     runtime
         .fail
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -937,6 +1019,31 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
         let (response, ()) = tokio::join!(
             send_json(&f, method, &url, f.administrator.clone(), body),
             async {
+                if matches!(route, "start" | "restart" | "unpause") {
+                    let envelope = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let command_id = Uuid::parse_str(&envelope.command_id).unwrap();
+                    let Some(core_envelope::Body::Command(command)) = envelope.body else {
+                        panic!("expected admission check");
+                    };
+                    assert_eq!(command.kind, Kind::ContainerInspect as i32);
+                    let request =
+                        InspectContainerRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(request.container_id, "container-1");
+                    assert!(request.workload_admission_json.is_some());
+                    session.output(
+                        command_id,
+                        InspectContainerResponse {
+                            id: request.container_id,
+                            admission_evaluated: true,
+                            ..Default::default()
+                        }
+                        .encode_to_vec(),
+                    );
+                    session.complete(command_id, true);
+                }
                 for step in 0..if route == "delete" { 3 } else { 2 } {
                     let envelope = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
                         .await

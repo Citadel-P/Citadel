@@ -29,6 +29,8 @@ pub(super) fn state(value: &str) -> i32 {
 
 pub(super) fn inspect_container_response(v: &Value) -> InspectContainerResponse {
     let mut response = InspectContainerResponse {
+        admission_evaluated: false,
+        admission_findings: Vec::new(),
         health_metadata_observed: field(v, "config").is_object(),
         id: field(v, "id").as_str().unwrap_or_default().to_owned(),
         created: field(v, "created").as_str().unwrap_or_default().to_owned(),

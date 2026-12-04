@@ -1,0 +1,95 @@
+use super::*;
+use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+use citadel_platforms::security::{
+    ExceptionChange, HostRequest, LimitAllowance, LimitMetric, PlatformSecurityRepository,
+    PolicyError, WorkloadTarget,
+};
+use citadel_primitives::ResourceType;
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_workloads() {
+    let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .unwrap();
+    let platform = Uuid::now_v7();
+    let actor = Uuid::now_v7();
+    seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,'Discovery',$2,'{}','Healthy','Idle',$3)")
+        .bind(id).bind(platform).bind(actor).execute(&pool).await.unwrap();
+    let store = PostgresPlatformSecurity(pool.clone());
+    let target = WorkloadTarget {
+        platform,
+        kind: ResourceType::Deployment,
+        id,
+    };
+    let request = HostRequest {
+        metric: LimitMetric::HostNetwork,
+        service: None,
+        access: "Host networking".into(),
+        image: format!("sha256:{}", "a".repeat(64)),
+        fingerprint: "reviewed fingerprint".into(),
+    };
+    let grant = || ExceptionChange::Grant {
+        allowance: LimitAllowance {
+            metric: request.metric,
+            maximum: None,
+            host_request: Some(request.clone()),
+            expires_at: None,
+            service: None,
+        },
+        reason: "LAN discovery".into(),
+        principal: None,
+    };
+    assert!(matches!(
+        store.change_exception(target, actor, 0, grant()).await,
+        Err(PolicyError::Invalid(_))
+    ));
+    sqlx::query("INSERT INTO workloadassessments(platformid,deploymentid,policyrevision,evaluatedat,findings,hostrequests) VALUES ($1,$2,0,now(),ARRAY['Host network'], $3)")
+        .bind(platform).bind(id).bind(sqlx::types::Json([&request])).execute(&pool).await.unwrap();
+    store
+        .change_exception(target, actor, 0, grant())
+        .await
+        .unwrap();
+    let rows = store
+        .exception_workloads(platform, ActorId::new(actor), true)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].id, rows[0].name.as_str()), (id, "Discovery"));
+    assert!(
+        store
+            .exception_workloads(platform, ActorId::new(actor), false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,1,$2,1,0)")
+        .bind(actor).bind(id).execute(&pool).await.unwrap();
+    assert_eq!(
+        store
+            .exception_workloads(platform, ActorId::new(actor), false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let grants = store.limit_exceptions(target, actor, true).await.unwrap();
+    assert_eq!(grants[0].allowance.host_request.as_ref(), Some(&request));
+    store
+        .change_exception(target, actor, 1, ExceptionChange::Revoke(grants[0].id))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .exception_workloads(platform, ActorId::new(actor), true)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

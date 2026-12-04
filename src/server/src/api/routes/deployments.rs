@@ -640,6 +640,9 @@ fn deployment_error(error: DeploymentError) -> ApiError {
         DeploymentError::Validation(message) => {
             crate::api::request_validation::validation_error(message)
         }
+        DeploymentError::FieldValidation { field, message } => {
+            ApiError::FieldValidation([(field.to_owned(), vec![message])].into_iter().collect())
+        }
         DeploymentError::NotFound => ApiError::NotFound,
         DeploymentError::Forbidden => ApiError::Forbidden,
         DeploymentError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),

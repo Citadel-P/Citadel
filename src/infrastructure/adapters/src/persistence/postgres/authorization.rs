@@ -53,6 +53,18 @@ SELECT COALESCE(MAX(permissionlevel),0)::integer, COALESCE(bit_or(specificpermis
 FROM grants"#
 );
 
+pub(crate) const ENABLED_HUMAN_ADMINISTRATOR: &str = concat!(
+    include_str!("enabled_actor_scope.sql"),
+    r#"
+SELECT EXISTS (
+    SELECT 1 FROM users u JOIN actors a ON a.id = u.actorid
+    WHERE a.id = $1 AND a.type = 'User' AND EXISTS (
+        SELECT 1 FROM actor_scope s JOIN actorroles ar ON ar.actorid = s.actorid
+        WHERE ar.roleid = $2
+    )
+)"#
+);
+
 pub(crate) const AUTHORIZED_CTE: &str = concat!(
     include_str!("enabled_actor_scope.sql"),
     include_str!("catalog_role_levels.sql"),

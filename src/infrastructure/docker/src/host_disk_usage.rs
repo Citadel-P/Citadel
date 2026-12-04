@@ -18,6 +18,10 @@ impl HostDiskUsageProvider {
         }
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn read(&self, docker_root: &str) -> Option<HostDiskUsage> {
         let usage = self.read_inner(docker_root);
         let available = if usage.is_some() { 1 } else { 2 };

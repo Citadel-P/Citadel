@@ -106,6 +106,42 @@ describe('TaskSheet activity details', () => {
     expect(screen.getByTestId('diff-modified')).toHaveTextContent(JSON.stringify(configuration));
   });
 
+  it.each(['Deployment', 'Stack'] as const)('shows the action and reason for a rejected %s operation', (resourceType) => {
+    const eventType = `${resourceType}OperationRejected`;
+    const reason = 'This container shares its cgroup namespace with the host (CgroupnsMode).';
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType,
+      eventType,
+      status: 'Failure',
+      info: { $type: eventType, action: 'Start', reason },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Start')).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
+  it('compares the recorded platform protections before and after a mode change', () => {
+    const previous = {
+      mode: 'Evaluate',
+      protections: ['Privileged', 'EngineControlMount'],
+      restrictLimits: false,
+      maxMemoryBytes: null,
+      maxNanoCpus: null,
+    };
+    const policy = { ...previous, mode: 'Enforced' };
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Platform',
+      eventType: 'PlatformProtectionsChanged',
+      info: { $type: 'PlatformProtectionsChanged', previous, policy },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(JSON.parse(screen.getByTestId('diff-original').textContent!)).toEqual(previous);
+    expect(JSON.parse(screen.getByTestId('diff-modified').textContent!)).toEqual(policy);
+    expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
+  });
+
   it('shows the summary for dashboard edits without snapshots', () => {
     mocks.activity = {
       ...mocks.activity,

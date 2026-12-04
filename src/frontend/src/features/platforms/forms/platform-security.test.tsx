@@ -1,0 +1,166 @@
+import { screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { renderCitadel } from '@/test/render-citadel';
+import { server } from '@/test/server';
+import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
+import { LimitExceptions } from './limit-exceptions';
+import { PlatformSecurityTab, PlatformProtectionSummary } from './platform-security';
+
+vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
+
+it('shows only effective allowances to a workload reader and checks the edited limit against them', async () => {
+  const platformId = '019fffff-0000-7000-8000-000000000001';
+  const resourceId = '019fffff-0000-7000-8000-000000000002';
+  const mib = 1024 * 1024;
+  const platformRead = vi.fn(() => new HttpResponse(null, { status: 403 }));
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security', platformRead),
+    http.get('http://localhost/api/v1/platforms/:id/security/workloads/Deployment/:resourceId', () =>
+      HttpResponse.json({
+        policy: { mode: 'Enforced', restrictLimits: true, protections: [], maxMemoryBytes: 64 * mib },
+        exceptions: [
+          { id: 'active', metric: 'Memory', maximum: 128 * mib },
+          { id: 'expired', metric: 'Memory', maximum: 512 * mib, expiresAt: '2020-01-01T00:00:00Z' },
+        ],
+      }),
+    ),
+  );
+  const summary = (memoryMiB: number) => (
+    <PlatformProtectionSummary
+      kind="Deployment"
+      platformId={platformId}
+      resourceId={resourceId}
+      limits={{ cpuCores: 0, memoryMiB }}
+    />
+  );
+  const { rerender } = renderCitadel(summary(128));
+  expect(await screen.findByText('Platform protections · Enforced')).toBeInTheDocument();
+  expect(screen.queryByText(/choose a finite value/i)).toBeNull();
+  rerender(summary(256));
+  expect(screen.getByText('Memory limit: choose a finite value of 128 MiB or less.')).toBeInTheDocument();
+  expect(platformRead).not.toHaveBeenCalled();
+});
+
+it('displays every protection and keeps edits in a discardable draft', async () => {
+  const platform = { id: 'docker-1', status: 'Online' } as PlatformView;
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({
+        revision: 1,
+        canManage: true,
+        policy: { mode: 'Enforced', restrictLimits: false, protections: ['Privileged'] },
+      }),
+    ),
+    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 2 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const toggle = await screen.findByRole('switch', { name: 'Block privileged execution' });
+  expect(screen.getByText('Always on')).toBeVisible();
+  expect(screen.queryByRole('switch', { name: 'Block engine-control mounts' })).toBeNull();
+  const groups = ['Host access', 'Container privileges'].map((name) => screen.getByRole('group', { name }));
+  const editableRules = groups.flatMap((group) => within(group).getAllByRole('switch'));
+  expect(editableRules).toHaveLength(Object.keys(PlatformProtection).length - 1);
+  expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
+  await user.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Save protections' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  expect(toggle).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
+  await user.click(screen.getByRole('radio', { name: 'Strict' }));
+  expect(screen.getByRole('switch', { name: 'Require a non-root user' })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Require a read-only root filesystem' })).toBeChecked();
+  expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '1');
+  expect(await screen.findByText('Awaiting the first check for 2 workloads.')).toBeVisible();
+});
+
+it('shows stale package data for a disconnected Swarm node', async () => {
+  const platform = {
+    id: 'swarm-1',
+    status: 'Online',
+    platformDescriptor: { $type: 'DockerSwarm' },
+  } as PlatformView;
+  const base = 'http://localhost/api/v1/platforms/:id';
+  const queriedAt = new Date().toISOString();
+  const observation = { total: 0, checking: false, unavailable: false, queriedAt, refreshedAt: queriedAt };
+  server.use(
+    http.get(base + '/security', () =>
+      HttpResponse.json({
+        revision: 1,
+        canManage: false,
+        policy: { mode: 'Enforced', restrictLimits: false, protections: [] },
+      }),
+    ),
+    http.get(base + '/security/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get(base + '/node-agent-coverage', () =>
+      HttpResponse.json({
+        nodes: [
+          {
+            dockerNodeId: 'node-1',
+            hostname: 'worker-1',
+            dockerReachable: false,
+            compatible: true,
+            hostUpdates: observation,
+          },
+        ],
+      }),
+    ),
+    http.get(base + '/security/hostUpdates', () => HttpResponse.json({ ...observation, packages: [] })),
+  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  expect(await screen.findByText('Update status incomplete · 0/1 nodes checked')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /worker-1/ }));
+  expect(await screen.findByText(/Last successful check/)).toBeVisible();
+  expect(screen.getAllByText('Last known')).toHaveLength(2);
+  expect(screen.queryByText('Up to date')).toBeNull();
+});
+
+it('lists active workloads and manages the selected workload inside a dialog', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  let revoked = false;
+  const grant = {
+    id: 'grant',
+    metric: 'HostNetwork',
+    access: 'Host networking',
+    reason: 'LAN discovery',
+    createdAt: new Date().toISOString(),
+    creator: 'admin',
+  };
+  const listRead = vi.fn(() =>
+    HttpResponse.json({
+      items: revoked
+        ? []
+        : [
+            { kind: 'Deployment', id: 'workload', name: 'Discovery' },
+            { kind: 'Stack', id: 'old', name: 'Expired stack', expiresAt: '2020-01-01T00:00:00Z' },
+          ],
+    }),
+  );
+  const detailRead = vi.fn(() =>
+    HttpResponse.json({ revision: 2, canDelegate: false, items: revoked ? [] : [grant], requests: [] }),
+  );
+  server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get(security + '/exceptions', listRead),
+    http.get(security + '/workloads/Deployment/workload/exceptions', detailRead),
+    http.delete(security + '/workloads/Deployment/workload/exceptions/grant', () => {
+      revoked = true;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user } = renderCitadel(<LimitExceptions platformId="p1" swarm={false} />);
+  const edit = await screen.findByRole('button', { name: 'Edit exceptions for Discovery' });
+  expect(detailRead).not.toHaveBeenCalled();
+  expect(screen.queryByText('Expired stack')).toBeNull();
+  expect(screen.queryByText('Exception type')).toBeNull();
+  await user.click(edit);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(await dialog.findByRole('listitem')).toHaveTextContent('Host networking');
+  await user.click(dialog.getByRole('button', { name: 'Revoke' }));
+  expect(await dialog.findByText('No exceptions for this workload.')).toBeVisible();
+  await user.click(dialog.getByRole('button', { name: 'Done' }));
+  expect(await screen.findByText('No workloads have active exceptions.')).toBeVisible();
+});

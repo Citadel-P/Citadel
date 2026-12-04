@@ -1,3 +1,4 @@
+import type { HostUpdatesSummary, PlatformView } from '@/api/generated/api.types';
 import { reconcileTaggedEventPages } from '../collection-scope';
 import {
   GROUP_CAPACITY_ERROR,
@@ -59,6 +60,12 @@ const liveBackedQueryKeys = new Set([
   'getContainerStats',
   'getDeploymentStats',
   'getPlatformStats',
+  'getPlatformSecurity',
+  'getWorkloadProtections',
+  'getHostUpdates',
+  'getPlatformFindings',
+  'listWorkloadLimitExceptions',
+  'listPlatformExceptionWorkloads',
   'getPlatfom',
   'getStackStats',
   'getStackDrift',
@@ -253,7 +260,44 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         void reconcileTaggedEventPages(queryClient, 'getUpcomingSchedules');
       });
 
+      conn.on('PlatformUpdated', (platform: PlatformView) => {
+        const descriptor = platform.platformDescriptor;
+        if (descriptor && descriptor.$type !== 'Kubernetes') {
+          const next = descriptor.hostUpdates;
+          void queryClient.invalidateQueries({
+            queryKey: ['getHostUpdates', { id: platform.id }],
+            predicate: ({ state, queryKey }) => {
+              if ((queryKey[1] as { query?: { dockerNodeId?: string } })?.query?.dockerNodeId) return false;
+              const previous = (state.data as { data?: HostUpdatesSummary | null } | undefined)?.data;
+              return (
+                previous?.checking !== next?.checking ||
+                previous?.queriedAt !== next?.queriedAt ||
+                previous?.refreshedAt !== next?.refreshedAt ||
+                previous?.unavailable !== next?.unavailable ||
+                previous?.total !== next?.total
+              );
+            },
+          });
+        }
+        if (!platform.policyRevision) return;
+        for (const resource of [
+          'getPlatformSecurity',
+          'getWorkloadProtections',
+          'listWorkloadLimitExceptions',
+          'listPlatformExceptionWorkloads',
+        ]) {
+          void queryClient.invalidateQueries({
+            queryKey: [resource, { id: platform.id }],
+            predicate: ({ state }) => {
+              const snapshot = state.data as { data?: { revision?: number } } | undefined;
+              return snapshot?.data?.revision !== undefined && snapshot.data.revision < platform.policyRevision!;
+            },
+          });
+        }
+      });
+
       conn.on('LicenseStateChanged', () => {
+        void queryClient.invalidateQueries({ queryKey: ['getPlatformSecurity'] });
         void queryClient.invalidateQueries({ queryKey: ['getLicenseEntitlements'] });
         void queryClient.invalidateQueries({ queryKey: ['getLicense'] });
       });

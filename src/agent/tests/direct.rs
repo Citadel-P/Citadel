@@ -120,6 +120,7 @@ async fn mock_docker(
         "/version"|"/v1.49/version" => json!({"Version":"28.0.0","ApiVersion":"1.49","MinAPIVersion":"1.41","Os":"linux","Arch":"amd64","Components":[{"Name":"BuildKit","Version":"v0.20.0"}]}),
         "/_ping"|"/v1.49/_ping"=>return "OK".into_response(),
         "/v1.49/info" => json!({"ID":"admission-fixture"}),
+        "/v1.49/nodes" => json!([{"ID":"manager", "Description":{"Platform":{"OS":"linux"},"Engine":{"EngineVersion":"28.0.0"}}}]),
         "/v1.49/volumes/create" => {
             state.created.lock().unwrap().push(value.clone());
             json!({"Name":value["Name"],"Driver":"local","Scope":"local","Labels":value["Labels"],"Options":value["DriverOpts"]})
@@ -343,7 +344,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 78);
+    assert_eq!(count, 80);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -357,6 +358,7 @@ async fn container_inspection_preserves_nulls_false_zero_large_numbers_and_netwo
             &host.id,
             InspectContainerRequest {
                 container_id: "fixture".into(),
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Inspect",
             [11; 16],
@@ -399,6 +401,7 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     let host = Harness::start().await;
     let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
     let r = ApplyDeploymentRequest {
+        no_new_privileges: false,
         image_id: "redis".into(),
         name: "cache".into(),
         spec: Some(DeploymentSpec {
@@ -654,11 +657,16 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
     let mut client = swarm_service_client::SwarmServiceClient::new(host.channel().await);
     let spec = SwarmServiceMutationSpecMessage {
         image: "registry.example/worker".into(),
+        read_only_root: true,
         scheduling_mode: "Replicated".into(),
         replicas: Some(0),
         ..Default::default()
     };
     let r = CreateManagedSwarmServiceRequest {
+        workload_admission_json: serde_json::to_string(
+            &citadel_platforms::security::WorkloadAdmission::default(),
+        )
+        .unwrap(),
         docker_name: "worker".into(),
         spec: Some(spec.clone()),
         registry_auth: "fixture-auth".into(),
@@ -677,6 +685,10 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
     assert_eq!(created.service_id, "service");
     assert_eq!(created.warnings, vec!["fixture warning"]);
     let r = UpdateManagedSwarmServiceRequest {
+        workload_admission_json: serde_json::to_string(
+            &citadel_platforms::security::WorkloadAdmission::default(),
+        )
+        .unwrap(),
         service_id: "service".into(),
         version_index: 9007199254740993,
         spec: Some(spec),
@@ -704,6 +716,11 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
     assert!(path.contains("registryAuthFrom=spec"));
     assert!(!path.contains("rollback="));
     assert_eq!(body["TaskTemplate"]["ContainerSpec"]["Init"], true);
+    assert_eq!(body["TaskTemplate"]["ContainerSpec"]["ReadOnly"], true);
+    assert_eq!(
+        body["TaskTemplate"]["ContainerSpec"]["Privileges"]["NoNewPrivileges"],
+        true
+    );
     assert_eq!(body["RollbackConfig"]["Parallelism"], 2);
     assert_eq!(body["Mode"]["Replicated"]["Replicas"], 0);
 }
@@ -850,7 +867,8 @@ async fn container_processes_use_signed_read_only_request() {
     assert_eq!(
         client
             .processes(InspectContainerRequest {
-                container_id: "fixture".into()
+                container_id: "fixture".into(),
+                ..Default::default()
             })
             .await
             .unwrap_err()

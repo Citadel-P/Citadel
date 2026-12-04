@@ -300,6 +300,7 @@ fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
         environment: Vec::new(),
         labels: BTreeMap::new(),
         user: None,
+        read_only_root: false,
         working_directory: None,
         health_check: None,
         stop_grace_period_nanoseconds: None,

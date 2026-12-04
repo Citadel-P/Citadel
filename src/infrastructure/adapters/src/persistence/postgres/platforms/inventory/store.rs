@@ -418,6 +418,9 @@ async fn persist_platform(
         "architecture": snapshot.info.architecture,
         "apiVersion": snapshot.info.api_version,
         "minimumApiVersion": snapshot.info.minimum_api_version,
+        "security": snapshot.info.security,
+        "securityObservedAt": snapshot.observed_at,
+        "hostUpdates": snapshot.info.host_updates,
         // Refresh (or clear) the connected daemon identity on every inventory
         // commit. Legacy manager Containers have no explicit node column.
         "nodeID": snapshot.info.swarm.as_ref()
@@ -473,6 +476,14 @@ WHERE id = $1
     .bind(&snapshot.info.agent_version)
     .bind(descriptor)
     .execute(&mut **transaction)
+    .await
+    .map_err(storage)?;
+    crate::persistence::postgres::alerts::host_updates::record(
+        transaction,
+        snapshot.platform_id,
+        crate::persistence::postgres::alerts::host_updates::manager_node(&snapshot.info),
+        snapshot.info.host_updates.as_ref(),
+    )
     .await
     .map_err(storage)?;
     Ok(())

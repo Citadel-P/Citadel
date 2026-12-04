@@ -93,6 +93,7 @@ pub struct PlatformStatSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformDetails {
+    pub policy_revision: i64,
     pub id: Uuid,
     pub tags: Vec<citadel_tags::TagSummary>,
     pub name: String,

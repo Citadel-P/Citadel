@@ -1,0 +1,103 @@
+---
+title: "Set up host update monitoring"
+description: "Connect PackageKit on a Linux Docker host to Citadel and verify the result in Platform Security."
+---
+
+Use **Platform → Security → Host updates** to see which OS packages have updates available. Citadel refreshes package metadata and reports candidates. You choose when to install them through the host's package manager.
+
+This example uses Ubuntu 24.04 or Debian 12 with systemd, native rootful Docker, and the standard Citadel containers without user namespace remapping. Run the host steps on the machine that runs the Docker daemon. With Docker Desktop, PackageKit in a WSL distribution reports packages for that distribution, while the daemon runs in Docker Desktop's VM. Use a native Linux Docker host to test end to end.
+
+## 1. Check PackageKit on the Docker host
+
+```bash
+sudo apt-get update
+sudo apt-get install packagekit packagekit-tools xdg-dbus-proxy
+pkcon get-updates
+```
+
+Continue once the command lists available packages or reports that no updates are available. If it reports a backend or repository error, check `journalctl -u packagekit.service -b` on this host first.
+
+## 2. Expose a filtered D-Bus socket
+
+Run the proxy with the same host UID as the collector. The published Core drops privileges to UID **65532**. On a Core host, check `getent passwd 65532`. If the UID is unused, create a dedicated account for it. If it already belongs to a different service, review the identity mapping before proceeding.
+
+```bash
+sudo useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin citadel-packagekit
+```
+
+PackageKit may require authorization to refresh repository metadata without an interactive login. For this dedicated Core account, save the following as `/etc/polkit-1/rules.d/49-citadel-packagekit.rules`, owned by root. On a host running the standard rootful Agent, skip the account and polkit steps and use `User=root` in the unit below.
+
+```js
+polkit.addRule(function(action, subject) {
+    if (subject.user === "citadel-packagekit" &&
+        action.id === "org.freedesktop.packagekit.system-sources-refresh") {
+        return polkit.Result.YES;
+    }
+});
+```
+
+The following service creates a private socket at `/run/citadel-packagekit/bus`. It allows Citadel to create a PackageKit transaction, set its hints, refresh metadata, query candidates, and receive change notifications. A read-only Docker mount controls filesystem writes. The proxy's method filter controls what the client can ask PackageKit to do. [D-Bus proxy filtering rules](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html)
+
+Save this as `/etc/systemd/system/citadel-packagekit-proxy.service` on the host.
+
+```ini
+[Unit]
+Description=PackageKit monitoring socket for Citadel
+Requires=dbus.socket
+After=dbus.socket
+
+[Service]
+User=citadel-packagekit
+RuntimeDirectory=citadel-packagekit
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+UMask=0077
+ExecStart=/usr/bin/xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket /run/citadel-packagekit/bus \
+  --filter \
+  --call=org.freedesktop.PackageKit=org.freedesktop.PackageKit.CreateTransaction \
+  --call=org.freedesktop.PackageKit=org.freedesktop.PackageKit.Transaction.SetHints \
+  --call=org.freedesktop.PackageKit=org.freedesktop.PackageKit.Transaction.RefreshCache \
+  --call=org.freedesktop.PackageKit=org.freedesktop.PackageKit.Transaction.GetUpdates \
+  --broadcast=org.freedesktop.PackageKit=org.freedesktop.PackageKit.UpdatesChanged \
+  --broadcast=org.freedesktop.PackageKit=org.freedesktop.PackageKit.Transaction.*
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start the service and check that its socket exists.
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now citadel-packagekit-proxy.service
+sudo test -S /run/citadel-packagekit/bus && echo "PackageKit socket ready"
+```
+
+## 3. Connect the Core or Agent
+
+**Local Platform.** The published Compose installation already mounts the Docker host at `/host`. Add this line to the installation's `.env` and recreate Core from the same directory, using your usual Compose files.
+
+```dotenv
+CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/host/run/citadel-packagekit/bus
+```
+
+```bash
+docker compose up -d --no-deps server
+docker compose exec --user 65532:0 server test -S /host/run/citadel-packagekit/bus
+```
+
+**Direct or Edge Agent.** Configure the Agent on the remote Docker host. Add these options before the image name in its existing `docker run` command, then recreate the Agent with its existing connection settings, identity, and volumes.
+
+```bash
+--mount type=bind,src=/run/citadel-packagekit,dst=/run/citadel-packagekit,readonly \
+--env CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus
+```
+
+For managed Swarm node Agents, use the [per-node socket volume setup](/resources/platforms/security#host-updates). Each worker reports its own host.
+
+## 4. Verify the result in Citadel
+
+Open **Platforms → your Platform → Security → Host updates**. The first check starts automatically. With Platform Write permission, you can also select **Check again** on an online Platform. Allow at least a minute between manual checks.
+
+Look for **Last successful check** and a current timestamp. Zero available updates with a recent timestamp is a successful check. If the panel still shows **No PackageKit observation**, verify that the process connected to the local Docker socket has the environment setting and can reach the proxy at that exact path. If it shows **Unavailable** after a previous success, check the host's repository access and the logs for `packagekit.service` and `citadel-packagekit-proxy.service`. The previous package list remains visible until another check succeeds.

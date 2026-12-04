@@ -319,6 +319,14 @@ impl StackSpec {
         }
     }
 
+    pub fn has_host_commands(&self) -> bool {
+        let common = self.common();
+        [common.pre_deploy.as_ref(), common.post_deploy.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|hook| hook.commands.iter().any(|line| !line.trim().is_empty()))
+    }
+
     pub fn supports_service_auto_deploy(&self, platform: citadel_platforms::PlatformKind) -> bool {
         platform == citadel_platforms::PlatformKind::Docker
             && matches!(self, Self::WebEditor { .. })

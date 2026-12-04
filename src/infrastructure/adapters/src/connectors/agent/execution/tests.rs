@@ -103,6 +103,7 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
         .unwrap();
     let client = AgentExecutionClient::Edge(session.clone());
     let command = citadel_deployments::RuntimeDeploymentCommand {
+        no_new_privileges: false,
         deployment_id: Uuid::now_v7(),
         name: "nginx".into(),
         image_id: "sha256:abc".into(),

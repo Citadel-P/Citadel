@@ -284,6 +284,7 @@ pub enum StackApplyEventType {
     StdOut,
     StdErr,
     SystemMessage,
+    PolicyFinding,
     CommandCompleted,
 }
 
@@ -293,6 +294,7 @@ impl From<citadel_stacks::StackApplyEventType> for StackApplyEventType {
             citadel_stacks::StackApplyEventType::Unknown => Self::Unknown,
             citadel_stacks::StackApplyEventType::StdOut => Self::StdOut,
             citadel_stacks::StackApplyEventType::StdErr => Self::StdErr,
+            citadel_stacks::StackApplyEventType::PolicyFinding => Self::PolicyFinding,
             citadel_stacks::StackApplyEventType::SystemMessage => Self::SystemMessage,
             citadel_stacks::StackApplyEventType::CommandCompleted => Self::CommandCompleted,
         }

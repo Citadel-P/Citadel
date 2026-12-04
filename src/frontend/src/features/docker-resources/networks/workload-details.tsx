@@ -1,6 +1,6 @@
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
-import type { ContainerNetworkingView, NetworkContainer } from '@/api/generated/api.types';
+import type { ContainerNetworkingView, NetworkContainer, PublishedPortView } from '@/api/generated/api.types';
 import { Link } from 'react-router';
 import { WorkloadLink } from './workload-link';
 
@@ -18,6 +18,25 @@ export function networkModeLabel(mode: string) {
       return 'Network mode is unavailable';
   }
 }
+export function PublishedPorts({ ports }: { ports: PublishedPortView[] }) {
+  if (!ports.length) return null;
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-medium">Published ports</h3>
+      {ports.map((port, index) => (
+        <p key={index} className="break-all text-xs">
+          <code>
+            {port.hostIp || '*'}:{port.hostPort} → {port.containerPort}
+          </code>
+          {['0.0.0.0', '::', '::0', '*'].includes(port.hostIp) && (
+            <span className="ms-2 text-warning">All host interfaces</span>
+          )}
+        </p>
+      ))}
+    </section>
+  );
+}
+
 export function WorkloadDetails({
   container,
   networking,
@@ -66,16 +85,7 @@ export function WorkloadDetails({
           ))}
         </ul>
       )}
-      {!!networking.publishedPorts.length && (
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">Published ports</h3>
-          {networking.publishedPorts.map((port, i) => (
-            <p key={i} className="break-all font-mono text-xs text-muted-foreground">
-              {port.hostIp || '*'}:{port.hostPort} → {port.containerPort}
-            </p>
-          ))}
-        </section>
-      )}
+      <PublishedPorts ports={networking.publishedPorts} />
       <p className="text-xs text-muted-foreground">
         Observed{' '}
         <Timestamp value={networking.observedAt * 1000} formatDateTime={formatDateTime} className="text-inherit" />

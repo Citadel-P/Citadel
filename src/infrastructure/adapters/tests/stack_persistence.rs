@@ -339,7 +339,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .unwrap(),
         "Pending"
     );
-    store.release_state(&state_claims).await.unwrap();
+    store.release_state(&state_claims, None).await.unwrap();
     assert_eq!(
         store
             .get_authorized(actor, true, created.id)

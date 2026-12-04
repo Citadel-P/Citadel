@@ -5,13 +5,17 @@ import "google/protobuf/empty.proto";
 package citadel.deployments.v1;
 
 service DeploymentService {
+    rpc VerifyBindSources (VerifyBindSourcesRequest) returns (google.protobuf.Empty);
     rpc Apply (ApplyDeploymentRequest) returns (ApplyDeploymentResponse);
 }
+
+message VerifyBindSourcesRequest { repeated string sources = 1; }
 
 message ApplyDeploymentRequest {
     string imageId = 1;
     string Name = 2;
     DeploymentSpec spec = 3;
+    bool no_new_privileges = 4;
 }
 
 message DeploymentSpec {
@@ -32,6 +36,8 @@ message ResourceSpec {
 }
 
 message LifeCycleSpec {
+  optional uint32 run_as_uid = 4;
+  bool read_only_root = 5;
   optional int32 stop_timeout = 1;
   optional StopSignal stop_signal = 2;
   ContainerRestartPolicy restart_policy = 3;

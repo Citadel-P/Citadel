@@ -38,6 +38,16 @@ impl platform_service_server::PlatformService for Runtime {
             .map(Response::new)
     }
 
+    async fn refresh_host_updates(&self, _: Request<()>) -> Result<Response<()>, Status> {
+        if self.docker.request_host_update_check().await {
+            Ok(Response::new(()))
+        } else {
+            Err(Status::failed_precondition(
+                "Host update monitoring is unavailable on this host.",
+            ))
+        }
+    }
+
     async fn get_platform_info(
         &self,
         _: Request<()>,
@@ -65,6 +75,39 @@ impl platform_service_server::PlatformService for Runtime {
             String::new()
         };
         Ok(Response::new(PlatformInfoResponse {
+            host_updates: info.host_updates.map(|v| HostUpdatesObservation {
+                checking: v.checking,
+                unavailable: v.unavailable,
+                queried_at: v.queried_at.map(|t| t.timestamp()),
+                refreshed_at: v.refreshed_at.map(|t| t.timestamp()),
+                total: v.total,
+                security_count: v.security_count,
+                packages: v
+                    .packages
+                    .into_iter()
+                    .map(|p| HostPackageInfo {
+                        name: p.name,
+                        version: p.version,
+                        architecture: p.architecture,
+                        classification: p.classification,
+                    })
+                    .collect(),
+            }),
+            security: Some(DockerSecurityInfo {
+                kernel_version: info.security.kernel_version,
+                cgroup_version: info.security.cgroup_version,
+                cgroup_driver: info.security.cgroup_driver,
+                cpu_cfs_quota: info.security.cpu_cfs_quota,
+                memory_limit: info.security.memory_limit,
+                security_options: info
+                    .security
+                    .security_options
+                    .map(|names| ReportedNames { names }),
+                authorization_plugins: info
+                    .security
+                    .authorization_plugins
+                    .map(|names| ReportedNames { names }),
+            }),
             id: info.daemon_id,
             created: chrono::Utc::now().timestamp(),
             network_count: 0,

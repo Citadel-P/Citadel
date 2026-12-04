@@ -162,6 +162,7 @@ mod tests {
             node_id: Some("worker-1".into()),
         };
         ContainerClaim {
+            previous_stop_requests: vec![],
             operation_id: Uuid::now_v7(),
             started_at: chrono::Utc::now().timestamp(),
             targets: vec![target],

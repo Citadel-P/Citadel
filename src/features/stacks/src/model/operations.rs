@@ -14,6 +14,7 @@ pub struct ResolvedStackBuildImageBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackProgressItem {
+    pub host_request: Option<citadel_platforms::security::HostRequest>,
     pub event_type: StackApplyEventType,
     pub message: Option<String>,
     pub exit_code: Option<i32>,
@@ -27,6 +28,7 @@ pub enum StackApplyEventType {
     StdOut,
     StdErr,
     SystemMessage,
+    PolicyFinding,
     CommandCompleted,
 }
 
@@ -53,6 +55,7 @@ impl StackProgressItem {
     #[must_use]
     pub fn system(message: impl Into<String>) -> Self {
         Self {
+            host_request: None,
             event_type: StackApplyEventType::SystemMessage,
             message: Some(message.into()),
             exit_code: None,
@@ -64,6 +67,7 @@ impl StackProgressItem {
     #[must_use]
     pub fn completed(status: StackReleaseStatus, message: impl Into<String>) -> Self {
         Self {
+            host_request: None,
             event_type: StackApplyEventType::CommandCompleted,
             message: Some(message.into()),
             exit_code: Some(if status == StackReleaseStatus::Healthy {
@@ -141,6 +145,12 @@ pub struct StackDeletionClaim {
     /// Offline deletion removes Citadel records without contacting the runtime.
     pub platform_offline: bool,
     pub platform_type: citadel_platforms::PlatformKind,
+}
+
+pub struct StackStateRejection<'a> {
+    pub stack_id: Uuid,
+    pub action: super::StackAction,
+    pub reason: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

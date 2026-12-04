@@ -5,6 +5,177 @@ use citadel_docker_api::models::ContainerSummary;
 use std::{collections::HashSet, path::PathBuf};
 
 impl DockerClient {
+    /// Local-driver storage has a different identity on every Swarm node.
+    pub async fn verify_swarm_storage_placement(
+        &self,
+        constraints: &serde_json::Value,
+    ) -> Result<(), &'static str> {
+        let info = self
+            .info()
+            .await
+            .map_err(|_| "Cannot verify the Swarm manager identity for this mount.")?;
+        self.verify_manager_placement(constraints, &info).await
+    }
+
+    /// The manager can attest local storage and kernel capabilities only for itself.
+    pub(crate) async fn verify_manager_placement(
+        &self,
+        constraints: &serde_json::Value,
+        info: &super::projection::DockerInfo,
+    ) -> Result<(), &'static str> {
+        let swarm = info
+            .swarm
+            .as_ref()
+            .filter(|s| s.control_available && !s.node_id.is_empty())
+            .ok_or("Cannot verify the Swarm manager identity.")?;
+        if constraints
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .filter_map(|v| v.split_once("=="))
+            .any(|(key, value)| key.trim() == "node.id" && value.trim() == swarm.node_id)
+        {
+            return Ok(());
+        }
+        let nodes = self
+            .list_swarm_nodes()
+            .await
+            .map_err(|_| "Cannot verify storage placement against current Swarm membership.")?;
+        if nodes.len() == 1 && nodes[0].id == swarm.node_id {
+            return Ok(());
+        }
+        Err("Cannot verify the target node. Constrain the service to the verified manager node ID.")
+    }
+
+    /// Bind sources must be checked on the Unix daemon host that will perform the mount.
+    pub async fn verify_workload_binds(&self, sources: &[String]) -> Result<(), &'static str> {
+        if sources.is_empty() {
+            return Ok(());
+        }
+        if sources.len() > 256 || !matches!(self.endpoint(), super::DockerEndpoint::Unix(_)) {
+            return Err("Cannot verify bind sources on this Docker host. Use a managed volume.");
+        }
+        let info = self
+            .info()
+            .await
+            .map_err(|_| "Citadel could not inspect the Docker data directory to check this bind mount. Check daemon access or use a managed volume.")?;
+        let data = std::path::Path::new(&info.docker_root_dir);
+        if !data.is_absolute() {
+            return Err(
+                "Docker did not report an absolute data directory. Use a managed volume so the workload does not need a host path.",
+            );
+        }
+        let containers = self
+            .list_container_models(Some(true), None, Some(false), None)
+            .await
+            .map_err(|_| "Citadel could not inspect container mounts to check the host path. Check daemon access or use a managed volume.")?;
+        let protected = StorageProtection::from_containers(&containers);
+        if protected.incomplete {
+            return Err(
+                "Docker returned incomplete mount information. Use a managed volume or retry once the daemon can report the mounts.",
+            );
+        }
+        let root = tokio::fs::canonicalize(self.host_disk.root())
+            .await
+            .map_err(|_| "The host filesystem projection is unavailable. Use a managed volume.")?;
+        for source in sources {
+            crate::bind_mount::validate_bind_path(source).map_err(
+                |_| "Select a normalized application data path outside system directories.",
+            )?;
+            let path = std::path::Path::new(source);
+            let overlaps =
+                |other: &std::path::Path| path.starts_with(other) || other.starts_with(path);
+            if crate::stacks::exposes_socket(source, self.endpoint()).unwrap_or(true)
+                || overlaps(data)
+                || protected.bind_sources.iter().any(|other| overlaps(other))
+                || [
+                    "/etc",
+                    "/boot",
+                    "/usr",
+                    "/lib",
+                    "/lib64",
+                    "/bin",
+                    "/sbin",
+                    "/root",
+                    "/home",
+                    "/var/spool",
+                    "/var/lib/systemd",
+                    "/var/lib/containers",
+                ]
+                .iter()
+                .any(|other| overlaps(std::path::Path::new(other)))
+            {
+                return Err(
+                    "The mount overlaps protected host storage. Use a managed application volume.",
+                );
+            }
+            let projected = root.join(path.strip_prefix("/").map_err(|_| "Invalid host path.")?);
+            let resolved = tokio::fs::canonicalize(&projected)
+                .await
+                .map_err(|_| "Citadel could not resolve the bind source. Check that the path exists on the Docker host and is accessible.")?;
+            let metadata = tokio::fs::metadata(&resolved)
+                .await
+                .map_err(|_| "Citadel could not inspect the bind source. Choose an accessible regular file or directory on the Docker host.")?;
+            if resolved != projected || !(metadata.is_dir() || metadata.is_file()) {
+                return Err(
+                    "Select an existing, canonical regular file or directory on the Docker host.",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Reuse one snapshot of protected mounts for every named volume in the operation.
+    /// For each source, track whether it must exist and whether every attachment is read-only.
+    pub async fn verify_workload_volumes(
+        &self,
+        names: &std::collections::BTreeMap<String, (bool, bool)>,
+        access: citadel_platforms::security::WorkloadStorageAccess,
+    ) -> Result<(), &'static str> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let generation = self.daemon_generation();
+        let mut volumes = Vec::new();
+        for (name, &(required, read_only)) in names {
+            match self.volume_metadata(name).await {
+                Ok(volume) if &volume.name == name => {
+                    if !access.allows(read_only) {
+                        return Err(
+                            "Attaching an existing volume requires Platform Read and Volume Download. Writable mounts also require Volume Write.",
+                        );
+                    }
+                    volumes.push(volume);
+                }
+                Err(DockerError::Api { status, .. })
+                    if status == reqwest::StatusCode::NOT_FOUND && !required => {}
+                _ => {
+                    return Err(
+                        "Citadel could not inspect an attached volume. Verify that it exists and is accessible on the owning daemon.",
+                    );
+                }
+            }
+        }
+        self.apply_volume_content_policy(&mut volumes)
+            .await
+            .map_err(|_| "Citadel could not check which volumes contain protected data. Verify that the daemon can report its containers and mounts.")?;
+        if self.daemon_generation() != generation {
+            return Err(
+                "The Docker daemon changed during the volume check. Retry so Citadel can verify the current mounts.",
+            );
+        }
+        if volumes
+            .iter()
+            .any(|v| v.content_access_allowed != Some(true))
+        {
+            return Err(
+                "The workload references protected storage or an unverifiable volume backing store. Choose a dedicated local application volume.",
+            );
+        }
+        Ok(())
+    }
+
     pub(super) async fn apply_volume_content_policy(
         &self,
         volumes: &mut [DockerVolume],

@@ -185,13 +185,28 @@ impl container_service_server::ContainerService for Runtime {
         &self,
         r: Request<InspectContainerRequest>,
     ) -> Result<Response<InspectContainerResponse>, Status> {
-        Ok(Response::new(mapping::inspect_container_response(
-            &self
+        let request = r.into_inner();
+        if let Some(policy) = request.workload_admission_json {
+            let admission = serde_json::from_str(&policy)
+                .map_err(|_| Status::invalid_argument("Invalid Platform protections."))?;
+            let findings = self
                 .docker
-                .inspect_container_document(&r.into_inner().container_id)
+                .check_existing_container(&request.container_id, &admission)
                 .await
-                .map_err(docker_error)?,
-        )))
+                .map_err(runtime_error)?;
+            return Ok(Response::new(InspectContainerResponse {
+                id: request.container_id,
+                admission_evaluated: true,
+                admission_findings: findings,
+                ..Default::default()
+            }));
+        }
+        let doc = self
+            .docker
+            .inspect_container_document(&request.container_id)
+            .await
+            .map_err(docker_error)?;
+        Ok(Response::new(mapping::inspect_container_response(&doc)))
     }
     async fn create(
         &self,

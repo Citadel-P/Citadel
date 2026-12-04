@@ -173,6 +173,7 @@ impl PostgresStackRepository {
                 new_platform,
             )
             .await?;
+            authorize_host_commands(&mut tx, actor, administrator, spec).await?;
             spec.validate_update_behavior(platform_kind)?;
             validate_references(&mut tx, spec).await?;
             let old_name: String = row.try_get("name").map_err(storage)?;
@@ -401,6 +402,7 @@ impl PostgresStackRepository {
                 .ok_or(StackError::NotFound)?;
             let platform_kind =
                 ensure_platform(&mut tx, actor, administrator, input.platform_id).await?;
+            authorize_host_commands(&mut tx, actor, administrator, &input.spec).await?;
             input.spec.validate_update_behavior(platform_kind)?;
             if claim.platform_id != input.platform_id
                 || claim.project_name != input.project_name
@@ -721,6 +723,7 @@ pub(crate) async fn create_in_transaction(
     input: &CreateStack,
 ) -> Result<(), StackError> {
     let platform_kind = ensure_platform(tx, actor, administrator, input.platform_id).await?;
+    authorize_host_commands(tx, actor, administrator, &input.spec).await?;
     input.spec.validate_update_behavior(platform_kind)?;
     validate_references(tx, &input.spec).await?;
     lock_name(tx, &input.name).await?;

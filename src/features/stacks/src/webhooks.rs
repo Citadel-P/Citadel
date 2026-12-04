@@ -42,7 +42,8 @@ pub fn stack_webhook_fingerprint(spec: &StackSpec) -> Result<String, StackError>
 }
 
 pub fn can_queue_stack_webhook(spec: &StackSpec) -> bool {
-    matches!(spec, StackSpec::Git { commit_sha, update_behavior: StackUpdateBehavior::StackAutoDeploy,
+    !spec.has_host_commands()
+        && matches!(spec, StackSpec::Git { commit_sha, update_behavior: StackUpdateBehavior::StackAutoDeploy,
         webhook: Some(webhook), .. } if commit_sha.as_deref().is_none_or(|sha|sha.trim().is_empty()) && webhook.config.enabled)
 }
 
@@ -230,6 +231,26 @@ mod tests {
         }
         assert!(!can_queue_stack_webhook(&spec));
     }
+    #[test]
+    fn webhook_cannot_dispatch_host_commands() {
+        let mut spec = spec();
+        for post in [false, true] {
+            let hook = if post {
+                &mut spec.common_mut().post_deploy
+            } else {
+                &mut spec.common_mut().pre_deploy
+            };
+            *hook = Some(crate::StackCommand {
+                path: ".".into(),
+                commands: vec!["true".into()],
+            });
+            assert!(!can_queue_stack_webhook(&spec));
+            spec.common_mut().pre_deploy = None;
+            spec.common_mut().post_deploy = None;
+        }
+        assert!(can_queue_stack_webhook(&spec));
+    }
+
     #[test]
     fn git_watch_paths_match_dotnet_without_sibling_prefixes() {
         let mut spec = spec();

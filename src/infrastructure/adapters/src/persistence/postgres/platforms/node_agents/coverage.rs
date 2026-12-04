@@ -33,7 +33,7 @@ pub async fn read(
     let rows = sqlx::query(r#"
 SELECT n.*, b.id AS bindingid, b.protocolversion, b.lastheartbeatatutc,
        COALESCE(r.isstale,true) AS runtimestale,r.lastsuccessfulreconciliationat,r.stalesince,r.stalereason,
-       t.state AS taskstate
+       r.hostupdates - 'packages' AS hostupdates,t.state AS taskstate
 FROM swarmnodeprojections n
 LEFT JOIN LATERAL (
     SELECT id,protocolversion,lastheartbeatatutc FROM edgeagentbindings
@@ -73,6 +73,21 @@ WHERE n.platformid=$1 ORDER BY n.dockernodeid LIMIT 10001
         observed = Some(observed.map_or(at, |previous: DateTime<Utc>| previous.max(at)));
         nodes.push(
             NodeCoverageInput {
+                host_updates: if manager_source {
+                    platform
+                        .platform_descriptor
+                        .metadata
+                        .get("hostUpdates")
+                        .filter(|v| !v.is_null())
+                        .map(|v| serde_json::from_value(v.clone()))
+                        .transpose()
+                        .map_err(|e| sqlx::Error::Decode(Box::new(e)))?
+                } else {
+                    row.try_get::<Option<
+                        sqlx::types::Json<citadel_platforms::host_updates::HostUpdatesSummary>,
+                    >, _>("hostupdates")?
+                        .map(|v| v.0)
+                },
                 docker_node_id: node_id,
                 hostname: row.try_get("hostname")?,
                 role: row.try_get("role")?,

@@ -1,3 +1,4 @@
+import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
@@ -1940,7 +1941,7 @@ export const StackForm = ({
                         label: 'Pre Deploy',
                         title: 'Pre Deploy',
                         description:
-                          "Execute a shell command before running docker compose up. The 'path' is relative to the Run Directory",
+                          'Run commands on the Core or Agent before Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
                         items: [
                           defineField<StackInput, 'spec.preDeploy.path'>({
                             key: 'spec.preDeploy.path',
@@ -1996,7 +1997,7 @@ export const StackForm = ({
                         label: 'Post Deploy',
                         title: 'Post Deploy',
                         description:
-                          "Execute a shell command after running docker compose up. The 'path' is relative to the Run Directory",
+                          'Run commands on the Core or Agent after Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
                         items: [
                           defineField<StackInput, 'spec.postDeploy.path'>({
                             key: 'spec.postDeploy.path',
@@ -2207,6 +2208,7 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
+      <PlatformProtectionSummary platformId={currentPlatformId} kind="Stack" resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined} />
       <FormShell
         mode={mode}
         schema={schema}
@@ -2270,6 +2272,8 @@ const DEFAULT_STACK_FILE_CONTENTS = `## Add your compose file here
 services:
   hello_world:
     image: hello-world
+    security_opt:
+      - no-new-privileges:true
     # networks:
     #   - default
     # ports:

@@ -210,17 +210,6 @@ impl ApplyOperation {
         };
         apply_resolved_build(&mut self.claim.spec.image, &image)?;
 
-        if self.recreate
-            && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
-        {
-            self.runtime
-                .delete_container(self.claim.platform_id, container_id, cancellation)
-                .await?;
-            self.send(DeploymentProgress::info(format!(
-                "Container deleted: {container_id}"
-            )));
-        }
-
         self.send(DeploymentProgress::info(
             "Resolving deployment variables and secrets...",
         ));
@@ -261,13 +250,37 @@ impl ApplyOperation {
             self.claim.platform_address
         )));
 
-        let command = RuntimeDeploymentCommand {
+        let mut command = RuntimeDeploymentCommand {
+            no_new_privileges: false,
             deployment_id: self.claim.id,
             name: self.claim.name.clone(),
             image_id: image.docker_image_id.clone(),
             spec: self.claim.spec.clone(),
             environment_variables: environment.values,
         };
+        self.claim.admission_messages = self
+            .runtime
+            .admit_container(
+                self.claim.platform_id,
+                self.actor_id.value(),
+                &mut command,
+                cancellation,
+            )
+            .await?;
+        for finding in &self.claim.admission_messages {
+            self.send(DeploymentProgress::info(finding.clone()));
+        }
+        if self.recreate
+            && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
+        {
+            self.runtime
+                .delete_container(self.claim.platform_id, container_id, cancellation)
+                .await?;
+            self.send(DeploymentProgress::info(format!(
+                "Container deleted: {container_id}"
+            )));
+        }
+
         let runtime_result = self
             .runtime
             .apply_container(self.claim.platform_id, &command, cancellation)
@@ -386,7 +399,7 @@ pub(super) fn apply_resolved_build(
 
 pub(super) fn deployment_error_code(error: &DeploymentError) -> i64 {
     match error {
-        DeploymentError::Validation(_) => 400,
+        DeploymentError::Validation(_) | DeploymentError::FieldValidation { .. } => 400,
         DeploymentError::NotFound => 404,
         DeploymentError::Forbidden => 403,
         DeploymentError::Conflict(_) => 409,

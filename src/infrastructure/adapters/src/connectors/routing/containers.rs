@@ -77,24 +77,40 @@ impl ContainerRuntimeRouter {
     }
 }
 
+mod admission;
 impl ContainerMutationRuntime for ContainerRuntimeRouter {
     fn mutate<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
         target: &'a ContainerTarget,
         action: ContainerAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
-        self.mutate_batch(std::slice::from_ref(target), action, cancellation)
+        Box::pin(async move {
+            self.mutate_batch(actor, std::slice::from_ref(target), action, cancellation)
+                .await
+                .map_err(|error| match error {
+                    ContainerBatchError::BeforeDispatch { reason, .. }
+                    | ContainerBatchError::Uncertain(reason) => reason,
+                })
+        })
     }
     fn mutate_batch<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+    ) -> BoxFuture<'a, Result<(), ContainerBatchError>> {
         Box::pin(async move {
             let _mutation = RuntimeWork::ContainerMutation.start();
             RuntimeWork::ContainerMutation.units(targets.len() as u64);
+            if matches!(
+                action,
+                ContainerAction::Start | ContainerAction::Restart | ContainerAction::Unpause
+            ) {
+                self.check_admission(actor, targets, cancellation).await?;
+            }
             let mut errors = Vec::new();
             for targets in groups(targets).values() {
                 let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=self.resolve(targets[0], cancellation)=>result };
@@ -131,7 +147,7 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                     }
                 }
             }
-            container_batch_result(errors)
+            container_batch_result(errors).map_err(ContainerBatchError::Uncertain)
         })
     }
     fn observe<'a>(
@@ -268,6 +284,7 @@ async fn inspect(
                 EdgeCommandKind::ContainerInspect,
                 InspectContainerRequest {
                     container_id: id.into(),
+                    ..Default::default()
                 },
                 cancellation,
             )

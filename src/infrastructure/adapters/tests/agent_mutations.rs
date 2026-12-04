@@ -73,6 +73,13 @@ struct MutationFixture {
 
 #[tonic::async_trait]
 impl AgentDeploymentService for MutationFixture {
+    async fn verify_bind_sources(
+        &self,
+        req: Request<citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest>,
+    ) -> Result<Response<()>, Status> {
+        require_signature(&req)?;
+        Ok(Response::new(()))
+    }
     async fn apply(
         &self,
         request: Request<ApplyDeploymentRequest>,
@@ -373,6 +380,7 @@ impl AgentStackService for MutationFixture {
         self.stack_apply_calls.fetch_add(1, Ordering::Relaxed);
         Ok(Response::new(Box::pin(futures_util::stream::iter([Ok(
             StackApplyResponse {
+                host_request_json: None,
                 r#type: StackApplyEventType::CommandCompleted as i32,
                 message: Some("done".to_owned()),
                 exit_code: Some(0),
@@ -549,6 +557,7 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
     assert_eq!(applied.state, RuntimeContainerState::Running);
     let stack = client
         .apply_stack(
+            &Default::default(),
             &stack_claim(),
             &StackApplySource {
                 files: vec![StackSourceFile {
@@ -789,6 +798,7 @@ fn network_input() -> CreateRuntimeNetwork {
 
 fn deployment_command() -> RuntimeDeploymentCommand {
     RuntimeDeploymentCommand {
+        no_new_privileges: false,
         deployment_id: uuid::Uuid::now_v7(),
         name: "web".to_owned(),
         image_id: "sha256:image".to_owned(),
