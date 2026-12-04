@@ -82,7 +82,10 @@ pub fn admit(
         ),
         (
             Protection::NonRoot,
-            !container["User"].as_str().is_some_and(numeric_non_root),
+            container["User"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .is_some_and(|s| !numeric_non_root(s)),
             "User: set the task user to a numeric, non-zero UID.",
         ),
         (
@@ -146,6 +149,16 @@ pub fn admit(
 }
 
 /// Check the manager's negotiated API before sending fields older daemons discard.
+pub async fn admit_target(
+    spec: &mut Value,
+    admission: &WorkloadAdmission,
+    docker: &crate::client::DockerClient,
+) -> Result<Vec<String>, String> {
+    let mut findings = admit(spec, admission, docker.endpoint())?;
+    findings.extend(verify_target(spec, admission, docker).await?);
+    Ok(findings)
+}
+
 pub async fn verify_target(
     spec: &Value,
     admission: &WorkloadAdmission,
@@ -156,6 +169,21 @@ pub async fn verify_target(
     let mut findings = Vec::new();
     if policy.mode == PolicyMode::Disabled {
         return Ok(findings);
+    }
+    let container = &spec["TaskTemplate"]["ContainerSpec"];
+    if policy.protections.contains(&Protection::NonRoot)
+        && container["User"].as_str().is_none_or(str::is_empty)
+    {
+        let image = container["Image"].as_str().unwrap_or_default();
+        if !citadel_platforms::security::immutable_image(image)
+            || docker
+                .verify_swarm_storage_placement(&spec["TaskTemplate"]["Placement"]["Constraints"])
+                .await
+                .is_err()
+            || !docker.immutable_image_runs_non_root(image).await
+        {
+            findings.push("User: set a numeric, non-zero task UID. The image default could not be verified for the target nodes.".into());
+        }
     }
     let mut used_exception = false;
     if policy.restrict_limits {

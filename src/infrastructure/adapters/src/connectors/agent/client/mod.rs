@@ -163,7 +163,7 @@ const PAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/P
 const UNPAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Unpause";
 const RESTART_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Restart";
 const APPLY_DEPLOYMENT_METHOD: &str = "/citadel.deployments.v1.DeploymentService/Apply";
-const APPLY_STACK_METHOD: &str = "/citadel.stacks.v1.StackService/Apply";
+const APPLY_STACK_METHOD: &str = "/citadel.stacks.v1.StackService/ApplyWithAdmission";
 const STREAM_CONTAINERS_STATS_METHOD: &str =
     "/citadel.containers.v1.ContainerService/StreamContainersStats";
 const LIST_IMAGES_METHOD: &str = "/citadel.images.v1.ImageService/List";
@@ -184,8 +184,10 @@ const LIST_SWARM_TASKS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListTasks"
 const LIST_SWARM_CONFIGS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListConfigs";
 const LIST_SWARM_SECRETS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListSecrets";
 const INSPECT_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/InspectService";
-const CREATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/CreateService";
-const UPDATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/UpdateService";
+const CREATE_SWARM_SERVICE_METHOD: &str =
+    "/citadel.swarm.v1.SwarmService/CreateServiceWithAdmission";
+const UPDATE_SWARM_SERVICE_METHOD: &str =
+    "/citadel.swarm.v1.SwarmService/UpdateServiceWithAdmission";
 const DELETE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/DeleteService";
 const STREAM_PLATFORM_STATS_METHOD: &str =
     "/citadel.platforms.v1.PlatformService/StreamPlatformStats";
@@ -1224,7 +1226,7 @@ impl AgentClient {
         let response = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.apply(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.apply_with_admission(request)) => {
                 result.map_err(|_| timeout_error("opening the Agent Stack Apply stream"))?
                     .map_err(normalize_status)?
             }
@@ -1403,7 +1405,7 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.create_service(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.create_service_with_admission(request)) => {
                 result.map_err(|_| timeout_error("creating a Swarm Service through the Agent"))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
@@ -1425,7 +1427,7 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.update_service(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.update_service_with_admission(request)) => {
                 result.map_err(|_| timeout_error("updating a Swarm Service through the Agent"))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)

@@ -33,6 +33,7 @@ Some operations also require permission to use the underlying host resource:
 
 - **Host bind mount** — execution requires an administrator and a Platform policy that permits the mount.
 - **Existing named volume** — the caller needs Platform Read and Volume Download. Writable attachments also require Volume Write.
+- **Automatic Compose Stack updates** — Git and image updates can reattach the same project-owned volume to the same service and destination after a successful full apply. For Stacks created before this evidence was recorded, run one full apply with a user who has the volume permissions above.
 - **External Docker secret or config** — attaching one to a Stack or Swarm Service requires Platform Execute.
 
 Starting or restarting an adopted container checks its existing Docker settings. If a namespace is shared, the message identifies the setting. For example, `CgroupnsMode` refers to cgroup isolation and `NetworkMode` refers to networking. Recreate the container with the reported changes to apply them.
@@ -49,17 +50,17 @@ To allow a higher limit for one workload:
 2. Choose CPU or memory, enter the approved maximum and a reason, and optionally set an expiry.
 3. Choose who may use it. Administrators can grant it for all authorized executions, including scheduled runs. Team also supports grants scoped to a user or team.
 
-The workload still needs an explicit limit and its usual execution permissions. The operation records when it uses a higher ceiling. Expiry or revocation affects subsequent executions. Running containers keep the limits they started with. If a Stack is running a pre-deploy command, wait for the apply to finish before changing its exception or Platform policy.
+The workload still needs an explicit limit and its usual execution permissions. The operation records when it uses a higher ceiling. Expiry or revocation affects subsequent executions. Running containers keep the limits they started with. While a Stack apply is in progress, wait for it to finish before changing its exceptions or Platform policy.
 
 The list shows workloads with at least one active grant you can manage. Open the dialog to see individual grants, their reasons, scopes and expiry dates, or to revoke one.
 
-For a Deployment or a standalone Compose Stack, you can also approve an explicit **Host networking** request recorded during a workload check. A Compose service can request a single video, render or USB/ACM serial device. Review the image, device mapping and permissions before granting access. The approval is tied to the exact workload, service and checked configuration with an immutable image. After a configuration change, review the new request. Other host namespaces, engine-control mounts and privileged execution remain subject to their own protections. Existing-container start and restart operations perform a separate check. Swarm Services and Swarm Stacks support CPU and memory exceptions.
+For a Deployment or a standalone Compose Stack, you can also approve an explicit **Host networking** request recorded during a workload check. An administrator can also approve an exact host bind mount after Citadel verifies its canonical source on the owning daemon. The approval includes the destination and read/write mode. Host bind mounts still require administrator access. Terminal access to containers with a host bind mount, host networking or host devices requires an administrator, even after the grant expires. A Compose service can request a single video, render or USB/ACM serial device. Review the image, device mapping and permissions before granting access. The approval is tied to the exact workload, service and checked configuration with an immutable image. Compose services that build images or attach configs or secrets are ineligible for host approvals. After a configuration change, review the new request. Other host namespaces, engine-control mounts and privileged execution remain subject to their own protections. Existing-container start and restart operations perform a separate check. Swarm Services and Swarm Stacks support CPU and memory exceptions.
 
 ## Swarm considerations
 
 - **No new privileges** starts off on Swarm Platforms. Docker’s Stack CLI cannot apply this setting. Requiring it in **Enforced** mode blocks Swarm Stack applies. Native Swarm Services use the Docker API and can apply it on supported nodes.
 - **Resource limits** require verified kernel support on the target. In a multi-node Swarm, an exact manager node ID placement constraint lets Citadel verify support. Unverified placement produces a finding in Evaluate and blocks execution in Enforced.
-- **Node-local storage** requires access to the owning Docker host. In a multi-node Swarm, pin a service that uses a named volume or bind mount to the verified manager node.
+- **Node-local storage** requires access to the owning Docker host. In a multi-node Swarm Stack, pin a stateful service with an exact `node.id` constraint. For a worker, connect its node Agent and pre-create a dedicated local named volume without driver options. Use literal node IDs and volume names in the Compose file so Core can inspect the volume on that worker. Bind mounts and node-local storage for standalone Swarm Service resources require verified manager placement. Citadel rejects unpinned node-local storage because Swarm can move the task to another host.
 
 ## Host updates
 

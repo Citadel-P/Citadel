@@ -267,6 +267,7 @@ impl StackService {
                                 None,
                                 None,
                                 crate::StackApplyOptions {
+                                    caller: None,
                                     expected_version: Some(checked.row_version),
                                     service_names,
                                 },

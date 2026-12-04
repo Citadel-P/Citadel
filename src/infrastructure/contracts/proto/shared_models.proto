@@ -93,6 +93,7 @@ message InspectContainerResponse {
     NetworkSettings networkSettings = 25;
     bool healthMetadataObserved = 26;
     bool admission_evaluated = 27;
+    optional bool terminal_requires_administrator = 29;
     repeated string admission_findings = 28;
 }
 

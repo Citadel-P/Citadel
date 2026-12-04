@@ -104,7 +104,7 @@ esac
     async fn apply(&self, request: StackApplyRequest) -> Vec<Result<StackApplyResponse, Status>> {
         tokio::time::timeout(Duration::from_secs(10), async {
             self.runtime
-                .apply(Request::new(request))
+                .apply_with_admission(Request::new(request))
                 .await
                 .unwrap()
                 .into_inner()
@@ -178,7 +178,7 @@ async fn cancelled_apply_does_not_report_completion() {
     });
     let mut stream = fixture
         .runtime
-        .apply(Request::new(request))
+        .apply_with_admission(Request::new(request))
         .await
         .unwrap()
         .into_inner();

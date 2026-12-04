@@ -25,6 +25,7 @@ pub enum ExceptionMetric {
     Memory,
     HostNetwork,
     HostDevice,
+    HostPath,
 }
 impl From<LimitMetric> for ExceptionMetric {
     fn from(value: LimitMetric) -> Self {
@@ -33,6 +34,7 @@ impl From<LimitMetric> for ExceptionMetric {
             LimitMetric::Memory => Self::Memory,
             LimitMetric::HostNetwork => Self::HostNetwork,
             LimitMetric::HostDevice => Self::HostDevice,
+            LimitMetric::HostPath => Self::HostPath,
         }
     }
 }
@@ -43,6 +45,7 @@ impl From<ExceptionMetric> for LimitMetric {
             ExceptionMetric::Memory => Self::Memory,
             ExceptionMetric::HostNetwork => Self::HostNetwork,
             ExceptionMetric::HostDevice => Self::HostDevice,
+            ExceptionMetric::HostPath => Self::HostPath,
         }
     }
 }

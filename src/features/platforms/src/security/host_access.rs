@@ -16,6 +16,14 @@ pub struct HostRequest {
     pub fingerprint: String,
 }
 
+/// Display the exact attachment submitted for review after owning-daemon path verification.
+pub fn bind_access(source: &str, target: &str, read_only: bool) -> String {
+    format!(
+        "{source} → {target} ({})",
+        if read_only { "read-only" } else { "read-write" }
+    )
+}
+
 impl HostRequest {
     /// Serialize only the reviewed fields for the authenticated Agent response.
     pub fn evidence(&self) -> String {
@@ -33,11 +41,7 @@ impl WorkloadAdmission {
         config: &serde_json::Value,
     ) -> Option<HostRequest> {
         let key = self.review_key?;
-        let digest = image
-            .rsplit_once('@')
-            .map_or(image, |(_, digest)| digest)
-            .strip_prefix("sha256:")?;
-        if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if !super::immutable_image(image) {
             return None;
         }
         let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;

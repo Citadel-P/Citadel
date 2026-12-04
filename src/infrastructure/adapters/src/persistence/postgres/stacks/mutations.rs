@@ -203,6 +203,20 @@ impl PostgresStackRepository {
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,r.spec,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
                     .bind(Uuid::now_v7()).bind(release_id).execute(&mut *tx).await.map_err(storage)?;
             }
+            if old_platform != new_platform {
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}' WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                sqlx::query("UPDATE workloadlimitexceptions SET revokedat=now() WHERE stackid=$1 AND revokedat IS NULL")
+                    .bind(id).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query("DELETE FROM workloadassessments WHERE stackid=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
                 .bind(release_id)

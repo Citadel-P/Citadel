@@ -23,6 +23,7 @@ mod drift_observation;
 mod image_inventory;
 mod import;
 pub(crate) mod update_scanner;
+mod worker_storage;
 pub use update_scanner::StackUpdateRuntime;
 
 use citadel_docker::stacks::run_docker;
@@ -119,7 +120,7 @@ impl StackRuntimeRouter {
         citadel_docker::stacks::LocalStackApply {
             admission,
             docker: "docker".into(),
-            endpoint: self.docker.endpoint().clone(),
+            client: self.docker.clone(),
             project_name: claim.project_name.clone(),
             orchestration: orchestration(&claim.platform_type),
             destroy_before_deploy: common.destroy_before_deploy,
@@ -207,19 +208,17 @@ impl StackRuntimeRouter {
             .map_err(agent_error)?;
         let started = chrono::Utc::now();
         let mut findings = Vec::new();
-        for id in ids {
-            let result = runtime
-                .check_workload_container(id, &admission, cancel)
-                .await;
-            match result {
-                Ok(items) => findings.extend(items.into_iter().take(64 - findings.len())),
-                Err(e)
-                    if matches!(
-                        e.kind,
-                        citadel_platforms::RuntimeErrorKind::Conflict
-                            | citadel_platforms::RuntimeErrorKind::InvalidRequest
-                    ) =>
-                {
+        for chunk in ids.chunks(citadel_platforms::containers::MAX_CONTAINER_BATCH) {
+            let targets = chunk
+                .iter()
+                .map(|id| (id.clone(), admission.clone()))
+                .collect::<Vec<_>>();
+            for decision in runtime
+                .check_container_batch(&targets, cancel)
+                .await
+                .map_err(agent_error)?
+            {
+                if let Some(reason) = decision.denial {
                     findings.truncate(63);
                     findings.push("Container start or resume denied. Review the container settings against the Platform policy.".into());
                     crate::persistence::postgres::platforms::security::record_workload_check(
@@ -229,13 +228,13 @@ impl StackRuntimeRouter {
                         stack,
                         revision,
                         started,
-                        (&findings, &[]),
+                        (&findings, &[], false),
                     )
                     .await
                     .map_err(storage)?;
-                    return Err(StackError::RuntimeRejected(e.to_string()));
+                    return Err(StackError::RuntimeRejected(reason));
                 }
-                Err(e) => return Err(agent_error(e)),
+                findings.extend(decision.findings.into_iter().take(64 - findings.len()));
             }
         }
         crate::persistence::postgres::platforms::security::record_workload_check(
@@ -245,7 +244,7 @@ impl StackRuntimeRouter {
             stack,
             revision,
             started,
-            (&findings, &[]),
+            (&findings, &[], false),
         )
         .await
         .map_err(storage)
@@ -320,16 +319,14 @@ impl StackRuntime for StackRuntimeRouter {
             .await
             .map_err(StackError::Runtime)?;
             validate_stack_execution(claim)?;
-            if claim.spec.common().pre_deploy.is_some() {
-                crate::persistence::postgres::platforms::security::wait_for_prior_policy_write(
-                    &self.pool,
-                    claim.platform_id,
-                )
-                .await
-                .map_err(storage)?;
-            }
+            crate::persistence::postgres::platforms::security::wait_for_prior_policy_write(
+                &self.pool,
+                claim.platform_id,
+            )
+            .await
+            .map_err(storage)?;
             let checked_at = chrono::Utc::now();
-            let (revision, admission) =
+            let (revision, mut admission) =
                 crate::persistence::postgres::platforms::security::execution_admission(
                     &self.pool,
                     claim.platform_id,
@@ -339,6 +336,19 @@ impl StackRuntime for StackRuntimeRouter {
                 )
                 .await
                 .map_err(storage)?;
+            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
+                admission.worker_volumes = self.worker_volumes(claim, source, cancellation).await?;
+            }
+            if claim.actor_id == citadel_identity::SYSTEM_ACTOR_ID
+                && claim.platform_type != citadel_platforms::PlatformKind::DockerSwarm
+            {
+                admission.stack_storage = Some(
+                    crate::persistence::postgres::stacks::runtime_inventory::storage_continuity(
+                        &self.pool, claim,
+                    )
+                    .await?,
+                );
+            }
             let target = self.platform(claim.platform_id).await?;
             let registry = self.stack_registry(claim.spec.common().registry_id).await?;
             let mut result = if target.connector == citadel_platforms::ConnectorKind::Local {
@@ -406,7 +416,7 @@ impl StackRuntime for StackRuntimeRouter {
                         claim.stack_id,
                         revision,
                         checked_at,
-                        (&findings, &requests),
+                        (&findings, &requests, claim.service_names.is_empty()),
                     )
                     .await
                 {

@@ -22,9 +22,14 @@ const MAX_IDS: usize = 65536;
 pub(crate) struct PackageMonitor {
     snapshot: RwLock<Option<HostUpdates>>,
     refresh: Notify,
+    changed: tokio::sync::watch::Sender<()>,
 }
 
 impl DockerClient {
+    /// The inventory stream emits a metadata hint after the snapshot is ready to read.
+    pub fn host_update_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.packages.changed.subscribe()
+    }
     pub fn packagekit_address(&self) -> Option<String> {
         if !matches!(self.endpoint(), DockerEndpoint::Unix(_)) {
             return None;
@@ -101,8 +106,12 @@ impl DockerClient {
                 _=session=>{}
             }
             if let Some(view) = monitor.snapshot.write().await.as_mut() {
+                let changed = view.checking || !view.unavailable;
                 view.checking = false;
                 view.unavailable = true;
+                if changed {
+                    monitor.changed.send_replace(());
+                }
             }
             tokio::select! {
                 ()=stop.cancelled()=>return,
@@ -167,6 +176,7 @@ impl PackageMonitor {
             view.packages = packages.into_values().take(DISPLAY).collect();
             view.queried_at = Some(chrono::Utc::now());
         }
+        self.changed.send_replace(());
     }
 }
 

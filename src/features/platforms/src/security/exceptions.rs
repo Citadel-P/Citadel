@@ -17,6 +17,7 @@ pub enum LimitMetric {
     Memory,
     HostNetwork,
     HostDevice,
+    HostPath,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,14 +53,17 @@ impl WorkloadAdmission {
     pub fn effective_policy(&self, service: Option<&str>, now: DateTime<Utc>) -> WorkloadPolicy {
         let mut policy = self.policy.clone();
         for grant in &self.allowances {
-            if grant.service.as_deref() != service || grant.expires_at.is_some_and(|end| end <= now)
+            if (grant.service.is_some() && grant.service.as_deref() != service)
+                || grant.expires_at.is_some_and(|end| end <= now)
             {
                 continue;
             }
             let bound = match grant.metric {
                 LimitMetric::Cpu => &mut policy.max_nano_cpus,
                 LimitMetric::Memory => &mut policy.max_memory_bytes,
-                LimitMetric::HostNetwork | LimitMetric::HostDevice => continue,
+                LimitMetric::HostNetwork | LimitMetric::HostDevice | LimitMetric::HostPath => {
+                    continue;
+                }
             };
             if let (Some(max), Some(approved)) = (bound, grant.maximum) {
                 *max = (*max).max(approved);

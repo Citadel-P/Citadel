@@ -9,11 +9,75 @@ use serde_json::Value;
 fn denied(message: &str) -> RuntimeCapabilityError {
     RuntimeCapabilityError::new(RuntimeErrorKind::Conflict, message, false)
 }
+pub(crate) fn quota_nanos(quota: Option<i64>, period: Option<i64>) -> Option<i64> {
+    let quota = quota.filter(|q| *q > 0)?;
+    let period = match period {
+        None | Some(0) => 100_000,
+        Some(p) if p > 0 => p,
+        _ => return None,
+    };
+    i64::try_from((i128::from(quota) * 1_000_000_000 + i128::from(period) - 1) / i128::from(period))
+        .ok()
+}
 impl DockerClient {
     pub async fn check_existing_container(
         &self,
         id: &str,
         admission: &WorkloadAdmission,
+    ) -> Result<Vec<String>, RuntimeCapabilityError> {
+        self.check_container_in_operation(id, admission, &crate::client::OperationMounts::default())
+            .await
+    }
+
+    pub async fn check_container_admission_batch(
+        &self,
+        targets: &[(String, WorkloadAdmission)],
+    ) -> Result<
+        Vec<citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision>,
+        RuntimeCapabilityError,
+    > {
+        use citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision;
+        if targets.is_empty() || targets.len() > citadel_platforms::containers::MAX_CONTAINER_BATCH
+        {
+            return Err(denied("Invalid container admission batch size."));
+        }
+        let generation = self.daemon_generation();
+        let snapshot = crate::client::OperationMounts::default();
+        let mut decisions = Vec::with_capacity(targets.len());
+        for (id, policy) in targets {
+            let result = self
+                .check_container_in_operation(id, policy, &snapshot)
+                .await;
+            let (findings, denial) = match result {
+                Ok(findings) => (findings, None),
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        RuntimeErrorKind::Conflict | RuntimeErrorKind::InvalidRequest
+                    ) =>
+                {
+                    (Vec::new(), Some(error.message))
+                }
+                Err(error) => return Err(error),
+            };
+            decisions.push(ContainerAdmissionDecision {
+                id: id.clone(),
+                findings,
+                denial,
+            });
+        }
+        if generation != self.daemon_generation() {
+            return Err(denied(
+                "Docker changed during admission. Retry the operation.",
+            ));
+        }
+        Ok(decisions)
+    }
+    async fn check_container_in_operation(
+        &self,
+        id: &str,
+        admission: &WorkloadAdmission,
+        snapshot: &crate::client::OperationMounts,
     ) -> Result<Vec<String>, RuntimeCapabilityError> {
         let doc = self.inspect_container_document(id).await.map_err(|error| {
             let error = crate::client::runtime::normalize_docker_error(error);
@@ -28,18 +92,21 @@ impl DockerClient {
                 "Could not verify Platform protections for this container on its owning daemon.",
             ));
         }
-        self.admit_existing_container(&doc, admission).await
+        self.admit_existing_container(&doc, admission, snapshot)
+            .await
     }
 
     async fn admit_existing_container(
         &self,
         doc: &Value,
         admission: &WorkloadAdmission,
+        snapshot: &crate::client::OperationMounts,
     ) -> Result<Vec<String>, RuntimeCapabilityError> {
         let mounts = doc["Mounts"]
             .as_array()
             .ok_or_else(|| denied("Docker did not report this container's mounts. Check the container on its owning daemon before retrying."))?;
         let mut binds = Vec::new();
+        let mut volumes = std::collections::BTreeMap::new();
         for mount in mounts {
             match mount["Type"].as_str() {
                 Some("bind") => {
@@ -64,18 +131,8 @@ impl DockerClient {
                     let name = mount["Name"]
                         .as_str()
                         .ok_or_else(|| denied("Mounts: Docker did not report the mounted volume name. Check the volume attachment on the owning daemon."))?;
-                    let volume = self
-                        .observe_volume(
-                            name,
-                            citadel_platforms::VolumeObservation::ContentProtection,
-                        )
-                        .await
-                        .map_err(|_| denied("Mounts: Citadel could not inspect an attached volume. Verify that it exists and is accessible on the owning daemon."))?;
-                    if volume.content_access_allowed != Some(true) {
-                        return Err(denied(
-                            "A mount uses protected storage or a volume whose backing store could not be verified. Choose a dedicated local application volume.",
-                        ));
-                    }
+                    let (_, read_only) = volumes.entry(name.to_owned()).or_insert((true, true));
+                    *read_only &= mount["RW"] == false;
                 }
                 Some("tmpfs") => {}
                 _ => {
@@ -90,7 +147,12 @@ impl DockerClient {
                 "Host bind mounts require an administrator to start this container.",
             ));
         }
-        self.verify_workload_binds(&binds).await.map_err(denied)?;
+        self.verify_volumes_in_operation(&volumes, admission.storage, snapshot)
+            .await
+            .map_err(denied)?;
+        self.verify_binds_in_operation(&binds, snapshot)
+            .await
+            .map_err(denied)?;
         let policy = admission.effective_policy(
             doc["Config"]["Labels"]["com.docker.compose.service"].as_str(),
             chrono::Utc::now(),
@@ -109,8 +171,14 @@ impl DockerClient {
         } else {
             Default::default()
         };
-        let mut findings =
-            policy.limit_violations(h["NanoCpus"].as_i64(), h["Memory"].as_i64(), &support);
+        let mut findings = policy.limit_violations(
+            h["NanoCpus"]
+                .as_i64()
+                .filter(|v| *v > 0)
+                .or_else(|| quota_nanos(h["CpuQuota"].as_i64(), h["CpuPeriod"].as_i64())),
+            h["Memory"].as_i64(),
+            &support,
+        );
         let mut shared_namespace = false;
         for (key, namespace, remedy) in [
             (
@@ -268,6 +336,14 @@ mod tests {
     use serde_json::json;
     use std::time::Duration;
 
+    #[test]
+    fn quota_period_is_compared_in_nanocpus_without_rounding_down() {
+        assert_eq!(quota_nanos(Some(25_000), Some(100_000)), Some(250_000_000));
+        assert_eq!(quota_nanos(Some(25_000), None), Some(250_000_000));
+        assert_eq!(quota_nanos(Some(1), Some(3)), Some(333_333_334));
+        assert_eq!(quota_nanos(Some(-1), None), None);
+    }
+
     #[tokio::test]
     async fn adopted_container_reports_each_conflict_and_keeps_join_targets_private() {
         let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
@@ -278,7 +354,7 @@ mod tests {
         });
 
         let error = client
-            .admit_existing_container(&doc, &admission)
+            .admit_existing_container(&doc, &admission, &crate::client::OperationMounts::default())
             .await
             .unwrap_err();
         assert_eq!(error.kind, RuntimeErrorKind::Conflict);
@@ -294,7 +370,7 @@ mod tests {
         admission.policy.mode = PolicyMode::Evaluate;
         doc["HostConfig"]["PidMode"] = json!("container:private-target");
         let findings = client
-            .admit_existing_container(&doc, &admission)
+            .admit_existing_container(&doc, &admission, &crate::client::OperationMounts::default())
             .await
             .unwrap();
         assert_eq!(findings.len(), 3);
@@ -309,7 +385,11 @@ mod tests {
         doc["HostConfig"] = json!({"NetworkMode":"bridge", "CgroupnsMode":"private", "SecurityOpt":["no-new-privileges:true"]});
         assert!(
             client
-                .admit_existing_container(&doc, &admission)
+                .admit_existing_container(
+                    &doc,
+                    &admission,
+                    &crate::client::OperationMounts::default()
+                )
                 .await
                 .unwrap()
                 .is_empty()

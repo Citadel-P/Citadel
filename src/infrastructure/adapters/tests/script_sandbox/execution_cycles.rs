@@ -87,7 +87,12 @@ fi
                     ..Default::default()
                 },
                 docker: executable.to_str().unwrap().into(),
-                endpoint: "unix:///fixture-no-daemon.sock".parse().unwrap(),
+                client: citadel_docker::client::DockerClient::with_endpoint(
+                    "unix:///fixture-no-daemon.sock".parse().unwrap(),
+                    std::time::Duration::from_secs(10),
+                    "/host",
+                )
+                .unwrap(),
                 project_name: format!("fixture-{cycle}"),
                 orchestration: StackOrchestrationMode::DockerCompose,
                 destroy_before_deploy: false,

@@ -52,10 +52,21 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
     ));
     sqlx::query("INSERT INTO workloadassessments(platformid,deploymentid,policyrevision,evaluatedat,findings,hostrequests) VALUES ($1,$2,0,now(),ARRAY['Host network'], $3)")
         .bind(platform).bind(id).bind(sqlx::types::Json([&request])).execute(&pool).await.unwrap();
+    let observed = store
+        .findings(platform, ActorId::new(actor), true)
+        .await
+        .unwrap();
+    assert_eq!(observed.unevaluated, 0);
+    assert_eq!(observed.items[0].resource_id, id);
     store
         .change_exception(target, actor, 0, grant())
         .await
         .unwrap();
+    let after_grant = store
+        .findings(platform, ActorId::new(actor), true)
+        .await
+        .unwrap();
+    assert_eq!(after_grant.unevaluated, 1, "the policy revision changed");
     let rows = store
         .exception_workloads(platform, ActorId::new(actor), true)
         .await
@@ -91,5 +102,53 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
             .await
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes() {
+    use citadel_platforms::security::{PolicyMode, WorkloadPolicy};
+    let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .unwrap();
+    let (platform, actor, stack, release) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid,controlstate,rowversion) VALUES($1,$2,$3,'WebEditor','{}','{}',$4,'Processing',1)")
+        .bind(stack).bind(format!("ordinary-{stack}")).bind(actor).bind(release).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,'{}',$4,'Applying','1')")
+        .bind(release).bind(actor).bind(platform).bind(stack).execute(&pool).await.unwrap();
+    let store = PostgresPlatformSecurity(pool.clone());
+    let policy = WorkloadPolicy {
+        mode: PolicyMode::Evaluate,
+        ..Default::default()
+    };
+    assert!(matches!(
+        store
+            .replace_policy(platform, 0, actor, policy.clone())
+            .await,
+        Err(PolicyError::ApplyingStack)
+    ));
+    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .replace_policy(platform, 0, actor, policy)
+            .await
+            .unwrap()
+            .revision,
+        1
     );
 }

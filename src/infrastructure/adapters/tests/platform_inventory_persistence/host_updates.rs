@@ -87,6 +87,15 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
 
     store.persist_resource(&report(0, 1, true)).await.unwrap();
     store.persist_resource(&report(0, -1, false)).await.unwrap();
+    let retained: serde_json::Value = sqlx::query_scalar(
+        "SELECT platformdescriptor::jsonb->'hostUpdates' FROM platforms WHERE id=$1",
+    )
+    .bind(platform)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retained["total"], 2);
+    assert_eq!(retained["unavailable"], true);
     evaluate(&alerts).await;
     assert_eq!(
         open_hosts(&pool, platform, SECURITY).await,

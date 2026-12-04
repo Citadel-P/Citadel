@@ -9,6 +9,7 @@ pub mod runtime;
 mod storage_usage;
 mod transport;
 mod volume_content_policy;
+pub(crate) use volume_content_policy::OperationMounts;
 mod volume_events;
 mod volume_observations;
 pub use endpoint::DockerEndpoint;

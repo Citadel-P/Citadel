@@ -19,6 +19,17 @@ struct ImageMetadata {
     variant: Option<String>,
 }
 impl DockerClient {
+    pub async fn immutable_image_runs_non_root(&self, image: &str) -> bool {
+        if !citadel_platforms::security::immutable_image(image) {
+            return false;
+        }
+        self.inspect_image_document(image).await.is_ok_and(|doc| {
+            doc["Config"]["User"]
+                .as_str()
+                .is_some_and(citadel_platforms::security::numeric_non_root)
+        })
+    }
+
     async fn read_image_identity(
         &self,
         id: &str,

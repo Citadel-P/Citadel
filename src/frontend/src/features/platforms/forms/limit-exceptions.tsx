@@ -201,7 +201,7 @@ function WorkloadExceptions({
   if (query.isLoading) return <p>Loading exceptions…</p>;
   if (!current) return <p role="alert">{query.error?.message ?? 'Exceptions unavailable.'}</p>;
   const request = current.requests?.find((r) => r.fingerprint === fingerprint);
-  const host = metric === ExceptionMetric.HostNetwork || metric === ExceptionMetric.HostDevice;
+  const host = metric === ExceptionMetric.HostNetwork || metric === ExceptionMetric.HostDevice || metric === ExceptionMetric.HostPath;
   const pending = grant.isPending || revoke.isPending;
   return (
     <div className="space-y-4 text-sm">
@@ -294,6 +294,7 @@ function WorkloadExceptions({
               {(kind === LookupResourceType.Deployment || compose) && (
                 <SelectItem value={ExceptionMetric.HostNetwork}>Host networking</SelectItem>
               )}
+              {(kind === LookupResourceType.Deployment || compose) && <SelectItem value={ExceptionMetric.HostPath}>Host bind mount</SelectItem>}
               {compose && <SelectItem value={ExceptionMetric.HostDevice}>Host device</SelectItem>}
             </SelectContent>
           </Select>

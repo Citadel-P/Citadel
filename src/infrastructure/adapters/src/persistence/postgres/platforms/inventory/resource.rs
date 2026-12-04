@@ -255,7 +255,7 @@ async fn persist_metadata(
         "hostUpdates": info.host_updates,
         "nodeID": info.swarm.as_ref().filter(|s| s.control_available && s.local_node_state.eq_ignore_ascii_case("active")).map(|s| &s.node_id),
     });
-    let result = sqlx::query("UPDATE platforms SET cpucount=$2,memtotal=$3,serverversion=$4,agentversion=$5,platformdescriptor=(platformdescriptor::jsonb || $6::jsonb || jsonb_build_object('securityObservedAt',$7::timestamptz))::json WHERE id=$1 AND (cpucount,memtotal,serverversion,agentversion,platformdescriptor::jsonb) IS DISTINCT FROM ($2,$3,$4,$5,platformdescriptor::jsonb || $6::jsonb)")
+    let result = sqlx::query("UPDATE platforms SET cpucount=$2,memtotal=$3,serverversion=$4,agentversion=$5,platformdescriptor=(platformdescriptor::jsonb || $6::jsonb || jsonb_build_object('hostUpdates',retained_host_updates(CASE WHEN platformdescriptor->>'daemonId'=$6::jsonb->>'daemonId' THEN platformdescriptor::jsonb->'hostUpdates' END,$6::jsonb->'hostUpdates')) || jsonb_build_object('securityObservedAt',$7::timestamptz))::json WHERE id=$1 AND (cpucount,memtotal,serverversion,agentversion,platformdescriptor::jsonb) IS DISTINCT FROM ($2,$3,$4,$5,platformdescriptor::jsonb || $6::jsonb || jsonb_build_object('hostUpdates',retained_host_updates(CASE WHEN platformdescriptor->>'daemonId'=$6::jsonb->>'daemonId' THEN platformdescriptor::jsonb->'hostUpdates' END,$6::jsonb->'hostUpdates')))")
         .bind(platform).bind(info.cpu_count.clamp(0, i32::MAX as i64) as i32)
         .bind(info.memory_total).bind(&info.server_version).bind(&info.agent_version)
         .bind(descriptor).bind(observed_at).execute(&mut **tx).await.map_err(storage)?;

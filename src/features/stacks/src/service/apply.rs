@@ -80,7 +80,7 @@ pub(super) fn apply_failure_message(result: &StackRuntimeResult) -> String {
 impl StackService {
     pub async fn apply(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         input: ApplyStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
@@ -90,7 +90,7 @@ impl StackService {
 
     pub async fn rollback(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         input: RollbackStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
@@ -106,19 +106,23 @@ impl StackService {
 
     pub(crate) async fn start_apply(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         id: Uuid,
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+        let caller = actor.into();
         self.start_apply_versioned(
-            actor,
+            caller.actor(),
             administrator,
             id,
             rollback,
             webhook_job_id,
-            Default::default(),
+            crate::StackApplyOptions {
+                caller: Some(caller),
+                ..Default::default()
+            },
             None,
         )
         .await
@@ -136,6 +140,7 @@ impl StackService {
             administrator,
             id,
             crate::StackApplyOptions {
+                caller: None,
                 expected_version: Some(expected_version),
                 service_names: Vec::new(),
             },

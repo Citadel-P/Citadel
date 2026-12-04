@@ -363,7 +363,7 @@ impl SwarmService for Runtime {
             .map_err(docker_error)?;
         Ok(Response::new(()))
     }
-    async fn create_service(
+    async fn create_service_with_admission(
         &self,
         r: Request<CreateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
@@ -374,27 +374,33 @@ impl SwarmService for Runtime {
         let admission = serde_json::from_str(&r.workload_admission_json)
             .map_err(|_| Status::invalid_argument("Platform protections required."))?;
         let mut spec = super::swarm_spec::managed(request, r.docker_name, r.labels, None)?;
-        let mut findings = citadel_docker::swarm::protections::admit(
+        let findings = match citadel_docker::swarm::protections::admit_target(
             &mut spec,
             &admission,
-            self.docker.endpoint(),
+            &self.docker,
         )
-        .map_err(Status::failed_precondition)?;
-        findings.extend(
-            citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker)
-                .await
-                .map_err(Status::failed_precondition)?,
-        );
+        .await
+        {
+            Ok(findings) => findings,
+            Err(reason) => {
+                return Ok(Response::new(SwarmServiceMutationResponse {
+                    admission_accepted: Some(false),
+                    admission_findings: vec![reason],
+                    ..Default::default()
+                }));
+            }
+        };
         let result = self
             .docker
             .create_swarm_service_authenticated(&spec, Some(&r.registry_auth))
             .await
             .map_err(docker_error)?;
         let mut result = mutation(result, None)?;
-        result.get_mut().warnings.extend(findings);
+        result.get_mut().admission_findings = findings;
+        result.get_mut().admission_accepted = Some(true);
         Ok(result)
     }
-    async fn update_service(
+    async fn update_service_with_admission(
         &self,
         r: Request<UpdateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
@@ -419,17 +425,22 @@ impl SwarmService for Runtime {
             r.labels,
             Some(live.spec),
         )?;
-        let mut findings = citadel_docker::swarm::protections::admit(
+        let findings = match citadel_docker::swarm::protections::admit_target(
             &mut spec,
             &admission,
-            self.docker.endpoint(),
+            &self.docker,
         )
-        .map_err(Status::failed_precondition)?;
-        findings.extend(
-            citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker)
-                .await
-                .map_err(Status::failed_precondition)?,
-        );
+        .await
+        {
+            Ok(findings) => findings,
+            Err(reason) => {
+                return Ok(Response::new(SwarmServiceMutationResponse {
+                    admission_accepted: Some(false),
+                    admission_findings: vec![reason],
+                    ..Default::default()
+                }));
+            }
+        };
         let result = self
             .docker
             .update_swarm_service_authenticated(
@@ -441,7 +452,8 @@ impl SwarmService for Runtime {
             .await
             .map_err(docker_error)?;
         let mut result = mutation(result, Some(r.service_id))?;
-        result.get_mut().warnings.extend(findings);
+        result.get_mut().admission_findings = findings;
+        result.get_mut().admission_accepted = Some(true);
         Ok(result)
     }
     async fn create_system_service(
@@ -555,5 +567,6 @@ fn mutation(
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect(),
+        ..Default::default()
     }))
 }

@@ -198,17 +198,11 @@ impl SwarmServiceRuntimeRouter {
         Ok(hash)
     }
 
-    async fn admit_spec(
+    async fn admission(
         &self,
         claim: &ServiceOperationClaim,
-        spec: &mut Value,
-    ) -> Result<(citadel_platforms::security::WorkloadAdmission, Vec<String>), SwarmServiceError>
-    {
-        use crate::persistence::postgres::platforms::security::{
-            execution_admission, record_workload_check,
-        };
-        let started = chrono::Utc::now();
-        let (revision, admission) = execution_admission(
+    ) -> Result<(i64, citadel_platforms::security::WorkloadAdmission), SwarmServiceError> {
+        crate::persistence::postgres::platforms::security::execution_admission(
             &self.pool,
             claim.platform_id,
             citadel_primitives::ResourceType::SwarmService,
@@ -216,32 +210,37 @@ impl SwarmServiceRuntimeRouter {
             claim.actor_id,
         )
         .await
-        .map_err(storage)?;
-        let evaluation =
-            citadel_docker::swarm::protections::admit(spec, &admission, self.docker.endpoint());
-        if admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled {
-            // Only persist diagnostics produced by the typed admission checks.
-            let reasons = match &evaluation {
+        .map_err(storage)
+    }
+
+    async fn record_admission(
+        &self,
+        claim: &ServiceOperationClaim,
+        revision: i64,
+        started: chrono::DateTime<chrono::Utc>,
+        mode: citadel_platforms::security::PolicyMode,
+        result: Result<Vec<String>, String>,
+    ) -> Result<Vec<String>, SwarmServiceError> {
+        if mode != citadel_platforms::security::PolicyMode::Disabled {
+            let findings = match &result {
                 Ok(reasons) => reasons.as_slice(),
                 Err(reason) => std::slice::from_ref(reason),
             };
-            record_workload_check(
+            crate::persistence::postgres::platforms::security::record_workload_check(
                 &self.pool,
                 claim.platform_id,
                 citadel_primitives::ResourceType::SwarmService,
                 claim.id,
                 revision,
                 started,
-                (reasons, &[]),
+                (findings, &[], true),
             )
             .await
             .map_err(storage)?;
         }
-        Ok((
-            admission,
-            evaluation.map_err(SwarmServiceError::Validation)?,
-        ))
+        result.map_err(SwarmServiceError::Validation)
     }
+
     async fn mutate_local(
         &self,
         claim: &ServiceOperationClaim,
@@ -265,8 +264,13 @@ impl SwarmServiceRuntimeRouter {
             force_increment,
             existing.as_ref().map(|value| &value.spec),
         );
-        let (admission, mut findings) = self.admit_spec(claim, &mut spec).await?;
-        findings.extend(tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled), result = citadel_docker::swarm::protections::verify_target(&spec, &admission, &self.docker) => result.map_err(SwarmServiceError::Validation)?, });
+        let started = chrono::Utc::now();
+        let (revision, admission) = self.admission(claim).await?;
+        let result = tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled),
+        result = citadel_docker::swarm::protections::admit_target(&mut spec, &admission, &self.docker) => result };
+        let mut findings = self
+            .record_admission(claim, revision, started, admission.policy.mode, result)
+            .await?;
         let target_hash = self.record_target(claim, &spec).await?;
         let response = if let Some(existing) = &existing {
             tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
@@ -329,7 +333,17 @@ impl SwarmServiceRuntimeRouter {
             i64::from(force_increment),
             current.as_ref(),
         );
-        let (admission, _) = self.admit_spec(claim, &mut target_spec).await?;
+        let started = chrono::Utc::now();
+        let (revision, admission) = self.admission(claim).await?;
+        // Hash the same normalized spec that the owning manager will receive.
+        if let Err(reason) = citadel_docker::swarm::protections::admit(
+            &mut target_spec,
+            &admission,
+            self.docker.endpoint(),
+        ) {
+            self.record_admission(claim, revision, started, admission.policy.mode, Err(reason))
+                .await?;
+        }
         let target_hash = self.record_target(claim, &target_spec).await?;
         let mut labels = std::collections::HashMap::from([
             (MANAGED_LABEL.to_owned(), "true".to_owned()),
@@ -373,16 +387,38 @@ impl SwarmServiceRuntimeRouter {
                 .await
         }
         .map_err(agent_runtime)?;
+        let result = match response.admission_accepted {
+            Some(true) => Ok(response.admission_findings),
+            Some(false) => Err(response
+                .admission_findings
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "The manager rejected the workload.".into())),
+            None => {
+                return Err(SwarmServiceError::Runtime(
+                    "The Agent did not report its admission decision.".into(),
+                ));
+            }
+        };
+        let committed = result.is_ok();
+        let mut warnings = match self
+            .record_admission(claim, revision, started, admission.policy.mode, result)
+            .await
+        {
+            Ok(findings) => findings,
+            Err(error) if committed => {
+                // The manager already changed the Service. Keep observing the operation.
+                tracing::warn!(service_id = %claim.id, %error, "Could not persist manager admission evidence");
+                vec!["The manager applied the Service, but its policy assessment could not be saved.".into()]
+            }
+            Err(error) => return Err(error),
+        };
+        warnings.extend(response.warnings);
         let observed = agent
             .inspect_managed_swarm_service(&response.service_id, cancellation)
             .await
             .map_err(agent_runtime)?;
-        Ok(observed_agent_result(
-            observed,
-            target_hash,
-            response.warnings,
-            true,
-        ))
+        Ok(observed_agent_result(observed, target_hash, warnings, true))
     }
 }
 

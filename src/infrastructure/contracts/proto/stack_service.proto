@@ -3,7 +3,7 @@ syntax = "proto3";
 package citadel.stacks.v1;
 
 service StackService {
-    rpc Apply (StackApplyRequest) returns (stream StackApplyResponse);
+    rpc ApplyWithAdmission (StackApplyRequest) returns (stream StackApplyResponse);
 }
 
 message StackApplyRequest {

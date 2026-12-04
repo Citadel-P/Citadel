@@ -369,13 +369,32 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .into_iter()
                 .map(|message| ("spec.resourceSpec", message))
                 .collect();
-            if policy.protections.contains(&Protection::HostStorage)
-                && mounts.clone().any(|m| m["Type"] == "bind")
-            {
-                violations.push(("spec.volumes", "Volumes: this Deployment mounts a host path. Replace the bind mount with a named volume.".into()));
-            }
-            let mut network_request = None;
+            let mut requests = Vec::new();
             let mut host_approved = false;
+            if policy.protections.contains(&Protection::HostStorage) {
+                for mount in mounts.clone().filter(|mount| mount["Type"] == "bind") {
+                    let access = citadel_platforms::security::bind_access(
+                        mount["Source"].as_str().unwrap_or_default(),
+                        mount["Target"].as_str().unwrap_or_default(),
+                        mount["ReadOnly"] == true,
+                    );
+                    if let Some(request) = admission.host_request(
+                        citadel_platforms::security::LimitMetric::HostPath,
+                        None,
+                        &access,
+                        &command.image_id,
+                        &body,
+                    ) {
+                        let approved = admission.approves_host_request(&request);
+                        requests.push(request);
+                        if approved {
+                            host_approved = true;
+                            continue;
+                        }
+                    }
+                    violations.push(("spec.volumes", "Volumes: this Deployment requests an unapproved host bind mount. Use a named volume or have an administrator review the exact attachment.".into()));
+                }
+            }
             if policy.protections.contains(&Protection::HostNamespaces) {
                 use citadel_platforms::NetworkObservationPort;
                 for network in command.spec.networks.as_deref().unwrap_or_default() {
@@ -383,17 +402,19 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         continue;
                     }
                     if network == "host" {
-                        network_request = admission.host_request(
+                        let network_request = admission.host_request(
                             citadel_platforms::security::LimitMetric::HostNetwork,
                             None,
                             "Host networking",
                             &command.image_id,
                             &body,
                         );
-                        host_approved = network_request
+                        let network_approved = network_request
                             .as_ref()
                             .is_some_and(|r| admission.approves_host_request(r));
-                        if host_approved {
+                        requests.extend(network_request);
+                        if network_approved {
+                            host_approved = true;
                             continue;
                         }
                         violations
@@ -414,15 +435,29 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     }
                 }
             }
-            if policy.protections.contains(&Protection::NonRoot)
-                && !body["User"]
-                    .as_str()
-                    .is_some_and(citadel_platforms::security::numeric_non_root)
-            {
-                violations.push((
+            if policy.protections.contains(&Protection::NonRoot) {
+                use citadel_platforms::images::ImageInspectionPort;
+                let verified = if let Some(user) = body["User"].as_str().filter(|s| !s.is_empty()) {
+                    citadel_platforms::security::numeric_non_root(user)
+                } else if citadel_platforms::security::immutable_image(&command.image_id) {
+                    self.runtime
+                        .images(platform, None, cancel)
+                        .await
+                        .map_err(agent_runtime)?
+                        .inspect_image(&command.image_id, cancel)
+                        .await
+                        .ok()
+                        .and_then(|image| image.user)
+                        .is_some_and(|user| citadel_platforms::security::numeric_non_root(&user))
+                } else {
+                    false
+                };
+                if !verified {
+                    violations.push((
                     "spec.lifeCycleSpec.runAsUid",
                     "Lifecycle: set Runtime user ID to a positive numeric UID so Citadel can verify non-root execution.".into(),
                 ));
+                }
             }
             if policy.protections.contains(&Protection::ReadOnlyRoot)
                 && config["ReadonlyRootfs"] != true
@@ -451,7 +486,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 command.deployment_id,
                 revision,
                 started,
-                (&findings, network_request.as_slice()),
+                (&findings, requests.as_slice(), true),
             )
             .await
             .map_err(|e| DeploymentError::Conflict(e.to_string()))?;

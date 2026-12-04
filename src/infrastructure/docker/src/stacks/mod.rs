@@ -29,7 +29,7 @@ impl Drop for TransientDirectory {
 pub struct LocalStackApply {
     pub admission: citadel_platforms::security::WorkloadAdmission,
     pub docker: String,
-    pub endpoint: DockerEndpoint,
+    pub client: crate::client::DockerClient,
     pub project_name: String,
     pub orchestration: StackOrchestrationMode,
     pub destroy_before_deploy: bool,
@@ -40,6 +40,28 @@ pub struct LocalStackApply {
 }
 
 impl LocalStackApply {
+    fn check_admission_deadlines(&self) -> Result<(), StackError> {
+        // Grant writes serialize with the release claim, but deadlines advance on the daemon clock.
+        let now = chrono::Utc::now();
+        if self.admission.worker_volumes.iter().any(|evidence| {
+            evidence.checked_at > now || now - evidence.checked_at > chrono::Duration::minutes(2)
+        }) {
+            return Err(StackError::Validation(
+                "Swarm worker storage verification expired. Retry to recheck the owning node."
+                    .into(),
+            ));
+        }
+        if self
+            .admission
+            .allowances
+            .iter()
+            .any(|grant| grant.expires_at.is_some_and(|expiry| expiry <= now))
+        {
+            return Err(StackError::Validation("A workload exception expired during Apply. Review the current policy and retry the release.".into()));
+        }
+        Ok(())
+    }
+
     pub async fn apply(
         &self,
         source: &StackApplySource,
@@ -107,7 +129,7 @@ impl LocalStackApply {
         let (_, native) = environment::inputs(&entries)?;
         contents.push_str(&environment::inputs(environment)?.0);
         let private = tempfile::tempdir().map_err(runtime_io)?;
-        let mut process_env = docker_environment(&self.endpoint, &[])?;
+        let mut process_env = docker_environment(self.client.endpoint(), &[])?;
         process_env.push(format!("HOME={}", private.path().display()));
         process_env.push(format!("DOCKER_CONFIG={}", private.path().display()));
         process_env.push("COMPOSE_DISABLE_ENV_FILE=1".into());
@@ -115,7 +137,9 @@ impl LocalStackApply {
             process_env.extend(native);
         }
         let hook_env = [entries.as_slice(), process_env.as_slice()].concat();
+        let configured_entries = environment;
         let environment = process_env.as_slice();
+
         async {
             let compose_paths = source
                 .compose_paths
@@ -128,10 +152,7 @@ impl LocalStackApply {
                 .map(|path| resolve_source_path(root, path))
                 .transpose()?;
             let generated_env = private.path().join("environment.env");
-            tokio::fs::write(&generated_env, contents)
-                .await
-                .map_err(runtime_io)?;
-            let env_paths = [generated_env];
+
             let docker_config = if let Some(registry) = registry {
                 let directory = private.path().to_owned();
                 let config = serde_json::to_vec(&serde_json::json!({
@@ -164,6 +185,16 @@ impl LocalStackApply {
                     return Ok(StackRuntimeResult { status, messages });
                 }
             }
+            if self.pre_deploy.is_some() {
+                source_access::input_paths(&files, &working_directory, root).await?;
+                let (updated, selected) = environment::repository_inputs(&files).await?;
+                environment::inputs(&selected)?;
+                contents = updated + &environment::inputs(configured_entries)?.0;
+            }
+            tokio::fs::write(&generated_env, contents)
+                .await
+                .map_err(runtime_io)?;
+            let env_paths = [generated_env];
             let source_paths = compose_paths
                 .iter()
                 .chain(labels_override.iter())
@@ -250,6 +281,7 @@ impl LocalStackApply {
                     let failed = stopped.status != StackReleaseStatus::Healthy;
                     append_messages_bounded(&mut messages, stopped.messages);
                     if failed {
+                        self.check_admission_deadlines()?;
                         let restored = run_process(
                             &self.docker,
                             &restore,
@@ -266,6 +298,7 @@ impl LocalStackApply {
                         });
                     }
                 }
+                self.check_admission_deadlines()?;
                 let mut args = vec![
                     "stack".to_owned(),
                     "deploy".to_owned(),
@@ -325,6 +358,7 @@ impl LocalStackApply {
                             ))
                             .await;
                     }
+                    self.check_admission_deadlines()?;
                     let restored = run_process(
                         &self.docker,
                         &restore,
@@ -351,6 +385,7 @@ impl LocalStackApply {
                     );
                     let mut down = down;
                     prepend_docker_config(&mut down, docker_config.as_deref());
+                    self.check_admission_deadlines()?;
                     let down_result = run_process(
                         &self.docker,
                         &down,
@@ -389,6 +424,7 @@ impl LocalStackApply {
                     up.extend(self.service_names.iter().cloned());
                 }
                 prepend_docker_config(&mut up, docker_config.as_deref());
+                self.check_admission_deadlines()?;
                 let mut result = run_process(
                     &self.docker,
                     &up,

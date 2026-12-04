@@ -2,7 +2,7 @@
   "schemaVersion": 13,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "5ce8f661c9c54ebaf978cc31dcc7eb57039e2b42f5f293454c9437372663c729"
+    "sha256": "e9bb1434b4c725527ae691eb1ef092d76415a1dec39de881eb316f1ba64c6803"
   },
   "migrations": [
     {
@@ -105,7 +105,7 @@
       "id": "0013",
       "name": "platform_security",
       "file": "0013_platform_security.sql",
-      "sha256": "225c169c1379251e782f47867f4b92098abd86cdb99ade3bcd58de8a10466501",
+      "sha256": "d96965fa68005f3689f822bfb0f60ab9caf97fa8675a6369d534d536d806ce2b",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

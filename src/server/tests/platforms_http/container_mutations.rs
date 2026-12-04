@@ -132,6 +132,125 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_expiry() {
+    use citadel_adapters::connectors::{
+        edge::EdgeTarget, routing::containers::ContainerRuntimeRouter,
+    };
+    use citadel_contracts::citadel::{
+        containers::v1::{
+            CheckAdmissionRequest, CheckAdmissionResponse, ContainerAdmissionDecision,
+        },
+        edge::v1::{EdgeCommandKind, core_envelope},
+    };
+    use citadel_platforms::security::WorkloadAdmission;
+    use prost::Message;
+    let f = fixture().await;
+    let actor = f.administrator.actor_id;
+    let platform = f.platform_id;
+    let owner = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'granted',$2,$3,'Healthy','{}')")
+        .bind(owner).bind(platform).bind(actor.value()).execute(&f.pool).await.unwrap();
+    let mut targets = Vec::new();
+    for (name, deployment) in [("granted", Some(owner)), ("unrelated", None)] {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO containers(id,deploymentid,platformid,created,updated,dockercontainerid,dockerimageid,name,ports,state,dockernodeid) VALUES($1,$2,$3,0,0,$4,'image',$4,'[]','Exited','node-1')")
+            .bind(id).bind(deployment).bind(platform).bind(name).execute(&f.pool).await.unwrap();
+        targets.push(ContainerTarget {
+            id,
+            platform_id: platform,
+            docker_id: name.into(),
+            node_id: Some("node-1".into()),
+        });
+    }
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy=workloadpolicy || '{"restrictLimits":true,"maxMemoryBytes":1073741824}'::jsonb WHERE id=$1"#)
+        .bind(platform).execute(&f.pool).await.unwrap();
+    let grant = Uuid::now_v7();
+    sqlx::query("INSERT INTO workloadlimitexceptions(id,platformid,deploymentid,metric,maximum,principalid,reason,createdby) VALUES($1,$2,$3,'Memory',2147483648,$4,'approved',$4)")
+        .bind(grant).bind(platform).bind(owner).bind(actor.value()).execute(&f.pool).await.unwrap();
+    let (session, mut commands) = f
+        .edge
+        .register(EdgeTarget::node(platform, "node-1".into()), Uuid::now_v7())
+        .unwrap();
+    let router = ContainerRuntimeRouter::new(
+        f.pool.clone(),
+        f.docker.clone(),
+        f.agent.clone(),
+        f.edge.clone(),
+    );
+    let cancel = CancellationToken::new();
+    for (action, principal, active) in [
+        (ContainerAction::Start, actor, true),
+        (ContainerAction::Restart, actor, true),
+        (ContainerAction::Unpause, actor, true),
+        (ContainerAction::Restart, ActorId::new(f.actor_id), false),
+        (ContainerAction::Start, actor, false),
+    ] {
+        if principal == actor && !active {
+            sqlx::query("UPDATE workloadlimitexceptions SET expiresat=now() WHERE id=$1")
+                .bind(grant)
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        }
+        let (result, ()) = tokio::join!(
+            router.mutate_batch(principal, &targets, action, &cancel),
+            async {
+                let frame = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let command_id = Uuid::parse_str(&frame.command_id).unwrap();
+                let Some(core_envelope::Body::Command(check)) = frame.body else {
+                    panic!("expected admission")
+                };
+                assert_eq!(check.kind, EdgeCommandKind::ContainerCheckAdmission as i32);
+                let request = CheckAdmissionRequest::decode(check.payload.as_slice()).unwrap();
+                assert_eq!(request.targets.len(), 2);
+                let decisions = request
+                    .targets
+                    .into_iter()
+                    .map(|target| {
+                        let policy: WorkloadAdmission =
+                            serde_json::from_str(&target.policy_json).unwrap();
+                        let limit = policy
+                            .effective_policy(None, Utc::now())
+                            .max_memory_bytes
+                            .unwrap();
+                        assert_eq!(
+                            limit,
+                            if active && target.id == "granted" {
+                                2 << 30
+                            } else {
+                                1 << 30
+                            }
+                        );
+                        ContainerAdmissionDecision {
+                            id: target.id,
+                            denial: (limit < 2 << 30)
+                                .then(|| "Memory exceeds the Platform ceiling.".into()),
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+                session.output(
+                    command_id,
+                    CheckAdmissionResponse { decisions }.encode_to_vec(),
+                );
+                session.complete(command_id, true);
+            }
+        );
+        assert!(
+            matches!(result,Err(ContainerBatchError::BeforeDispatch{target_id:Some(id),..}) if id==targets[usize::from(active)].id)
+        );
+        assert!(commands.try_recv().is_err());
+    }
+    f.docker_server.abort();
+    f.pool.close().await;
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn six_container_http_selection_sends_one_edge_mutation_then_verifies_each_target() {
     use citadel_adapters::connectors::edge::EdgeTarget;
     use citadel_contracts::citadel::{
@@ -957,6 +1076,7 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
     use citadel_adapters::connectors::edge::EdgeTarget;
     use citadel_contracts::citadel::{
         containers::v1::{
+            CheckAdmissionRequest, CheckAdmissionResponse, ContainerAdmissionDecision,
             ContainerIds, DeleteContainerRequest, InspectContainerRequest, ListContainersResponse,
         },
         edge::v1::{EdgeCommandKind as Kind, core_envelope},
@@ -1028,17 +1148,23 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
                     let Some(core_envelope::Body::Command(command)) = envelope.body else {
                         panic!("expected admission check");
                     };
-                    assert_eq!(command.kind, Kind::ContainerInspect as i32);
+                    assert_eq!(command.kind, Kind::ContainerCheckAdmission as i32);
                     let request =
-                        InspectContainerRequest::decode(command.payload.as_slice()).unwrap();
-                    assert_eq!(request.container_id, "container-1");
-                    assert!(request.workload_admission_json.is_some());
+                        CheckAdmissionRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(request.targets.len(), 1);
+                    let target = &request.targets[0];
+                    assert_eq!(target.id, "container-1");
+                    serde_json::from_str::<citadel_platforms::security::WorkloadAdmission>(
+                        &target.policy_json,
+                    )
+                    .unwrap();
                     session.output(
                         command_id,
-                        InspectContainerResponse {
-                            id: request.container_id,
-                            admission_evaluated: true,
-                            ..Default::default()
+                        CheckAdmissionResponse {
+                            decisions: vec![ContainerAdmissionDecision {
+                                id: target.id.clone(),
+                                ..Default::default()
+                            }],
                         }
                         .encode_to_vec(),
                     );

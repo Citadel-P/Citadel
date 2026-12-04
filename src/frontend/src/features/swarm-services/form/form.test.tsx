@@ -210,14 +210,14 @@ describe('SwarmServiceForm', () => {
     expect(getSwarmResourcesForProfile('automatic')).toBeNull();
   });
 
-  it('shows Automatic when existing values do not match a preset', () => {
+  it('shows Custom when existing values do not match a preset', () => {
     const resources: SwarmServiceResources = {
       limitNanoCpus: 750_000_000,
       limitMemoryBytes: 768 * 1024 * 1024,
       reservationNanoCpus: 250_000_000,
     };
 
-    expect(getSwarmResourceProfile(resources)).toBe('automatic');
+    expect(getSwarmResourceProfile(resources)).toBe('custom');
   });
 
   it('uses the standard Citadel form sections and the platform from the route', () => {

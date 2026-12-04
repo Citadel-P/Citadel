@@ -21,6 +21,9 @@ export const isImportableStackService = (service: SwarmServiceListView) =>
   Boolean(service.dockerStackNamespace);
 
 const isManagedService = (service: SwarmServiceListView) => !!service.managedServiceId;
+const isExternalService = (service: SwarmServiceListView) =>
+  !service.managedServiceId && !service.stackId &&
+  (service.ownership === SwarmServiceOwnership.Unmanaged || service.ownership === SwarmServiceOwnership.DockerStackExternal);
 const isIdleManagedService = (service: SwarmServiceListView) =>
   isManagedService(service) && service.managedControlState !== ResourceControlState.Processing;
 const asSelection = (resources: SwarmServiceListView | SwarmServiceListView[]) =>
@@ -156,7 +159,7 @@ const serviceActions = createActionsBuilder<SwarmServiceListView>()
       const nativeMutation = useActionMutation('deleteSwarmInventoryServices', { title, resources });
       const selection = asSelection(resources);
       const managed = selection.every(isManagedService);
-      const native = selection.every((service) => !isManagedService(service));
+      const native = selection.every(isExternalService);
       const permitted = selection.every((service) => hasCapability(service, 'canExecute'));
       const available = selection.every((service) =>
         isManagedService(service) ? isIdleManagedService(service) : !service.isStale,
@@ -203,7 +206,7 @@ const canRestart = (service: SwarmServiceListView | undefined, selectionCount: n
   if (!hasPlatformId || selectionCount !== 1 || !service || service.isStale) return false;
   if (service.managedServiceId)
     return !service.isManagedDraft && isIdleManagedService(service) && hasCapability(service, 'canApply');
-  return hasCapability(service, 'canExecute');
+  return isExternalService(service) && hasCapability(service, 'canExecute');
 };
 
 export const ServiceDropdownActions = serviceActions.dropdown;

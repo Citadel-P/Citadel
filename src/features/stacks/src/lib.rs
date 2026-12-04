@@ -36,7 +36,7 @@ pub use model::{
 
 pub use commands::{
     ApplyStack, CreateStack, DuplicateStackSource, ImportComposeProject, RenameStack,
-    RollbackStack, StackApplyOptions, UpdateStack,
+    RollbackStack, StackApplyOptions, StackCaller, UpdateStack,
 };
 
 pub use read_models::{

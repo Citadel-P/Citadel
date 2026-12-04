@@ -462,7 +462,9 @@ SET cpucount = $2,
     volumecount = $6,
     serverversion = $7,
     agentversion = $8,
-    platformdescriptor = (platformdescriptor::jsonb || $9::jsonb)::json
+    platformdescriptor = (platformdescriptor::jsonb || $9::jsonb || jsonb_build_object('hostUpdates',
+        retained_host_updates(CASE WHEN platformdescriptor->>'daemonId'=$9::jsonb->>'daemonId'
+            THEN platformdescriptor::jsonb->'hostUpdates' END, $9::jsonb->'hostUpdates')))::json
 WHERE id = $1
 "#,
     )

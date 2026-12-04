@@ -181,6 +181,27 @@ impl container_service_server::ContainerService for Runtime {
             truncated: value.truncated,
         }))
     }
+    async fn check_admission(
+        &self,
+        r: Request<CheckAdmissionRequest>,
+    ) -> Result<Response<CheckAdmissionResponse>, Status> {
+        let targets = r.into_inner().targets;
+        if targets.is_empty() || targets.len() > citadel_platforms::containers::MAX_CONTAINER_BATCH
+        {
+            return Err(Status::invalid_argument("Invalid admission batch size."));
+        }
+        let targets = targets
+            .into_iter()
+            .map(|t| serde_json::from_str(&t.policy_json).map(|p| (t.id, p)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Status::invalid_argument("Invalid Platform protections."))?;
+        let decisions = self
+            .docker
+            .check_container_admission_batch(&targets)
+            .await
+            .map_err(runtime_error)?;
+        Ok(Response::new(CheckAdmissionResponse { decisions }))
+    }
     async fn inspect(
         &self,
         r: Request<InspectContainerRequest>,

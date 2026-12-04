@@ -102,10 +102,13 @@ async fn complete_query_deduplicates_and_failed_refresh_preserves_last_success()
     let manager = Proxy::new(&client, SERVICE, PATH, SERVICE).await.unwrap();
     let monitor = PackageMonitor::default();
     *monitor.snapshot.write().await = Some(HostUpdates::default());
+    let mut changes = monitor.changed.subscribe();
     let mut valid = false;
     monitor
         .check(&client, &manager, true, true, &mut valid)
         .await;
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
     let read = monitor.snapshot.read().await.clone().unwrap();
     assert!(valid && !read.unavailable);
     assert_eq!(read.total, DISPLAY as u32 + 1);
@@ -123,6 +126,7 @@ async fn complete_query_deduplicates_and_failed_refresh_preserves_last_success()
     monitor
         .check(&client, &manager, false, true, &mut valid)
         .await;
+    assert!(changes.has_changed().unwrap());
     let stale = monitor.snapshot.read().await.clone().unwrap();
     assert!(stale.unavailable && !valid);
     assert_eq!(stale.queried_at, read.queried_at);

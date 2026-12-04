@@ -279,10 +279,8 @@ pub enum PolicyError {
     NotFound,
     #[error("The Platform protections changed. Review the current policy and try again.")]
     Conflict,
-    #[error(
-        "A Stack with a pre-deploy command is applying. Retry the security change when the operation finishes."
-    )]
-    ApplyingHook,
+    #[error("A Stack is applying. Retry the security change when the operation finishes.")]
+    ApplyingStack,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("Platform security storage failed: {0}")]
@@ -304,7 +302,7 @@ mod host_access;
 pub use exceptions::{
     ExceptionChange, LimitAllowance, LimitException, LimitMetric, WorkloadTarget,
 };
-pub use host_access::HostRequest;
+pub use host_access::{HostRequest, bind_access};
 
 pub struct WorkloadFindings {
     pub items: Vec<WorkloadFinding>,
@@ -384,6 +382,11 @@ pub trait PlatformSecurityRepository: Send + Sync {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkloadAdmission {
+    /// Immutable container identities from the last successful full Compose apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_storage: Option<StackStorageContinuity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_volumes: Vec<WorkerVolumes>,
     pub policy: WorkloadPolicy,
     pub support: crate::DockerSecurityObservation,
     #[serde(default)]
@@ -391,6 +394,40 @@ pub struct WorkloadAdmission {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_key: Option<uuid::Uuid>,
     pub storage: WorkloadStorageAccess,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct StackStorageContinuity {
+    pub stack_id: uuid::Uuid,
+    pub container_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WorkerVolumes {
+    pub node: String,
+    pub names: std::collections::BTreeSet<String>,
+    pub checked_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub fn pinned_node(constraints: &serde_json::Value) -> Option<&str> {
+    let mut node = None;
+    for constraint in constraints.as_array()? {
+        if let Some((key, value)) = constraint.as_str()?.split_once("==")
+            && key.trim() == "node.id"
+        {
+            let value = value.trim();
+            if value.is_empty()
+                || !value.bytes().all(|b| b.is_ascii_alphanumeric())
+                || node.is_some_and(|other| other != value)
+            {
+                return None;
+            }
+            node = Some(value);
+        }
+    }
+    node
 }
 
 /// Computed by Core for the initiating actor and this Platform.
@@ -410,6 +447,15 @@ impl WorkloadStorageAccess {
             self.write_existing
         }
     }
+}
+
+/// A tag can move between inspection and creation. Use image defaults only for immutable targets.
+pub fn immutable_image(image: &str) -> bool {
+    image
+        .rsplit_once('@')
+        .map_or(image, |(_, digest)| digest)
+        .strip_prefix("sha256:")
+        .is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 pub fn numeric_non_root(user: &str) -> bool {

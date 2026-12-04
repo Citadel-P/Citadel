@@ -242,11 +242,18 @@ impl platform_service_server::PlatformService for Runtime {
         samples.invalidate();
         let cancel = self.shutdown.child_token();
         let guard = cancel.clone().drop_guard();
+        let mut host_updates = docker.host_update_changes();
         let mut events = docker.volume_event_stream(raw_events, cancel.clone());
         Ok(Response::new(Box::pin(async_stream::try_stream! {
             let _guard = guard;
             loop {
-                let event = tokio::select! { ()=cancel.cancelled()=>break, event=events.next()=>event };
+                let event = tokio::select! { ()=cancel.cancelled()=>break, event=events.next()=>Some(event),
+                    _ = host_updates.changed() => None };
+                let Some(event) = event else {
+                    yield DaemonEventResponse { scope: 1, kind: Some(daemon_event_response::Kind::DaemonResourceEventResponse(
+                        DaemonResourceEventResponse { r#type: 3, action: "hostUpdatesChanged".into(), resource_id: String::new() })) };
+                    continue;
+                };
                 let Some(event) = event else { break; };
                 let (e,volume_observation) = event.map_err(docker_error)?;
                 use daemon_event_response::Kind;
@@ -304,7 +311,7 @@ impl platform_service_server::PlatformService for Runtime {
                         let kind = match resource { SwarmResource::Config=>1, SwarmResource::Network=>5, SwarmResource::Node=>6, SwarmResource::Secret=>8, SwarmResource::Service=>9 };
                         Kind::DaemonResourceEventResponse(DaemonResourceEventResponse { r#type: kind, action: e.action, resource_id: id })
                     }
-                    RuntimeEventKind::Unknown => Kind::DaemonResourceEventResponse(DaemonResourceEventResponse { r#type: -1, action: e.action, resource_id: id }),
+                    RuntimeEventKind::HostUpdatesChanged | RuntimeEventKind::Unknown => Kind::DaemonResourceEventResponse(DaemonResourceEventResponse { r#type: -1, action: e.action, resource_id: id }),
                 };
                 yield DaemonEventResponse { kind: Some(kind), scope };
             }

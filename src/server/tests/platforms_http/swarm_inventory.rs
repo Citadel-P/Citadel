@@ -463,13 +463,31 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
     )
     .await;
     assert_eq!(node["runningTaskCount"], 1);
-    // Service validation rejects managed Services, not native
-    // Stack members. Their inventory Restart action remains available.
+    // Stack-owned services use the owning Stack's policy and cannot be restarted directly.
     sqlx::query("UPDATE swarmserviceprojections SET ownership='CitadelStack' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)
         .await
         .unwrap();
+    assert_status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "services/service-1/restart"),
+            f.administrator.clone(),
+            Value::Null,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE swarmserviceprojections SET ownership='DockerStackExternal' WHERE platformid=$1",
+    )
+    .bind(f.platform_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
     assert_status(
         send_json(
             &f,

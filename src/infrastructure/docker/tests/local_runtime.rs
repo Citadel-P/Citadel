@@ -458,7 +458,12 @@ fn stack(fixture: &Fixture, orchestration: StackOrchestrationMode) -> LocalStack
             ..Default::default()
         },
         docker: fixture.docker(),
-        endpoint: endpoint(),
+        client: citadel_docker::client::DockerClient::with_endpoint(
+            endpoint(),
+            std::time::Duration::from_secs(10),
+            "/host",
+        )
+        .unwrap(),
         project_name: "test-stack".into(),
         orchestration,
         destroy_before_deploy: false,

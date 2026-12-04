@@ -1,8 +1,11 @@
-import { Cpu, Database, MemoryStick, PlugZap, Server } from 'lucide-react';
+import { Link } from 'react-router';
+import { Cpu, Database, MemoryStick, PlugZap, PackageSearch, Server } from 'lucide-react';
 import { PlatformConnectorType, type PlatformView } from '@/api/generated/api.types';
 import { byteTransform } from '@/lib/bytes.helper';
 import { toFixedNumber } from '@/lib/utils';
 import { getCurrentDiskUsage } from '../platform-series';
+
+import { hostUpdateStatus } from './host-updates';
 
 export const formatPlatformConnector = (platform: Pick<PlatformView, 'connectorType' | 'agentVersion'>): string => {
   if (platform.connectorType === PlatformConnectorType.Local) return 'Local';
@@ -49,6 +52,12 @@ export function PlatformHostSummary({ platform }: { platform: PlatformView }) {
           <dd className="min-w-0 wrap-anywhere tabular-nums">{value}</dd>
         </div>
       ))}
+      {platform.platformDescriptor && platform.platformDescriptor.$type !== 'Kubernetes' && (
+        <div className="flex items-center gap-1.5">
+          <dt className="flex items-center gap-1.5 text-muted-foreground"><PackageSearch aria-hidden="true" className="size-3.5" />Host updates</dt>
+          <dd><Link className="hover:underline" to={`/platforms/edit/${platform.id}#security`}>{hostUpdateStatus(platform.platformDescriptor.hostUpdates, platform.status === 'Online')}</Link></dd>
+        </div>
+      )}
     </dl>
   );
 }

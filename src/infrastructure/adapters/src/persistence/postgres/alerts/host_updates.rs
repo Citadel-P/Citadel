@@ -110,15 +110,16 @@ impl PostgresAlertRepository {
         // A new successful check wakes this row immediately. Revisit ongoing
         // staleness so enabling a rule after the first missed deadline works.
         let deadline = check.stale_at();
-        let next = if now >= deadline {
+        let next = if !current {
+            now + Duration::minutes(15)
+        } else if now >= deadline {
             now + Duration::hours(6)
         } else {
             deadline
         };
-        sqlx::query("UPDATE hostupdatealertstates SET dueat=CASE WHEN $3 THEN $2 ELSE 'infinity'::timestamptz END WHERE id=$1")
+        sqlx::query("UPDATE hostupdatealertstates SET dueat=$2 WHERE id=$1")
             .bind(id)
             .bind(next)
-            .bind(current)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;

@@ -8,7 +8,9 @@ use sqlx::types::Json;
 
 mod exceptions;
 use citadel_platforms::security::{ExceptionChange, LimitException, WorkloadTarget};
-pub(crate) use exceptions::{execution_admission, workload_storage_access};
+pub(crate) use exceptions::{
+    container_limit_allowances, execution_admission, workload_storage_access,
+};
 
 pub struct PostgresPlatformSecurity(pub PgPool);
 
@@ -28,9 +30,8 @@ fn policy_from(row: &PgRow) -> Result<StoredPolicy, PolicyError> {
     })
 }
 
-// A pre-deploy hook runs on the target and can outlive the dispatch request.
-// Serialize its policy snapshot with edits using the existing durable Stack claim.
-// No transaction or database connection remains held while Docker executes the hook.
+// Once the durable apply claim is visible, later policy edits are fenced until
+// completion. Wait for any edit already in flight before taking the snapshot.
 pub(crate) async fn wait_for_prior_policy_write(
     pool: &PgPool,
     platform: Uuid,
@@ -44,7 +45,7 @@ pub(crate) async fn wait_for_prior_policy_write(
     Ok(())
 }
 
-async fn require_hook_idle(
+async fn require_stack_idle(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     platform: Uuid,
     stack: Option<Uuid>,
@@ -52,10 +53,10 @@ async fn require_hook_idle(
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id AND s.currentstackreleaseid=r.id
         WHERE r.platformid=$1 AND ($2::uuid IS NULL OR s.id=$2) AND s.controlstate='Processing'
-        AND r.status='Applying' AND jsonb_typeof(r.spec->'PreDeploy')='object')")
+        AND r.status='Applying')")
         .bind(platform).bind(stack).fetch_one(&mut **tx).await.map_err(storage)?;
     if busy {
-        Err(PolicyError::ApplyingHook)
+        Err(PolicyError::ApplyingStack)
     } else {
         Ok(())
     }
@@ -82,7 +83,7 @@ pub(crate) async fn record_workload_check(
     id: Uuid,
     revision: i64,
     started: chrono::DateTime<chrono::Utc>,
-    evidence: (&[String], &[citadel_platforms::security::HostRequest]),
+    evidence: (&[String], &[citadel_platforms::security::HostRequest], bool),
 ) -> Result<(), PolicyError> {
     use citadel_primitives::ResourceType;
     // Column and table names come only from the fixed resource catalog.
@@ -95,13 +96,17 @@ pub(crate) async fn record_workload_check(
         ResourceType::SwarmService => ("swarmserviceid", "swarmservices"),
         _ => return Err(PolicyError::Invalid("Unsupported workload.")),
     };
-    let (findings, requests) = evidence;
-    let statement = format!("INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests)
-        SELECT p.id,w.id,p.policyrevision,$4,$5,$6 FROM platforms p JOIN {table} w ON w.platformid=p.id
+    let (findings, requests, complete) = evidence;
+    let statement = format!("WITH recorded AS (INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests,complete)
+        SELECT p.id,w.id,p.policyrevision,$4,$5,$6,$7 FROM platforms p JOIN {table} w ON w.platformid=p.id
         WHERE p.id=$1 AND w.id=$2 AND p.policyrevision=$3
         ON CONFLICT ({column}) DO UPDATE SET platformid=EXCLUDED.platformid,policyrevision=EXCLUDED.policyrevision,
-        evaluatedat=EXCLUDED.evaluatedat,findings=EXCLUDED.findings,hostrequests=EXCLUDED.hostrequests
-        WHERE workloadassessments.evaluatedat<=EXCLUDED.evaluatedat");
+        evaluatedat=EXCLUDED.evaluatedat,complete=EXCLUDED.complete,findings=CASE WHEN EXCLUDED.complete OR workloadassessments.policyrevision<>EXCLUDED.policyrevision
+        OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findings ELSE
+        ARRAY(SELECT reason FROM unnest(EXCLUDED.findings || workloadassessments.findings) WITH ORDINALITY AS r(reason,pos)
+              GROUP BY reason ORDER BY min(pos) LIMIT 64) END,hostrequests=EXCLUDED.hostrequests
+        WHERE workloadassessments.evaluatedat<=EXCLUDED.evaluatedat RETURNING platformid)
+        SELECT pg_notify('citadel_platform_findings',platformid::text) FROM recorded");
     let result = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
         .bind(platform)
         .bind(id)
@@ -109,10 +114,11 @@ pub(crate) async fn record_workload_check(
         .bind(started)
         .bind(findings)
         .bind(Json(requests))
-        .execute(pool)
+        .bind(complete)
+        .fetch_optional(pool)
         .await
         .map_err(storage)?;
-    if result.rows_affected() == 0 {
+    if result.is_none() {
         return Err(PolicyError::Conflict);
     }
     Ok(())
@@ -305,7 +311,7 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
             if previous.policy == policy {
                 return Ok(previous);
             }
-            require_hook_idle(&mut tx, platform, None).await?;
+            require_stack_idle(&mut tx, platform, None).await?;
             let row = sqlx::query("UPDATE platforms SET workloadpolicy=$2,policyrevision=policyrevision+1,policychangedat=now(),policychangedby=$3 WHERE id=$1 RETURNING workloadpolicy,policyrevision,policychangedat,policychangedby")
                 .bind(platform).bind(Json(&policy)).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
             let after = policy_from(&row)?;

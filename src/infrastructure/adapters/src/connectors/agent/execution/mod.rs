@@ -200,7 +200,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 let frames = stream::<_, citadel_contracts::citadel::stacks::v1::StackApplyResponse>(
                     session,
-                    EdgeCommandKind::StackApplyStream,
+                    EdgeCommandKind::StackApplyWithAdmissionStream,
                     crate::connectors::agent::client::workloads::stack_request(
                         admission,
                         claim,
@@ -425,7 +425,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceCreate,
+                    EdgeCommandKind::SwarmServiceCreateWithAdmission,
                     request,
                     cancellation,
                 )
@@ -451,7 +451,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceUpdate,
+                    EdgeCommandKind::SwarmServiceUpdateWithAdmission,
                     request,
                     cancellation,
                 )

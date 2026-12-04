@@ -90,7 +90,7 @@ const modeDescription: Record<PlatformPolicyMode, string> = {
 type WorkloadKind = 'Deployment' | 'Stack' | 'SwarmService';
 
 const awaitingCheck = (count: number) =>
-  `Awaiting the first check for ${count} ${count === 1 ? 'workload' : 'workloads'}.`;
+  `Awaiting a full check against the current policy for ${count} ${count === 1 ? 'workload' : 'workloads'}.`;
 
 export function PlatformProtectionSummary({
   platformId,
@@ -474,7 +474,7 @@ function SecurityOverview({
             {findingCount
               ? `${findingCount}${findings.truncated ? '+' : ''} affected workloads`
               : findings.unevaluated > 0
-                ? `${findings.unevaluated} awaiting a first check`
+                ? `${findings.unevaluated} awaiting a full check`
                 : 'Latest recorded workload checks'}
           </div>
         )}

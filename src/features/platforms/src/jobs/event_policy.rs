@@ -54,6 +54,7 @@ pub enum RuntimeEventKind {
     Image(ResourceChange),
     Volume(ResourceChange),
     Network(ResourceChange),
+    HostUpdatesChanged,
     SwarmDirty(SwarmResource),
     Unknown,
 }
@@ -78,6 +79,7 @@ pub enum ReconciliationDecision {
     None,
     ApplyDelta,
     Reconcile(ReconciliationScope),
+    RefreshPlatform,
     SwarmDirty,
 }
 
@@ -92,6 +94,7 @@ pub fn event_decision(
     use ReconciliationDecision as Decision;
     use RuntimeEventKind as Event;
     match kind {
+        Event::HostUpdatesChanged => Decision::RefreshPlatform,
         Event::Unknown => Decision::None,
         Event::SwarmDirty(_) => {
             if swarm_target {

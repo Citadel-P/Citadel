@@ -16,6 +16,7 @@ pub(super) fn evaluate(
     networks: &Value,
     admission: &WorkloadAdmission,
     orchestration: super::StackOrchestrationMode,
+    image_non_root: bool,
 ) -> Assessment {
     let policy = admission.effective_policy(Some(name), chrono::Utc::now());
     if policy.mode == PolicyMode::Disabled {
@@ -86,6 +87,8 @@ pub(super) fn evaluate(
         if orchestration != super::StackOrchestrationMode::DockerCompose
             || !policy.protections.contains(&rule)
             || !service["build"].is_null()
+            || present(&service["configs"])
+            || present(&service["secrets"])
             || !service["image"]
                 .as_str()
                 .is_some_and(|image| image.contains("@sha256:"))
@@ -176,11 +179,21 @@ pub(super) fn evaluate(
     ] {
         check(Protection::HostDevices, present(value), reason);
     }
-    let host_storage = service["volumes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|m| match m["type"].as_str() {
+    let mut host_storage = false;
+    for m in service["volumes"].as_array().into_iter().flatten() {
+        host_storage |= match m["type"].as_str() {
+            Some("bind") => match (m["source"].as_str(), m["target"].as_str()) {
+                (Some(source), Some(target)) => !approved(
+                    Protection::HostStorage,
+                    LimitMetric::HostPath,
+                    &citadel_platforms::security::bind_access(
+                        source,
+                        target,
+                        m["read_only"] == true,
+                    ),
+                ),
+                _ => true,
+            },
             Some("tmpfs") => false,
             Some("volume") => m["source"].as_str().is_some_and(|name| {
                 present(&volumes[name]["driver_opts"])
@@ -189,7 +202,8 @@ pub(super) fn evaluate(
                         .is_some_and(|driver| driver != "local")
             }),
             _ => true,
-        });
+        };
+    }
     check(
         Protection::HostStorage,
         host_storage,
@@ -247,7 +261,10 @@ pub(super) fn evaluate(
     );
     check(
         Protection::NonRoot,
-        !service["user"].as_str().is_some_and(numeric_non_root),
+        !service["user"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map_or(image_non_root, numeric_non_root),
         "user: set the service user to a numeric, non-zero UID",
     );
     let sysctls = &service["sysctls"];
@@ -287,7 +304,18 @@ pub(super) fn evaluate(
         .as_f64()
         .or_else(|| cpus.as_str()?.parse().ok())
         .filter(|v| v.is_finite() && *v > 0.0)
-        .map(|v| (v * 1e9).round() as i64);
+        .map(|v| (v * 1e9).round() as i64)
+        .or_else(|| {
+            if orchestration != super::StackOrchestrationMode::DockerCompose {
+                return None;
+            }
+            let integer = |key: &str| {
+                service[key]
+                    .as_i64()
+                    .or_else(|| service[key].as_str()?.parse().ok())
+            };
+            crate::containers::admission::quota_nanos(integer("cpu_quota"), integer("cpu_period"))
+        });
     let memory = bytes(limit("memory", "mem_limit"));
     findings.extend(policy.limit_violations(nanos, memory, &admission.support));
     Assessment {
@@ -397,6 +425,7 @@ mod tests {
             &Value::Null,
             &admission,
             DockerCompose,
+            false,
         )
         .findings;
         assert_eq!(findings.len(), 4);
@@ -416,7 +445,16 @@ mod tests {
         let admission = WorkloadAdmission::default();
         let service = json!({"security_opt":["no-new-privileges:true"]});
         let check = |service: &Value, mode| {
-            evaluate("web", service, &Value::Null, &Value::Null, &admission, mode).findings
+            evaluate(
+                "web",
+                service,
+                &Value::Null,
+                &Value::Null,
+                &admission,
+                mode,
+                false,
+            )
+            .findings
         };
         assert!(check(&service, DockerCompose).is_empty());
         assert!(
@@ -441,6 +479,51 @@ mod host_exception_tests {
     use serde_json::json;
 
     #[test]
+    fn exact_mount_approval_cannot_change_source_destination_or_mode() {
+        let mut admission = WorkloadAdmission {
+            review_key: Some(uuid::Uuid::now_v7()),
+            ..Default::default()
+        };
+        let mut service = json!({"image":format!("example@sha256:{}","a".repeat(64)), "security_opt":["no-new-privileges"],
+            "volumes":[{"type":"bind","source":"/srv/example","target":"/data","read_only":true}]});
+        let assess = |service: &Value, admission: &WorkloadAdmission| {
+            evaluate(
+                "example",
+                service,
+                &Value::Null,
+                &Value::Null,
+                admission,
+                super::super::StackOrchestrationMode::DockerCompose,
+                false,
+            )
+        };
+        let result = assess(&service, &admission);
+        assert_eq!(result.requests.len(), 1);
+        let request = result.requests[0].clone();
+        assert_eq!(request.access, "/srv/example → /data (read-only)");
+        admission
+            .allowances
+            .push(citadel_platforms::security::LimitAllowance {
+                metric: request.metric,
+                maximum: None,
+                service: request.service.clone(),
+                expires_at: None,
+                host_request: Some(request),
+            });
+        assert!(assess(&service, &admission).findings.is_empty());
+        for (field, change) in [
+            ("source", json!("/srv/other")),
+            ("target", json!("/other")),
+            ("read_only", json!(false)),
+        ] {
+            let mut changed = service.clone();
+            changed["volumes"][0][field] = change;
+            assert!(!assess(&changed, &admission).findings.is_empty());
+        }
+        service["configs"] = json!(["startup"]);
+        assert!(assess(&service, &admission).requests.is_empty());
+    }
+    #[test]
     fn host_grants_bind_one_service_and_configuration_without_disabling_other_protections() {
         let mut admission = WorkloadAdmission {
             review_key: Some(uuid::Uuid::now_v7()),
@@ -460,6 +543,7 @@ mod host_exception_tests {
                 &Value::Null,
                 admission,
                 super::super::StackOrchestrationMode::DockerCompose,
+                false,
             )
         };
         let result = assess("camera", &service, &admission);
@@ -479,6 +563,8 @@ mod host_exception_tests {
         assert_eq!(assess("other", &service, &admission).requests.len(), 2);
         for (field, value) in [
             ("command", json!("different")),
+            ("configs", json!(["settings"])),
+            ("secrets", json!(["credentials"])),
             ("privileged", json!(true)),
             ("pid", json!("host")),
             ("environment", json!({"MODE":"changed"})),

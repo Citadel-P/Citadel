@@ -232,6 +232,36 @@ mod tests {
         assert!(!can_queue_stack_webhook(&spec));
     }
     #[test]
+    fn host_command_authority_follows_the_credential_even_for_the_same_administrator() {
+        use crate::StackCaller;
+        let actor = citadel_primitives::ActorId::new(uuid::Uuid::now_v7());
+        let mut workload = spec();
+        let action = StackCaller::Action {
+            actor,
+            run: uuid::Uuid::now_v7(),
+        };
+        assert!(action.authorize_commands(&workload).is_ok());
+        workload.common_mut().pre_deploy = Some(crate::StackCommand {
+            path: ".".into(),
+            commands: vec!["true".into()],
+        });
+        assert!(matches!(
+            action.authorize_commands(&workload),
+            Err(crate::StackError::Forbidden)
+        ));
+        assert!(
+            StackCaller::Principal(actor)
+                .authorize_commands(&workload)
+                .is_err()
+        );
+        assert!(
+            StackCaller::InteractiveAdministrator(actor)
+                .authorize_commands(&workload)
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn webhook_cannot_dispatch_host_commands() {
         let mut spec = spec();
         for post in [false, true] {

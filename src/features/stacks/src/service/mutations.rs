@@ -26,10 +26,12 @@ impl StackService {
 
     pub async fn create(
         &self,
-        actor: ActorId,
+        caller: impl Into<crate::StackCaller>,
         administrator: bool,
         mut input: CreateStack,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        let caller = caller.into();
+        let actor = caller.actor();
         normalize_name(&mut input.name)?;
         normalize_description(&mut input.description)?;
         if input.platform_id.is_nil() {
@@ -41,6 +43,7 @@ impl StackService {
             ));
         }
         input.spec = input.spec.for_create();
+        caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
         input.drift_policy = Some(input.drift_policy.unwrap_or_default().normalized());
         if input.duplicate_source.is_some() {
@@ -59,11 +62,13 @@ impl StackService {
 
     pub async fn update(
         &self,
-        actor: ActorId,
+        caller: impl Into<crate::StackCaller>,
         administrator: bool,
         id: Uuid,
         mut input: UpdateStack,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        let caller = caller.into();
+        let actor = caller.actor();
         if let Some(name) = input.name.as_mut() {
             normalize_name(name)?;
         }
@@ -88,6 +93,7 @@ impl StackService {
         {
             return Err(validation("A Stack source type cannot be changed."));
         }
+        caller.authorize_commands(&spec)?;
         spec.validate()?;
         let updated = self
             .store

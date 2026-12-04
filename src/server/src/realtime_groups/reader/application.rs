@@ -689,6 +689,17 @@ impl ApplicationGroupReader {
         let sample = e.is_some_and(|e| e.payload["dockerResourceType"] == "containerStats");
         match g.topic() {
             Topic::Platforms => {
+                if let Some(change) = e.filter(|change| change.resource_type == "PlatformFindings")
+                {
+                    return match self
+                        .permission_with_lease(p, Platform, Some(change.resource_id), None, lease)
+                        .await
+                    {
+                        Ok(()) => event("PlatformFindingsChanged", change.resource_id),
+                        Err(RealtimeReadError::Authorization) => Ok(GroupSnapshot::default()),
+                        Err(error) => Err(error),
+                    };
+                }
                 if sample {
                     let platform_id = e.unwrap().platform_id.unwrap();
                     match self

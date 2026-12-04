@@ -11,6 +11,7 @@ fn allowance(row: &PgRow) -> Result<LimitAllowance, PolicyError> {
             "Memory" => LimitMetric::Memory,
             "HostNetwork" => LimitMetric::HostNetwork,
             "HostDevice" => LimitMetric::HostDevice,
+            "HostPath" => LimitMetric::HostPath,
             _ => return Err(storage("Invalid limit metric")),
         },
         host_request: row
@@ -22,6 +23,37 @@ fn allowance(row: &PgRow) -> Result<LimitAllowance, PolicyError> {
         expires_at: row.try_get("expiresat").map_err(storage)?,
     })
 }
+pub(crate) async fn container_limit_allowances(
+    pool: &PgPool,
+    platform: Uuid,
+    actor: Uuid,
+    ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Vec<LimitAllowance>>, PolicyError> {
+    let sql = format!(
+        "{} SELECT c.id AS containerid,e.* FROM containers c
+        JOIN workloadlimitexceptions e ON e.platformid=c.platformid
+        AND ((e.deploymentid=c.deploymentid AND c.stackid IS NULL)
+        OR (e.stackid=c.stackid AND c.deploymentid IS NULL))
+        WHERE c.platformid=$2 AND c.id=ANY($3) AND e.metric IN ('Cpu','Memory') AND {APPLICABLE}",
+        include_str!("../../enabled_actor_scope.sql")
+    );
+    let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+        .bind(actor)
+        .bind(platform)
+        .bind(ids)
+        .fetch_all(pool)
+        .await
+        .map_err(storage)?;
+    let mut result = std::collections::HashMap::<Uuid, Vec<LimitAllowance>>::new();
+    for row in rows {
+        result
+            .entry(row.try_get("containerid").map_err(storage)?)
+            .or_default()
+            .push(allowance(&row)?);
+    }
+    Ok(result)
+}
+
 pub(super) async fn list(
     pool: &PgPool,
     target: WorkloadTarget,
@@ -156,6 +188,8 @@ pub(crate) async fn execution_admission(
     Ok((
         first.try_get("policyrevision").map_err(storage)?,
         WorkloadAdmission {
+            stack_storage: None,
+            worker_volumes: Vec::new(),
             policy,
             support,
             allowances,
@@ -201,7 +235,7 @@ pub(super) async fn change(
         return Err(PolicyError::Conflict);
     }
     if target.kind == ResourceType::Stack {
-        require_hook_idle(&mut tx, target.platform, Some(target.id)).await?;
+        require_stack_idle(&mut tx, target.platform, Some(target.id)).await?;
     }
     sqlx::query(membership)
         .bind(target.platform)
@@ -237,7 +271,7 @@ pub(super) async fn change(
                     }
                     name
                 }
-                LimitMetric::HostNetwork | LimitMetric::HostDevice => {
+                LimitMetric::HostNetwork | LimitMetric::HostDevice | LimitMetric::HostPath => {
                     let request = allowance.host_request.as_ref().ok_or(PolicyError::Invalid(
                         "Select a host access request from the latest workload check.",
                     ))?;
@@ -245,6 +279,11 @@ pub(super) async fn change(
                         (
                             "HostNetwork",
                             citadel_platforms::security::Protection::HostNamespaces,
+                        )
+                    } else if allowance.metric == LimitMetric::HostPath {
+                        (
+                            "HostPath",
+                            citadel_platforms::security::Protection::HostStorage,
                         )
                     } else {
                         (

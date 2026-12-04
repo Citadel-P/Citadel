@@ -897,7 +897,46 @@ async fn terminal_websocket_requires_join_and_terminal_permission_and_owns_its_s
         "maintenance must not open an Edge terminal"
     );
     admission.reopen(fence).unwrap();
-    assert!(invoke_args(&mut socket, "StartExecProcess", start.clone()).await["error"].is_null());
+    // Only the owning daemon knows whether this running container still has host privileges.
+    for restricted in [Some(true), None, Some(false)] {
+        let (reply, ()) = tokio::join!(
+            invoke_args(&mut socket, "StartExecProcess", start.clone()),
+            async {
+                let frame = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let command_id = Uuid::parse_str(&frame.command_id).unwrap();
+                let Some(core_envelope::Body::Command(check)) = frame.body else {
+                    panic!("expected container inspection")
+                };
+                assert_eq!(check.kind, EdgeCommandKind::ContainerInspect as i32);
+                assert_eq!(check.node_id, "node-1");
+                let request = InspectContainerRequest::decode(check.payload.as_slice()).unwrap();
+                session.output(
+                    command_id,
+                    citadel_contracts::citadel::shared_models::v1::InspectContainerResponse {
+                        id: request.container_id,
+                        terminal_requires_administrator: restricted,
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                );
+                session.complete(command_id, true);
+            }
+        );
+        assert_eq!(
+            reply["error"].is_null(),
+            restricted == Some(false),
+            "{reply}"
+        );
+        if restricted != Some(false) {
+            assert!(
+                commands.try_recv().is_err(),
+                "denied terminal must not dispatch exec"
+            );
+        }
+    }
     admission.close(fence).unwrap();
     assert!(matches!(
         admission

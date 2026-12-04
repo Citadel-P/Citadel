@@ -20,6 +20,7 @@ pub fn classify(resource: &str, action: &str, scope: &str) -> Option<RuntimeEven
         return None;
     }
     Some(match resource {
+        "daemon" if action == "hostUpdatesChanged" => Event::HostUpdatesChanged,
         "container" => Event::Container(match action {
             a if a.starts_with("exec_") => return None,
             a if a.starts_with("health_status:") => ContainerChange::HealthObserved,

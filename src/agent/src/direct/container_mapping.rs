@@ -29,6 +29,9 @@ pub(super) fn state(value: &str) -> i32 {
 
 pub(super) fn inspect_container_response(v: &Value) -> InspectContainerResponse {
     let mut response = InspectContainerResponse {
+        terminal_requires_administrator: Some(
+            citadel_docker::containers::inspection::terminal_requires_administrator(v),
+        ),
         admission_evaluated: false,
         admission_findings: Vec::new(),
         health_metadata_observed: field(v, "config").is_object(),

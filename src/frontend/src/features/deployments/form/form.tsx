@@ -891,6 +891,10 @@ export const DeploymentForm = ({
                 value?.nanoCpus == null ? null : Number(value.nanoCpus),
                 value?.memoryLimit == null ? null : Number(value.memoryLimit),
               );
+              const setLimits = (limits: { cpuCores: number | null; memoryMiB: number | null }) => set((prev) => ({
+                spec: { ...(prev.spec as DeploymentInput['spec']), resourceSpec:
+                  limits.cpuCores == null && limits.memoryMiB == null ? null : { nanoCpus: limits.cpuCores, memoryLimit: limits.memoryMiB } },
+              }));
               return (
                 <div className="space-y-3">
                   <PlatformProtectionSummary
@@ -899,21 +903,10 @@ export const DeploymentForm = ({
                     resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
                     limits={{ cpuCores: Number(value?.nanoCpus || 0), memoryMiB: Number(value?.memoryLimit || 0) }}
                   />
-                <ResourceProfileSelector
-                  value={profile}
-                  onChange={(nextProfile) => {
-                    const limits = resourceProfiles[nextProfile];
-                    set((prev) => ({
-                      spec: {
-                        ...(prev.spec as DeploymentInput['spec']),
-                        resourceSpec:
-                          limits.cpuCores == null || limits.memoryMiB == null
-                            ? null
-                            : { nanoCpus: limits.cpuCores, memoryLimit: limits.memoryMiB },
-                      },
-                    }));
-                  }}
-                />
+                  <ResourceProfileSelector value={profile} disabled={disabled}
+                    limits={{ cpuCores: value?.nanoCpus ?? null, memoryMiB: value?.memoryLimit ?? null }}
+                    onLimitsChange={setLimits} onChange={(next) => setLimits(resourceProfiles[next])}
+                  />
                 </div>
               );
             },

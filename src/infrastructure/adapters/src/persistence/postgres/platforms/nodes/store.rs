@@ -78,7 +78,7 @@ SET reconciliationstartedat=$3, reconciliationcompletedat=CASE WHEN $6 THEN now(
     lastsuccessfulreconciliationat=CASE WHEN $6 THEN now() ELSE swarmnoderuntimeprojectionstates.lastsuccessfulreconciliationat END,
     reconciliationgeneration=swarmnoderuntimeprojectionstates.reconciliationgeneration+1,
     isstale=NOT $6, stalesince=CASE WHEN $6 THEN NULL ELSE now() END, stalereason=CASE WHEN $6 THEN NULL ELSE 'Recovery in progress' END,
-    agentversion=$4, dockerversion=$5, hostupdates=$7
+    agentversion=$4, dockerversion=$5, hostupdates=retained_host_updates(swarmnoderuntimeprojectionstates.hostupdates,$7)
 WHERE swarmnoderuntimeprojectionstates.reconciliationstartedat IS NULL
    OR swarmnoderuntimeprojectionstates.reconciliationstartedat < $3
 "#,

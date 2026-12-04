@@ -11,8 +11,8 @@ service SwarmService {
   rpc UpdateNode (UpdateSwarmNodeRequest) returns (google.protobuf.Empty);
   rpc ListServices (ListSwarmServicesRequest) returns (ListSwarmServicesResponse);
   rpc InspectService (InspectSwarmServiceRequest) returns (SwarmServiceMessage);
-  rpc CreateService (CreateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
-  rpc UpdateService (UpdateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
+  rpc CreateServiceWithAdmission (CreateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
+  rpc UpdateServiceWithAdmission (UpdateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
   rpc RestartService (RestartSwarmServiceRequest) returns (google.protobuf.Empty);
   rpc DeleteService (DeleteManagedSwarmServiceRequest) returns (google.protobuf.Empty);
   rpc GetServiceLogs (SwarmLogsRequest) returns (SwarmLogsResponse);
@@ -199,7 +199,12 @@ message UpdateManagedSwarmServiceRequest {
 
 message DeleteManagedSwarmServiceRequest { string operationId = 1; string serviceId = 2; }
 message RestartSwarmServiceRequest { string serviceId = 1; }
-message SwarmServiceMutationResponse { string serviceId = 1; repeated string warnings = 2; }
+message SwarmServiceMutationResponse {
+  string serviceId = 1;
+  repeated string warnings = 2;
+  optional bool admissionAccepted = 3;
+  repeated string admissionFindings = 4;
+}
 message SwarmResourceCreateResponse { string resourceId = 1; }
 
 message SystemSwarmServiceSpecMessage {

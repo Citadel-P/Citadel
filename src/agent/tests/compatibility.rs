@@ -613,8 +613,8 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             };
             let mut stack: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
                 .stream(
-                    Kind::StackApplyStream,
-                    "/citadel.stacks.v1.StackService/Apply",
+                    Kind::StackApplyWithAdmissionStream,
+                    "/citadel.stacks.v1.StackService/ApplyWithAdmission",
                     request,
                 )
                 .await;

@@ -260,6 +260,10 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         void reconcileTaggedEventPages(queryClient, 'getUpcomingSchedules');
       });
 
+      conn.on('PlatformFindingsChanged', (id: string) => {
+        void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id }] });
+      });
+
       conn.on('PlatformUpdated', (platform: PlatformView) => {
         const descriptor = platform.platformDescriptor;
         if (descriptor && descriptor.$type !== 'Kubernetes') {
@@ -280,6 +284,10 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
           });
         }
         if (!platform.policyRevision) return;
+        const previous = queryClient.getQueryData<{data?: {revision?: number}}>(['getPlatformSecurity', { id: platform.id }]);
+        if (previous?.data?.revision !== undefined && previous.data.revision < platform.policyRevision) {
+          void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id: platform.id }] });
+        }
         for (const resource of [
           'getPlatformSecurity',
           'getWorkloadProtections',

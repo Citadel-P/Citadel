@@ -26,6 +26,7 @@ struct Mount {
     #[serde(rename = "type")]
     kind: String,
     source: Option<String>,
+    target: Option<String>,
     #[serde(default)]
     read_only: bool,
 }
@@ -105,23 +106,74 @@ pub(super) async fn check_rendered(
         project.services.retain(|name, _| selected.contains(name));
     }
     let names = project.services.keys().cloned().collect::<Vec<_>>();
-    check_project(&project, &runtime.endpoint)?;
+    check_project(&project, runtime.client.endpoint())?;
     let mut referenced = BTreeMap::new();
+    let mut previous_mounts = Vec::new();
+    if let Some(previous) = &runtime.admission.stack_storage {
+        let stack_id = previous.stack_id.to_string();
+        for id in &previous.container_ids {
+            let inspection = tokio::select! {
+                () = cancellation.cancelled() => return Err(StackError::Cancelled),
+                result = runtime.client.inspect_container_document(id) => result,
+            };
+            let Ok(container) = inspection else { continue };
+            let labels = &container["Config"]["Labels"];
+            if container["Id"] == id.as_str()
+                && labels["com.citadel.stack-id"] == stack_id.as_str()
+                && labels["com.docker.compose.project"] == runtime.project_name.as_str()
+                && let Some(service) = labels["com.docker.compose.service"].as_str()
+                && let Some(mounts) = container["Mounts"].as_array()
+            {
+                for m in mounts.iter().filter(|m| m["Type"] == "volume") {
+                    if let (Some(name), Some(target), Some(rw)) = (
+                        m["Name"].as_str(),
+                        m["Destination"].as_str(),
+                        m["RW"].as_bool(),
+                    ) {
+                        previous_mounts.push((
+                            service.to_owned(),
+                            name.to_owned(),
+                            target.to_owned(),
+                            rw,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let mut continued = BTreeMap::new();
     let mut bind_sources = std::collections::BTreeSet::new();
     let mut placements = Vec::new();
     for (name, service) in &project.services {
+        let worker = (runtime.orchestration == StackOrchestrationMode::DockerSwarm)
+            .then(|| {
+                citadel_platforms::security::pinned_node(
+                    &document["services"][name]["deploy"]["placement"]["constraints"],
+                )
+            })
+            .flatten()
+            .and_then(|node| {
+                runtime
+                    .admission
+                    .worker_volumes
+                    .iter()
+                    .find(|e| e.node == node)
+            });
         let binds = service
             .volumes
             .iter()
             .filter(|mount| mount.kind == "bind" || mount.kind == "npipe");
         bind_sources.extend(binds.map(|mount| mount.source.clone().unwrap_or_default()));
-        if mode == StackOrchestrationMode::DockerSwarm
+        if runtime.orchestration == StackOrchestrationMode::DockerSwarm
             && service.volumes.iter().any(|m| {
-                matches!(m.kind.as_str(), "bind" | "npipe" | "volume") && m.source.is_some()
+                (matches!(m.kind.as_str(), "bind" | "npipe")
+                    || (m.kind == "volume" && worker.is_none()))
+                    && m.source.is_some()
             })
         {
             placements.push(&document["services"][name]["deploy"]["placement"]["constraints"]);
         }
+        let service_name = name;
         for mount in service
             .volumes
             .iter()
@@ -136,7 +188,29 @@ pub(super) async fn check_rendered(
                     format!("{}_{}", runtime.project_name, key)
                 }
             });
-            let (required, read_only) = referenced.entry(name).or_insert((false, true));
+            if let Some(worker) = worker {
+                if !worker.names.contains(&name)
+                    || !runtime.admission.storage.allows(mount.read_only)
+                {
+                    return Err(StackError::Validation("Cannot verify access to this named volume on the selected Swarm worker. Check its backing store and Platform volume permissions.".into()));
+                }
+                continue;
+            }
+            let verified = !volume.external
+                && name == format!("{}_{}", runtime.project_name, key)
+                && previous_mounts.iter().any(|(s, n, t, rw)| {
+                    s == service_name
+                        && n == &name
+                        && mount.target.as_ref() == Some(t)
+                        && (*rw || mount.read_only)
+                });
+            let (required, read_only) = if verified {
+                &mut continued
+            } else {
+                &mut referenced
+            }
+            .entry(name)
+            .or_insert((false, true));
             *required |= volume.external;
             *read_only &= mount.read_only;
         }
@@ -146,19 +220,22 @@ pub(super) async fn check_rendered(
             "Host bind mounts require an administrator to execute this Stack.".into(),
         ));
     }
-    if !referenced.is_empty() || !bind_sources.is_empty() {
-        let client = crate::client::DockerClient::with_endpoint(
-            runtime.endpoint.clone(),
-            std::time::Duration::from_secs(10),
-            "/host",
-        )
-        .map_err(|_| unreadable())?;
+    if !referenced.is_empty() || !continued.is_empty() || !bind_sources.is_empty() {
+        let client = &runtime.client;
         let sources = bind_sources.into_iter().collect::<Vec<_>>();
         let verify = async {
             for constraints in placements {
                 client.verify_swarm_storage_placement(constraints).await?;
             }
             client.verify_workload_binds(&sources).await?;
+            if !continued.is_empty() {
+                let access = citadel_platforms::security::WorkloadStorageAccess {
+                    read_existing: true,
+                    write_existing: true,
+                    ..Default::default()
+                };
+                client.verify_workload_volumes(&continued, access).await?;
+            }
             client
                 .verify_workload_volumes(&referenced, runtime.admission.storage)
                 .await
@@ -173,12 +250,7 @@ pub(super) async fn check_rendered(
     if admission.policy.restrict_limits
         && admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
     {
-        let docker = crate::client::DockerClient::with_endpoint(
-            runtime.endpoint.clone(),
-            std::time::Duration::from_secs(10),
-            "/host",
-        )
-        .map_err(|_| unreadable())?;
+        let docker = &runtime.client;
         let support = async {
             let info = docker.info().await.ok()?;
             if mode == StackOrchestrationMode::DockerSwarm {
@@ -227,6 +299,31 @@ pub(super) async fn check_rendered(
                 }
             }
         }
+        let mut image_non_root = false;
+        if admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
+            && admission
+                .policy
+                .protections
+                .contains(&citadel_platforms::security::Protection::NonRoot)
+            && service["user"].as_str().is_none_or(str::is_empty)
+            && service["platform"].is_null()
+            && let Some(image) = service["image"]
+                .as_str()
+                .filter(|s| citadel_platforms::security::immutable_image(s))
+        {
+            // Multi-architecture images can have different users on different nodes.
+            let placement = &service["deploy"]["placement"]["constraints"];
+            if mode == StackOrchestrationMode::DockerCompose
+                || runtime
+                    .client
+                    .verify_swarm_storage_placement(placement)
+                    .await
+                    .is_ok()
+            {
+                image_non_root = tokio::select! { ()=cancellation.cancelled()=>return Err(StackError::Cancelled),
+                result=runtime.client.immutable_image_runs_non_root(image)=> result };
+            }
+        }
         let evaluated = super::protections::evaluate(
             &name,
             &document["services"][&name],
@@ -234,6 +331,7 @@ pub(super) async fn check_rendered(
             &document["networks"],
             &admission,
             mode,
+            image_non_root,
         );
         assessment.used_exception |= evaluated.used_exception;
         assessment.requests.extend(
@@ -250,12 +348,7 @@ pub(super) async fn check_rendered(
         }
     }
     if !external_networks.is_empty() {
-        let docker = crate::client::DockerClient::with_endpoint(
-            runtime.endpoint.clone(),
-            std::time::Duration::from_secs(10),
-            "/host",
-        )
-        .map_err(|_| unreadable())?;
+        let docker = &runtime.client;
         for network in external_networks {
             let observed = tokio::select! {
                 biased;

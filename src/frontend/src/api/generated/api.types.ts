@@ -742,6 +742,7 @@ export enum ExceptionMetric {
   Memory = "Memory",
   HostNetwork = "HostNetwork",
   HostDevice = "HostDevice",
+  HostPath = "HostPath",
 }
 
 export enum DeploymentStatus {
@@ -17031,6 +17032,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GetPlatformSecurity
+     * @summary Get platform security
      * @request GET:/api/v1/platforms/{id}/security
      * @secure
      * @response `200` `PlatformSecurityView` Platform protections
@@ -17056,6 +17058,7 @@ export class Api<
      *
      * @tags Platforms
      * @name ReplacePlatformPolicy
+     * @summary Replace platform policy
      * @request PUT:/api/v1/platforms/{id}/security
      * @secure
      * @response `200` `PlatformSecurityView` Updated protections
@@ -17087,6 +17090,7 @@ export class Api<
      *
      * @tags Platforms
      * @name ListPlatformExceptionWorkloads
+     * @summary List platform exception workloads
      * @request GET:/api/v1/platforms/{id}/security/exceptions
      * @secure
      * @response `200` `PlatformExceptionWorkloads` Visible workloads with active exceptions
@@ -17112,6 +17116,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GetPlatformFindings
+     * @summary Get platform findings
      * @request GET:/api/v1/platforms/{id}/security/findings
      * @secure
      * @response `200` `PlatformFindings` Most recent workload checks with policy findings visible to this actor
@@ -17137,6 +17142,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GetHostUpdates
+     * @summary Get host updates
      * @request GET:/api/v1/platforms/{id}/security/hostUpdates
      * @secure
      * @response `200` `(HostUpdatesView | null)` Last saved package check for the connected host
@@ -17169,6 +17175,7 @@ export class Api<
      *
      * @tags Platforms
      * @name CheckHostUpdates
+     * @summary Check host updates
      * @request POST:/api/v1/platforms/{id}/security/hostUpdates/check
      * @secure
      * @response `202` `void` Host update check requested
@@ -17193,6 +17200,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GetWorkloadProtections
+     * @summary Get workload protections
      * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}
      * @secure
      * @response `200` `InheritedProtections` Policy inherited by the authorized workload
@@ -17223,6 +17231,7 @@ export class Api<
      *
      * @tags Platforms
      * @name ListWorkloadLimitExceptions
+     * @summary List workload limit exceptions
      * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
      * @secure
      * @response `200` `WorkloadLimitExceptions` Active and recent workload exceptions
@@ -17253,6 +17262,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GrantWorkloadLimitException
+     * @summary Grant workload limit exception
      * @request POST:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
      * @secure
      * @response `204` `void` Exception granted
@@ -17285,6 +17295,7 @@ export class Api<
      *
      * @tags Platforms
      * @name RevokeWorkloadLimitException
+     * @summary Revoke workload limit exception
      * @request DELETE:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}
      * @secure
      * @response `204` `void` Exception revoked

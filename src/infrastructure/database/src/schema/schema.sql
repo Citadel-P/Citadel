@@ -3725,3 +3725,28 @@ ALTER TABLE workloadlimitexceptions
         (metric IN ('Cpu','Memory') AND maximum IS NOT NULL AND hostrequest IS NULL)
         OR (metric IN ('HostNetwork','HostDevice') AND maximum IS NULL AND hostrequest IS NOT NULL)
     );
+
+ALTER TABLE workloadassessments ADD COLUMN complete boolean NOT NULL DEFAULT true;
+UPDATE workloadassessments SET complete=false WHERE stackid IS NOT NULL;
+ALTER TABLE stacks ADD COLUMN lastappliedcontainers text[] NOT NULL DEFAULT '{}';
+
+UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}',(workloadpolicy->'protections')-'NoNewPrivileges')
+WHERE platformdescriptor->>'$type'='DockerSwarm' AND policyrevision=0 AND workloadpolicy->>'mode'='Evaluate';
+
+CREATE FUNCTION retained_host_updates(previous jsonb, incoming jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE
+        WHEN previous->>'queriedAt' IS NULL THEN incoming
+        WHEN (incoming->>'queriedAt')::timestamptz < (previous->>'queriedAt')::timestamptz THEN previous
+        WHEN incoming->>'queriedAt' IS NULL OR (incoming->>'unavailable')::boolean THEN
+            previous || jsonb_build_object('checking', COALESCE((incoming->>'checking')::boolean,false),
+                'unavailable',COALESCE((incoming->>'unavailable')::boolean,true))
+        ELSE incoming END
+$$;
+
+ALTER TABLE workloadlimitexceptions
+    DROP CONSTRAINT workloadlimitexceptions_check2,
+    ADD CONSTRAINT workloadlimitexceptions_metric_evidence CHECK (
+        (metric IN ('Cpu','Memory') AND maximum IS NOT NULL AND hostrequest IS NULL)
+        OR (metric IN ('HostNetwork','HostDevice','HostPath') AND maximum IS NULL AND hostrequest IS NOT NULL)
+    );

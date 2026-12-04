@@ -10,11 +10,11 @@ use tonic::{Request, Response, Status};
 mod tests;
 #[tonic::async_trait]
 impl StackService for Runtime {
-    type ApplyStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
-    async fn apply(
+    type ApplyWithAdmissionStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
+    async fn apply_with_admission(
         &self,
         r: Request<StackApplyRequest>,
-    ) -> Result<Response<Self::ApplyStream>, Status> {
+    ) -> Result<Response<Self::ApplyWithAdmissionStream>, Status> {
         let r = r.into_inner();
         let permit = self
             .mutations
@@ -47,7 +47,7 @@ impl StackService for Runtime {
         let runtime = LocalStackApply {
             admission,
             docker: self.docker_cli.clone(),
-            endpoint: self.docker.endpoint().clone(),
+            client: self.docker.clone(),
             project_name: r
                 .project_name
                 .as_ref()

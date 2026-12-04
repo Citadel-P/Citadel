@@ -1,8 +1,6 @@
 use super::*;
 use crate::persistence::postgres::platforms::security::admission_policy;
-use citadel_contracts::citadel::{
-    containers::v1::InspectContainerRequest, edge::v1::EdgeCommandKind,
-};
+use citadel_contracts::citadel::edge::v1::EdgeCommandKind;
 use citadel_platforms::security::WorkloadAdmission;
 
 impl ContainerRuntimeRouter {
@@ -27,7 +25,25 @@ impl ContainerRuntimeRouter {
                     )
                 })
                 .map_err(before_dispatch)?;
-            let admission = WorkloadAdmission {
+            let ids = members.iter().map(|member| member.id).collect::<Vec<_>>();
+            let mut allowances =
+                crate::persistence::postgres::platforms::security::container_limit_allowances(
+                    &self.pool,
+                    platform,
+                    actor.value(),
+                    &ids,
+                )
+                .await
+                .map_err(|_| {
+                    before_dispatch(RuntimeCapabilityError::new(
+                        RuntimeErrorKind::Unavailable,
+                        "Could not load workload resource exceptions.",
+                        false,
+                    ))
+                })?;
+            let mut admission = WorkloadAdmission {
+                stack_storage: None,
+                worker_volumes: Vec::new(),
                 policy: stored.policy,
                 allowances: Vec::new(),
                 review_key: None,
@@ -52,18 +68,29 @@ impl ContainerRuntimeRouter {
                 .resolve(members[0], cancel)
                 .await
                 .map_err(before_dispatch)?;
-            for target in members {
-                let findings = runtime
-                    .check_workload_container(&target.docker_id, &admission, cancel)
-                    .await
-                    .map_err(|reason| ContainerBatchError::BeforeDispatch {
-                        target_id: matches!(
-                            reason.kind,
-                            RuntimeErrorKind::Conflict | RuntimeErrorKind::InvalidRequest
-                        )
-                        .then_some(target.id),
-                        reason,
-                    })?;
+            let policies = members
+                .iter()
+                .map(|target| {
+                    admission.allowances = allowances.remove(&target.id).unwrap_or_default();
+                    (target.docker_id.clone(), admission.clone())
+                })
+                .collect::<Vec<_>>();
+            let decisions = runtime
+                .check_container_batch(&policies, cancel)
+                .await
+                .map_err(before_dispatch)?;
+            for (target, decision) in members.into_iter().zip(decisions) {
+                if let Some(message) = decision.denial {
+                    return Err(ContainerBatchError::BeforeDispatch {
+                        target_id: Some(target.id),
+                        reason: RuntimeCapabilityError::new(
+                            RuntimeErrorKind::Conflict,
+                            message,
+                            false,
+                        ),
+                    });
+                }
+                let findings = decision.findings;
                 for finding in findings {
                     tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
                 }
@@ -73,48 +100,58 @@ impl ContainerRuntimeRouter {
     }
 }
 impl Runtime<'_> {
-    pub(crate) async fn check_workload_container(
+    pub(crate) async fn check_container_batch(
         &self,
-        id: &str,
-        admission: &WorkloadAdmission,
+        targets: &[(String, WorkloadAdmission)],
         cancel: &CancellationToken,
-    ) -> Result<Vec<String>, RuntimeCapabilityError> {
-        let wire = serde_json::to_string(admission).map_err(|_| {
-            RuntimeCapabilityError::new(
-                RuntimeErrorKind::InvalidRequest,
-                "Invalid Platform protections.",
-                false,
-            )
-        })?;
+    ) -> Result<
+        Vec<citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision>,
+        RuntimeCapabilityError,
+    > {
+        use citadel_contracts::citadel::containers::v1::{
+            CheckAdmissionRequest, CheckAdmissionResponse, ContainerAdmissionTarget,
+        };
         let work = async {
-            let response = match self {
-                Runtime::Local(docker) => {
-                    return docker.check_existing_container(id, admission).await;
-                }
-                Runtime::Agent(agent) => {
-                    agent
-                        .inspect_container_with_policy(id, Some(&wire), cancel)
-                        .await?
-                }
+            if let Runtime::Local(docker) = self {
+                return docker.check_container_admission_batch(targets).await;
+            }
+            let request = CheckAdmissionRequest {
+                targets: targets
+                    .iter()
+                    .map(|(id, policy)| {
+                        serde_json::to_string(policy).map(|policy_json| ContainerAdmissionTarget {
+                            id: id.clone(),
+                            policy_json,
+                        })
+                    })
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| identity_changed())?,
+            };
+            let response: CheckAdmissionResponse = match self {
+                Runtime::Agent(agent) => agent.check_container_batch(&request, cancel).await?,
                 Runtime::Edge(edge) => {
                     crate::connectors::agent::execution::unary(
                         &edge.session,
-                        EdgeCommandKind::ContainerInspect,
-                        InspectContainerRequest {
-                            container_id: id.to_owned(),
-                            workload_admission_json: Some(wire.clone()),
-                        },
+                        EdgeCommandKind::ContainerCheckAdmission,
+                        request,
                         cancel,
                     )
                     .await?
                 }
+                Runtime::Local(_) => unreachable!(),
             };
-            if response.id != id || !response.admission_evaluated {
+            if response.decisions.len() != targets.len()
+                || response
+                    .decisions
+                    .iter()
+                    .zip(targets)
+                    .any(|(decision, (id, _))| &decision.id != id)
+            {
                 return Err(identity_changed());
             }
-            Ok(response.admission_findings)
+            Ok(response.decisions)
         };
-        tokio::select! {biased; ()=cancel.cancelled()=>return Err(cancelled()), result=work=>result}
+        tokio::select! { biased; ()=cancel.cancelled()=>Err(cancelled()), result=work=>result }
     }
 }
 fn identity_changed() -> RuntimeCapabilityError {

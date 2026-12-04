@@ -74,7 +74,7 @@ it('displays every protection and keeps edits in a discardable draft', async () 
   expect(screen.getByRole('switch', { name: 'Require a non-root user' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Require a read-only root filesystem' })).toBeChecked();
   expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '1');
-  expect(await screen.findByText('Awaiting the first check for 2 workloads.')).toBeVisible();
+  expect(await screen.findByText('Awaiting a full check against the current policy for 2 workloads.')).toBeVisible();
 });
 
 it('shows stale package data for a disconnected Swarm node', async () => {

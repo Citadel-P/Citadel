@@ -93,6 +93,11 @@ impl PostgresStackRepository {
             } else {
                 "Apply"
             };
+            options
+                .caller
+                .filter(|caller| caller.actor() == actor)
+                .unwrap_or_else(|| actor.into())
+                .authorize_commands(&spec)?;
             authorize_host_commands(&mut tx, actor, administrator, &spec).await?;
             if rollback_release_id.is_some() || create_next {
                 // The preserved snapshot is the deployed definition. The edited
@@ -290,11 +295,12 @@ impl PostgresStackRepository {
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3 WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=$4 WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(claim.spec.to_storage_value()?)
                 .bind(claim.platform_id)
+                .bind(container_ids.unwrap_or_default())
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;

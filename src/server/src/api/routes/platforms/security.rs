@@ -5,13 +5,13 @@ use citadel_platforms::security::PolicyError;
 fn error(e: PolicyError) -> ApiError {
     match e {
         PolicyError::NotFound => ApiError::NotFound,
-        PolicyError::Conflict | PolicyError::ApplyingHook => ApiError::Conflict(e.to_string()),
+        PolicyError::Conflict | PolicyError::ApplyingStack => ApiError::Conflict(e.to_string()),
         PolicyError::Invalid(reason) => ApiError::Validation(reason.into()),
         PolicyError::Storage(_) => ApiError::internal(e),
     }
 }
 
-#[utoipa::path(get,path="/api/v1/platforms/{id}/security",operation_id="getPlatformSecurity",tag="Platforms",
+#[utoipa::path(get,path="/api/v1/platforms/{id}/security",operation_id="getPlatformSecurity",summary="Get platform security",tag="Platforms",
     params(("id"=Uuid,Path)),responses((status=200,description="Platform protections",body=PlatformSecurityView),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn get_policy(
@@ -38,7 +38,7 @@ pub(super) async fn get_policy(
     ))
 }
 
-#[utoipa::path(put,path="/api/v1/platforms/{id}/security",operation_id="replacePlatformPolicy",tag="Platforms",
+#[utoipa::path(put,path="/api/v1/platforms/{id}/security",operation_id="replacePlatformPolicy",summary="Replace platform policy",tag="Platforms",
     params(("id"=Uuid,Path)),request_body=ReplacePlatformPolicy,responses((status=200,description="Updated protections",body=PlatformSecurityView),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn set_policy(
@@ -69,7 +69,7 @@ pub(super) async fn set_policy(
     Ok(no_store(Json(policy_view(policy, true)).into_response()))
 }
 
-#[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}",operation_id="getWorkloadProtections",tag="Platforms",
+#[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}",operation_id="getWorkloadProtections",summary="Get workload protections",tag="Platforms",
     params(("id"=Uuid,Path),("kind"=String,Path,description="Deployment, Stack or SwarmService"),("resourceId"=Uuid,Path)),
     responses((status=200,description="Policy inherited by the authorized workload",body=InheritedProtections),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
@@ -114,7 +114,7 @@ pub(super) async fn workload_policy(
     ))
 }
 
-#[utoipa::path(get,path="/api/v1/platforms/{id}/security/findings",operation_id="getPlatformFindings",tag="Platforms",
+#[utoipa::path(get,path="/api/v1/platforms/{id}/security/findings",operation_id="getPlatformFindings",summary="Get platform findings",tag="Platforms",
     params(("id"=Uuid,Path)),responses((status=200,description="Most recent workload checks with policy findings visible to this actor",body=PlatformFindings),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn findings(
@@ -150,7 +150,7 @@ pub(super) async fn findings(
     ))
 }
 
-#[utoipa::path(post,path="/api/v1/platforms/{id}/security/hostUpdates/check",operation_id="checkHostUpdates",tag="Platforms",
+#[utoipa::path(post,path="/api/v1/platforms/{id}/security/hostUpdates/check",operation_id="checkHostUpdates",summary="Check host updates",tag="Platforms",
     params(("id"=Uuid,Path)),responses((status=202,description="Host update check requested"),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn check_host_updates(
@@ -226,7 +226,7 @@ pub(super) async fn check_host_updates(
     }
 }
 
-#[utoipa::path(get,path="/api/v1/platforms/{id}/security/hostUpdates",operation_id="getHostUpdates",tag="Platforms",
+#[utoipa::path(get,path="/api/v1/platforms/{id}/security/hostUpdates",operation_id="getHostUpdates",summary="Get host updates",tag="Platforms",
     params(("id"=Uuid,Path),("dockerNodeId"=Option<String>,Query)),responses((status=200,description="Last saved package check for the connected host",body=Option<HostUpdatesView>),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn host_updates(

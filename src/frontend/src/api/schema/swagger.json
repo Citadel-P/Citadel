@@ -9656,7 +9656,8 @@
           "Cpu",
           "Memory",
           "HostNetwork",
-          "HostDevice"
+          "HostDevice",
+          "HostPath"
         ],
         "type": "string"
       },
@@ -60461,6 +60462,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Get platform security",
         "tags": [
           "Platforms"
         ],
@@ -60578,6 +60580,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Replace platform policy",
         "tags": [
           "Platforms"
         ],
@@ -60687,6 +60690,7 @@
             "Bearer": []
           }
         ],
+        "summary": "List platform exception workloads",
         "tags": [
           "Platforms"
         ],
@@ -60796,6 +60800,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Get platform findings",
         "tags": [
           "Platforms"
         ],
@@ -60920,6 +60925,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Get host updates",
         "tags": [
           "Platforms"
         ],
@@ -61022,6 +61028,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Check host updates",
         "tags": [
           "Platforms"
         ],
@@ -61149,6 +61156,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Get workload protections",
         "tags": [
           "Platforms"
         ],
@@ -61275,6 +61283,7 @@
             "Bearer": []
           }
         ],
+        "summary": "List workload limit exceptions",
         "tags": [
           "Platforms"
         ],
@@ -61402,6 +61411,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Grant workload limit exception",
         "tags": [
           "Platforms"
         ],
@@ -61539,6 +61549,7 @@
             "Bearer": []
           }
         ],
+        "summary": "Revoke workload limit exception",
         "tags": [
           "Platforms"
         ],

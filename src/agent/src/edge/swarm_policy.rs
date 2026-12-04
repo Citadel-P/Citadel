@@ -28,6 +28,7 @@ pub(super) fn allowed(kind: EdgeCommandKind) -> bool {
             | PlatformDaemonEventsStream
             | ContainerList
             | ContainerLogsStream
+            | ContainerCheckAdmission
             | ContainerInspect
             | ContainerProcesses
             | ContainerCreate
@@ -373,7 +374,7 @@ mod tests {
             assert_eq!(allowed(kind), columns[7] != "denied", "{kind:?}");
             count += 1;
         }
-        assert_eq!(count, 80);
+        assert_eq!(count, 81);
         assert!(!allowed(EdgeCommandKind::Unspecified));
     }
     #[test]

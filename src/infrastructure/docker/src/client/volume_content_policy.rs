@@ -4,6 +4,21 @@ use super::{DockerClient, DockerError, projection::DockerVolume};
 use citadel_docker_api::models::ContainerSummary;
 use std::{collections::HashSet, path::PathBuf};
 
+/// Protected mounts are shared only within one read-only admission operation.
+#[derive(Default)]
+pub(crate) struct OperationMounts(tokio::sync::OnceCell<StorageProtection>);
+impl OperationMounts {
+    async fn get(&self, docker: &DockerClient) -> Result<&StorageProtection, DockerError> {
+        self.0
+            .get_or_try_init(|| async {
+                let containers = docker
+                    .list_container_models(Some(true), None, Some(false), None)
+                    .await?;
+                Ok(StorageProtection::from_containers(&containers))
+            })
+            .await
+    }
+}
 impl DockerClient {
     /// Local-driver storage has a different identity on every Swarm node.
     pub async fn verify_swarm_storage_placement(
@@ -50,6 +65,14 @@ impl DockerClient {
 
     /// Bind sources must be checked on the Unix daemon host that will perform the mount.
     pub async fn verify_workload_binds(&self, sources: &[String]) -> Result<(), &'static str> {
+        self.verify_binds_in_operation(sources, &OperationMounts::default())
+            .await
+    }
+    pub(crate) async fn verify_binds_in_operation(
+        &self,
+        sources: &[String],
+        snapshot: &OperationMounts,
+    ) -> Result<(), &'static str> {
         if sources.is_empty() {
             return Ok(());
         }
@@ -66,11 +89,7 @@ impl DockerClient {
                 "Docker did not report an absolute data directory. Use a managed volume so the workload does not need a host path.",
             );
         }
-        let containers = self
-            .list_container_models(Some(true), None, Some(false), None)
-            .await
-            .map_err(|_| "Citadel could not inspect container mounts to check the host path. Check daemon access or use a managed volume.")?;
-        let protected = StorageProtection::from_containers(&containers);
+        let protected = snapshot.get(self).await.map_err(|_| "Citadel could not inspect container mounts to check the host path. Check daemon access or use a managed volume.")?;
         if protected.incomplete {
             return Err(
                 "Docker returned incomplete mount information. Use a managed volume or retry once the daemon can report the mounts.",
@@ -133,6 +152,15 @@ impl DockerClient {
         names: &std::collections::BTreeMap<String, (bool, bool)>,
         access: citadel_platforms::security::WorkloadStorageAccess,
     ) -> Result<(), &'static str> {
+        self.verify_volumes_in_operation(names, access, &OperationMounts::default())
+            .await
+    }
+    pub(crate) async fn verify_volumes_in_operation(
+        &self,
+        names: &std::collections::BTreeMap<String, (bool, bool)>,
+        access: citadel_platforms::security::WorkloadStorageAccess,
+        snapshot: &OperationMounts,
+    ) -> Result<(), &'static str> {
         if names.is_empty() {
             return Ok(());
         }
@@ -157,9 +185,12 @@ impl DockerClient {
                 }
             }
         }
-        self.apply_volume_content_policy(&mut volumes)
-            .await
-            .map_err(|_| "Citadel could not check which volumes contain protected data. Verify that the daemon can report its containers and mounts.")?;
+        if !volumes.is_empty() {
+            let policy = snapshot.get(self).await.map_err(|_| "Citadel could not check which volumes contain protected data. Verify that the daemon can report its containers and mounts.")?;
+            for volume in &mut volumes {
+                policy.apply(volume);
+            }
+        }
         if self.daemon_generation() != generation {
             return Err(
                 "The Docker daemon changed during the volume check. Retry so Citadel can verify the current mounts.",

@@ -344,7 +344,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 80);
+    assert_eq!(count, 81);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -673,10 +673,10 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         ..Default::default()
     };
     let created = client
-        .create_service(signed(
+        .create_service_with_admission(signed(
             &host.id,
             r,
-            "/citadel.swarm.v1.SwarmService/CreateService",
+            "/citadel.swarm.v1.SwarmService/CreateServiceWithAdmission",
             [61; 16],
         ))
         .await
@@ -696,10 +696,10 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         ..Default::default()
     };
     client
-        .update_service(signed(
+        .update_service_with_admission(signed(
             &host.id,
             r,
-            "/citadel.swarm.v1.SwarmService/UpdateService",
+            "/citadel.swarm.v1.SwarmService/UpdateServiceWithAdmission",
             [62; 16],
         ))
         .await
