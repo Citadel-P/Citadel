@@ -315,7 +315,7 @@ For Git stacks, webhook deploy still validates:
 
 If the provider payload includes changed paths and they only touch unrelated monorepo paths, Citadel returns a no-op response without deploying or creating an activity entry.
 
-If the provider payload does not include changed paths, Citadel syncs the repository branch, diffs the running release commit against the new branch head, and applies the same watch-path decision. This keeps Git providers or proxy payloads that omit file lists usable without blindly redeploying every stack in a monorepo.
+If the payload omits changed paths, Citadel compares the branch head with the last confirmed full Apply when the saved source matches that commit. During an Apply or after an unsuccessful attempt with a different source, Citadel passes the notification to the configured update behavior. For automatic deployment, the worker checks the commit again before starting work.
 
 Webhook activities record queued work, rejected requests, and configuration skips. Routine checks with no new commit or relevant changes, filtered branches, and unsupported events stay out of activity history; their reason remains in the webhook response. Recorded activity details include the request id, provider event, delivery id, branch, commit, repository identity, and skip reason when one exists.
 
