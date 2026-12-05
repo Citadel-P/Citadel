@@ -69,7 +69,17 @@ impl PostgresStackRepository {
                 if rollback_release_id.is_some() {
                     return Err(StackError::NotFound);
                 }
-                webhooks::claim(&mut tx, job_id, id, current_release, &spec).await?;
+                let applied_commit: Option<String> =
+                    row.try_get("lastappliedgitcommitsha").map_err(storage)?;
+                webhooks::claim(
+                    &mut tx,
+                    job_id,
+                    id,
+                    current_release,
+                    &spec,
+                    applied_commit.as_deref(),
+                )
+                .await?;
             }
             let current_platform: Uuid = row.try_get("platformid").map_err(storage)?;
             let mut platform_id = current_platform;
@@ -193,7 +203,7 @@ impl PostgresStackRepository {
             }
             // Rollback can change the platform without passing through the Stack edit path.
             if platform_id != current_platform {
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]' WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
@@ -299,6 +309,9 @@ impl PostgresStackRepository {
             } else {
                 None
             };
+            let applied_git_commit = source
+                .filter(|source| source.source_type == StackSource::Git)
+                .map(|source| source.resolved_commit_sha.as_str());
             let source = source
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
@@ -316,13 +329,14 @@ impl PostgresStackRepository {
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts) WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6 WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(claim.spec.to_storage_value()?)
                 .bind(claim.platform_id)
                 .bind(container_ids.map(|c| c.applied.as_slice()))
                 .bind(container_ids.map(|c| sqlx::types::Json(&c.service_mounts)))
+                .bind(applied_git_commit)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -429,22 +443,22 @@ impl PostgresStackRepository {
         webhook_failure: Option<&'static str>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
-            let unknown = status == StackReleaseStatus::Applying;
+            let keep_claim = status == StackReleaseStatus::Applying;
             let status = status.as_str();
-            let control = if unknown { "Processing" } else { "Idle" };
+            let control = if keep_claim { "Processing" } else { "Idle" };
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let row = sqlx::query("SELECT s.description,s.stacksource,s.driftpolicy,s.applyfindings,r.version FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Processing' FOR NO KEY UPDATE OF s")
                 .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or_else(|| StackError::Conflict("The Stack operation was superseded.".into()))?;
             let release_changed=sqlx::query("UPDATE stackreleases SET status=$3 WHERE id=$1 AND stackid=$2 AND status='Applying'").bind(claim.release_id).bind(claim.stack_id).bind(status).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             let stack_changed=sqlx::query("UPDATE stacks SET controlstate=$3,controlstartedat=CASE WHEN $4 THEN controlstartedat ELSE NULL END,controltriggeredby=CASE WHEN $4 THEN controltriggeredby ELSE NULL END,applyservices=CASE WHEN $4 THEN applyservices ELSE '{}'::text[] END,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing'")
-                .bind(claim.stack_id).bind(claim.release_id).bind(control).bind(unknown).execute(&mut *tx).await.map_err(storage)?.rows_affected();
+                .bind(claim.stack_id).bind(claim.release_id).bind(control).bind(keep_claim).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if release_changed != 1 || stack_changed != 1 {
                 return Err(StackError::Conflict(
                     "The Stack operation was superseded.".to_owned(),
                 ));
             }
-            if !unknown {
+            if !keep_claim {
                 webhooks::settle(&mut tx, claim, webhook_failure).await?;
                 let snapshot = stack_snapshot(
                     claim.stack_id,

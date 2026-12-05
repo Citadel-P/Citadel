@@ -112,17 +112,28 @@ impl PostgresStackRepository {
         status: StackReleaseStatus,
         container_ids: &'a [String],
         outcome: &'a str,
+        failure: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
-            let info = match status {
-                StackReleaseStatus::Healthy => ActivityEventInfo::StackStarted {
+            let info = match (status, failure) {
+                (StackReleaseStatus::Healthy, None) => ActivityEventInfo::StackStarted {
                     container_ids: container_ids.to_vec(),
                 },
-                StackReleaseStatus::Stopped => ActivityEventInfo::StackStopped {
+                (StackReleaseStatus::Stopped, None) => ActivityEventInfo::StackStopped {
                     container_ids: container_ids.to_vec(),
                 },
-                StackReleaseStatus::Paused => ActivityEventInfo::StackPaused {
+                (StackReleaseStatus::Paused, None) => ActivityEventInfo::StackPaused {
                     container_ids: container_ids.to_vec(),
+                },
+                (
+                    StackReleaseStatus::Healthy
+                    | StackReleaseStatus::Stopped
+                    | StackReleaseStatus::Paused
+                    | StackReleaseStatus::Degraded,
+                    Some(reason),
+                ) => ActivityEventInfo::StackOperationRejected {
+                    action: "State change".into(),
+                    reason: reason.to_owned(),
                 },
                 _ => {
                     return Err(StackError::Validation(
@@ -178,7 +189,11 @@ impl PostgresStackRepository {
                 claim.platform_id,
                 actor,
                 info,
-                ActivityStatus::Success,
+                if failure.is_some() {
+                    ActivityStatus::Failure
+                } else {
+                    ActivityStatus::Success
+                },
             )
             .await?;
             tx.commit().await.map_err(storage)?;

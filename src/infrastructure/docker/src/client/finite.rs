@@ -358,8 +358,14 @@ impl DockerClient {
             ContainerAction::Restart => (Some("SIGINT"), Some(5)),
             _ => (None, None),
         };
-        self.change_container_state_with_stop_options(id, action, grant_deadline, signal, timeout)
-            .await
+        self.change_container_state_with_stop_options(
+            id,
+            action,
+            grant_deadline,
+            (signal, timeout),
+            None,
+        )
+        .await
     }
 
     pub async fn change_container_state_with_stop_options(
@@ -367,12 +373,24 @@ impl DockerClient {
         id: &str,
         action: citadel_platforms::containers::ContainerAction,
         grant_deadline: Option<ContainerGrantDeadline>,
-        signal: Option<&str>,
-        timeout: Option<i32>,
+        stop_options: (Option<&str>, Option<i32>),
+        request_deadline: Option<tokio::time::Instant>,
     ) -> Result<(), DockerError> {
         use citadel_platforms::containers::ContainerAction::*;
         validate_identifier(id)?;
-        let api = ContainerApiClient::new(self.configuration().await?);
+        let mut configuration = self.configuration().await?;
+        if let Some(deadline) = request_deadline {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(DockerError::ProtocolIo(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "The container command deadline elapsed before dispatch.",
+                )));
+            }
+            Arc::make_mut(&mut configuration).request_timeout = Some(remaining);
+        }
+        let api = ContainerApiClient::new(configuration);
+        let (signal, timeout) = stop_options;
         if grant_deadline.is_some_and(ContainerGrantDeadline::expired) {
             return Err(DockerError::Api {
                 status: reqwest::StatusCode::CONFLICT,

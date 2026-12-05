@@ -114,12 +114,14 @@ impl StackService {
             }
         }
         for (index, claim) in claims.iter().enumerate() {
-            let outcome = tokio::time::timeout(
-                self.timeout.min(Duration::from_secs(120)),
+            let deadline = tokio::time::Instant::now() + self.timeout.min(Duration::from_secs(120));
+            let outcome = tokio::time::timeout_at(
+                deadline,
                 self.runtime.change_state(
                     claim.platform_id,
                     &members[index],
                     action,
+                    deadline,
                     &cancellation,
                 ),
             )
@@ -133,9 +135,41 @@ impl StackService {
                             state_action_status(action),
                             &container_ids,
                             "Command completed",
+                            None,
                         )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateChanged");
+                }
+                Ok(Err(StackError::PartialState(reason))) => {
+                    self.release_state(&claims[index + 1..], None).await?;
+                    let observed = tokio::time::timeout_at(
+                        deadline,
+                        self.runtime.runtime_snapshot(
+                            claim.platform_id,
+                            &claim.project_name,
+                            orchestration(&claim.platform_type),
+                            &cancellation,
+                        ),
+                    )
+                    .await;
+                    let mut settled = false;
+                    if let Ok(Ok(snapshot)) = observed
+                        && let Some(status) = stable_runtime_status(&snapshot)
+                    {
+                        let outcome =
+                            format!("{reason} Observed {} after the command.", status.as_str());
+                        self.store
+                            .complete_state(actor, claim, status, &[], &outcome, Some(&outcome))
+                            .await?;
+                        self.notifier.changed(claim.stack_id, "stateReconciled");
+                        settled = true;
+                    }
+                    return Err(batch_state_error(
+                        StackError::PartialState(reason),
+                        &claims,
+                        index,
+                        !settled,
+                    ));
                 }
                 Ok(Err(error)) => {
                     let ambiguous = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
@@ -209,7 +243,7 @@ fn batch_state_error(
         claims[index].name,
         claims.len() - index - 1
     );
-    if let StackError::RuntimeRejected(reason) = error {
+    if let StackError::RuntimeRejected(reason) | StackError::PartialState(reason) = error {
         message.push(' ');
         message.push_str(&reason);
     }

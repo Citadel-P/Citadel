@@ -927,17 +927,22 @@ async fn receive_stack_webhook(
         ));
     }
     if !config.force_deploy
-        && let Some(applied) = &stack.source
+        && let Some(source) = &stack.source
+        && source.git_repository_id == Some(*git_repo_id)
+        && source.branch.as_deref() == Some(branch)
     {
         let paths = crate::api::routes::webhooks::changed_paths(&payload);
         if !paths.is_empty() {
             if !paths
                 .iter()
-                .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, path))
+                .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path))
             {
                 return Ok(WebhookDispatch::noop("No relevant path changes"));
             }
-        } else if !applied.resolved_commit_sha.is_empty() {
+        } else if stack.status != citadel_stacks::StackReleaseStatus::Applying
+            && let Some(applied_sha) = stack.last_applied_git_commit.as_deref()
+            && applied_sha.eq_ignore_ascii_case(&source.resolved_commit_sha)
+        {
             let cancellation = CancellationToken::new();
             let head = state
                 .git
@@ -949,23 +954,18 @@ async fn receive_stack_webhook(
                         "Repository synchronization failed.",
                     )
                 })?;
-            if head.eq_ignore_ascii_case(&applied.resolved_commit_sha) {
+            if head.eq_ignore_ascii_case(applied_sha) {
                 return Ok(WebhookDispatch::noop("No new commit"));
             }
             if let Ok(changes) = state
                 .git
-                .compare(
-                    *git_repo_id,
-                    &applied.resolved_commit_sha,
-                    &head,
-                    &cancellation,
-                )
+                .compare(*git_repo_id, applied_sha, &head, &cancellation)
                 .await
                 && !changes.is_truncated
                 && !changes.files.iter().any(|file| {
-                    stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, &file.path)
+                    stack_git_path_matches(stack.spec.as_ref().unwrap(), source, &file.path)
                         || file.previous_path.as_deref().is_some_and(|path| {
-                            stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, path)
+                            stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path)
                         })
                 })
             {

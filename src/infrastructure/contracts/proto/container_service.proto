@@ -66,6 +66,7 @@ message ContainerAdmissionDecision {
     repeated string findings = 2;
     optional string denial = 3;
     optional int64 grant_deadline_ms = 4;
+    bool authorization_denied = 5;
 }
 message CheckAdmissionResponse { repeated ContainerAdmissionDecision decisions = 1; }
 

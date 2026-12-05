@@ -200,7 +200,9 @@ fn deployments_creation_error(error: citadel_deployments::DeploymentError) -> Co
 fn stacks_creation_error(error: citadel_stacks::StackError) -> CopyError {
     use citadel_stacks::StackError as Error;
     match error {
-        Error::Storage(message) | Error::Runtime(message) => CopyError::Storage(message),
+        Error::Storage(message) | Error::Runtime(message) | Error::PartialState(message) => {
+            CopyError::Storage(message)
+        }
         Error::Validation(_)
         | Error::NotFound
         | Error::Forbidden

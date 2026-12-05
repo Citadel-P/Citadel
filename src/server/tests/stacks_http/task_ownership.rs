@@ -257,6 +257,42 @@ async fn verify_failed_completion(
         citadel_primitives::ResourceControlState::Idle
     );
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
+    let claim = repository
+        .claim_state(actor, true, &[id], citadel_stacks::StackAction::Start)
+        .await
+        .unwrap()
+        .remove(0);
+    runtime.runtime_state.store(3, Ordering::Relaxed);
+    service
+        .reconcile_stale_operations(std::time::Duration::ZERO, 100)
+        .await
+        .unwrap();
+    let settled = repository.get_authorized(actor, true, id).await.unwrap();
+    assert_eq!(settled.status, StackReleaseStatus::Degraded);
+    assert_eq!(
+        settled.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    let logged: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Reason' LIKE '%Degraded%')")
+        .bind(id).fetch_one(pool).await.unwrap();
+    assert!(logged);
+    assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 0);
+    assert!(claim.operation_id.is_some());
+    runtime.state_failure.store(3, Ordering::Relaxed);
+    let result = service
+        .change_state(actor, true, &[id], citadel_stacks::StackAction::Start)
+        .await;
+    assert!(matches!(result, Err(StackError::PartialState(_))));
+    let settled = repository.get_authorized(actor, true, id).await.unwrap();
+    assert_eq!(settled.status, StackReleaseStatus::Degraded);
+    assert_eq!(
+        settled.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    let audit: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Reason' LIKE '%1 of 2 commands completed%')")
+        .bind(id).fetch_one(pool).await.unwrap();
+    assert!(audit);
+    assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]

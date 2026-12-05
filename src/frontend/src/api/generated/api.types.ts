@@ -17295,7 +17295,7 @@ export class Api<
      *
      * @tags Platforms
      * @name ListWorkloadLimitExceptions
-     * @summary List workload limit exceptions
+     * @summary List workload exceptions
      * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
      * @secure
      * @response `200` `WorkloadLimitExceptions` Active and recent workload exceptions
@@ -17326,7 +17326,7 @@ export class Api<
      *
      * @tags Platforms
      * @name GrantWorkloadLimitException
-     * @summary Grant workload limit exception
+     * @summary Grant workload exception
      * @request POST:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
      * @secure
      * @response `204` `void` Exception granted
@@ -17359,7 +17359,7 @@ export class Api<
      *
      * @tags Platforms
      * @name RevokeWorkloadLimitException
-     * @summary Revoke workload limit exception
+     * @summary Revoke workload exception
      * @request DELETE:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}
      * @secure
      * @response `204` `void` Exception revoked

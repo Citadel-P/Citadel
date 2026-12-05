@@ -89,7 +89,7 @@ async fn management_target(
     Ok(WorkloadTarget { platform, kind, id })
 }
 
-#[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions",operation_id="listWorkloadLimitExceptions",summary="List workload limit exceptions",tag="Platforms",
+#[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions",operation_id="listWorkloadLimitExceptions",summary="List workload exceptions",tag="Platforms",
     params(("id"=Uuid,Path),("kind"=String,Path),("resourceId"=Uuid,Path)),responses((status=200,description="Active and recent workload exceptions",body=WorkloadLimitExceptions),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(crate) async fn list_limit_exceptions(
@@ -133,7 +133,7 @@ pub(crate) async fn list_limit_exceptions(
         .into_response(),
     ))
 }
-#[utoipa::path(post,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions",operation_id="grantWorkloadLimitException",summary="Grant workload limit exception",tag="Platforms",
+#[utoipa::path(post,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions",operation_id="grantWorkloadLimitException",summary="Grant workload exception",tag="Platforms",
     params(("id"=Uuid,Path),("kind"=String,Path),("resourceId"=Uuid,Path)),request_body=GrantLimitException,responses((status=204,description="Exception granted"),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(crate) async fn grant_limit_exception(
@@ -231,7 +231,7 @@ pub(crate) async fn grant_limit_exception(
     );
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
-#[utoipa::path(delete,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}",operation_id="revokeWorkloadLimitException",summary="Revoke workload limit exception",tag="Platforms",
+#[utoipa::path(delete,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}",operation_id="revokeWorkloadLimitException",summary="Revoke workload exception",tag="Platforms",
     params(("id"=Uuid,Path),("kind"=String,Path),("resourceId"=Uuid,Path),("exceptionId"=Uuid,Path),("revision"=i64,Query)),responses((status=204,description="Exception revoked"),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(crate) async fn revoke_limit_exception(

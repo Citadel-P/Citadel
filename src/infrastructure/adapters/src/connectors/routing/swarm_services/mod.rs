@@ -235,24 +235,36 @@ impl SwarmServiceRuntimeRouter {
                 .await?;
             }
         }
-        if mode != citadel_platforms::security::PolicyMode::Disabled {
-            let violations = match result {
-                Ok(report) => report.violations.as_slice(),
-                Err(reason) => std::slice::from_ref(reason),
-            };
-            crate::persistence::postgres::platforms::security::record_workload_check(
-                &self.pool,
-                claim.platform_id,
-                citadel_primitives::ResourceType::SwarmService,
-                claim.id,
-                revision,
-                started,
-                (violations, &[], None, None),
-            )
+        let violations = match result {
+            Ok(report) => report.violations.as_slice(),
+            Err(reason) => std::slice::from_ref(reason),
+        };
+        self.record_assessment(claim, revision, started, mode, violations)
             .await
-            .map_err(storage)?;
+            .map_err(storage)
+    }
+
+    async fn record_assessment(
+        &self,
+        claim: &ServiceOperationClaim,
+        revision: i64,
+        started: chrono::DateTime<chrono::Utc>,
+        mode: citadel_platforms::security::PolicyMode,
+        violations: &[String],
+    ) -> Result<(), citadel_platforms::security::PolicyError> {
+        if mode == citadel_platforms::security::PolicyMode::Disabled {
+            return Ok(());
         }
-        Ok(())
+        crate::persistence::postgres::platforms::security::record_workload_check(
+            &self.pool,
+            claim.platform_id,
+            citadel_primitives::ResourceType::SwarmService,
+            claim.id,
+            revision,
+            started,
+            (violations, &[], None, None),
+        )
+        .await
     }
 
     async fn mutate_local(
@@ -434,8 +446,39 @@ impl SwarmServiceRuntimeRouter {
             prepared.force_update,
         )
         .await?;
+        let dispatch_started = chrono::Utc::now();
         let response = dispatch(Some(prepared)).await?;
-        if let Some(reason) = response.authorization_denial.or(response.policy_denial) {
+        if let Some(reason) = response.authorization_denial {
+            return Err(SwarmServiceError::RuntimeRejected(reason));
+        }
+        if let Some(findings) = response
+            .policy_denial
+            .as_ref()
+            .map(std::slice::from_ref)
+            .or_else(|| {
+                response
+                    .prepared
+                    .as_ref()
+                    .map(|latest| latest.findings.as_slice())
+            })
+        {
+            // A newer check or policy revision owns the shared assessment. The execution
+            // result still owns the outcome and warnings of this operation.
+            match self
+                .record_assessment(
+                    claim,
+                    revision,
+                    dispatch_started,
+                    admission.policy.mode,
+                    findings,
+                )
+                .await
+            {
+                Ok(()) | Err(citadel_platforms::security::PolicyError::Conflict) => {}
+                Err(error) => return Err(SwarmServiceError::Runtime(error.to_string())),
+            }
+        }
+        if let Some(reason) = response.policy_denial {
             return Err(SwarmServiceError::RuntimeRejected(reason));
         }
         if let Some(latest) = response.prepared {

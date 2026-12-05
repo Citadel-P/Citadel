@@ -242,10 +242,17 @@ impl StackRuntimeRouter {
                 .map_err(agent_error)?
             {
                 if let Some(reason) = decision.denial {
-                    crate::persistence::postgres::platforms::security::record_workload_check(
-                        &self.pool, platform, citadel_primitives::ResourceType::Stack, stack, revision, started,
-                        (&["Container start or resume denied. Review the container settings against the Platform policy.".into()], &[], Some(&[]), None),
-                    ).await.map_err(storage)?;
+                    if !decision.authorization_denied
+                        && admission.policy.mode
+                            != citadel_platforms::security::PolicyMode::Disabled
+                        && !decision.findings.is_empty()
+                    {
+                        // Only the checked container contributes evidence. Sibling findings stay current.
+                        crate::persistence::postgres::platforms::containers::admission::record_stack(
+                            &self.pool, operation, stack, actor, platform, action,
+                            vec![(decision.id, decision.findings)], revision, started,
+                        ).await.map_err(agent_error)?;
+                    }
                     return Err(StackError::RuntimeRejected(reason));
                 }
                 if let Some(end) = decision.grant_deadline_ms {
@@ -679,6 +686,7 @@ impl StackRuntime for StackRuntimeRouter {
         platform_id: Uuid,
         prepared: &'a citadel_stacks::PreparedStackState,
         action: StackAction,
+        deadline: tokio::time::Instant,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         async move {
@@ -708,7 +716,7 @@ impl StackRuntime for StackRuntimeRouter {
                 };
                 let mut results = stream::iter(ids.clone())
                     .map(|id| async move {
-                        let deadline = prepared.grant_deadlines_ms.get(&id).copied()
+                        let grant_deadline = prepared.grant_deadlines_ms.get(&id).copied()
                             .map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
                         let _permit = self.local_calls.acquire().await.map_err(|_| {
                             citadel_platforms::RuntimeCapabilityError::new(
@@ -717,10 +725,11 @@ impl StackRuntime for StackRuntimeRouter {
                                 false,
                             )
                         })?;
-                        self.docker.change_container_state_with_stop_options(&id, action, deadline, None, None)
+                        self.docker.change_container_state_with_stop_options(&id, action, grant_deadline, (None, None), Some(deadline))
                             .await.map_err(citadel_docker::client::runtime::normalize_docker_error)
                     })
                     .buffer_unordered(CONTAINER_IO_CONCURRENCY);
+                let mut completed = 0;
                 let mut rejected = None;
                 let mut unconfirmed = None;
                 loop {
@@ -733,16 +742,25 @@ impl StackRuntime for StackRuntimeRouter {
                                 rejected.get_or_insert(error.message);
                             }
                             Some(Err(error)) => { unconfirmed.get_or_insert(error.message); }
-                            Some(Ok(())) => {}
+                            Some(Ok(())) => completed += 1,
                             None => break,
                         },
                     }
                 }
                 if let Some(message) = unconfirmed {
-                    return Err(StackError::Runtime(message));
+                    return Err(StackError::Runtime(format!(
+                        "{completed} of {} container commands completed. {message}",
+                        ids.len()
+                    )));
                 }
                 if let Some(message) = rejected {
-                    return Err(StackError::RuntimeRejected(message));
+                    if completed == 0 {
+                        return Err(StackError::RuntimeRejected(message));
+                    }
+                    return Err(StackError::PartialState(format!(
+                        "{completed} of {} container commands completed. {message}",
+                        ids.len()
+                    )));
                 }
             } else {
                 let action = match action {
@@ -971,7 +989,13 @@ impl StackRuntime for StackRuntimeRouter {
                     prepared.ids.clear();
                     prepared.ids.push(container_id.clone());
                     let result = self
-                        .change_state(platform_id, &prepared, state_action, cancellation)
+                        .change_state(
+                            platform_id,
+                            &prepared,
+                            state_action,
+                            tokio::time::Instant::now() + std::time::Duration::from_secs(120),
+                            cancellation,
+                        )
                         .await
                         .map(|_| ());
                     let mut action =

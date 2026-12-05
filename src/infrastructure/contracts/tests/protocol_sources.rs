@@ -36,7 +36,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "bd7ecd14dabfa2b3ff0cb0ebbe6aa1d7e9ace5d6a307636eddc800b538d63e97",
+            "503736268260c69110b734f82e3df6e4374549c0f3c47180b5eda0cf169e8251",
         ),
         (
             "deployment_service.proto",

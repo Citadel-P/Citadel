@@ -215,6 +215,7 @@ pub trait StackRepository: Send + Sync {
         status: StackReleaseStatus,
         container_ids: &'a [String],
         outcome: &'a str,
+        failure: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn release_state<'a>(
         &'a self,

@@ -54,6 +54,7 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
 fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     let id = Uuid::now_v7();
     crate::Stack {
+        last_applied_git_commit: None,
         catalog_git: None,
         probe_health: Default::default(),
         id,
@@ -322,11 +323,11 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
     );
     assert_eq!(
         stable_runtime_status(&snapshot(&[("running", None), ("exited", None)])),
-        None
+        Some(StackReleaseStatus::Degraded)
     );
     assert_eq!(
         stable_runtime_status(&snapshot(&[("running", Some("unhealthy"))])),
-        None
+        Some(StackReleaseStatus::Degraded)
     );
     assert_eq!(
         stable_runtime_status(&StackRuntimeSnapshot {

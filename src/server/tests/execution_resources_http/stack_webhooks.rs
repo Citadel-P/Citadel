@@ -124,6 +124,29 @@ pub async fn verify(
         send(app, stack.id, "disposable-stack-hook", malformed).await,
         StatusCode::BAD_REQUEST
     );
+    // A prepared source can survive a failed Apply. A push without changed paths
+    // must reach the queue even when its SHA matches that unsuccessful attempt.
+    sqlx::query("UPDATE stackreleases SET status='Failed',source=$2 WHERE id=$1")
+        .bind(stack.current_stack_release_id)
+        .bind(json!({"SourceType":"Git","GitRepositoryId":repository,"Branch":"main","ResolvedCommitSha":"a".repeat(40)}))
+        .execute(pool).await.unwrap();
+    sqlx::query("UPDATE stacks SET lastappliedgitcommitsha=$2 WHERE id=$1")
+        .bind(stack.id)
+        .bind("b".repeat(40))
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut unrelated = payload.clone();
+    unrelated["changedPaths"] = json!(["docs/readme.md"]);
+    assert_eq!(
+        send(app, stack.id, "disposable-stack-hook", unrelated).await,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        count().await,
+        0,
+        "explicit watch paths still filter deliveries"
+    );
     for _ in 0..2 {
         assert_eq!(
             send(app, stack.id, "disposable-stack-hook", payload.clone()).await,

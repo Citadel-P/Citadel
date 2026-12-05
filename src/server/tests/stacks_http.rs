@@ -224,6 +224,7 @@ impl StackRuntime for CompletingStackRuntime {
         _platform_id: Uuid,
         _prepared: &'a citadel_stacks::PreparedStackState,
         _action: citadel_stacks::StackAction,
+        _deadline: tokio::time::Instant,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         Box::pin(async move {
@@ -233,6 +234,7 @@ impl StackRuntime for CompletingStackRuntime {
                     "state command rejected".to_owned(),
                 )),
                 2 => Err(StackError::Runtime("transport lost".to_owned())),
+                3 => Err(StackError::PartialState("1 of 2 commands completed".into())),
                 _ => Ok(vec!["container-1".to_owned()]),
             }
         })
@@ -329,6 +331,15 @@ impl StackRuntime for CompletingStackRuntime {
                         .into(),
                         health: None,
                     }],
+                    3 => [("web", "Running"), ("db", "Exited")]
+                        .into_iter()
+                        .map(|(name, state)| citadel_stacks::StackRuntimeContainer {
+                            docker_container_id: format!("docker-{name}"),
+                            service_name: name.into(),
+                            state: state.into(),
+                            health: None,
+                        })
+                        .collect(),
                     _ => vec![],
                 },
                 services: Vec::new(),

@@ -710,6 +710,8 @@ pub enum StackError {
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]
     RuntimeRejected(String),
+    #[error("Stack state command was only partially completed: {0}")]
+    PartialState(String),
     #[error("Stack persistence failed: {0}")]
     Storage(String),
     #[error("Stack operation was cancelled.")]

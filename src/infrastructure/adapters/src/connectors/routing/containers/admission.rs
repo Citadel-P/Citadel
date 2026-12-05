@@ -96,7 +96,11 @@ impl ContainerRuntimeRouter {
                     return Err(ContainerBatchError::BeforeDispatch {
                         target_id: Some(target.id),
                         reason: RuntimeCapabilityError::new(
-                            RuntimeErrorKind::Conflict,
+                            if decision.authorization_denied {
+                                RuntimeErrorKind::PermissionDenied
+                            } else {
+                                RuntimeErrorKind::Conflict
+                            },
                             message,
                             false,
                         ),

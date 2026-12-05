@@ -378,6 +378,7 @@ fn stack_error(error: StackError) -> ApiError {
         StackError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),
         StackError::Conflict(message)
         | StackError::RuntimeRejected(message)
+        | StackError::PartialState(message)
         | StackError::Runtime(message) => ApiError::Conflict(message),
         source @ StackError::Storage(_) => ApiError::internal(source),
         StackError::Cancelled => {

@@ -22,7 +22,7 @@ impl PostgresStackRepository {
         }
         let fingerprint = stack_webhook_fingerprint(expected_spec)?;
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let row = sqlx::query("SELECT s.currentstackreleaseid,r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+        let row = sqlx::query("SELECT s.currentstackreleaseid,s.lastappliedgitcommitsha,r.spec,r.status FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
             .bind(expected.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
         let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
         if row
@@ -35,6 +35,16 @@ impl PostgresStackRepository {
                 "Stack webhook configuration changed.".into(),
             ));
         }
+        let applied_commit: Option<String> =
+            row.try_get("lastappliedgitcommitsha").map_err(storage)?;
+        // An in-flight Apply can replace the installed commit before this push is claimed.
+        if row.try_get::<&str, _>("status").map_err(storage)? != "Applying"
+            && commit
+                .zip(applied_commit.as_deref())
+                .is_some_and(|(commit, applied)| commit.eq_ignore_ascii_case(applied))
+        {
+            return tx.commit().await.map_err(storage);
+        }
         let StackSpec::Git {
             git_repo_id,
             branch,
@@ -43,7 +53,7 @@ impl PostgresStackRepository {
         else {
             return Err(StackError::NotFound);
         };
-        let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedspecfingerprint=$2 AND dispatchedcommitsha IS NOT DISTINCT FROM $3 AND status IN ('Queued','Processing'))")
+        let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedspecfingerprint=$2 AND lower(dispatchedcommitsha) IS NOT DISTINCT FROM lower($3) AND status IN ('Queued','Processing'))")
             .bind(expected.id).bind(&fingerprint).bind(commit).fetch_one(&mut *tx).await.map_err(storage)?;
         if !duplicate {
             // Coalesce pending pushes for this Stack; never replace an executing claim.
@@ -71,6 +81,7 @@ pub(super) async fn claim(
     stack_id: Uuid,
     release_id: Uuid,
     spec: &StackSpec,
+    applied_git_commit: Option<&str>,
 ) -> Result<(), StackError> {
     let row = sqlx::query("SELECT * FROM stackwebhookdeployqueue WHERE id=$1 AND stackid=$2 AND status='Queued' AND availableat<=now() FOR UPDATE")
         .bind(id).bind(stack_id).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or(StackError::Conflict("Webhook is no longer queued.".into()))?;
@@ -86,15 +97,13 @@ pub(super) async fn claim(
     {
         return Err(StackError::NotFound);
     }
-    if let Some(commit) = row
-        .try_get::<Option<String>, _>("dispatchedcommitsha")
-        .map_err(storage)?
+    if row.try_get::<i32, _>("attempts").map_err(storage)? == 0
+        && let Some(commit) = row
+            .try_get::<Option<String>, _>("dispatchedcommitsha")
+            .map_err(storage)?
+        && applied_git_commit.is_some_and(|applied| applied.eq_ignore_ascii_case(&commit))
     {
-        let applied: bool = sqlx::query_scalar("SELECT status='Healthy' AND lower(COALESCE(source->>'ResolvedCommitSha',source->>'resolvedCommitSha',''))=lower($2) FROM stackreleases WHERE id=$1")
-            .bind(release_id).bind(commit).fetch_one(&mut **tx).await.map_err(storage)?;
-        if applied {
-            return Err(StackError::NotFound);
-        }
+        return Err(StackError::NotFound);
     }
     sqlx::query("UPDATE stackwebhookdeployqueue SET status='Processing',startedat=now(),attempts=attempts+1 WHERE id=$1")
         .bind(id).execute(&mut **tx).await.map_err(storage)?;

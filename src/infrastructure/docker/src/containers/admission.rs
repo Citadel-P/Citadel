@@ -28,7 +28,10 @@ impl DockerClient {
     ) -> Result<Vec<String>, RuntimeCapabilityError> {
         self.check_container_in_operation(id, admission, &crate::client::OperationMounts::default())
             .await
-            .map(|decision| decision.findings)
+            .and_then(|decision| match decision.denial {
+                Some(reason) => Err(denied(&reason)),
+                None => Ok(decision.findings),
+            })
     }
 
     pub async fn check_container_admission_batch(
@@ -51,12 +54,15 @@ impl DockerClient {
                 Err(error)
                     if matches!(
                         error.kind,
-                        RuntimeErrorKind::Conflict | RuntimeErrorKind::InvalidRequest
+                        RuntimeErrorKind::Conflict
+                            | RuntimeErrorKind::InvalidRequest
+                            | RuntimeErrorKind::PermissionDenied
                     ) =>
                 {
                     ContainerAdmissionDecision {
                         id: id.clone(),
                         denial: Some(error.message),
+                        authorization_denied: error.kind == RuntimeErrorKind::PermissionDenied,
                         ..Default::default()
                     }
                 }
@@ -122,8 +128,10 @@ impl DockerClient {
                 }
                 Some("volume") => {
                     if !admission.storage.allows(mount["RW"] == false) {
-                        return Err(denied(
-                            "Attaching an existing volume requires Platform Read and Volume Download. Writable mounts also require Volume Write.",
+                        return Err(RuntimeCapabilityError::new(
+                            RuntimeErrorKind::PermissionDenied,
+                            crate::client::WorkloadVolumeError::PermissionDenied.message(),
+                            false,
                         ));
                     }
                     let name = mount["Name"]
@@ -141,13 +149,24 @@ impl DockerClient {
             }
         }
         if !binds.is_empty() && !admission.storage.use_host_binds {
-            return Err(denied(
+            return Err(RuntimeCapabilityError::new(
+                RuntimeErrorKind::PermissionDenied,
                 "Host bind mounts require an administrator to start this container.",
+                false,
             ));
         }
         self.verify_volumes_in_operation(&volumes, admission.storage, snapshot)
             .await
-            .map_err(|error| denied(error.message()))?;
+            .map_err(|error| match error {
+                crate::client::WorkloadVolumeError::PermissionDenied => {
+                    RuntimeCapabilityError::new(
+                        RuntimeErrorKind::PermissionDenied,
+                        error.message(),
+                        false,
+                    )
+                }
+                crate::client::WorkloadVolumeError::Verification(message) => denied(message),
+            })?;
         self.verify_binds_in_operation(&binds, snapshot)
             .await
             .map_err(denied)?;
@@ -322,10 +341,10 @@ impl DockerClient {
             }
         }
         if policy.mode == PolicyMode::Enforced && !findings.is_empty() {
-            return Err(denied(&format!(
+            decision.denial = Some(format!(
                 "Blocked by platform protections. {}",
                 findings.join(" ")
-            )));
+            ));
         }
         decision.findings = findings;
         Ok(decision)
@@ -355,19 +374,17 @@ mod tests {
             "HostConfig": {"NetworkMode": "bridge", "IpcMode": "private", "CgroupnsMode": "host"}
         });
 
-        let error = client
+        let decision = client
             .admit_existing_container(&doc, &admission, &crate::client::OperationMounts::default())
             .await
-            .unwrap_err();
-        assert_eq!(error.kind, RuntimeErrorKind::Conflict);
-        assert!(
-            error
-                .message
-                .contains("cgroup namespace with the host (CgroupnsMode)")
-        );
-        assert!(error.message.contains("--cgroupns=private"));
-        assert!(error.message.contains("--security-opt=no-new-privileges"));
-        assert!(!error.message.contains("NetworkMode"));
+            .unwrap();
+        let reason = decision.denial.unwrap();
+        assert!(!decision.authorization_denied);
+        assert_eq!(decision.findings.len(), 2);
+        assert!(reason.contains("cgroup namespace with the host (CgroupnsMode)"));
+        assert!(reason.contains("--cgroupns=private"));
+        assert!(reason.contains("--security-opt=no-new-privileges"));
+        assert!(!reason.contains("NetworkMode"));
 
         admission.policy.mode = PolicyMode::Evaluate;
         doc["HostConfig"]["PidMode"] = json!("container:private-target");
@@ -398,5 +415,41 @@ mod tests {
                 .findings
                 .is_empty()
         );
+    }
+    #[tokio::test]
+    async fn missing_named_volume_permission_is_an_authorization_denial() {
+        let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
+        let doc = json!({"Mounts": [{"Type":"volume","Name":"test-data","RW":true}]});
+        let error = client
+            .admit_existing_container(
+                &doc,
+                &WorkloadAdmission::default(),
+                &crate::client::OperationMounts::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, RuntimeErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn denying_host_mount_access_does_not_evaluate_the_workload_policy() {
+        let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
+        let doc = json!({
+            "Mounts": [{"Type":"bind","Source":"/srv/example","Destination":"/config","RW":false}],
+            "HostConfig": {"NetworkMode":"bridge"}
+        });
+        for mode in [PolicyMode::Disabled, PolicyMode::Evaluate] {
+            let mut admission = WorkloadAdmission::default();
+            admission.policy.mode = mode;
+            let error = client
+                .admit_existing_container(
+                    &doc,
+                    &admission,
+                    &crate::client::OperationMounts::default(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, RuntimeErrorKind::PermissionDenied);
+        }
     }
 }

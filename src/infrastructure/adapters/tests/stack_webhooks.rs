@@ -52,7 +52,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         1,
         "the wakeup must expose committed queue work"
     );
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()))
+        .await
+        .unwrap();
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), listener.recv())
             .await
@@ -99,7 +102,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let claim = a.or(b).unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()))
+        .await
+        .unwrap();
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), listener.recv())
             .await
@@ -168,13 +174,21 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     .await
     .unwrap();
     assert!(activities >= 3);
-    let stack = store.get_authorized(actor, true, stack.id).await.unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
-    let job = store.ready_webhooks(10).await.unwrap().remove(0);
     let claim = store
-        .claim_apply(actor, true, stack.id, None, Some(job.id))
+        .claim_apply(actor, true, stack.id, None, None)
         .await
         .unwrap();
+    let stack = store.get_authorized(actor, true, stack.id).await.unwrap();
+    // This notification arrives before the Apply commits, so the worker must
+    // check the evidence again when it claims the already queued notification.
+    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    let source = StackReleaseSource::from_storage_value(json!({
+        "SourceType":"Git",
+        "GitRepositoryId":repository,
+        "Branch":"main",
+        "ResolvedCommitSha":commit,
+    }))
+    .unwrap();
     store
         .complete_apply(
             actor,
@@ -184,18 +198,107 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
                 messages: vec![],
             },
             &[],
-            None,
+            Some(&source),
             None,
         )
         .await
         .unwrap();
-    assert!(store.ready_webhooks(10).await.unwrap().is_empty());
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM stackwebhookdeployqueue WHERE stackid=$1")
-            .bind(stack.id)
-            .fetch_one(&pool)
+    let duplicate = store.ready_webhooks(10).await.unwrap().remove(0);
+    assert!(matches!(
+        store
+            .claim_apply(actor, true, stack.id, None, Some(duplicate.id))
+            .await,
+        Err(StackError::NotFound)
+    ));
+    store.discard_webhook(duplicate.id).await.unwrap();
+    for status in [StackReleaseStatus::Healthy, StackReleaseStatus::Stopped] {
+        if status == StackReleaseStatus::Stopped {
+            let state = store
+                .claim_state(actor, true, &[stack.id], StackAction::Stop)
+                .await
+                .unwrap()
+                .remove(0);
+            store
+                .complete_state(actor, &state, status, &[], "Command completed", None)
+                .await
+                .unwrap();
+        }
+        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+        assert_eq!(current.status, status);
+        store
+            .enqueue_webhook(&current, Some(&commit))
             .await
             .unwrap();
-    assert_eq!(count, 0);
+        assert!(store.ready_webhooks(10).await.unwrap().is_empty());
+    }
+    // A later failure can record a new source on the same release. It must not
+    // erase the commit that a full Apply actually installed.
+    let failed_commit = "b".repeat(40);
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&failed_commit))
+        .await
+        .unwrap();
+    let new_job = store.ready_webhooks(10).await.unwrap().remove(0);
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, Some(new_job.id))
+        .await
+        .unwrap();
+    let mut attempted_source = source.clone();
+    attempted_source.resolved_commit_sha = failed_commit;
+    store
+        .record_apply_source(&claim, &attempted_source)
+        .await
+        .unwrap();
+    store
+        .fail_apply(actor, &claim, "rollout failed", false)
+        .await
+        .unwrap();
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&commit.to_uppercase()))
+        .await
+        .unwrap();
+    let waiting: Uuid = sqlx::query_scalar(
+        "SELECT id FROM stackwebhookdeployqueue WHERE stackid=$1 AND status='Queued'",
+    )
+    .bind(stack.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        waiting, new_job.id,
+        "a delayed duplicate must preserve the newer retry"
+    );
+    store.discard_webhook(new_job.id).await.unwrap();
+    // A push back to A while another Apply is installing B is decided after B settles.
+    let installing = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&commit))
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &installing,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            Some(&attempted_source),
+            None,
+        )
+        .await
+        .unwrap();
+    let rollback = store.ready_webhooks(10).await.unwrap().remove(0);
+    store
+        .claim_apply(actor, true, stack.id, None, Some(rollback.id))
+        .await
+        .unwrap();
     pool.close().await;
 }

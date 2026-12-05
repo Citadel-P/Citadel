@@ -330,8 +330,9 @@ impl StackRepository for PostgresStackRepository {
         status: StackReleaseStatus,
         container_ids: &'a [String],
         outcome: &'a str,
+        failure: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.complete_state_impl(actor, claim, status, container_ids, outcome)
+        self.complete_state_impl(actor, claim, status, container_ids, outcome, failure)
     }
 
     fn release_state<'a>(

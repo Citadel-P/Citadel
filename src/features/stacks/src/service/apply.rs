@@ -286,16 +286,18 @@ impl StackService {
                         .iter()
                         .map(|container| container.docker_container_id.clone())
                         .collect::<Vec<_>>();
+                    let outcome = format!(
+                        "Recovery observed {}. Command completion was not confirmed.",
+                        status.as_str()
+                    );
                     self.store
                         .complete_state(
                             actor,
                             &claim,
                             status,
                             &container_ids,
-                            &format!(
-                                "Recovery observed {}. Command completion was not confirmed.",
-                                status.as_str()
-                            ),
+                            &outcome,
+                            (status == StackReleaseStatus::Degraded).then_some(outcome.as_str()),
                         )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateReconciled");

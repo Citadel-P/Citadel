@@ -389,6 +389,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             StackReleaseStatus::Stopped,
             &["container-one".to_owned()],
             "Command completed",
+            None,
         )
         .await
         .unwrap();
@@ -1275,6 +1276,7 @@ async fn interrupted_state_and_drift_repair_settle_their_own_evaluate_activity()
             StackReleaseStatus::Stopped,
             &[],
             "Recovery observed Stopped",
+            None,
         )
         .await
         .unwrap();
@@ -1570,6 +1572,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             StackReleaseStatus::Stopped,
             &["web".into()],
             "Command completed",
+            None,
         )
         .await
         .unwrap();
@@ -1910,7 +1913,13 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
             .await
             .unwrap();
         runtime
-            .change_state(platform, &prepared, StackAction::Restart, &cancel)
+            .change_state(
+                platform,
+                &prepared,
+                StackAction::Restart,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+                &cancel,
+            )
             .await
             .unwrap();
     };
@@ -1960,4 +1969,135 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
     })
     .await
     .unwrap();
+    for mode in ["Disabled", "Evaluate"] {
+        sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb($2::text)) WHERE id=$1")
+            .bind(platform).bind(mode).execute(&pool).await.unwrap();
+        let reply = async {
+            let envelope = commands.recv().await.unwrap();
+            let core_envelope::Body::Command(command) = envelope.body.unwrap() else {
+                panic!("expected admission")
+            };
+            let request = CheckAdmissionRequest::decode(command.payload.as_slice()).unwrap();
+            let id = Uuid::parse_str(&envelope.command_id).unwrap();
+            session.output(
+                id,
+                CheckAdmissionResponse {
+                    decisions: request
+                        .targets
+                        .into_iter()
+                        .map(|target| ContainerAdmissionDecision {
+                            id: target.id,
+                            denial: Some("Attaching this volume requires Volume Download.".into()),
+                            authorization_denied: true,
+                            ..Default::default()
+                        })
+                        .collect(),
+                }
+                .encode_to_vec(),
+            );
+            session.complete(id, true);
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                runtime.prepare_state(&claim, StackAction::Restart, operation, &cancel),
+                reply
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, Err(citadel_stacks::StackError::RuntimeRejected(message)) if message.contains("Volume Download"))
+        );
+        let assessments: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM workloadassessments WHERE stackid=$1")
+                .bind(stack.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(assessments, 0);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
+    use axum::{
+        Router,
+        routing::{get, post},
+    };
+    use citadel_docker::client::DockerEndpoint;
+    use citadel_stacks::{PreparedStackState, StackAction, StackError};
+    use std::sync::{Arc, Mutex};
+    let (pool, _store, _actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let app = Router::new()
+        .route(
+            "/version",
+            get(|| async { axum::Json(json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})) }),
+        )
+        .route(
+            "/v1.49/containers/{id}/{action}",
+            post(
+                move |axum::extract::Path((id, action)): axum::extract::Path<(String, String)>| {
+                    let recorded = recorded.clone();
+                    async move {
+                        recorded.lock().unwrap().push((id, action));
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        axum::http::StatusCode::NO_CONTENT
+                    }
+                },
+            ),
+        );
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let daemon = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    let docker = DockerClient::with_endpoint(
+        DockerEndpoint::Tcp(format!("http://{address}").parse().unwrap()),
+        Duration::from_millis(200),
+        "/host",
+    )
+    .unwrap();
+    let runtime = StackRuntimeRouter::new(pool.clone(), docker, None);
+    let cancel = CancellationToken::new();
+    let mut prepared = PreparedStackState {
+        ids: vec!["compliant".into()],
+        ..Default::default()
+    };
+    runtime
+        .change_state(
+            platform,
+            &prepared,
+            StackAction::Stop,
+            tokio::time::Instant::now() + Duration::from_secs(3),
+            &cancel,
+        )
+        .await
+        .unwrap();
+    prepared.ids.push("expired".into());
+    prepared
+        .grant_deadlines_ms
+        .insert("expired".into(), chrono::Utc::now().timestamp_millis() - 1);
+    let error = runtime
+        .change_state(
+            platform,
+            &prepared,
+            StackAction::Restart,
+            tokio::time::Instant::now() + Duration::from_secs(3),
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StackError::PartialState(message) if message.contains("1 of 2") && message.contains("expired"))
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            ("compliant".into(), "stop".into()),
+            ("compliant".into(), "restart".into())
+        ]
+    );
+    daemon.abort();
 }

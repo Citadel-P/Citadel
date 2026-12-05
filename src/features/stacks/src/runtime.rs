@@ -34,6 +34,7 @@ pub trait StackRuntime: Send + Sync {
         platform_id: Uuid,
         prepared: &'a PreparedStackState,
         action: StackAction,
+        deadline: tokio::time::Instant,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;
     fn applied_containers<'a>(

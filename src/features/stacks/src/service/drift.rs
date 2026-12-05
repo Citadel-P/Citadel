@@ -329,7 +329,15 @@ pub(super) fn stable_runtime_status(snapshot: &StackRuntimeSnapshot) -> Option<S
     }) {
         return Some(StackReleaseStatus::Healthy);
     }
-    None
+    snapshot
+        .containers
+        .iter()
+        .all(|container| {
+            ["running", "paused", "exited", "offline", "stopped"]
+                .iter()
+                .any(|state| container.state.eq_ignore_ascii_case(state))
+        })
+        .then_some(StackReleaseStatus::Degraded)
 }
 
 pub(super) fn stack_drift_observation(

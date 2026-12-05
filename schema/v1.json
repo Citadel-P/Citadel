@@ -61527,7 +61527,7 @@
             "Bearer": []
           }
         ],
-        "summary": "List workload limit exceptions",
+        "summary": "List workload exceptions",
         "tags": [
           "Platforms"
         ],
@@ -61655,7 +61655,7 @@
             "Bearer": []
           }
         ],
-        "summary": "Grant workload limit exception",
+        "summary": "Grant workload exception",
         "tags": [
           "Platforms"
         ],
@@ -61793,7 +61793,7 @@
             "Bearer": []
           }
         ],
-        "summary": "Revoke workload limit exception",
+        "summary": "Revoke workload exception",
         "tags": [
           "Platforms"
         ],
