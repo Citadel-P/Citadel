@@ -24,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
+import { DescribedSelect } from './described-select';
 import { LicenseFeatureIndicator, LicensedFeatureLabel, type LicenseEdition } from './license-feature-indicator';
 import { FormFieldAccessibilityContext, useFormFieldAccessibility } from './form-field-accessibility';
 
@@ -616,92 +617,38 @@ export function ItemSelector({
     Object.entries(collection).map(([key, item]) => [key, typeof item === 'string' ? { label: item } : item]),
   );
 
-  const finalValue = value && normalized[value] ? value : '';
-  const selected = normalized[finalValue];
-  const SelectedIcon = selected?.icon;
+  const selected = value ? normalized[value] : undefined;
   const showDescriptionBelow = descriptionPlacement === 'below' && Boolean(selected?.description);
-  const groups = new Map<string, Array<[string, (typeof normalized)[string]]>>();
-  for (const entry of Object.entries(normalized)) {
-    const group = entry[1].group ?? '';
-    const items = groups.get(group) ?? [];
-    items.push(entry);
-    groups.set(group, items);
-  }
-  const hasGroups = [...groups.keys()].some(Boolean);
+  const options = Object.entries(normalized).map(([key, info]) => ({
+    value: key,
+    label: info.label,
+    description: info.description,
+    icon: info.icon,
+    group: info.group,
+    disabled: info.disabled,
+    trailing: info.requiredLicense && <LicenseFeatureIndicator edition={info.requiredLicense} />,
+    selectedLabel: <LicensedFeatureLabel requiredLicense={info.requiredLicense}>{info.label}</LicensedFeatureLabel>,
+  }));
   return (
     <>
-      <Select value={finalValue} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger
-          aria-label={accessibility?.label}
-          aria-describedby={
-            [accessibility?.describedBy, showDescriptionBelow ? descriptionId : undefined].filter(Boolean).join(' ') ||
-            undefined
-          }
-          aria-invalid={accessibility?.invalid || undefined}
-          className={cn(
-            'w-full max-w-lg',
-            hasGroups &&
-              'hover:border-muted-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/20 data-[state=open]:border-ring/50',
-            className,
-          )}>
-          <SelectValue placeholder="Select a value...">
-            {selected && (
-              <>
-                {SelectedIcon && <SelectedIcon className="size-4 shrink-0 text-muted-foreground" />}
-                <LicensedFeatureLabel requiredLicense={selected.requiredLicense}>{selected.label}</LicensedFeatureLabel>
-              </>
-            )}
-          </SelectValue>
-        </SelectTrigger>
-
-        <SelectContent
-          className={
-            hasGroups ? 'w-(--radix-select-trigger-width) max-w-[calc(100vw-2rem)] rounded-lg shadow-lg' : undefined
-          }>
-          {[...groups].map(([group, items], index) => (
-            <React.Fragment key={group}>
-              {hasGroups && index > 0 && <SelectSeparator className="mx-2 my-1" />}
-              <SelectGroup className={hasGroups ? 'px-1 py-1' : undefined}>
-                {group && (
-                  <SelectLabel className="px-2 pb-1.5 pt-1 text-2xs font-medium tracking-wide text-muted-foreground">
-                    {group}
-                  </SelectLabel>
-                )}
-                {items.map(([key, info]) => {
-                  const Icon = info.icon;
-                  return (
-                    <SelectItem
-                      key={key}
-                      value={key}
-                      disabled={info.disabled}
-                      className={
-                        hasGroups
-                          ? 'my-0.5 rounded-md py-2 pr-9 data-[state=checked]:bg-accent/60 data-[state=checked]:font-medium'
-                          : undefined
-                      }>
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                        {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className={descriptionPlacement === 'option' && info.description ? 'font-medium' : ''}>
-                            {info.label}
-                          </span>
-                          {descriptionPlacement === 'option' && info.description && (
-                            <span className="text-xs text-muted-foreground">{info.description}</span>
-                          )}
-                        </div>
-                        {info.requiredLicense && <LicenseFeatureIndicator edition={info.requiredLicense} />}
-                      </div>
-                    </SelectItem>
-                  );
-                })}
-              </SelectGroup>
-            </React.Fragment>
-          ))}
-        </SelectContent>
-      </Select>
+      <DescribedSelect
+        value={value}
+        onValueChange={onChange}
+        options={options}
+        placeholder="Select a value..."
+        disabled={disabled}
+        showDescriptions={descriptionPlacement === 'option'}
+        aria-label={accessibility?.label}
+        aria-describedby={
+          [accessibility?.describedBy, showDescriptionBelow ? descriptionId : undefined].filter(Boolean).join(' ') ||
+          undefined
+        }
+        aria-invalid={accessibility?.invalid || undefined}
+        className={cn('w-full max-w-lg', className)}
+      />
       {showDescriptionBelow && (
         <p id={descriptionId} className="max-w-lg text-xs leading-relaxed text-muted-foreground">
-          {selected.description}
+          {selected?.description}
         </p>
       )}
     </>

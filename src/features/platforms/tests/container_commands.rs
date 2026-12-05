@@ -238,10 +238,11 @@ impl ContainerMutationRuntime for BatchRuntime {
     fn mutate_batch<'a>(
         &'a self,
         _: citadel_primitives::ActorId,
+        _: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         _: ContainerAction,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ContainerBatchError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             assert_eq!(targets.len(), 6);
             self.batches.fetch_add(1, Ordering::SeqCst);
@@ -252,7 +253,7 @@ impl ContainerMutationRuntime for BatchRuntime {
                     false,
                 )))
             } else {
-                Ok(())
+                Ok(Vec::new())
             }
         })
     }
@@ -389,10 +390,11 @@ impl ContainerMutationRuntime for ConfirmingRuntime {
     fn mutate_batch<'a>(
         &'a self,
         _: citadel_primitives::ActorId,
+        _: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ContainerBatchError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             let claim = self.store.active_claim.lock().unwrap().clone().unwrap();
             let state = match action {
@@ -408,7 +410,7 @@ impl ContainerMutationRuntime for ConfirmingRuntime {
                     chrono::Utc::now().timestamp_millis(),
                 );
             }
-            Ok(())
+            Ok(Vec::new())
         })
     }
     fn observe<'a>(

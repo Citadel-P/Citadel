@@ -13,9 +13,6 @@ export const resourceTabCardContentClassName = [
   '[&_[data-slot=inspection-panel]]:gap-0',
   '[&_[data-slot=inspection-editor]]:rounded-none [&_[data-slot=inspection-editor]]:border-0',
   '[&_[data-slot=detail-section]]:rounded-none [&_[data-slot=detail-section]]:border-x-0 [&_[data-slot=detail-section]]:border-b-0 [&_[data-slot=detail-section]]:shadow-none',
-  '[&_[data-slot=stats-panels]]:gap-0',
-  '[&_[data-slot=card]]:rounded-none [&_[data-slot=card]]:border-0 [&_[data-slot=card]]:bg-transparent [&_[data-slot=card]]:shadow-none',
-  '[&_[data-slot=card]+[data-slot=card]]:border-t-8 [&_[data-slot=card]+[data-slot=card]]:border-sidebar',
 ].join(' ');
 
 const getTabHash = (label: string) => label.toLowerCase().replace(/\s+/g, '-');

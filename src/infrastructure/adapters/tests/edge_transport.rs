@@ -927,7 +927,8 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     )
     .with_edge(registry.clone());
     let command = RuntimeDeploymentCommand {
-        no_new_privileges: false,
+        admission_deadline_ms: None,
+            no_new_privileges: false,
             deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
         spec: serde_json::from_value(serde_json::json!({"image":{"$type":"External","registryId":Uuid::nil(),"imageTag":"nginx"},"networks":["bridge"]})).unwrap(),
     };
@@ -943,7 +944,10 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
             let Some(core_envelope::Body::Command(request)) = envelope.body else {
                 panic!("expected command")
             };
-            assert_eq!(request.kind, EdgeCommandKind::DeploymentApply as i32);
+            assert_eq!(
+                request.kind,
+                EdgeCommandKind::DeploymentApplyWithAdmission as i32
+            );
             let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
             let spec = request.spec.unwrap();
             assert_eq!(

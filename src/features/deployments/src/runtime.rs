@@ -11,7 +11,7 @@ pub trait DeploymentRuntime: Send + Sync {
         actor: Uuid,
         command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, DeploymentError>>;
+    ) -> BoxFuture<'a, Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>>;
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a Deployment,

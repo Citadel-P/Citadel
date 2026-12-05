@@ -162,7 +162,8 @@ const STOP_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/St
 const PAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Pause";
 const UNPAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Unpause";
 const RESTART_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Restart";
-const APPLY_DEPLOYMENT_METHOD: &str = "/citadel.deployments.v1.DeploymentService/Apply";
+const APPLY_DEPLOYMENT_METHOD: &str =
+    "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission";
 const APPLY_STACK_METHOD: &str = "/citadel.stacks.v1.StackService/ApplyWithAdmission";
 const STREAM_CONTAINERS_STATS_METHOD: &str =
     "/citadel.containers.v1.ContainerService/StreamContainersStats";
@@ -1305,21 +1306,21 @@ impl AgentClient {
     }
 
     /// Apply is deliberately not retried for the same mutation-safety reason as Pull.
-    pub async fn verify_bind_sources(
+    pub async fn verify_deployment_admission(
         &self,
-        req: citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest,
+        req: citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
         let req = self.signer.sign(
             req,
-            "/citadel.deployments.v1.DeploymentService/VerifyBindSources",
+            "/citadel.deployments.v1.DeploymentService/VerifyDeploymentAdmission",
             Some(self.operation_timeout),
         )?;
         let mut client = self.deployment_client();
         tokio::select! {
             biased;
             ()=cancellation.cancelled()=>Err(cancelled_error()),
-            result=tokio::time::timeout(self.operation_timeout,client.verify_bind_sources(req))=>result.map_err(|_|timeout_error("verifying Deployment bind mounts"))?.map(|_|()).map_err(normalize_status)
+            result=tokio::time::timeout(self.operation_timeout,client.verify_deployment_admission(req))=>result.map_err(|_|timeout_error("verifying Deployment bind mounts"))?.map(|_|()).map_err(normalize_status)
         }
     }
 
@@ -1339,7 +1340,7 @@ impl AgentClient {
             () = cancellation.cancelled() => return Err(cancelled_error()),
             result = tokio::time::timeout(
                 self.operation_timeout,
-                client.apply(request),
+                client.apply_with_admission(request),
             ) => result
                 .map_err(|_| timeout_error("applying a Deployment through the Agent"))?
                 .map_err(normalize_status)?,

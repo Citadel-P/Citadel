@@ -287,6 +287,15 @@ mod tests {
     #[tokio::test]
     async fn event_refreshes_read_only_the_requested_resource() {
         use crate::jobs::{EventRefresh, ReconciliationScope, collect_event_scope};
+        let runtime = CountingRuntime::default();
+        collect_event_scope(
+            crate::jobs::ResourceCollector::for_scope(&runtime, EventRefresh::HostUpdates),
+            Uuid::now_v7(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*runtime.calls.lock().unwrap(), ["get_info"]);
         for (scope, expected) in [
             (ReconciliationScope::Containers, "list_containers"),
             (ReconciliationScope::Images, "list_images"),

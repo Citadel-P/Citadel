@@ -122,6 +122,7 @@ impl StackRuntime for CompletingStackRuntime {
                         prefixed,
                         error,
                         citadel_stacks::StackProgressItem {
+                            service: None,
                             host_request: None,
                             event_type: citadel_stacks::StackApplyEventType::CommandCompleted,
                             message: None,
@@ -202,15 +203,19 @@ impl StackRuntime for CompletingStackRuntime {
         &'a self,
         claim: &'a citadel_stacks::StackStateClaim,
         _action: citadel_stacks::StackAction,
+        _operation: Uuid,
         _cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::PreparedStackState, StackError>> {
         Box::pin(async move {
             if *self.denied_start.lock().unwrap() == Some(claim.stack_id) {
                 return Err(StackError::RuntimeRejected(
                     "Platform protections denied this start.".into(),
                 ));
             }
-            Ok(vec!["container-1".into()])
+            Ok(citadel_stacks::PreparedStackState {
+                ids: vec!["container-1".into()],
+                findings: vec![],
+            })
         })
     }
 
@@ -266,6 +271,32 @@ impl StackRuntime for CompletingStackRuntime {
             Ok(Some(out))
         })
     }
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::AppliedStackContainers, StackError>> {
+        Box::pin(async move {
+            let snapshot = self
+                .runtime_snapshot(
+                    claim.platform_id,
+                    &claim.project_name,
+                    StackOrchestrationMode::DockerCompose,
+                    cancellation,
+                )
+                .await?;
+            let observed: Vec<_> = snapshot
+                .containers
+                .into_iter()
+                .map(|c| c.docker_container_id)
+                .collect();
+            Ok(citadel_stacks::AppliedStackContainers {
+                applied: observed.clone(),
+                observed,
+            })
+        })
+    }
+
     fn runtime_snapshot<'a>(
         &'a self,
         _platform_id: Uuid,
@@ -1186,6 +1217,13 @@ async fn request(
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
         .unwrap();
     if let Some(principal) = principal {
+        // This fixture injects the authenticated extensions normally set by the bearer middleware.
+        let caller = if principal.is_administrator() && principal.credential_id.is_none() {
+            citadel_stacks::StackCaller::InteractiveAdministrator(principal.actor_id)
+        } else {
+            principal.actor_id.into()
+        };
+        request.extensions_mut().insert(caller);
         request.extensions_mut().insert(principal);
     }
     app.clone().oneshot(request).await.unwrap()

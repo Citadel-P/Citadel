@@ -109,22 +109,80 @@ pub(super) async fn check_rendered(
     check_project(&project, runtime.client.endpoint())?;
     let mut referenced = BTreeMap::new();
     let mut previous_mounts = Vec::new();
-    if let Some(previous) = &runtime.admission.stack_storage {
-        let stack_id = previous.stack_id.to_string();
-        for id in &previous.container_ids {
-            let inspection = tokio::select! {
-                () = cancellation.cancelled() => return Err(StackError::Cancelled),
-                result = runtime.client.inspect_container_document(id) => result,
+    if let Some(previous) = &runtime.admission.stack_storage
+        && !previous.container_ids.is_empty()
+    {
+        let mut stateful_services = project
+            .services
+            .iter()
+            .filter(|(_, service)| {
+                service.volumes.iter().any(|mount| {
+                    mount.kind == "volume"
+                        && mount.source.as_ref().is_some_and(|key| {
+                            project
+                                .volumes
+                                .get(key)
+                                .is_some_and(|volume| !volume.external)
+                        })
+                })
+            })
+            .map(|(name, _)| name);
+        if let Some(first_service) = stateful_services.next() {
+            let swarm = mode == StackOrchestrationMode::DockerSwarm;
+            let namespace = if swarm {
+                "com.docker.stack.namespace"
+            } else {
+                "com.docker.compose.project"
             };
-            let Ok(container) = inspection else { continue };
-            let labels = &container["Config"]["Labels"];
-            if container["Id"] == id.as_str()
-                && labels["com.citadel.stack-id"] == stack_id.as_str()
-                && labels["com.docker.compose.project"] == runtime.project_name.as_str()
-                && let Some(service) = labels["com.docker.compose.service"].as_str()
-                && let Some(mounts) = container["Mounts"].as_array()
-            {
-                for m in mounts.iter().filter(|m| m["Type"] == "volume") {
+            let stack_id = previous.stack_id.to_string();
+            let mut labels = vec![
+                format!("{namespace}={}", runtime.project_name),
+                format!("com.citadel.stack-id={stack_id}"),
+            ];
+            if stateful_services.next().is_none() {
+                labels.push(if swarm {
+                    format!(
+                        "com.docker.swarm.service.name={}_{first_service}",
+                        runtime.project_name
+                    )
+                } else {
+                    format!("com.docker.compose.service={first_service}")
+                });
+            }
+            let filters = serde_json::json!({"label": labels}).to_string();
+            let containers = tokio::select! {
+                () = cancellation.cancelled() => return Err(StackError::Cancelled),
+                result = runtime.client.list_containers_filtered(!swarm, Some(&filters)) => result.map_err(|_| StackError::Validation("Could not verify the Stack's existing volume attachments.".into()))?,
+            };
+            let trusted: std::collections::BTreeSet<_> = previous.container_ids.iter().collect();
+            let prefix = format!("{}_", runtime.project_name);
+            for c in containers {
+                if !trusted.contains(&c.id)
+                    || c.labels.get(namespace) != Some(&runtime.project_name)
+                    || c.labels.get("com.citadel.stack-id") != Some(&stack_id)
+                {
+                    continue;
+                }
+                let service = if swarm {
+                    c.labels
+                        .get("com.docker.swarm.service.name")
+                        .and_then(|n| n.strip_prefix(&prefix))
+                } else {
+                    c.labels
+                        .get("com.docker.compose.service")
+                        .map(String::as_str)
+                };
+                let Some(service) = service.filter(|s| project.services.contains_key(*s)) else {
+                    continue;
+                };
+                for m in c
+                    .mounts
+                    .as_ref()
+                    .and_then(|m| m.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| m["Type"] == "volume")
+                {
                     if let (Some(name), Some(target), Some(rw)) = (
                         m["Name"].as_str(),
                         m["Destination"].as_str(),
@@ -276,7 +334,7 @@ pub(super) async fn check_rendered(
     }
     let mut assessment = super::protections::Assessment::default();
     let findings = &mut assessment.findings;
-    let mut external_networks = std::collections::BTreeSet::new();
+    let mut external_networks = std::collections::BTreeMap::<_, Vec<String>>::new();
     for name in names {
         let service = &document["services"][&name];
         if !runtime.admission.storage.use_swarm_objects && uses_external_object(service, &document)
@@ -295,7 +353,10 @@ pub(super) async fn check_rendered(
             for (key, _) in service["networks"].as_object().into_iter().flatten() {
                 let definition = &document["networks"][key];
                 if definition["external"] == true {
-                    external_networks.insert(definition["name"].as_str().unwrap_or(key));
+                    external_networks
+                        .entry(definition["name"].as_str().unwrap_or(key))
+                        .or_default()
+                        .push(name.clone());
                 }
             }
         }
@@ -333,7 +394,13 @@ pub(super) async fn check_rendered(
             mode,
             image_non_root,
         );
+        assessment.valid_until = assessment
+            .valid_until
+            .into_iter()
+            .chain(evaluated.valid_until)
+            .min();
         assessment.used_exception |= evaluated.used_exception;
+        assessment.truncated |= evaluated.requests.len() > 64 - assessment.requests.len();
         assessment.requests.extend(
             evaluated
                 .requests
@@ -343,13 +410,16 @@ pub(super) async fn check_rendered(
         for reason in evaluated.findings {
             let message = format!("Service {name}: {}.", reason.trim_end_matches('.'));
             if findings.len() < 64 {
+                assessment.services.insert(message.clone(), name.clone());
                 findings.push(message);
+            } else {
+                assessment.truncated = true;
             }
         }
     }
     if !external_networks.is_empty() {
         let docker = &runtime.client;
-        for network in external_networks {
+        for (network, services) in external_networks {
             let observed = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Err(StackError::Cancelled),
@@ -358,8 +428,18 @@ pub(super) async fn check_rendered(
             if let Some(reason) = citadel_platforms::security::network_isolation_finding(
                 observed.as_ref().map(|network| network.driver.as_str()),
             ) {
-                findings.push(reason.into());
-                break;
+                for service in services {
+                    let message = format!("Service {service}: {reason}");
+                    if assessment.services.contains_key(&message) {
+                        continue;
+                    }
+                    if findings.len() < 64 {
+                        assessment.services.insert(message.clone(), service);
+                        findings.push(message);
+                    } else {
+                        assessment.truncated = true;
+                    }
+                }
             }
         }
     }

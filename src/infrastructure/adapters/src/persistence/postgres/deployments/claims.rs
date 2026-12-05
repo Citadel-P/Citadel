@@ -281,7 +281,7 @@ impl PostgresDeploymentRepository {
             }
             let row_version = row.try_get::<i64, _>("rowversion").map_err(storage)? + 1;
             let affected = sqlx::query(
-                "UPDATE deployments SET status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
+                "UPDATE deployments SET applyfindings='[]',status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
             )
             .bind(id)
             .bind(actor_id.value())
@@ -401,11 +401,25 @@ impl PostgresDeploymentRepository {
                 &mut tx,
                 actor_id,
                 claim,
-                ActivityStatus::Success,
+                if claim
+                    .admission_messages
+                    .iter()
+                    .any(|message| message.is_violation())
+                {
+                    ActivityStatus::Warning
+                } else {
+                    ActivityStatus::Success
+                },
                 apply_result(
                     Some(vec![result.docker_container_id.clone()]),
-                    (!claim.admission_messages.is_empty())
-                        .then(|| claim.admission_messages.join(" ")),
+                    (!claim.admission_messages.is_empty()).then(|| {
+                        claim
+                            .admission_messages
+                            .iter()
+                            .map(|message| message.text())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }),
                     bindings,
                 )?,
                 Some(&spec),
@@ -476,7 +490,12 @@ impl PostgresDeploymentRepository {
                 ActivityStatus::Failure,
                 apply_result(
                     result.map(|value| vec![value.docker_container_id.clone()]),
-                    Some(message.to_owned()),
+                    Some(
+                        std::iter::once(message)
+                            .chain(claim.admission_messages.iter().map(|item| item.text()))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ),
                     bindings,
                 )?,
                 None,
@@ -508,7 +527,7 @@ impl PostgresDeploymentRepository {
         Box::pin(async move {
             let rows = sqlx::query(
                 r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.rowversion,
-                          d.controltriggeredby,p.address,
+                          d.controltriggeredby,d.applyfindings,p.address,
                           c.id AS containerid,c.dockercontainerid
                    FROM deployments d
                    JOIN platforms p ON p.id=d.platformid
@@ -535,7 +554,12 @@ impl PostgresDeploymentRepository {
                     Ok((
                         actor_id,
                         ApplyClaim {
-                            admission_messages: Vec::new(),
+                            admission_messages: row
+                                .try_get::<sqlx::types::Json<
+                                    Vec<citadel_deployments::DeploymentAdmissionMessage>,
+                                >, _>("applyfindings")
+                                .map_err(storage)?
+                                .0,
                             id: row.try_get("id").map_err(storage)?,
                             platform_id: row.try_get("platformid").map_err(storage)?,
                             platform_address: row.try_get("address").map_err(storage)?,

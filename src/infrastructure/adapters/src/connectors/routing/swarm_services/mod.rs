@@ -219,11 +219,25 @@ impl SwarmServiceRuntimeRouter {
         revision: i64,
         started: chrono::DateTime<chrono::Utc>,
         mode: citadel_platforms::security::PolicyMode,
-        result: Result<Vec<String>, String>,
-    ) -> Result<Vec<String>, SwarmServiceError> {
+        result: &Result<citadel_docker::swarm::protections::AdmissionReport, String>,
+    ) -> Result<(), SwarmServiceError> {
+        if let Ok(report) = result {
+            let messages: Vec<_> = report
+                .violations
+                .iter()
+                .chain(&report.notices)
+                .map(String::as_str)
+                .collect();
+            if !messages.is_empty() {
+                crate::persistence::postgres::swarm_services::runtime_observation::save_admission(
+                    &self.pool, claim, &messages,
+                )
+                .await?;
+            }
+        }
         if mode != citadel_platforms::security::PolicyMode::Disabled {
-            let findings = match &result {
-                Ok(reasons) => reasons.as_slice(),
+            let violations = match result {
+                Ok(report) => report.violations.as_slice(),
                 Err(reason) => std::slice::from_ref(reason),
             };
             crate::persistence::postgres::platforms::security::record_workload_check(
@@ -233,12 +247,15 @@ impl SwarmServiceRuntimeRouter {
                 claim.id,
                 revision,
                 started,
-                (findings, &[], true),
+                (violations, &[], None, None),
             )
             .await
             .map_err(storage)?;
         }
-        result.map_err(SwarmServiceError::Validation)
+        result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|reason| SwarmServiceError::Validation(reason.clone()))
     }
 
     async fn mutate_local(
@@ -268,9 +285,12 @@ impl SwarmServiceRuntimeRouter {
         let (revision, admission) = self.admission(claim).await?;
         let result = tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled),
         result = citadel_docker::swarm::protections::admit_target(&mut spec, &admission, &self.docker) => result };
-        let mut findings = self
-            .record_admission(claim, revision, started, admission.policy.mode, result)
+        self.record_admission(claim, revision, started, admission.policy.mode, &result)
             .await?;
+        let report = result.map_err(SwarmServiceError::Validation)?;
+        let mut findings = report.notices.clone();
+        let violations = report.violations;
+        findings.extend(violations.iter().cloned());
         let target_hash = self.record_target(claim, &spec).await?;
         let response = if let Some(existing) = &existing {
             tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
@@ -302,6 +322,8 @@ impl SwarmServiceRuntimeRouter {
         );
         let observed=tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.inspect_swarm_service(&service_id)=>result}.map_err(runtime)?;
         let mut result = observed_result(observed, findings, true);
+        result.policy_violations = violations;
+        result.admission_notices = report.notices;
         result.rollout_complete &= result.runtime_hash == target_hash;
         Ok(result)
     }
@@ -341,8 +363,14 @@ impl SwarmServiceRuntimeRouter {
             &admission,
             self.docker.endpoint(),
         ) {
-            self.record_admission(claim, revision, started, admission.policy.mode, Err(reason))
-                .await?;
+            self.record_admission(
+                claim,
+                revision,
+                started,
+                admission.policy.mode,
+                &Err(reason),
+            )
+            .await?;
         }
         let target_hash = self.record_target(claim, &target_spec).await?;
         let mut labels = std::collections::HashMap::from([
@@ -388,7 +416,10 @@ impl SwarmServiceRuntimeRouter {
         }
         .map_err(agent_runtime)?;
         let result = match response.admission_accepted {
-            Some(true) => Ok(response.admission_findings),
+            Some(true) => Ok(citadel_docker::swarm::protections::AdmissionReport {
+                violations: response.admission_findings,
+                notices: response.admission_notices,
+            }),
             Some(false) => Err(response
                 .admission_findings
                 .into_iter()
@@ -400,25 +431,28 @@ impl SwarmServiceRuntimeRouter {
                 ));
             }
         };
-        let committed = result.is_ok();
-        let mut warnings = match self
-            .record_admission(claim, revision, started, admission.policy.mode, result)
-            .await
-        {
-            Ok(findings) => findings,
-            Err(error) if committed => {
-                // The manager already changed the Service. Keep observing the operation.
-                tracing::warn!(service_id = %claim.id, %error, "Could not persist manager admission evidence");
-                vec!["The manager applied the Service, but its policy assessment could not be saved.".into()]
-            }
-            Err(error) => return Err(error),
-        };
+        let saved = self
+            .record_admission(claim, revision, started, admission.policy.mode, &result)
+            .await;
+        let report = result.map_err(SwarmServiceError::Validation)?;
+        let mut warnings = report.notices.clone();
+        warnings.extend(report.violations.iter().cloned());
+        if let Err(error) = saved {
+            tracing::warn!(service_id=%claim.id,%error,"Could not persist manager admission evidence");
+            warnings.push(
+                "The manager applied the Service, but its policy assessment could not be saved."
+                    .into(),
+            );
+        }
         warnings.extend(response.warnings);
         let observed = agent
             .inspect_managed_swarm_service(&response.service_id, cancellation)
             .await
             .map_err(agent_runtime)?;
-        Ok(observed_agent_result(observed, target_hash, warnings, true))
+        let mut observed = observed_agent_result(observed, target_hash, warnings, true);
+        observed.policy_violations = report.violations;
+        observed.admission_notices = report.notices;
+        Ok(observed)
     }
 }
 
@@ -771,6 +805,8 @@ fn observed_result(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     RuntimeServiceResult {
+        policy_violations: Vec::new(),
+        admission_notices: Vec::new(),
         docker_service_id: service.id,
         version_index: i64::try_from(service.version.index).unwrap_or(i64::MAX),
         accepted,
@@ -806,6 +842,8 @@ fn observed_agent_result(
         }
     });
     RuntimeServiceResult {
+        policy_violations: Vec::new(),
+        admission_notices: Vec::new(),
         docker_service_id: service.id,
         version_index: i64::try_from(service.version_index).unwrap_or(i64::MAX),
         accepted,

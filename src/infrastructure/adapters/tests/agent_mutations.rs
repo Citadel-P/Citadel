@@ -74,14 +74,14 @@ struct MutationFixture {
 
 #[tonic::async_trait]
 impl AgentDeploymentService for MutationFixture {
-    async fn verify_bind_sources(
+    async fn verify_deployment_admission(
         &self,
-        req: Request<citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest>,
+        req: Request<citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest>,
     ) -> Result<Response<()>, Status> {
         require_signature(&req)?;
         Ok(Response::new(()))
     }
-    async fn apply(
+    async fn apply_with_admission(
         &self,
         request: Request<ApplyDeploymentRequest>,
     ) -> Result<Response<ApplyDeploymentResponse>, Status> {
@@ -387,6 +387,7 @@ impl AgentStackService for MutationFixture {
         self.stack_apply_calls.fetch_add(1, Ordering::Relaxed);
         Ok(Response::new(Box::pin(futures_util::stream::iter([Ok(
             StackApplyResponse {
+                policy_service: None,
                 host_request_json: None,
                 r#type: StackApplyEventType::CommandCompleted as i32,
                 message: Some("done".to_owned()),
@@ -805,6 +806,7 @@ fn network_input() -> CreateRuntimeNetwork {
 
 fn deployment_command() -> RuntimeDeploymentCommand {
     RuntimeDeploymentCommand {
+        admission_deadline_ms: None,
         no_new_privileges: false,
         deployment_id: uuid::Uuid::now_v7(),
         name: "web".to_owned(),

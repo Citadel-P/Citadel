@@ -26,8 +26,9 @@ pub trait StackRuntime: Send + Sync {
         &'a self,
         claim: &'a crate::StackStateClaim,
         action: StackAction,
+        operation: Uuid,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;
+    ) -> BoxFuture<'a, Result<PreparedStackState, StackError>>;
     fn change_state<'a>(
         &'a self,
         platform_id: Uuid,
@@ -35,6 +36,11 @@ pub trait StackRuntime: Send + Sync {
         action: StackAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<AppliedStackContainers, StackError>>;
     fn runtime_snapshot<'a>(
         &'a self,
         platform_id: Uuid,

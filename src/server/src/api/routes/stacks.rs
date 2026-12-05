@@ -180,7 +180,7 @@ macro_rules! state_action {
                 )
                 .await?;
             }
-            api_result(
+            let outcome = api_result(
                 state
                     .stacks
                     .change_state(
@@ -193,7 +193,7 @@ macro_rules! state_action {
                     .map_err(stack_error),
                 &headers,
             )?;
-            Ok(StatusCode::NO_CONTENT.into_response())
+            Ok(crate::api::routes::platforms::container_action_response(outcome))
         }
     };
 }
@@ -207,6 +207,7 @@ state_action!(
     summary = "Start Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),
@@ -264,6 +265,7 @@ state_action!(
     summary = "Resume Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),
@@ -283,6 +285,7 @@ state_action!(
     summary = "Restart Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),

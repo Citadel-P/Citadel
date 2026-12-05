@@ -1,5 +1,23 @@
 use super::*;
 
+pub(crate) fn operation_warnings(row: &PgRow) -> Result<Vec<String>, SwarmServiceError> {
+    Ok(row
+        .try_get::<Option<sqlx::types::Json<Vec<String>>>, _>("warnings")
+        .map_err(storage)?
+        .map(|value| value.0)
+        .unwrap_or_default())
+}
+
+pub(crate) fn failure_with_warnings(
+    row: &PgRow,
+    reason: &str,
+) -> Result<String, SwarmServiceError> {
+    Ok(std::iter::once(reason.to_owned())
+        .chain(operation_warnings(row)?)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 pub(super) fn service_creation_activity(
     service: SwarmServiceActivitySnapshot,
     source: Option<citadel_activities::ActivitySourceResource>,

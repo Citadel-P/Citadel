@@ -725,6 +725,15 @@ async fn docker_fixture_for_cluster(
                 ("GET", "/v1.49/containers/allowed-start/json") => {
                     r#"{"Id":"allowed-start","Mounts":[],"HostConfig":{"SecurityOpt":["no-new-privileges"]}}"#
                 }
+                ("GET", "/v1.49/containers/evaluated-start/json") => {
+                    r#"{"Id":"evaluated-start","State":{"Status":"running","Running":true},"Mounts":[],"HostConfig":{"CgroupnsMode":"host"}}"#
+                }
+                (
+                    "POST",
+                    "/v1.49/containers/evaluated-start/start"
+                    | "/v1.49/containers/evaluated-start/restart"
+                    | "/v1.49/containers/evaluated-start/unpause",
+                ) => "",
                 ("GET", "/v1.49/containers/rejected-start/json") => {
                     r#"{"Id":"rejected-start","Mounts":[],"HostConfig":{"CgroupnsMode":"host","SecurityOpt":["no-new-privileges"]}}"#
                 }

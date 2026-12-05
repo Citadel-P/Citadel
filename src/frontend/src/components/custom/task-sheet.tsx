@@ -194,7 +194,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 
   return (
     <div className="p-2">
-      <SheetHeader>
+      <SheetHeader className="border-b-0">
         <EventSheetTitle
           title={formatActivityTitle(activity)}
           eventId={activity.id}
@@ -361,6 +361,15 @@ type ActivityInfoRendererMap = {
   [K in PublicActivityEventInfo['$type']]?: (info: InfoOf<K>, activity: ActivityView) => React.ReactNode;
 };
 
+function renderPolicyEvaluation(info: InfoOf<'DeploymentPolicyEvaluated' | 'StackPolicyEvaluated'>) {
+  return (
+    <div className="flex flex-col gap-4">
+      {info.outcome && <KeyValueBlock label={info.action} value={info.outcome} />}
+      <KeyValueBlock label="Policy findings" value={info.findings} />
+    </div>
+  );
+}
+
 const activityInfoRenderers: ActivityInfoRendererMap = {
   DashboardCreated: (info, activity) => (
     <div className="flex flex-col gap-4">
@@ -471,6 +480,8 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
+  DeploymentPolicyEvaluated: renderPolicyEvaluation,
+  StackPolicyEvaluated: renderPolicyEvaluation,
   DeploymentOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
@@ -1671,6 +1682,8 @@ function useApplyDeploymentProgress(params: DeployParams) {
     request,
     successMessage: 'Deployment applied successfully',
     errorMessageDefault: 'Failed to deploy',
+    getCompletionMessage: (item) => (item.status === 'Completed' ? (item.progressMessage ?? undefined) : undefined),
+    getMessageSeverity: (item) => (item.policyViolation ? 'warning' : undefined),
     getError: (item) => item.errorMessage,
   });
 }
@@ -1686,8 +1699,9 @@ function useSwarmServiceProgress(params: SwarmServiceMutationParams) {
   return useStreamProgress<ScaleSwarmServiceInput | Record<string, never>, SwarmServiceProgressItem>({
     endpoint: `api/v1/swarmServices/${params.id}/${params.action}`,
     request,
-    successMessage: 'Swarm Service operation completed successfully',
+    successMessage: 'Swarm Service request processed',
     errorMessageDefault: 'Swarm Service operation failed',
+    getCompletionMessage: (item) => (item.isCompleted && !item.errorMessage ? (item.message ?? undefined) : undefined),
     getError: (item) => item.errorMessage,
     getMessageSeverity: (item) => (item.isWarning ? 'warning' : item.isCompleted ? 'success' : undefined),
     getIsComplete: (item) => item.isCompleted === true,
@@ -1725,6 +1739,10 @@ function useApplyStackProgress(params: StackDeployParams) {
     errorMessageDefault: 'Failed to deploy',
     compactDockerComposeOutput: true,
     getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
+    getCompletionMessage: (item) =>
+      item.type === 'CommandCompleted' && item.stackStatus === 'Healthy'
+        ? (item.progressMessage ?? undefined)
+        : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
   });
 
@@ -1732,6 +1750,7 @@ function useApplyStackProgress(params: StackDeployParams) {
 }
 
 function getStackStreamMessageSeverity(item: StackStreamItem) {
+  if (item.type === 'PolicyFinding' && (item.progressMessage || item.message)) return 'warning';
   if (
     item.stackStatus === StackReleaseStatus.Degraded ||
     item.stackStatus?.toString() === StackReleaseStatus.Degraded ||
@@ -1758,6 +1777,11 @@ function useRollbackStackProgress(params: StackRollbackParams) {
     request,
     successMessage: 'Stack rolled back successfully',
     errorMessageDefault: 'Failed to rollback',
+    getCompletionMessage: (item) =>
+      item.type === 'CommandCompleted' && item.stackStatus === 'Healthy'
+        ? (item.progressMessage ?? undefined)
+        : undefined,
+    getMessageSeverity: getStackStreamMessageSeverity,
     compactDockerComposeOutput: true,
     getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
   });

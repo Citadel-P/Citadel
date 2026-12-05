@@ -3,19 +3,22 @@ use crate::{client::DockerEndpoint, stacks::exposes_socket};
 use citadel_platforms::security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root};
 use serde_json::{Value, json};
 
+#[derive(Debug, Default)]
+pub struct AdmissionReport {
+    pub violations: Vec<String>,
+    pub notices: Vec<String>,
+}
+
 pub fn admit(
     spec: &mut Value,
     admission: &WorkloadAdmission,
     endpoint: &DockerEndpoint,
-) -> Result<Vec<String>, String> {
+) -> Result<AdmissionReport, String> {
     let policy = admission.effective_policy(None, chrono::Utc::now());
     let task = &mut spec["TaskTemplate"];
     let limits = &task["Resources"]["Limits"];
-    let mut findings = policy.limit_violations(
-        limits["NanoCPUs"].as_i64(),
-        limits["MemoryBytes"].as_i64(),
-        &admission.support,
-    );
+    let mut findings =
+        policy.limit_bounds(limits["NanoCPUs"].as_i64(), limits["MemoryBytes"].as_i64());
     if !admission.storage.use_swarm_objects
         && ["Secrets", "Configs"].iter().any(|key| {
             task["ContainerSpec"][*key]
@@ -51,7 +54,10 @@ pub fn admit(
         return Err("Mounts: this service uses an unsupported mount type. Use a managed volume, tmpfs or a permitted bind mount.".into());
     }
     if policy.mode == PolicyMode::Disabled {
-        return Ok(findings);
+        return Ok(AdmissionReport {
+            violations: findings,
+            notices: Vec::new(),
+        });
     }
     let host_storage = mounts
         .clone()
@@ -134,18 +140,22 @@ pub fn admit(
     {
         return Err(message.clone());
     }
+    let mut notices = Vec::new();
     if policy.protections.contains(&Protection::NoNewPrivileges)
         && privileges["NoNewPrivileges"] != true
     {
         if policy.mode == PolicyMode::Enforced {
             container["Privileges"]["NoNewPrivileges"] = json!(true);
         } else {
-            findings.push(
+            notices.push(
                 "Security options: no-new-privileges would be applied in Enforced mode.".into(),
             );
         }
     }
-    Ok(findings)
+    Ok(AdmissionReport {
+        violations: findings,
+        notices,
+    })
 }
 
 /// Check the manager's negotiated API before sending fields older daemons discard.
@@ -153,9 +163,15 @@ pub async fn admit_target(
     spec: &mut Value,
     admission: &WorkloadAdmission,
     docker: &crate::client::DockerClient,
-) -> Result<Vec<String>, String> {
+) -> Result<AdmissionReport, String> {
     let mut findings = admit(spec, admission, docker.endpoint())?;
-    findings.extend(verify_target(spec, admission, docker).await?);
+    let target = verify_target(spec, admission, docker).await?;
+    findings.notices.extend(target.notices);
+    for reason in target.violations {
+        if !findings.violations.contains(&reason) {
+            findings.violations.push(reason);
+        }
+    }
     Ok(findings)
 }
 
@@ -163,12 +179,15 @@ pub async fn verify_target(
     spec: &Value,
     admission: &WorkloadAdmission,
     docker: &crate::client::DockerClient,
-) -> Result<Vec<String>, String> {
+) -> Result<AdmissionReport, String> {
     verify_storage(spec, docker, admission.storage).await?;
     let policy = &admission.policy;
     let mut findings = Vec::new();
     if policy.mode == PolicyMode::Disabled {
-        return Ok(findings);
+        return Ok(AdmissionReport {
+            violations: findings,
+            notices: Vec::new(),
+        });
     }
     let container = &spec["TaskTemplate"]["ContainerSpec"];
     if policy.protections.contains(&Protection::NonRoot)
@@ -241,10 +260,14 @@ pub async fn verify_target(
     {
         return Err(message.clone());
     }
-    if used_exception {
-        findings.push(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.into());
-    }
-    Ok(findings)
+    let notices = used_exception
+        .then(|| citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.to_owned())
+        .into_iter()
+        .collect();
+    Ok(AdmissionReport {
+        violations: findings,
+        notices,
+    })
 }
 
 fn workers_support_nnp(
@@ -342,7 +365,10 @@ mod tests {
         let error = admit(&mut spec, &admission, &endpoint).unwrap_err();
         assert!(error.contains("process isolation"));
         admission.policy.mode = PolicyMode::Evaluate;
-        let findings = admit(&mut spec, &admission, &endpoint).unwrap().join(" ");
+        let findings = admit(&mut spec, &admission, &endpoint)
+            .unwrap()
+            .violations
+            .join(" ");
         assert!(findings.contains("Privileges.AppArmor"));
         assert!(!findings.contains("Networks") && !findings.contains("private-profile"));
     }

@@ -250,8 +250,14 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn recovery_refreshes_images_without_replaying_docker_apply() {
     let f = Fixture::new(Some(Uuid::from_u128(0x100))).await;
-    f.store
+    let claim = f
+        .store
         .claim_apply(f.actor, true, f.id, None, None)
+        .await
+        .unwrap();
+    let reason = "Service web: configure a numeric non-root user.";
+    f.store
+        .record_apply_finding(f.id, claim.release_id, claim.row_version, reason)
         .await
         .unwrap();
     assert_eq!(
@@ -275,6 +281,16 @@ async fn recovery_refreshes_images_without_replaying_docker_apply() {
         f.scanner.calls.load(Ordering::Relaxed),
         1,
         "settled recovery is not replayed"
+    );
+    let recovered: Vec<(String, String)> = sqlx::query_as(
+        "SELECT status,info::jsonb->'Result'->>'Message' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied'"
+    ).bind(f.id).fetch_all(&f.pool).await.unwrap();
+    assert_eq!(
+        recovered,
+        vec![(
+            "Warning".into(),
+            format!("Stack deployment completed.\n{reason}")
+        )]
     );
     f.dispose().await;
 }

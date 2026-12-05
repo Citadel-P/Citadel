@@ -213,6 +213,24 @@ impl SwarmServiceService {
             _ => unreachable!(),
         };
         let result = tokio::time::timeout(self.operation_timeout, future).await;
+        if let Ok(Ok(observation)) = &result {
+            for warning in &observation.warnings {
+                let mut item = SwarmServiceProgressItem::info(
+                    id,
+                    Some(claim.operation_id),
+                    if observation.policy_violations.contains(warning) {
+                        "PolicyFinding"
+                    } else if observation.admission_notices.contains(warning) {
+                        "AdmissionNotice"
+                    } else {
+                        "Warning"
+                    },
+                    warning,
+                );
+                item.is_warning = !observation.admission_notices.contains(warning);
+                let _ = sender.send(item).await;
+            }
+        }
         match result {
             Ok(Ok(result)) if result.rollout_complete && result.rollout_error.is_none() => {
                 if let Err(error) = self
@@ -241,7 +259,7 @@ impl SwarmServiceService {
                     .send(SwarmServiceProgressItem::completed(
                         id,
                         claim.operation_id,
-                        "Service rollout completed.",
+                        policy_summary("Service rollout completed", &result),
                     ))
                     .await;
             }
@@ -260,9 +278,16 @@ impl SwarmServiceService {
                 let mut item = SwarmServiceProgressItem::completed(
                     id,
                     claim.operation_id,
-                    "Docker accepted the Service; rollout observation continues asynchronously.",
+                    format!(
+                        "{} Rollout in progress.",
+                        policy_summary(&format!("{} accepted", kind.as_str()), &result)
+                    ),
                 );
-                item.is_warning = !result.warnings.is_empty();
+                item.stage = "Accepted".to_owned();
+                item.is_warning = result
+                    .warnings
+                    .iter()
+                    .any(|message| !result.admission_notices.contains(message));
                 let _ = sender.send(item).await;
             }
             Ok(Ok(result)) => {
@@ -430,5 +455,13 @@ impl SwarmServiceService {
             }
         }
         Ok(reconciled)
+    }
+}
+
+fn policy_summary(outcome: &str, result: &crate::RuntimeServiceResult) -> String {
+    match result.policy_violations.len() {
+        0 => format!("{outcome}."),
+        1 => format!("{outcome} with 1 policy violation."),
+        n => format!("{outcome} with {n} policy violations."),
     }
 }

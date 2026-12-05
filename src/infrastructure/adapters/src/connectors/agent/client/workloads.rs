@@ -116,6 +116,7 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
             memory_limit: resource.memory_limit,
         });
     ApplyDeploymentRequest {
+        admission_deadline_ms: command.admission_deadline_ms,
         no_new_privileges: command.no_new_privileges,
         image_id: command.image_id.clone(),
         name: command.name.clone(),
@@ -169,6 +170,7 @@ where
                 && let Ok(request) = serde_json::from_str(&raw)
             {
                 messages.push(citadel_stacks::StackProgressItem {
+                    service: None,
                     host_request: Some(request),
                     event_type: citadel_stacks::StackApplyEventType::PolicyFinding,
                     message: None,
@@ -212,6 +214,7 @@ where
             continue;
         }
         let message = citadel_stacks::StackProgressItem {
+            service: item.policy_service.filter(|name| name.len() <= 255),
             host_request: None,
             event_type,
             message: item.message,

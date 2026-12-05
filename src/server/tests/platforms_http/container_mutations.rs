@@ -51,6 +51,125 @@ type RuntimeCall = (Uuid, String, Option<String>, ContainerAction);
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn evaluated_start_reports_both_findings_and_records_the_claim_once() {
+    let f = fixture().await;
+    let deployment = Uuid::now_v7();
+    let policy = citadel_platforms::security::WorkloadPolicy {
+        mode: citadel_platforms::security::PolicyMode::Evaluate,
+        ..Default::default()
+    };
+    sqlx::query("UPDATE platforms SET platformdescriptor=jsonb_build_object('$type','Docker'),workloadpolicy=$2 WHERE id=$1")
+        .bind(f.platform_id).bind(sqlx::types::Json(policy)).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'evaluated-start',$2,$3,'Stopped','{}')")
+        .bind(deployment).bind(f.platform_id).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE containers SET deploymentid=$2,dockercontainerid='evaluated-start',dockernodeid=NULL,isswarmtask=false,state='Exited' WHERE platformid=$1")
+        .bind(f.platform_id).bind(deployment).execute(&f.pool).await.unwrap();
+    let response = send_json(
+        &f,
+        Method::POST,
+        "/api/v1/deployments/start",
+        f.administrator.clone(),
+        json!([deployment]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let outcome: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap();
+    let reasons = outcome["policyFindings"][0]["violations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(reasons.len(), 2, "{outcome}");
+    for remedy in ["--cgroupns=private", "--security-opt=no-new-privileges"] {
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r["message"].as_str().unwrap().contains(remedy)),
+            "{outcome}"
+        );
+    }
+    let history: Vec<Value> = sqlx::query_scalar("SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentPolicyEvaluated'")
+        .bind(deployment).fetch_all(&f.pool).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["operation_id"], outcome["operationId"]);
+    assert_eq!(history[0]["outcome"], "Command completed");
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT findings FROM containerpolicyfindings WHERE deploymentid=$1")
+            .bind(deployment)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert!(stored.iter().all(|message| {
+        reasons
+            .iter()
+            .any(|r| r["message"] == *message && r["affectedMembers"] == 1)
+    }));
+    let report = json_body(
+        send(
+            &f,
+            &format!("/api/v1/platforms/{}/security/findings", f.platform_id),
+            Some(f.administrator.clone()),
+        )
+        .await,
+    )
+    .await;
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{report}");
+    assert_eq!(items[0]["resourceId"], deployment.to_string());
+    assert_eq!(items[0]["reasons"].as_array().unwrap().len(), 2);
+    for action in ["restart", "resume"] {
+        if action == "resume" {
+            sqlx::query("UPDATE containers SET state='Paused' WHERE deploymentid=$1")
+                .bind(deployment)
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        }
+        let response = send_json(
+            &f,
+            Method::POST,
+            &format!("/api/v1/deployments/{action}"),
+            f.administrator.clone(),
+            json!([deployment]),
+        )
+        .await;
+        let status = response.status();
+        let result = json_body(response).await;
+        assert_eq!(status, StatusCode::OK, "{action}: {result}");
+        assert_ne!(result["operationId"], outcome["operationId"]);
+        assert_eq!(
+            result["policyFindings"][0]["violations"],
+            outcome["policyFindings"][0]["violations"]
+        );
+        let outcomes: Vec<String> = sqlx::query_scalar("SELECT info::jsonb->>'outcome' FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentPolicyEvaluated' AND info::jsonb->>'operation_id'=$2")
+            .bind(deployment).bind(result["operationId"].as_str().unwrap()).fetch_all(&f.pool).await.unwrap();
+        assert_eq!(outcomes, ["Command completed"]);
+    }
+    // Apply can reuse the Citadel inventory ID when Docker replaces a container.
+    sqlx::query("UPDATE containers SET dockercontainerid='replacement' WHERE deploymentid=$1")
+        .bind(deployment)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let report = json_body(
+        send(
+            &f,
+            &format!("/api/v1/platforms/{}/security/findings", f.platform_id),
+            Some(f.administrator.clone()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["items"], json!([]));
+    let historical: i64 = sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentPolicyEvaluated'")
+        .bind(deployment).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(historical, 3);
+    f.docker_server.abort();
+    f.pool.close().await;
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_error() {
     let f = fixture().await;
     let deployment = Uuid::now_v7();
@@ -193,7 +312,7 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
                 .unwrap();
         }
         let (result, ()) = tokio::join!(
-            router.mutate_batch(principal, &targets, action, &cancel),
+            router.mutate_batch(principal, None, &targets, action, &cancel),
             async {
                 let frame = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
                     .await
@@ -1417,6 +1536,17 @@ async fn twenty_local_stops_are_bounded_and_partial_failure_recovers_without_rep
         )
         .await;
         assert_eq!(response.status().is_success(), !fail);
+        if fail {
+            let body = to_bytes(response.into_body(), 16384).await.unwrap();
+            let problem: Value = serde_json::from_slice(&body).unwrap();
+            assert!(
+                problem["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("acknowledged 19 of 20"),
+                "{problem}"
+            );
+        }
         assert_eq!(calls.load(Ordering::SeqCst), 20);
         assert_eq!(inspections.load(Ordering::SeqCst), 20);
         assert_eq!(peak.load(Ordering::SeqCst), CONTAINER_IO_CONCURRENCY);

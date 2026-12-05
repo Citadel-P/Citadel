@@ -763,7 +763,10 @@ async fn inspection_fence_and_standalone_finish_avoid_stale_state_and_parent_tab
     assert_eq!(telemetry.cpu_count, 1);
     let completed = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        repository.finish_claim(&claim),
+        repository.finish_claim(
+            &claim,
+            citadel_platforms::containers::ContainerCompletionEvidence::Clean,
+        ),
     )
     .await
     .expect("standalone finish must not touch parent tables")

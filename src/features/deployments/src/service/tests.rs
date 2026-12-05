@@ -470,6 +470,13 @@ impl DeploymentRepository for TimeoutStore {
         .boxed()
     }
 
+    fn save_apply_findings<'a>(
+        &'a self,
+        _actor: ActorId,
+        _claim: &'a ApplyClaim,
+    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+        Box::pin(async { Ok(()) })
+    }
     fn complete_apply<'a>(
         &'a self,
         _: ActorId,
@@ -532,7 +539,10 @@ impl DeploymentRuntime for PendingRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn delete_container<'a>(
@@ -554,7 +564,10 @@ impl DeploymentRuntime for SignalledPendingRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn delete_container<'a>(
@@ -573,6 +586,7 @@ impl DeploymentRuntime for SignalledPendingRuntime {
 
 #[derive(Default)]
 struct SuccessfulApplyRuntime {
+    reject_at_deletion_count: Option<usize>,
     deletions: AtomicUsize,
     commands: Arc<Mutex<Vec<RuntimeDeploymentCommand>>>,
 }
@@ -584,8 +598,16 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
-        Box::pin(async { Ok(Vec::new()) })
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
+        Box::pin(async move {
+            if self.reject_at_deletion_count == Some(self.deletions.load(Ordering::Relaxed)) {
+                return Err(DeploymentError::Validation("Admission unavailable".into()));
+            }
+            Ok(Vec::new())
+        })
     }
     fn delete_container<'a>(
         &'a self,
@@ -640,7 +662,10 @@ impl DeploymentRuntime for PendingApplyRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn delete_container<'a>(
@@ -687,7 +712,10 @@ impl DeploymentRuntime for ObservedApplyRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn delete_container<'a>(
@@ -847,6 +875,43 @@ async fn recreate_preserves_existing_container_when_binding_resolution_fails() {
     assert_eq!(failures.load(Ordering::Relaxed), 1);
     assert_eq!(runtime.deletions.load(Ordering::Relaxed), 0);
     assert!(runtime.commands.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn recreate_requires_admission_before_delete_and_again_before_create() {
+    for expected_deletions in [0, 1] {
+        let id = Uuid::now_v7();
+        let failures = Arc::new(AtomicUsize::new(0));
+        let mut store = apply_store(id, Arc::default(), failures.clone());
+        store
+            .apply_claim
+            .as_mut()
+            .unwrap()
+            .existing_docker_container_id = Some("original".into());
+        let runtime = Arc::new(SuccessfulApplyRuntime {
+            reject_at_deletion_count: Some(expected_deletions),
+            ..Default::default()
+        });
+        let service = DeploymentService::new(
+            Arc::new(TestTasks::default()),
+            Arc::new(store),
+            runtime.clone(),
+            Arc::new(AllowEntitlements),
+            Arc::new(crate::EmptyDeploymentBindingResolver),
+            CancellationToken::new(),
+        );
+        let mut progress = service
+            .apply(ActorId::new(Uuid::now_v7()), true, id, true)
+            .await
+            .unwrap();
+        while progress.recv().await.is_some() {}
+        assert_eq!(
+            runtime.deletions.load(Ordering::Relaxed),
+            expected_deletions
+        );
+        assert!(runtime.commands.lock().unwrap().is_empty());
+        assert_eq!(failures.load(Ordering::Relaxed), 1);
+    }
 }
 
 #[tokio::test]
@@ -1177,7 +1242,10 @@ impl DeploymentRuntime for UnavailableObservationRuntime {
         _actor: Uuid,
         _command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn delete_container<'a>(

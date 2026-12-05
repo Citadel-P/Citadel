@@ -773,6 +773,7 @@ action_handler!(
     summary = "Start Containers",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ExternalResourceErrors
     ),
@@ -811,6 +812,7 @@ action_handler!(
     summary = "Restart Containers",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ExternalResourceErrors
     ),
@@ -849,6 +851,7 @@ action_handler!(
     summary = "Unpause Containers",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ExternalResourceErrors
     ),
@@ -880,7 +883,7 @@ macro_rules! deployment_action_handler {
                 )
                 .await
             {
-                Ok(()) => Ok(no_store(StatusCode::NO_CONTENT.into_response())),
+                Ok(outcome) => Ok(action_response(outcome)),
                 Err(error) => Ok(runtime_error_response(error, &headers)),
             }
         }
@@ -896,6 +899,7 @@ deployment_action_handler!(
     summary = "Start Deployments",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::UnavailableResourceErrors
     ),
@@ -934,6 +938,7 @@ deployment_action_handler!(
     summary = "Restart Deployments",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::UnavailableResourceErrors
     ),
@@ -972,6 +977,7 @@ deployment_action_handler!(
     summary = "Resume Deployments",
     request_body = Vec<uuid::Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::UnavailableResourceErrors
     ),
@@ -1012,6 +1018,23 @@ pub(super) async fn delete_containers(
     .await
 }
 
+pub(crate) fn action_response(
+    outcome: citadel_platforms::containers::ContainerActionOutcome,
+) -> axum::response::Response {
+    if outcome.findings.is_empty() {
+        no_store(StatusCode::NO_CONTENT.into_response())
+    } else {
+        no_store(
+            Json(
+                crate::api::resources::platforms::operation_views::ContainerActionOutcomeView::from(
+                    outcome,
+                ),
+            )
+            .into_response(),
+        )
+    }
+}
+
 pub(super) async fn execute(
     state: PlatformsHttpState,
     principal: ActorPrincipal,
@@ -1029,7 +1052,14 @@ pub(super) async fn execute(
         )
         .await
     {
-        Ok(()) => Ok(no_store(StatusCode::NO_CONTENT.into_response())),
+        Ok(mut outcome) => {
+            // This route authorizes the inventory target. Its parent workload may have separate grants.
+            for finding in &mut outcome.findings {
+                finding.workload_id = None;
+                finding.workload_name = None;
+            }
+            Ok(action_response(outcome))
+        }
         Err(error) => Ok(runtime_error_response(error, headers)),
     }
 }

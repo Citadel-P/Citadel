@@ -5,7 +5,7 @@ use citadel_platforms::security::PolicyError;
 fn error(e: PolicyError) -> ApiError {
     match e {
         PolicyError::NotFound => ApiError::NotFound,
-        PolicyError::Conflict | PolicyError::ApplyingStack => ApiError::Conflict(e.to_string()),
+        PolicyError::Conflict | PolicyError::ApplyingWorkload => ApiError::Conflict(e.to_string()),
         PolicyError::Invalid(reason) => ApiError::Validation(reason.into()),
         PolicyError::Storage(_) => ApiError::internal(e),
     }

@@ -7,14 +7,18 @@ impl ContainerRuntimeRouter {
     pub(super) async fn check_admission(
         &self,
         actor: citadel_primitives::ActorId,
+        operation_id: Option<uuid::Uuid>,
         targets: &[ContainerTarget],
+        action: ContainerAction,
         cancel: &CancellationToken,
-    ) -> Result<(), ContainerBatchError> {
+    ) -> Result<Vec<ContainerPolicyFindings>, ContainerBatchError> {
         let before_dispatch = |reason| ContainerBatchError::BeforeDispatch {
             target_id: None,
             reason,
         };
+        let mut report = Vec::new();
         for ((platform, _), members) in groups(targets) {
+            let evaluated_at = chrono::Utc::now();
             let (stored, support) = admission_policy(&self.pool, platform)
                 .await
                 .map_err(|_| {
@@ -25,6 +29,7 @@ impl ContainerRuntimeRouter {
                     )
                 })
                 .map_err(before_dispatch)?;
+            let enabled = stored.policy.mode != citadel_platforms::security::PolicyMode::Disabled;
             let ids = members.iter().map(|member| member.id).collect::<Vec<_>>();
             let mut allowances =
                 crate::persistence::postgres::platforms::security::container_limit_allowances(
@@ -91,12 +96,38 @@ impl ContainerRuntimeRouter {
                     });
                 }
                 let findings = decision.findings;
-                for finding in findings {
+                for finding in &findings {
                     tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
+                }
+                if enabled {
+                    report.push(ContainerPolicyFindings {
+                        workload_id: None,
+                        workload_name: None,
+                        docker_id: target.docker_id.clone(),
+                        container_id: target.id,
+                        platform_id: platform,
+                        policy_revision: stored.revision,
+                        evaluated_at,
+                        service: None,
+                        violations: findings,
+                    });
                 }
             }
         }
-        Ok(())
+        if let Some(operation_id) = operation_id
+            && !report.is_empty()
+        {
+            crate::persistence::postgres::platforms::containers::admission::record(
+                &self.pool,
+                operation_id,
+                action,
+                &mut report,
+            )
+            .await
+            .map_err(before_dispatch)?;
+        }
+        report.retain(|entry| !entry.violations.is_empty());
+        Ok(report)
     }
 }
 impl Runtime<'_> {

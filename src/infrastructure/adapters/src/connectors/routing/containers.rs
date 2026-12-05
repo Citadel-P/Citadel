@@ -87,30 +87,41 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
         Box::pin(async move {
-            self.mutate_batch(actor, std::slice::from_ref(target), action, cancellation)
-                .await
-                .map_err(|error| match error {
-                    ContainerBatchError::BeforeDispatch { reason, .. }
-                    | ContainerBatchError::Uncertain(reason) => reason,
-                })
+            self.mutate_batch(
+                actor,
+                None,
+                std::slice::from_ref(target),
+                action,
+                cancellation,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                ContainerBatchError::BeforeDispatch { reason, .. }
+                | ContainerBatchError::Uncertain(reason) => reason,
+            })
         })
     }
     fn mutate_batch<'a>(
         &'a self,
         actor: citadel_primitives::ActorId,
+        operation_id: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ContainerBatchError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             let _mutation = RuntimeWork::ContainerMutation.start();
             RuntimeWork::ContainerMutation.units(targets.len() as u64);
-            if matches!(
+            let findings = if matches!(
                 action,
                 ContainerAction::Start | ContainerAction::Restart | ContainerAction::Unpause
             ) {
-                self.check_admission(actor, targets, cancellation).await?;
-            }
+                self.check_admission(actor, operation_id, targets, action, cancellation)
+                    .await?
+            } else {
+                Vec::new()
+            };
             let mut errors = Vec::new();
             for targets in groups(targets).values() {
                 let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=self.resolve(targets[0], cancellation)=>result };
@@ -147,7 +158,20 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                     }
                 }
             }
-            container_batch_result(errors).map_err(ContainerBatchError::Uncertain)
+            let unconfirmed = errors.len();
+            container_batch_result(errors).map_err(|error| {
+                if unconfirmed < targets.len() {
+                    let accepted = targets.len() - unconfirmed;
+                    tracing::warn!(accepted, unconfirmed, kind=?error.kind, "A container batch partially completed");
+                    return ContainerBatchError::Uncertain(RuntimeCapabilityError::new(
+                        RuntimeErrorKind::Conflict,
+                        format!("The runtime acknowledged {accepted} of {} container commands. The remaining {unconfirmed} could not be confirmed.", targets.len()),
+                        false,
+                    ));
+                }
+                ContainerBatchError::Uncertain(error)
+            })?;
+            Ok(findings)
         })
     }
     fn observe<'a>(

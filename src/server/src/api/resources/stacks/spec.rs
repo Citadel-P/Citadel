@@ -268,6 +268,8 @@ pub use citadel_stacks::{StackReconciliationActionType, StackReconciliationStatu
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StackReconciliationAction {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub policy_findings: Vec<String>,
     pub container_id: String,
     pub service_name: String,
     #[schema(value_type = crate::api::resources::schema_models::stacks::StackReconciliationActionTypeSchema)]
@@ -283,6 +285,7 @@ impl From<citadel_stacks::StackReconciliationAction> for StackReconciliationActi
             container_id: value.container_id,
             service_name: value.service_name,
             action: value.action,
+            policy_findings: value.policy_findings,
             succeeded: value.succeeded,
             error_message: value.error_message,
         }
@@ -295,6 +298,7 @@ impl From<StackReconciliationAction> for citadel_stacks::StackReconciliationActi
             container_id: value.container_id,
             service_name: value.service_name,
             action: value.action,
+            policy_findings: value.policy_findings,
             succeeded: value.succeeded,
             error_message: value.error_message,
         }

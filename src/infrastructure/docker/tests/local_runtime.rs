@@ -567,6 +567,62 @@ test ! -f "$root/fail"
 }
 
 #[tokio::test]
+async fn compose_rechecks_only_required_grants_after_shutdown() {
+    use citadel_platforms::security::{LimitAllowance, LimitMetric, PolicyMode};
+    for granted_service in ["db", "web"] {
+        let fixture = Fixture::new(
+            r#"
+root=$(dirname "$0")
+case " $* " in
+  *' config --format json '*) cat "$root/rendered";;
+  *' down '*) touch "$root/down"; sleep 4;;
+  *' up '*) touch "$root/up";;
+esac
+"#,
+        );
+        let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+        runtime.destroy_before_deploy = true;
+        runtime.admission.policy.mode = PolicyMode::Enforced;
+        runtime.admission.review_key = Some(uuid::Uuid::now_v7());
+        let image = format!("example@sha256:{}", "a".repeat(64));
+        let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "security_opt":["no-new-privileges:true"]});
+        let request = runtime
+            .admission
+            .host_request(
+                LimitMetric::HostNetwork,
+                Some(granted_service),
+                "Host networking",
+                &image,
+                &service,
+            )
+            .unwrap();
+        runtime.admission.allowances = vec![LimitAllowance {
+            metric: LimitMetric::HostNetwork,
+            maximum: None,
+            service: Some(granted_service.into()),
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(3)),
+            host_request: Some(request),
+        }];
+        if granted_service != "web" {
+            service.as_object_mut().unwrap().remove("network_mode");
+        }
+        let rendered = serde_json::json!({"services":{"web":service}});
+        std::fs::write(fixture.0.join("rendered"), rendered.to_string()).unwrap();
+        let result = runtime
+            .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
+            .await;
+        assert!(fixture.0.join("down").exists(), "{result:?}");
+        if granted_service == "web" {
+            assert!(result.unwrap_err().to_string().contains("expired"));
+            assert!(!fixture.0.join("up").exists());
+        } else {
+            assert_eq!(result.unwrap().status, StackReleaseStatus::Healthy);
+            assert!(fixture.0.join("up").exists());
+        }
+    }
+}
+
+#[tokio::test]
 async fn failed_swarm_conversion_restores_compose_without_removing_volumes() {
     let fixture = Fixture::new(
         r#"

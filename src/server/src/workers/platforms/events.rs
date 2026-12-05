@@ -943,7 +943,7 @@ async fn request_event_refresh(
             outcome,
         );
         let refresh = match decision {
-            ReconciliationDecision::RefreshPlatform => EventRefresh::Platform,
+            ReconciliationDecision::RefreshHostUpdates => EventRefresh::HostUpdates,
             ReconciliationDecision::Reconcile(scope) => EventRefresh::Resource(scope),
             ReconciliationDecision::SwarmDirty => EventRefresh::Swarm,
             ReconciliationDecision::None | ReconciliationDecision::ApplyDelta => continue,

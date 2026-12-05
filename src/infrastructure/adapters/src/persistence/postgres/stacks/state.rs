@@ -108,6 +108,7 @@ impl PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        evaluated_operation: Option<Uuid>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let info = match status {
@@ -155,6 +156,16 @@ impl PostgresStackRepository {
                 return Err(StackError::Conflict(
                     "The Stack state operation was superseded.".to_owned(),
                 ));
+            }
+            if let Some(operation) = evaluated_operation {
+                crate::persistence::postgres::activities::store::record_policy_outcome(
+                    &mut tx,
+                    &[claim.stack_id],
+                    operation,
+                    "Command completed",
+                )
+                .await
+                .map_err(storage)?;
             }
             insert_stack_activity(
                 &mut tx,

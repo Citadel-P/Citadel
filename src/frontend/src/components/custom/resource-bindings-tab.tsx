@@ -37,6 +37,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect } from './described-select';
 import { useSelectedResources } from '@/lib/atoms';
 import { useMutate, useRead } from '@/lib/hooks';
 import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Pencil, Plus, Trash2, Variable } from 'lucide-react';
@@ -566,7 +567,7 @@ const ResourceBindingDialog = ({
               {allowMountedFile && (
                 <div>
                   <Label>Delivery</Label>
-                  <Select
+                  <DescribedSelect
                     value={input.secretDeliveryMode ?? ENV_DELIVERY_MODE}
                     onValueChange={(secretDeliveryMode) =>
                       onInputChange((prev) => ({
@@ -577,19 +578,23 @@ const ResourceBindingDialog = ({
                             : ENV_DELIVERY_MODE,
                         targetPath: secretDeliveryMode === MOUNTED_FILE_DELIVERY_MODE ? (prev.targetPath ?? '') : null,
                       }))
-                    }>
-                    <SelectTrigger className="w-55" aria-label="Source">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={ENV_DELIVERY_MODE}>Environment variable</SelectItem>
-                      <SelectItem value={MOUNTED_FILE_DELIVERY_MODE}>Mounted file</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    Environment variables are used for compose interpolation. Mounted files are read-only container
-                    files for images that support *_FILE settings.
-                  </div>
+                    }
+                    options={[
+                      {
+                        value: ENV_DELIVERY_MODE,
+                        label: 'Environment variable',
+                        description: 'Used for compose interpolation.',
+                      },
+                      {
+                        value: MOUNTED_FILE_DELIVERY_MODE,
+                        label: 'Mounted file',
+                        description: 'A read-only container file for images that support *_FILE settings.',
+                      },
+                    ]}
+                    aria-label="Source"
+                    className="w-55"
+                    contentClassName="w-80"
+                  />
                 </div>
               )}
               {allowMountedFile && isMountedFile && (

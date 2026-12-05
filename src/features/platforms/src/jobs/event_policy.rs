@@ -79,7 +79,7 @@ pub enum ReconciliationDecision {
     None,
     ApplyDelta,
     Reconcile(ReconciliationScope),
-    RefreshPlatform,
+    RefreshHostUpdates,
     SwarmDirty,
 }
 
@@ -94,7 +94,7 @@ pub fn event_decision(
     use ReconciliationDecision as Decision;
     use RuntimeEventKind as Event;
     match kind {
-        Event::HostUpdatesChanged => Decision::RefreshPlatform,
+        Event::HostUpdatesChanged => Decision::RefreshHostUpdates,
         Event::Unknown => Decision::None,
         Event::SwarmDirty(_) => {
             if swarm_target {

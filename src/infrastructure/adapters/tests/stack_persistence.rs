@@ -293,7 +293,10 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             },
             &[],
             None,
-            Some(&["rollback-container".to_owned()]),
+            Some(&citadel_stacks::AppliedStackContainers {
+                observed: vec!["rollback-container".into()],
+                applied: vec!["rollback-container".into()],
+            }),
         )
         .await
         .unwrap();
@@ -384,6 +387,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             &state_claims[0],
             StackReleaseStatus::Stopped,
             &["container-one".to_owned()],
+            None,
         )
         .await
         .unwrap();
@@ -1388,6 +1392,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             &stops[0],
             StackReleaseStatus::Stopped,
             &["web".into()],
+            None,
         )
         .await
         .unwrap();

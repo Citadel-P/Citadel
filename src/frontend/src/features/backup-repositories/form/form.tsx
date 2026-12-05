@@ -28,7 +28,7 @@ import {
   FormShell,
   ItemSelector,
 } from '@/components/custom/form-builder';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { Cloud, FolderLock } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -408,6 +408,11 @@ export function BackupRepositoryForm({
   );
 }
 
+const repositoryTypeOptions = Object.entries(repositoryTypes).map(([value, info]) => ({
+  value: value as BackupRepositoryType,
+  ...info,
+}));
+
 export function RepositoryTypeSelector({
   value,
   onChange,
@@ -417,36 +422,15 @@ export function RepositoryTypeSelector({
   onChange: (value: BackupRepositoryType) => void;
   disabled?: boolean;
 }) {
-  const selected = repositoryTypes[value as keyof typeof repositoryTypes];
-
   return (
-    <Select value={value} onValueChange={(next) => onChange(next as BackupRepositoryType)} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-lg">
-        <SelectValue>
-          {selected ? (
-            <div className="flex items-center gap-2">
-              <selected.icon className="size-4" />
-              <span>{selected.label}</span>
-            </div>
-          ) : (
-            'Select repository type'
-          )}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {Object.entries(repositoryTypes).map(([key, info]) => (
-          <SelectItem key={key} value={key}>
-            <div className="flex items-center gap-2">
-              <info.icon className="size-4" />
-              <div className="flex flex-col">
-                <span className="font-medium">{info.label}</span>
-                <span className="text-xs text-muted-foreground">{info.description}</span>
-              </div>
-            </div>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <DescribedSelect
+      value={value}
+      onValueChange={onChange}
+      options={repositoryTypeOptions}
+      placeholder="Select repository type"
+      disabled={disabled}
+      className="w-full max-w-lg"
+    />
   );
 }
 

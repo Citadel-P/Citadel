@@ -168,7 +168,30 @@ export const syncAction: ActionConfig<StackView, any> = {
 
         const result = await mutateAsync({ stackId: selected.id });
         const message = getStackReconciliationToast(result.data);
-        toast[message.kind](message.title, { description: message.description });
+        const findings = [
+          ...new Set(
+            result.data.actions.flatMap((action) =>
+              (action.policyFindings ?? []).map((finding) => `${action.serviceName} — ${finding}`),
+            ),
+          ),
+        ];
+        if (findings.length) {
+          const kind = message.kind === 'success' ? 'warning' : message.kind;
+          toast[kind](`${message.title} · ${findings.length} policy violation${findings.length === 1 ? '' : 's'}`, {
+            description: (
+              <details>
+                <summary>View details</summary>
+                <ul>
+                  {findings.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </details>
+            ),
+          });
+        } else {
+          toast[message.kind](message.title, { description: message.description });
+        }
         queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: selected.id }] });
         queryClient.invalidateQueries({ queryKey: ['getStackConfig', { stackId: selected.id }] });
         queryClient.invalidateQueries({ queryKey: ['getStackDrift', { stackId: selected.id }] });

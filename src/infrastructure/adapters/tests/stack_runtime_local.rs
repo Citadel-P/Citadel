@@ -64,10 +64,14 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
         .unwrap();
     let mut replacement = fixture.claim();
     replacement.actor_id = citadel_identity::SYSTEM_ACTOR_ID;
-    sqlx::query("UPDATE workloadassessments SET findings=ARRAY['Service db: previous finding'] WHERE stackid=$1")
+    sqlx::query("UPDATE workloadassessments SET findings=ARRAY['Service db: previous finding'],hostrequests=jsonb_build_array(jsonb_build_object('service','db'),jsonb_build_object('service','web')) WHERE stackid=$1")
         .bind(fixture.stack_id).execute(&fixture.pool).await.unwrap();
     let mut scoped = replacement.clone();
     scoped.service_names = vec!["web".into()];
+    source.files[0].content = String::from_utf8(source.files[0].content.clone())
+        .unwrap()
+        .replace("sleep 60", "sleep 61")
+        .into_bytes();
     let scoped_result = fixture
         .runtime
         .apply(&scoped, &source, &[], &fixture.cancellation, None)
@@ -79,14 +83,77 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
         "{:?}",
         scoped_result.messages
     );
-    let assessment: (bool, Vec<String>) =
-        sqlx::query_as("SELECT complete, findings FROM workloadassessments WHERE stackid=$1")
-            .bind(fixture.stack_id)
-            .fetch_one(&fixture.pool)
-            .await
-            .unwrap();
+    let assessment: (bool, Vec<String>, serde_json::Value) = sqlx::query_as(
+        "SELECT complete, findings, hostrequests FROM workloadassessments WHERE stackid=$1",
+    )
+    .bind(fixture.stack_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
     assert!(!assessment.0);
     assert_eq!(assessment.1, ["Service db: previous finding"]);
+    assert_eq!(assessment.2, serde_json::json!([{"service":"db"}]));
+    let captured = fixture
+        .runtime
+        .applied_containers(&scoped, &fixture.cancellation)
+        .await
+        .unwrap();
+    assert_eq!(captured.applied.len(), 1);
+    assert_ne!(captured.applied[0], first_container);
+    let store = citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(
+        fixture.pool.clone(),
+    );
+    use citadel_stacks::StackRepository;
+    store
+        .complete_apply(
+            citadel_primitives::ActorId::new(scoped.actor_id),
+            &scoped,
+            &scoped_result,
+            &[],
+            None,
+            Some(&captured),
+        )
+        .await
+        .unwrap();
+    // Start the next fixture claim with the ownership evidence saved by real completion.
+    sqlx::query("UPDATE stacks SET controlstate='Processing',rowversion=$2 WHERE id=$1")
+        .bind(scoped.stack_id)
+        .bind(scoped.row_version)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stackreleases SET status='Applying' WHERE id=$1")
+        .bind(scoped.release_id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    source.files[0].content = String::from_utf8(source.files[0].content.clone())
+        .unwrap()
+        .replace("sleep 61", "sleep 62")
+        .into_bytes();
+    let next = fixture
+        .runtime
+        .apply(&scoped, &source, &[], &fixture.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        next.status,
+        citadel_stacks::StackReleaseStatus::Healthy,
+        "{:?}",
+        next.messages
+    );
+    let next_ids = fixture
+        .runtime
+        .applied_containers(&scoped, &fixture.cancellation)
+        .await
+        .unwrap();
+    assert_ne!(next_ids.applied, captured.applied);
+    sqlx::query("UPDATE stacks SET lastappliedcontainers=$2 WHERE id=$1")
+        .bind(scoped.stack_id)
+        .bind(&next_ids.applied)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let other_name = format!("{}_other", fixture.project_name);
     fixture
         .docker
@@ -233,7 +300,10 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
 #[ignore = "requires the workload fixture and a Docker daemon already initialized as a Swarm manager"]
 async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
     let fixture = Fixture::new("DockerSwarm").await;
-    let source = fixture.source();
+    let mut source = fixture.source();
+    source.files[0]
+        .content
+        .extend_from_slice(b"    volumes: [data:/data]\nvolumes: { data: {} }\n");
     let applied = fixture
         .runtime
         .apply(&fixture.claim(), &source, &[], &fixture.cancellation, None)
@@ -246,6 +316,31 @@ async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
         applied.messages
     );
 
+    let mut automatic = fixture.claim();
+    let ids = fixture
+        .runtime
+        .applied_containers(&automatic, &fixture.cancellation)
+        .await
+        .unwrap();
+    assert_eq!(ids.applied.len(), 1);
+    sqlx::query("UPDATE stacks SET lastappliedcontainers=$2 WHERE id=$1")
+        .bind(fixture.stack_id)
+        .bind(&ids.applied)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    automatic.actor_id = citadel_identity::SYSTEM_ACTOR_ID;
+    let next = fixture
+        .runtime
+        .apply(&automatic, &source, &[], &fixture.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        next.status,
+        citadel_stacks::StackReleaseStatus::Healthy,
+        "{:?}",
+        next.messages
+    );
     let services = fixture.docker.list_swarm_services().await.unwrap();
     assert!(services.iter().any(|service| {
         service.spec.get("Name").and_then(serde_json::Value::as_str)
@@ -371,11 +466,7 @@ impl Fixture {
             persist_manager_snapshot(&pool, &snapshot).await;
         }
         let release_id = Uuid::now_v7();
-        sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid,controlstate,rowversion) VALUES($1,$2,$3,'WebEditor','{}','{}',$4,'Processing',1)")
-            .bind(stack_id).bind(&project_name).bind(Uuid::from_u128(1)).bind(release_id).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,'{}',$4,'Applying','1')")
-            .bind(release_id).bind(Uuid::from_u128(1)).bind(platform_id).bind(stack_id).execute(&pool).await.unwrap();
-        Self {
+        let fixture = Self {
             pool,
             docker,
             runtime,
@@ -386,7 +477,16 @@ impl Fixture {
             project_name,
             platform_type,
             image,
-        }
+        };
+        let spec = fixture.spec();
+        sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid,controlstate,rowversion) VALUES($1,$2,$3,'WebEditor',$5,$6,$4,'Processing',1)")
+            .bind(stack_id).bind(&fixture.project_name).bind(Uuid::from_u128(1)).bind(release_id)
+            .bind(citadel_stacks::StackDriftPolicy::default().to_storage_value().unwrap())
+            .bind(citadel_stacks::StackUpdateState::new(&spec).to_storage_value().unwrap())
+            .execute(&fixture.pool).await.unwrap();
+        sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,$5,$4,'Applying','1')")
+            .bind(release_id).bind(Uuid::from_u128(1)).bind(platform_id).bind(stack_id).bind(spec.to_storage_value().unwrap()).execute(&fixture.pool).await.unwrap();
+        fixture
     }
 
     fn spec(&self) -> StackSpec {

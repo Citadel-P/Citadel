@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EventRefresh {
     Platform,
+    HostUpdates,
     Resource(ReconciliationScope),
     Swarm,
 }
@@ -49,7 +50,7 @@ impl<'a> ResourceCollector<'a> {
     /// Composition boundary for callers which own a complete adapter.
     pub fn for_scope(runtime: &'a dyn PlatformInventoryPort, scope: EventRefresh) -> Self {
         match scope {
-            EventRefresh::Platform => Self::Platform(runtime),
+            EventRefresh::Platform | EventRefresh::HostUpdates => Self::Platform(runtime),
             EventRefresh::Resource(ReconciliationScope::Containers) => Self::Containers(runtime),
             EventRefresh::Resource(ReconciliationScope::Images) => Self::Images(runtime),
             EventRefresh::Resource(ReconciliationScope::Networks) => Self::Networks(runtime),
@@ -127,7 +128,7 @@ impl ResourceInventory {
 impl EventRefresh {
     pub fn projection_kind(self) -> Option<super::ProjectionKind> {
         match self {
-            Self::Platform => Some(super::ProjectionKind::Platform),
+            Self::Platform | Self::HostUpdates => Some(super::ProjectionKind::Platform),
             Self::Resource(ReconciliationScope::Networks) => Some(super::ProjectionKind::Networks),
             Self::Resource(ReconciliationScope::Volumes) => Some(super::ProjectionKind::Volumes),
             Self::Resource(ReconciliationScope::Containers) => {

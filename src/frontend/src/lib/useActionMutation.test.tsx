@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { toast } from 'sonner';
 import { useActionMutation, useHTTPErrorHandler } from '@/lib/hooks';
@@ -52,5 +52,32 @@ it('clears the progress toast after a slow success and shows none for a fast one
   await waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(loading).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it('replaces progress with one warning containing each remediation after a confirmed start', async () => {
+  const { loading, error } = spies();
+  const warning = vi.spyOn(toast, 'warning').mockClear();
+  const remedies = ['Use --cgroupns=private.', 'Use --security-opt=no-new-privileges.'];
+  respond(
+    () =>
+      HttpResponse.json({
+        operationId: 'op',
+        policyFindings: [
+          { resourceId: 'd1', violations: remedies.map((message) => ({ message, affectedMembers: 1 })) },
+        ],
+      }),
+    700,
+  );
+  const { user } = renderCitadel(<Probe />);
+  await user.click(screen.getByRole('button', { name: 'Run' }));
+  await waitFor(() => expect(warning).toHaveBeenCalledOnce());
+  const [title, options] = warning.mock.calls[0];
+  expect(title).toBe('Deployment started with 2 policy violations.');
+  expect(options?.id).toBe(loading.mock.calls[0][1]?.id);
+  if (typeof options?.description === 'function') throw new Error('Expected inline details');
+  render(<>{options?.description}</>);
+  await user.click(screen.getByText('View details'));
+  for (const remedy of remedies) expect(screen.getByText(remedy)).toBeVisible();
   expect(error).not.toHaveBeenCalled();
 });

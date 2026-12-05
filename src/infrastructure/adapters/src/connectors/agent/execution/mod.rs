@@ -128,18 +128,20 @@ impl AgentExecutionClient {
         Ok(info.agent_runtime_image)
     }
 
-    pub async fn verify_bind_sources(
+    pub async fn verify_deployment_admission(
         &self,
         sources: Vec<String>,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
-        let req = citadel_contracts::citadel::deployments::v1::VerifyBindSourcesRequest { sources };
+        let req = citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest {
+            sources,
+        };
         match self {
-            Self::Direct(client) => client.verify_bind_sources(req, cancellation).await,
+            Self::Direct(client) => client.verify_deployment_admission(req, cancellation).await,
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::DeploymentVerifyBindSources,
+                    EdgeCommandKind::DeploymentVerifyAdmission,
                     req,
                     cancellation,
                 )
@@ -158,7 +160,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 let response = unary(
                     session,
-                    EdgeCommandKind::DeploymentApply,
+                    EdgeCommandKind::DeploymentApplyWithAdmission,
                     crate::connectors::agent::client::workloads::deployment_request(command),
                     cancellation,
                 )

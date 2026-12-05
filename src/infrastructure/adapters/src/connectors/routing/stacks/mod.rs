@@ -139,6 +139,33 @@ impl StackRuntimeRouter {
         .await
     }
 
+    async fn containers_with_label(
+        &self,
+        platform_id: Uuid,
+        label: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<citadel_platforms::RuntimeContainerSummary>, StackError> {
+        let target = self.platform(platform_id).await?;
+        Ok(
+            if target.connector == citadel_platforms::ConnectorKind::Local {
+                let filters = serde_json::json!({ "label": [label] }).to_string();
+                self.docker
+                    .list_containers_filtered(true, Some(&filters))
+                    .await
+                    .map_err(runtime_io)?
+                    .into_iter()
+                    .map(citadel_docker::client::runtime::map_container)
+                    .collect()
+            } else {
+                self.agent_for(&target, cancellation)
+                    .await?
+                    .list_containers_by_label(label, cancellation)
+                    .await
+                    .map_err(agent_error)?
+            },
+        )
+    }
+
     async fn snapshot(
         &self,
         platform_id: Uuid,
@@ -150,23 +177,9 @@ impl StackRuntimeRouter {
             StackOrchestrationMode::DockerCompose => {
                 // Read live state: inventory may lag immediately after an apply.
                 let label = format!("com.docker.compose.project={project}");
-                let target = self.platform(platform_id).await?;
-                let containers = if target.connector == citadel_platforms::ConnectorKind::Local {
-                    let filters = serde_json::json!({ "label": [label] }).to_string();
-                    self.docker
-                        .list_containers_filtered(true, Some(&filters))
-                        .await
-                        .map_err(runtime_io)?
-                        .into_iter()
-                        .map(citadel_docker::client::runtime::map_container)
-                        .collect()
-                } else {
-                    self.agent_for(&target, cancellation)
-                        .await?
-                        .list_containers_by_label(&label, cancellation)
-                        .await
-                        .map_err(agent_error)?
-                };
+                let containers = self
+                    .containers_with_label(platform_id, &label, cancellation)
+                    .await?;
                 Ok(compose_snapshot(containers, project))
             }
             StackOrchestrationMode::DockerSwarm => {
@@ -186,10 +199,12 @@ impl StackRuntimeRouter {
         stack: Uuid,
         actor: Uuid,
         ids: &[String],
+        operation: Uuid,
+        action: &str,
         cancel: &CancellationToken,
-    ) -> Result<(), StackError> {
+    ) -> Result<Vec<citadel_platforms::containers::ContainerPolicyFindings>, StackError> {
         if ids.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let (revision, admission) =
             crate::persistence::postgres::platforms::security::execution_admission(
@@ -219,35 +234,23 @@ impl StackRuntimeRouter {
                 .map_err(agent_error)?
             {
                 if let Some(reason) = decision.denial {
-                    findings.truncate(63);
-                    findings.push("Container start or resume denied. Review the container settings against the Platform policy.".into());
                     crate::persistence::postgres::platforms::security::record_workload_check(
-                        &self.pool,
-                        platform,
-                        citadel_primitives::ResourceType::Stack,
-                        stack,
-                        revision,
-                        started,
-                        (&findings, &[], false),
-                    )
-                    .await
-                    .map_err(storage)?;
+                        &self.pool, platform, citadel_primitives::ResourceType::Stack, stack, revision, started,
+                        (&["Container start or resume denied. Review the container settings against the Platform policy.".into()], &[], Some(&[]), None),
+                    ).await.map_err(storage)?;
                     return Err(StackError::RuntimeRejected(reason));
                 }
-                findings.extend(decision.findings.into_iter().take(64 - findings.len()));
+                findings.push((decision.id, decision.findings));
             }
         }
-        crate::persistence::postgres::platforms::security::record_workload_check(
-            &self.pool,
-            platform,
-            citadel_primitives::ResourceType::Stack,
-            stack,
-            revision,
-            started,
-            (&findings, &[], false),
+        if admission.policy.mode == citadel_platforms::security::PolicyMode::Disabled {
+            return Ok(Vec::new());
+        }
+        crate::persistence::postgres::platforms::containers::admission::record_stack(
+            &self.pool, operation, stack, actor, platform, action, findings, revision, started,
         )
         .await
-        .map_err(storage)
+        .map_err(agent_error)
     }
 
     async fn compose_container_ids(
@@ -339,9 +342,7 @@ impl StackRuntime for StackRuntimeRouter {
             if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
                 admission.worker_volumes = self.worker_volumes(claim, source, cancellation).await?;
             }
-            if claim.actor_id == citadel_identity::SYSTEM_ACTOR_ID
-                && claim.platform_type != citadel_platforms::PlatformKind::DockerSwarm
-            {
+            if claim.actor_id == citadel_identity::SYSTEM_ACTOR_ID {
                 admission.stack_storage = Some(
                     crate::persistence::postgres::stacks::runtime_inventory::storage_continuity(
                         &self.pool, claim,
@@ -406,6 +407,7 @@ impl StackRuntime for StackRuntimeRouter {
                 }
             }
             if checked {
+                let services = result.policy_findings();
                 // The runtime has already acted. A reporting failure must not
                 // turn a completed apply into an ambiguous retry.
                 if let Err(e) =
@@ -416,7 +418,13 @@ impl StackRuntime for StackRuntimeRouter {
                         claim.stack_id,
                         revision,
                         checked_at,
-                        (&findings, &requests, claim.service_names.is_empty()),
+                        (
+                            &findings,
+                            &requests,
+                            (!claim.service_names.is_empty())
+                                .then_some(claim.service_names.as_slice()),
+                            Some(&services),
+                        ),
                     )
                     .await
                 {
@@ -616,8 +624,9 @@ impl StackRuntime for StackRuntimeRouter {
         &'a self,
         claim: &'a citadel_stacks::StackStateClaim,
         action: StackAction,
+        operation: Uuid,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::PreparedStackState, StackError>> {
         Box::pin(async move {
             if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
                 return Err(StackError::Validation(
@@ -630,7 +639,7 @@ impl StackRuntime for StackRuntimeRouter {
             if ids.is_empty() {
                 return Err(StackError::NotFound);
             }
-            if matches!(
+            let findings = if matches!(
                 action,
                 StackAction::Start | StackAction::Restart | StackAction::Resume
             ) {
@@ -639,11 +648,15 @@ impl StackRuntime for StackRuntimeRouter {
                     claim.stack_id,
                     claim.actor_id,
                     &ids,
+                    operation,
+                    &format!("{action:?}"),
                     cancel,
                 )
-                .await?;
-            }
-            Ok(ids)
+                .await?
+            } else {
+                Vec::new()
+            };
+            Ok(citadel_stacks::PreparedStackState { ids, findings })
         })
     }
 
@@ -712,6 +725,58 @@ impl StackRuntime for StackRuntimeRouter {
         self.group_snapshot(platform, projects, cancel).boxed()
     }
 
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::AppliedStackContainers, StackError>> {
+        async move {
+            let swarm = claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm;
+            let namespace = if swarm {
+                "com.docker.stack.namespace"
+            } else {
+                "com.docker.compose.project"
+            };
+            let label = format!("{namespace}={}", claim.project_name);
+            let containers = self
+                .containers_with_label(claim.platform_id, &label, cancellation)
+                .await?;
+            let stack = claim.stack_id.to_string();
+            let release = claim.release_id.to_string();
+            let mut observed = Vec::new();
+            let mut applied = Vec::new();
+            let prefix = format!("{}_", claim.project_name);
+            for c in containers {
+                if c.id.is_empty() || c.labels.get(namespace) != Some(&claim.project_name) {
+                    continue;
+                }
+                let service = if swarm {
+                    c.labels
+                        .get("com.docker.swarm.service.name")
+                        .and_then(|n| n.strip_prefix(&prefix))
+                } else {
+                    c.labels
+                        .get("com.docker.compose.service")
+                        .map(String::as_str)
+                };
+                if c.labels.get("com.citadel.stack-id") == Some(&stack)
+                    && c.labels.get("com.citadel.release-id") == Some(&release)
+                    && service.is_some_and(|s| {
+                        claim.service_names.is_empty() || claim.service_names.iter().any(|n| n == s)
+                    })
+                    && (!swarm || (c.is_swarm_task && c.state == "running"))
+                {
+                    applied.push(c.id.clone());
+                }
+                observed.push(c.id);
+            }
+            observed.sort_unstable();
+            applied.sort_unstable();
+            Ok(citadel_stacks::AppliedStackContainers { observed, applied })
+        }
+        .boxed()
+    }
+
     fn runtime_snapshot<'a>(
         &'a self,
         platform_id: Uuid,
@@ -753,8 +818,21 @@ impl StackRuntime for StackRuntimeRouter {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            self.check_existing(platform_id, stack_id, actor, &ids, cancellation)
+            let findings = self
+                .check_existing(
+                    platform_id,
+                    stack_id,
+                    actor,
+                    &ids,
+                    Uuid::now_v7(),
+                    "Repair",
+                    cancellation,
+                )
                 .await?;
+            let mut findings: std::collections::BTreeMap<_, _> = findings
+                .into_iter()
+                .map(|check| (check.docker_id, check.violations))
+                .collect();
             let mut actions = Vec::new();
             for drift in drifts {
                 let selected = match drift {
@@ -837,12 +915,10 @@ impl StackRuntime for StackRuntimeRouter {
                             .await
                             .map_err(agent_error)
                     };
-                    actions.push(reconciliation_action(
-                        container_id,
-                        service_name,
-                        action_type,
-                        result,
-                    ));
+                    let mut action =
+                        reconciliation_action(container_id, service_name, action_type, result);
+                    action.policy_findings = findings.remove(container_id).unwrap_or_default();
+                    actions.push(action);
                 }
             }
             Ok(actions)
@@ -1126,6 +1202,7 @@ fn reconciliation_action(
         container_id: container_id.to_owned(),
         service_name: service_name.to_owned(),
         action,
+        policy_findings: Vec::new(),
         succeeded: result.is_ok(),
         error_message: result.err().map(|error| error.to_string()),
     }

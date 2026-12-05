@@ -3,7 +3,7 @@ import { LimitExceptions, exceptionLimit } from './limit-exceptions';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useState } from 'react';
-import { BookOpen, ClipboardList, Server, ShieldCheck } from 'lucide-react';
+import { BookOpen, ClipboardList, ScanSearch, Server, ShieldCheck, ShieldOff } from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { DetailSection } from '@/components/custom/resource-detail';
@@ -22,7 +22,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { Button } from '@/components/ui/button';
 import { ResourceLimitInput, SecurityRuleRow } from './security-fields';
 import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect, type DescribedOption } from '@/components/custom/described-select';
 import Loader from '@/components/ui/loader';
 import { Timestamp } from '@/components/custom/timestamp';
 
@@ -86,6 +86,30 @@ const modeDescription: Record<PlatformPolicyMode, string> = {
   Evaluate: 'Reports configurable rule violations during workload operations.',
   Disabled: 'Skips configurable rules. Engine sockets and protected Citadel storage stay restricted.',
 };
+
+const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
+  {
+    value: PlatformPolicyMode.Evaluate,
+    label: 'Evaluate',
+    icon: ScanSearch,
+    description:
+      'Checks the workload, records any policy violations, and lets the operation proceed. Use this to see what Enforced would block.',
+  },
+  {
+    value: PlatformPolicyMode.Enforced,
+    label: 'Enforced',
+    icon: ShieldCheck,
+    description:
+      'Checks the workload and blocks the operation if it violates a rule. A valid exception can allow a specific workload to exceed a limit.',
+  },
+  {
+    value: PlatformPolicyMode.Disabled,
+    label: 'Disabled',
+    icon: ShieldOff,
+    description:
+      'Skips the configurable policy checks. Ordinary permissions and built-in safeguards, such as protection for the Docker socket and Citadel’s own storage, still apply.',
+  },
+];
 
 type WorkloadKind = 'Deployment' | 'Stack' | 'SwarmService';
 
@@ -219,6 +243,7 @@ function Protections({
   const matches = (rules: PlatformProtection[]) =>
     configurableRules.every((rule) => policy.protections.includes(rule) === rules.includes(rule));
   const baseline = matches(standard) ? 'standard' : matches(strict) ? 'strict' : '';
+  const selectedMode = modeOptions.find((option) => option.value === policy.mode);
   return (
     <DetailSection
       title="Workload protections"
@@ -228,24 +253,17 @@ function Protections({
           <span aria-hidden="true" className="text-xs text-muted-foreground">
             Policy mode
           </span>
-          <Select
-            disabled={!settings.canManage || isPending}
+          <DescribedSelect
             value={policy.mode}
-            onValueChange={(value) => change({ mode: value as PlatformPolicyMode })}>
-            <SelectTrigger
-              aria-label="Policy mode"
-              aria-describedby="platform-security-mode-description"
-              className="w-30 shadow-none">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.values(PlatformPolicyMode).map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {mode}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onValueChange={(mode) => change({ mode })}
+            options={modeOptions}
+            disabled={!settings.canManage || isPending}
+            aria-label="Policy mode"
+            aria-describedby="platform-security-mode-description"
+            className="w-36 shadow-none"
+            contentClassName="w-96"
+            align="end"
+          />
         </div>
       }
       footer={
@@ -281,7 +299,7 @@ function Protections({
       }>
       <fieldset disabled={!settings.canManage || isPending} className="@container min-w-0 space-y-4">
         <p id="platform-security-mode-description" className="sr-only">
-          {modeDescription[policy.mode]}
+          {selectedMode?.description ?? modeDescription[policy.mode]}
         </p>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2.5">
           <div className="min-w-0">

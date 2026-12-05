@@ -121,6 +121,29 @@ describe('TaskSheet activity details', () => {
     expect(screen.getByText(reason)).toBeVisible();
   });
 
+  it.each([
+    ['Deployment', 'DeploymentPolicyEvaluated'],
+    ['Stack', 'StackPolicyEvaluated'],
+  ] as const)('shows the saved %s outcome and each remedy in Activity details', (resourceType, eventType) => {
+    const findings = ['Use a private cgroup namespace.', 'Enable no-new-privileges.'];
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType,
+      eventType,
+      info: {
+        $type: eventType,
+        action: 'Restart',
+        outcome: 'Command completed',
+        operation_id: '98e6956e-fce7-4565-9541-e8c61366ec94',
+        revision: 1,
+        findings,
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Command completed')).toBeVisible();
+    for (const remedy of findings) expect(screen.getByText(remedy)).toBeVisible();
+  });
+
   it('compares the recorded platform protections before and after a mode change', () => {
     const previous = {
       mode: 'Evaluate',

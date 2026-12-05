@@ -4,7 +4,10 @@ use citadel_activities::ActivityEventInfo;
 use citadel_deployments::DeploymentStatus;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
-    containers::{ContainerAction, ContainerClaim, ContainerCompletion, ContainerStatePatch},
+    containers::{
+        ContainerAction, ContainerClaim, ContainerCompletion, ContainerCompletionEvidence,
+        ContainerStatePatch,
+    },
 };
 use citadel_stacks::StackReleaseStatus;
 use sqlx::{PgPool, Row};
@@ -14,6 +17,7 @@ pub(super) async fn finish(
     pool: &PgPool,
     claim: Uuid,
     selection: Option<&ContainerClaim>,
+    evidence: ContainerCompletionEvidence,
 ) -> Result<ContainerCompletion, RuntimeCapabilityError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     if let Some(selection) =
@@ -50,6 +54,23 @@ pub(super) async fn finish(
     };
     let deployment_ids: Vec<Uuid> = deployments.iter().map(|r| r.get("id")).collect();
     let stack_ids: Vec<Uuid> = stacks.iter().map(|r| r.get("id")).collect();
+    let outcome = match evidence {
+        ContainerCompletionEvidence::Clean => None,
+        ContainerCompletionEvidence::AcknowledgedWithFindings => Some("Command completed"),
+        ContainerCompletionEvidence::Reconciled => {
+            Some("Runtime state reconciled after interruption")
+        }
+    };
+    if let Some(outcome) = outcome {
+        let owners: Vec<_> = deployment_ids.iter().chain(&stack_ids).copied().collect();
+        if !owners.is_empty() {
+            crate::persistence::postgres::activities::store::record_policy_outcome(
+                &mut tx, &owners, claim, outcome,
+            )
+            .await
+            .map_err(storage)?;
+        }
+    }
     // Include unselected siblings when deriving a parent's final status. Match
     // event reconciliation's preference for the latest surviving Deployment row.
     let containers = if deployment_ids.is_empty() && stack_ids.is_empty() {

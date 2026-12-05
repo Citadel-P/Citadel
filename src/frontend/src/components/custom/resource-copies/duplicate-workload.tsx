@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead } from '@/lib/hooks';
 import { copyDataDisabledReason } from './duplicate-actions';
 import { useResourceCopyGroup } from './useResourceCopyGroup';
@@ -341,36 +342,35 @@ export function DuplicateWorkload({
                     )}
                     <div className="space-y-2">
                       <Label htmlFor={`copy-data-mode-${sourceId}`}>Data source</Label>
-                      <Select
+                      <DescribedSelect
+                        id={`copy-data-mode-${sourceId}`}
                         value={dataMode}
                         disabled={busy}
                         onValueChange={(value) => {
-                          setDataMode(value as ResourceCopyDataMode);
+                          setDataMode(value);
                           setPreview(undefined);
                           setSelections({});
                           setConsistencyAcknowledged(false);
-                        }}>
-                        <SelectTrigger id={`copy-data-mode-${sourceId}`} className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem
-                            value={ResourceCopyDataMode.CurrentData}
-                            disabled={
-                              crossPlatform || (Boolean(destinationNode) && nodeId !== targetCatalog?.sourceNodeId)
-                            }>
-                            Copy current data
-                          </SelectItem>
-                          <SelectItem value={ResourceCopyDataMode.ExistingBackup}>Use an existing backup</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">
-                        {currentData
-                          ? 'Take a temporary snapshot and restore it into new volumes. No backup policy or repository is required.'
-                          : crossPlatform
-                            ? 'Cross-platform copies use existing backups in an S3-compatible repository reachable from the destination.'
-                            : 'Restore an available backup for each volume. You need permission to restore the selected backups.'}
-                      </p>
+                        }}
+                        options={[
+                          {
+                            value: ResourceCopyDataMode.CurrentData,
+                            label: 'Copy current data',
+                            description:
+                              'Take a temporary snapshot and restore it into new volumes. No backup policy or repository is required.',
+                            disabled:
+                              crossPlatform || (Boolean(destinationNode) && nodeId !== targetCatalog?.sourceNodeId),
+                          },
+                          {
+                            value: ResourceCopyDataMode.ExistingBackup,
+                            label: 'Use an existing backup',
+                            description: crossPlatform
+                              ? 'Cross-platform copies use existing backups in an S3-compatible repository reachable from the destination.'
+                              : 'Restore an available backup for each volume. You need permission to restore the selected backups.',
+                          },
+                        ]}
+                        className="w-full"
+                      />
                     </div>
                     <p className="text-muted-foreground">
                       Standalone platforms copy to Standalone; Swarm platforms copy to Swarm. Current data can only be

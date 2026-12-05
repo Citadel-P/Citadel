@@ -120,6 +120,19 @@ impl WorkloadPolicy {
         memory: Option<i64>,
         support: &crate::DockerSecurityObservation,
     ) -> Vec<String> {
+        self.limit_checks(cpu, memory, Some(support))
+    }
+
+    pub fn limit_bounds(&self, cpu: Option<i64>, memory: Option<i64>) -> Vec<String> {
+        self.limit_checks(cpu, memory, None)
+    }
+
+    fn limit_checks(
+        &self,
+        cpu: Option<i64>,
+        memory: Option<i64>,
+        support: Option<&crate::DockerSecurityObservation>,
+    ) -> Vec<String> {
         let mut findings = Vec::new();
         if self.mode == PolicyMode::Disabled || !self.restrict_limits {
             return findings;
@@ -129,14 +142,14 @@ impl WorkloadPolicy {
                 "CPU",
                 self.max_nano_cpus,
                 cpu,
-                support.cpu_cfs_quota,
+                support.and_then(|s| s.cpu_cfs_quota),
                 cpu_limit as fn(i64) -> String,
             ),
             (
                 "memory",
                 self.max_memory_bytes,
                 memory,
-                support.memory_limit,
+                support.and_then(|s| s.memory_limit),
                 memory_limit,
             ),
         ] {
@@ -145,7 +158,7 @@ impl WorkloadPolicy {
                 (Some(false), _) => format!(
                     "The target reports that it cannot enforce a {resource} limit. Select a target that supports this limit."
                 ),
-                (None, _) => format!(
+                (None, _) if support.is_some() => format!(
                     "Citadel could not verify {resource} limit support on the target. Check the target daemon and workload placement."
                 ),
                 (_, Some(value)) if value > maximum => format!(
@@ -279,8 +292,8 @@ pub enum PolicyError {
     NotFound,
     #[error("The Platform protections changed. Review the current policy and try again.")]
     Conflict,
-    #[error("A Stack is applying. Retry the security change when the operation finishes.")]
-    ApplyingStack,
+    #[error("A workload is applying. Retry the security change when the operation finishes.")]
+    ApplyingWorkload,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("Platform security storage failed: {0}")]
@@ -382,7 +395,7 @@ pub trait PlatformSecurityRepository: Send + Sync {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkloadAdmission {
-    /// Immutable container identities from the last successful full Compose apply.
+    /// Immutable container identities recorded after successful applies on this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_storage: Option<StackStorageContinuity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

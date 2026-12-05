@@ -59,7 +59,10 @@ impl DeploymentRuntime for RecordingRuntime {
         _actor: Uuid,
         _command: &'a mut citadel_deployments::RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<Vec<citadel_deployments::DeploymentAdmissionMessage>, DeploymentError>,
+    > {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn image_content_changed<'a>(

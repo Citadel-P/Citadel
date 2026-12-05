@@ -136,10 +136,44 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         store
             .replace_policy(platform, 0, actor, policy.clone())
             .await,
-        Err(PolicyError::ApplyingStack)
+        Err(PolicyError::ApplyingWorkload)
     ));
     sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
         .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deployment = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,'Applying deployment',$2,'{}','Applying','Processing',$3)")
+        .bind(deployment).bind(platform).bind(actor).execute(&pool).await.unwrap();
+    let target = WorkloadTarget {
+        platform,
+        kind: ResourceType::Deployment,
+        id: deployment,
+    };
+    let change = ExceptionChange::Grant {
+        allowance: LimitAllowance {
+            metric: LimitMetric::Memory,
+            maximum: Some(2048),
+            host_request: None,
+            service: None,
+            expires_at: None,
+        },
+        reason: "Pending resize".into(),
+        principal: None,
+    };
+    assert!(matches!(
+        store.change_exception(target, actor, 0, change).await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
+    assert!(matches!(
+        store
+            .replace_policy(platform, 0, actor, policy.clone())
+            .await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
+    sqlx::query("UPDATE deployments SET controlstate='Idle',status='Healthy' WHERE id=$1")
+        .bind(deployment)
         .execute(&pool)
         .await
         .unwrap();

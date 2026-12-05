@@ -204,6 +204,7 @@ message SwarmServiceMutationResponse {
   repeated string warnings = 2;
   optional bool admissionAccepted = 3;
   repeated string admissionFindings = 4;
+  repeated string admissionNotices = 5;
 }
 message SwarmResourceCreateResponse { string resourceId = 1; }
 

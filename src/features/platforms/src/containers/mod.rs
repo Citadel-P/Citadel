@@ -16,6 +16,25 @@ pub use coordination::{
     ContainerOperationCoordinator, EVENT_CONFIRMATION_WINDOW, OperationRegistration,
 };
 
+#[derive(Debug, Clone)]
+pub struct ContainerPolicyFindings {
+    pub workload_id: Option<Uuid>,
+    pub workload_name: Option<String>,
+    pub docker_id: String,
+    pub container_id: Uuid,
+    pub platform_id: Uuid,
+    pub policy_revision: i64,
+    pub evaluated_at: chrono::DateTime<chrono::Utc>,
+    pub service: Option<String>,
+    pub violations: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct ContainerActionOutcome {
+    pub operation_id: Uuid,
+    pub findings: Vec<ContainerPolicyFindings>,
+}
+
 #[derive(Debug, Default)]
 pub struct ContainerCompletion {
     pub deployment_ids: Vec<Uuid>,
@@ -174,10 +193,18 @@ pub fn container_batch_result(
     ))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum ContainerCompletionEvidence {
+    Clean,
+    AcknowledgedWithFindings,
+    Reconciled,
+}
+
 pub trait ContainerRepository: Send + Sync {
     fn finish_claim<'a>(
         &'a self,
         claim: &'a ContainerClaim,
+        _evidence: ContainerCompletionEvidence,
     ) -> BoxFuture<'a, Result<ContainerCompletion, RuntimeCapabilityError>> {
         self.finish_committed(claim.operation_id)
     }
@@ -284,17 +311,18 @@ pub trait ContainerMutationRuntime: Send + Sync {
     fn mutate_batch<'a>(
         &'a self,
         actor: citadel_primitives::ActorId,
+        _operation_id: Option<Uuid>,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ContainerBatchError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             for target in targets {
                 self.mutate(actor, target, action, cancellation)
                     .await
                     .map_err(ContainerBatchError::Uncertain)?;
             }
-            Ok(())
+            Ok(Vec::new())
         })
     }
 
@@ -376,7 +404,7 @@ impl ContainerMutationService {
         administrator: bool,
         ids: Vec<String>,
         action: ContainerAction,
-    ) -> Result<(), RuntimeCapabilityError> {
+    ) -> Result<ContainerActionOutcome, RuntimeCapabilityError> {
         self.execute_selection(
             actor,
             administrator,
@@ -394,7 +422,7 @@ impl ContainerMutationService {
         administrator: bool,
         ids: Vec<Uuid>,
         action: ContainerAction,
-    ) -> Result<(), RuntimeCapabilityError> {
+    ) -> Result<ContainerActionOutcome, RuntimeCapabilityError> {
         if ids.iter().any(Uuid::is_nil) || matches!(action, ContainerAction::Delete(_)) {
             return Err(error(
                 RuntimeErrorKind::InvalidRequest,
@@ -429,6 +457,7 @@ impl ContainerMutationService {
             cancellation,
         )
         .await
+        .map(|_| ())
     }
 
     async fn execute_selection(
@@ -439,7 +468,7 @@ impl ContainerMutationService {
         action: ContainerAction,
         selection: ContainerSelectionKind,
         cancellation: CancellationToken,
-    ) -> Result<(), RuntimeCapabilityError> {
+    ) -> Result<ContainerActionOutcome, RuntimeCapabilityError> {
         if ids.is_empty()
             || ids.len() > MAX_CONTAINER_BATCH
             || ids.iter().any(|id| !valid_container_id(id))
@@ -502,16 +531,17 @@ impl ContainerMutationService {
                     // and persist them now; retain the claim for read-only recovery.
                     let mutation = service
                         .runtime
-                        .mutate_batch(actor, &claim.targets, action, &cancellation)
+                        .mutate_batch(actor, Some(claim.operation_id), &claim.targets, action, &cancellation)
                         .await;
                     let mutation = match mutation {
                         Err(rejected @ ContainerBatchError::BeforeDispatch { .. }) => return Err(rejected),
                         Err(ContainerBatchError::Uncertain(error)) => Err(error),
-                        Ok(()) => Ok(()),
+                        Ok(findings) => Ok(findings),
                     };
                     let verification = service.verify(&claim, registration.as_mut(), &cancellation).await;
                     match (mutation, verification) {
-                        (Ok(()), result) | (result, Ok(())) => result,
+                        (Ok(findings), Ok(())) => Ok(findings),
+                        (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
                         (Err(mutation), Err(verification)) => Err(error(
                             mutation.kind,
                             &format!("Mutation: {mutation}; verification: {verification}"),
@@ -527,7 +557,7 @@ impl ContainerMutationService {
                     }),
                 };
                 cancellation.cancel();
-                match result {
+                let findings = match result {
                     Err(ContainerBatchError::BeforeDispatch { target_id, reason }) => {
                         tokio::time::timeout(Duration::from_secs(5), service.store.release_rejected(&claim, action, target_id.map(|id| (id, reason.message.as_str()))))
                             .await
@@ -536,12 +566,12 @@ impl ContainerMutationService {
                         return Err(reason);
                     }
                     Err(ContainerBatchError::Uncertain(error)) => return Err(error),
-                    Ok(()) => {}
-                }
+                    Ok(findings) => findings,
+                };
 
                 let completion = tokio::time::timeout(
                     Duration::from_secs(5),
-                    service.store.finish_claim(&claim),
+                    service.store.finish_claim(&claim, if findings.is_empty() { ContainerCompletionEvidence::Clean } else { ContainerCompletionEvidence::AcknowledgedWithFindings }),
                 )
                 .await
                 .map_err(|_| {
@@ -558,7 +588,7 @@ impl ContainerMutationService {
                     ContainerMutationNotice::Completed,
                     &completion.container_patches,
                 );
-                Ok(())
+                Ok(ContainerActionOutcome { operation_id: claim.operation_id, findings })
             }
             .await;
             // If the caller disconnected, the process owner still observes errors
@@ -653,7 +683,10 @@ impl ContainerMutationService {
                 if cancellation.is_cancelled() {
                     return Err(error(RuntimeErrorKind::Unavailable, "Recovery canceled."));
                 }
-                let completion = self.store.finish_claim(&claim).await?;
+                let completion = self
+                    .store
+                    .finish_claim(&claim, ContainerCompletionEvidence::Reconciled)
+                    .await?;
                 let mut finished = claim.clone();
                 finished.deployment_ids = completion.deployment_ids;
                 finished.stack_ids = completion.stack_ids;

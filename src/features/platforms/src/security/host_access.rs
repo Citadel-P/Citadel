@@ -40,6 +40,26 @@ impl WorkloadAdmission {
         image: &str,
         config: &serde_json::Value,
     ) -> Option<HostRequest> {
+        // The image fingerprint cannot attest to executable content supplied by other volume writers.
+        let has_volume = if service.is_some() {
+            config["volumes_from"]
+                .as_array()
+                .is_some_and(|sources| !sources.is_empty())
+                || config["volumes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|m| m["type"] == "volume")
+        } else {
+            config["HostConfig"]["Mounts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|m| m["Type"] == "volume")
+        };
+        if has_volume {
+            return None;
+        }
         let key = self.review_key?;
         if !super::immutable_image(image) {
             return None;
@@ -69,5 +89,48 @@ impl WorkloadAdmission {
                 && grant.metric == request.metric
                 && grant.expires_at.is_none_or(|end| end > Utc::now())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn host_approval_excludes_shared_volume_content_even_when_mounted_read_only() {
+        let admission = WorkloadAdmission {
+            review_key: Some(uuid::Uuid::now_v7()),
+            ..Default::default()
+        };
+        let image = format!("sha256:{}", "a".repeat(64));
+        for (service, config) in [
+            (
+                None,
+                json!({"HostConfig":{"Mounts":[{"Type":"volume","ReadOnly":true}]}}),
+            ),
+            (
+                Some("web"),
+                json!({"volumes":[{"type":"volume","read_only":true}]}),
+            ),
+            (Some("web"), json!({"volumes_from":["writer"]})),
+        ] {
+            assert!(
+                admission
+                    .host_request(LimitMetric::HostNetwork, service, "host", &image, &config)
+                    .is_none()
+            );
+            assert!(
+                admission
+                    .host_request(
+                        LimitMetric::HostNetwork,
+                        service,
+                        "host",
+                        &image,
+                        &json!({})
+                    )
+                    .is_some()
+            );
+        }
     }
 }

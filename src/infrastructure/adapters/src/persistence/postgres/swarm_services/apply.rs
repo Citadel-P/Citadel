@@ -105,7 +105,11 @@ impl PostgresSwarmServiceRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let changed = sqlx::query(
-                "UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Accepted',observeddockerversion=$4,warnings=$5,rowversion=rowversion+1,updatedat=$6 WHERE id=$1 AND operationid=$2 AND operationstate='PendingAcceptance'",
+                "UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Accepted',observeddockerversion=$4,
+                 warnings=(SELECT COALESCE(jsonb_agg(message ORDER BY first_seen),'[]'::jsonb) FROM (
+                     SELECT message,min(pos) AS first_seen FROM jsonb_array_elements_text(COALESCE(warnings,'[]'::jsonb) || $5::jsonb)
+                     WITH ORDINALITY AS items(message,pos) GROUP BY message
+                 ) merged),rowversion=rowversion+1,updatedat=$6 WHERE id=$1 AND operationid=$2 AND operationstate='PendingAcceptance'",
             )
             .bind(claim.id)
             .bind(claim.operation_id)
@@ -147,7 +151,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             if row
@@ -158,8 +162,14 @@ impl PostgresSwarmServiceRepository {
                 tx.commit().await.map_err(storage)?;
                 return Ok(());
             }
+            let mut warnings = operation_warnings(&row)?;
+            for warning in &result.warnings {
+                if !warnings.contains(warning) {
+                    warnings.push(warning.clone());
+                }
+            }
             let changed=sqlx::query("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,lastappliedruntimehash=$7,appliedimagedigest=COALESCE($8,appliedimagedigest),health='Healthy',synchronizationstate='InSync',controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')")
-            .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&result.warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
+            .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(SwarmServiceError::Conflict(
@@ -179,7 +189,7 @@ impl PostgresSwarmServiceRepository {
                     &operation_kind,
                     claim.operation_id,
                     operation_spec.replicas,
-                    result.warnings.clone(),
+                    warnings,
                 ),
                 ActivityStatus::Success,
             )
@@ -209,7 +219,7 @@ impl PostgresSwarmServiceRepository {
                 citadel_swarm_services::SwarmServiceSynchronizationState::DesiredChangesPending
             };
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             let changed=sqlx::query("UPDATE swarmservices SET operationstate=$3,completedat=$4,resultcode=$5,resultmessage=$6,health=CASE WHEN $7 THEN health ELSE 'Failed' END,synchronizationstate=$8,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$4 WHERE id=$1 AND operationid=$2 AND operationstate IN ('Prepared','PendingAcceptance','Accepted')")
@@ -221,6 +231,7 @@ impl PostgresSwarmServiceRepository {
                 ));
             }
             if !outcome_unknown {
+                let reason = failure_with_warnings(&row, message)?;
                 insert_swarm_activity(
                     &mut tx,
                     claim.id,
@@ -230,7 +241,7 @@ impl PostgresSwarmServiceRepository {
                     ActivityEventInfo::swarm_service_operation_failed(
                         claim.operation_id,
                         row.try_get("operationkind").map_err(storage)?,
-                        message.to_owned(),
+                        reason,
                     ),
                     ActivityStatus::Failure,
                 )

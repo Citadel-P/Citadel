@@ -124,3 +124,77 @@ pub struct NodeInspectionView {
     pub running_task_count: i32,
     pub desired_task_count: i32,
 }
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerActionOutcomeView {
+    operation_id: Uuid,
+    policy_findings: Vec<ContainerPolicyFindingsView>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerPolicyFindingsView {
+    resource_id: Uuid,
+    resource_name: Option<String>,
+    platform_id: Uuid,
+    policy_revision: i64,
+    service: Option<String>,
+    evaluated_at: DateTime<Utc>,
+    violations: Vec<MemberPolicyViolation>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberPolicyViolation {
+    message: String,
+    affected_members: usize,
+}
+
+impl From<citadel_platforms::containers::ContainerActionOutcome> for ContainerActionOutcomeView {
+    fn from(outcome: citadel_platforms::containers::ContainerActionOutcome) -> Self {
+        let mut groups = BTreeMap::new();
+        for check in outcome.findings {
+            let resource_id = check.workload_id.unwrap_or(check.container_id);
+            let group = groups
+                .entry((resource_id, check.service.clone()))
+                .or_insert_with(|| {
+                    (
+                        ContainerPolicyFindingsView {
+                            resource_id,
+                            resource_name: check.workload_name,
+                            platform_id: check.platform_id,
+                            policy_revision: check.policy_revision,
+                            evaluated_at: check.evaluated_at,
+                            service: check.service,
+                            violations: Vec::new(),
+                        },
+                        BTreeMap::new(),
+                    )
+                });
+            for message in check.violations {
+                group
+                    .1
+                    .entry(message)
+                    .or_insert_with(std::collections::BTreeSet::new)
+                    .insert(check.container_id);
+            }
+        }
+        Self {
+            operation_id: outcome.operation_id,
+            policy_findings: groups
+                .into_values()
+                .map(|(mut group, messages)| {
+                    group.violations = messages
+                        .into_iter()
+                        .map(|(message, members)| MemberPolicyViolation {
+                            message,
+                            affected_members: members.len(),
+                        })
+                        .collect();
+                    group
+                })
+                .collect(),
+        }
+    }
+}

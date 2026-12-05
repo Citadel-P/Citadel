@@ -19,10 +19,11 @@ mod commands;
 mod read_models;
 
 pub use model::{
-    ComposeProjectImportValidation, ComposeProjectRuntimeService, ComposeProjectServiceComparison,
-    ImageUpdateState, RecreateStackOnNewCommitState, RecreateStackOnNewImageState,
-    ResolvedStackBindings, ResolvedStackBuildImageBinding, ResourceBindingSnapshot, Stack,
-    StackAction, StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,
+    AppliedStackContainers, ComposeProjectImportValidation, ComposeProjectRuntimeService,
+    ComposeProjectServiceComparison, ImageUpdateState, PreparedStackState,
+    RecreateStackOnNewCommitState, RecreateStackOnNewImageState, ResolvedStackBindings,
+    ResolvedStackBuildImageBinding, ResourceBindingSnapshot, Stack, StackAction,
+    StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,
     StackBuildImageBinding, StackCommand, StackDeletionClaim, StackDrift, StackDriftContext,
     StackDriftMode, StackDriftMonitorFailure, StackDriftMonitorResult, StackDriftPolicy,
     StackDriftReport, StackError, StackImportClaim, StackImportKind, StackOperationClaim,

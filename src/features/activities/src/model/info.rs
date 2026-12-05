@@ -481,6 +481,13 @@ pub enum ActivityEventInfo {
         #[serde(rename = "ContainerIds")]
         container_ids: Vec<String>,
     },
+    DeploymentPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
     DeploymentOperationRejected {
         #[serde(rename = "Action")]
         action: String,
@@ -490,6 +497,13 @@ pub enum ActivityEventInfo {
     DeploymentDegraded {
         #[serde(rename = "Reason")]
         reason: String,
+    },
+    StackPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
     },
     StackOperationRejected {
         #[serde(rename = "Action")]
@@ -1524,10 +1538,12 @@ impl ActivityEventInfo {
             Self::DeploymentStarted { .. } => ActivityEventType::DeploymentStarted,
             Self::DeploymentStopped { .. } => ActivityEventType::DeploymentStopped,
             Self::DeploymentPaused { .. } => ActivityEventType::DeploymentPaused,
+            Self::DeploymentPolicyEvaluated { .. } => ActivityEventType::DeploymentPolicyEvaluated,
             Self::DeploymentOperationRejected { .. } => {
                 ActivityEventType::DeploymentOperationRejected
             }
             Self::DeploymentDegraded { .. } => ActivityEventType::DeploymentDegraded,
+            Self::StackPolicyEvaluated { .. } => ActivityEventType::StackPolicyEvaluated,
             Self::StackOperationRejected { .. } => ActivityEventType::StackOperationRejected,
             Self::StackDegraded { .. } => ActivityEventType::StackDegraded,
             Self::DeploymentApplied { .. } => ActivityEventType::DeploymentApplied,

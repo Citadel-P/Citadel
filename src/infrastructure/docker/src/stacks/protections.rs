@@ -5,6 +5,9 @@ use serde_json::Value;
 #[derive(Default)]
 pub(super) struct Assessment {
     pub findings: Vec<String>,
+    pub truncated: bool,
+    pub services: std::collections::BTreeMap<String, String>,
+    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
     pub used_exception: bool,
     pub requests: Vec<citadel_platforms::security::HostRequest>,
 }
@@ -319,7 +322,10 @@ pub(super) fn evaluate(
     let memory = bytes(limit("memory", "mem_limit"));
     findings.extend(policy.limit_violations(nanos, memory, &admission.support));
     Assessment {
+        valid_until: admission.required_grant_deadline(Some(name), nanos, memory, &requests),
         findings,
+        truncated: false,
+        services: Default::default(),
         requests,
         used_exception: used_host_exception
             || policy.uses_raised_limit(&admission.policy, nanos, memory, &admission.support),

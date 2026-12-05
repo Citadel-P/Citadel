@@ -16,6 +16,7 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
             messages: vec![
                 StackProgressItem::system("pre-deploy: secret-value"),
                 StackProgressItem {
+                    service: None,
                     host_request: None,
                     event_type: crate::StackApplyEventType::StdErr,
                     message: Some("error: secret-value".into()),

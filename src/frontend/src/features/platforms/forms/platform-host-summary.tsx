@@ -55,7 +55,7 @@ export function PlatformHostSummary({ platform }: { platform: PlatformView }) {
       {platform.platformDescriptor && platform.platformDescriptor.$type !== 'Kubernetes' && (
         <div className="flex items-center gap-1.5">
           <dt className="flex items-center gap-1.5 text-muted-foreground"><PackageSearch aria-hidden="true" className="size-3.5" />Host updates</dt>
-          <dd><Link className="hover:underline" to={`/platforms/edit/${platform.id}#security`}>{hostUpdateStatus(platform.platformDescriptor.hostUpdates, platform.status === 'Online')}</Link></dd>
+          <dd><Link className="hover:underline" to={`/platforms/edit/${platform.id}#security`}>{platform.platformDescriptor.$type === 'DockerSwarm' ? 'View node updates' : hostUpdateStatus(platform.platformDescriptor.hostUpdates, platform.status === 'Online')}</Link></dd>
         </div>
       )}
     </dl>

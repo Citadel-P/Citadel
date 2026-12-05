@@ -20,12 +20,12 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "2403cb1ac63963b3c1e9d1b71ff4f73111b6df498f803c4fbf38822a3d25dd1d",
+            "50bef11019c05f14f257b17b4b4a9f42eb1b0c62e05f15c6043675536ccf6e35",
         ),
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "6bd8f4301fa474e760f8265307b98c6bfb37ce67a5736bd1032ba6ebde72501c",
+            "40e89e5ec3e83aae75c0e82058bf0148f456e33c417118ddbdb6e67bd4b43a85",
         ),
         (
             "platform_service.proto",
@@ -35,17 +35,17 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "90079b1ed6791afa9d90a111d16c19e27e30add4c651c2b612f8bc664bf5e07b",
+            "fccfbcd70486a5f706cf3ed23373f1d13b42c2a3eaa8127876ab162d0618f71b",
         ),
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "2d6d1e7553c4d5c58fb5919c3854834b546410a04b060ce0706dca182de7ebd1",
+            "679ef40f632ae630ac2972d3d0e7d4125b56c13af566d1b4727b0bf80d9341bb",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "47df5c77a2680d36ac45e094633eb36c34e6235c240bdaadc0e8826382387bfb",
+            "29ea52468614166e93b20eca36a5feeb5f6dca04cdafbf292c27be3148256b6d",
         ),
         (
             "image_service.proto",
@@ -65,7 +65,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "3adeea9f2b6db0d187e9eb2aebe4e69241d442bccc6a07a3798766e3f7e70f8e",
+            "40cb39c11618e2273d9f07c558a2ee9e5d0ef029581897f4079e14209ff558ff",
         ),
     ];
     for (name, source, expected) in sources {
@@ -97,7 +97,9 @@ fn missing_platform_security_observations_do_not_imply_successful_checks() {
     assert!(!container.admission_evaluated);
     assert!(container.admission_findings.is_empty());
     assert_eq!(EdgeCommandKind::PlatformRefreshHostUpdates as i32, 123);
-    assert_eq!(EdgeCommandKind::DeploymentVerifyBindSources as i32, 124);
+    assert!(EdgeCommandKind::try_from(80).is_err());
+    assert_eq!(EdgeCommandKind::DeploymentApplyWithAdmission as i32, 129);
+    assert_eq!(EdgeCommandKind::DeploymentVerifyAdmission as i32, 130);
 }
 
 // The accepted additions use new field numbers and preserve old-peer defaults.

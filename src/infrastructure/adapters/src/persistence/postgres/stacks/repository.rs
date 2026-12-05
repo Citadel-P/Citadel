@@ -201,6 +201,27 @@ impl StackRepository for PostgresStackRepository {
         )
     }
 
+    fn record_apply_finding<'a>(
+        &'a self,
+        stack: Uuid,
+        release: Uuid,
+        version: i64,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            if reason.len() > 2048 {
+                return Err(StackError::Validation(
+                    "Stack policy finding exceeded its size limit.".into(),
+                ));
+            }
+            sqlx::query("UPDATE stacks SET applyfindings=array_append(applyfindings,$4)
+                WHERE id=$1 AND currentstackreleaseid=$2 AND rowversion=$3 AND controlstate='Processing'
+                  AND cardinality(applyfindings)<64 AND NOT ($4=ANY(applyfindings))")
+                .bind(stack).bind(release).bind(version).bind(reason).execute(&self.pool).await.map_err(storage)?;
+            Ok(())
+        })
+    }
+
     fn record_apply_source<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -216,7 +237,7 @@ impl StackRepository for PostgresStackRepository {
         result: &'a StackRuntimeResult,
         bindings: &'a [ResourceBindingSnapshot],
         source: Option<&'a StackReleaseSource>,
-        container_ids: Option<&'a [String]>,
+        container_ids: Option<&'a citadel_stacks::AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         self.complete_apply_impl(actor, claim, result, bindings, source, container_ids)
     }
@@ -284,8 +305,9 @@ impl StackRepository for PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        evaluated_operation: Option<Uuid>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.complete_state_impl(actor, claim, status, container_ids)
+        self.complete_state_impl(actor, claim, status, container_ids, evaluated_operation)
     }
 
     fn release_state<'a>(

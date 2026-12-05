@@ -14,6 +14,7 @@ pub struct ResolvedStackBuildImageBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackProgressItem {
+    pub service: Option<String>,
     pub host_request: Option<citadel_platforms::security::HostRequest>,
     pub event_type: StackApplyEventType,
     pub message: Option<String>,
@@ -55,6 +56,7 @@ impl StackProgressItem {
     #[must_use]
     pub fn system(message: impl Into<String>) -> Self {
         Self {
+            service: None,
             host_request: None,
             event_type: StackApplyEventType::SystemMessage,
             message: Some(message.into()),
@@ -67,6 +69,7 @@ impl StackProgressItem {
     #[must_use]
     pub fn completed(status: StackReleaseStatus, message: impl Into<String>) -> Self {
         Self {
+            service: None,
             host_request: None,
             event_type: StackApplyEventType::CommandCompleted,
             message: Some(message.into()),
@@ -165,6 +168,11 @@ pub struct StackStateClaim {
     pub actor_id: Uuid,
 }
 
+pub struct PreparedStackState {
+    pub ids: Vec<String>,
+    pub findings: Vec<citadel_platforms::containers::ContainerPolicyFindings>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackRuntimeResult {
     pub status: StackReleaseStatus,
@@ -204,6 +212,12 @@ pub struct StackRuntimeContainer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedStackContainers {
+    pub observed: Vec<String>,
+    pub applied: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackRuntimeSnapshot {
     pub containers: Vec<StackRuntimeContainer>,
     pub services: Vec<StackRuntimeService>,
@@ -222,4 +236,14 @@ pub struct StackImportClaim {
     pub container_ids: Vec<String>,
     pub container_names: Vec<String>,
     pub services: Vec<ComposeProjectRuntimeService>,
+}
+
+impl StackRuntimeResult {
+    pub fn policy_findings(&self) -> std::collections::BTreeMap<String, Option<String>> {
+        self.messages
+            .iter()
+            .filter(|item| item.event_type == StackApplyEventType::PolicyFinding)
+            .filter_map(|item| Some((item.message.clone()?, item.service.clone())))
+            .collect()
+    }
 }

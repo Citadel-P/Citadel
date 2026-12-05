@@ -636,6 +636,13 @@ pub enum ActivityEventInfoSchema {
         container_ids: Vec<String>,
     },
 
+    DeploymentPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
     DeploymentOperationRejected {
         #[serde(rename = "Action")]
         action: String,
@@ -647,6 +654,13 @@ pub enum ActivityEventInfoSchema {
         reason: String,
     },
 
+    StackPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
     StackOperationRejected {
         #[serde(rename = "Action")]
         action: String,
@@ -1637,6 +1651,19 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::DeploymentPaused { container_ids } => {
                 Self::DeploymentPaused { container_ids }
             }
+            citadel_activities::ActivityEventInfo::DeploymentPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            } => Self::DeploymentPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            },
             citadel_activities::ActivityEventInfo::DeploymentOperationRejected {
                 action,
                 reason,
@@ -1644,6 +1671,19 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::DeploymentDegraded { reason } => {
                 Self::DeploymentDegraded { reason }
             }
+            citadel_activities::ActivityEventInfo::StackPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            } => Self::StackPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            },
             citadel_activities::ActivityEventInfo::StackOperationRejected { action, reason } => {
                 Self::StackOperationRejected { action, reason }
             }
@@ -2124,6 +2164,7 @@ enum_schema!(
         DeploymentStopped,
         DeploymentPaused,
         DeploymentApplied,
+        DeploymentPolicyEvaluated,
         DeploymentOperationRejected,
         DeploymentDegraded,
         DeploymentAdopted,
@@ -2177,6 +2218,7 @@ enum_schema!(
         StackPaused,
         StackApplied,
         StackRollback,
+        StackPolicyEvaluated,
         StackOperationRejected,
         StackDegraded,
         StackDriftDetected,

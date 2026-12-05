@@ -258,6 +258,7 @@ impl DeploymentRuntimeRouter {
         command: &RuntimeDeploymentCommand,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeDeploymentResult, DeploymentError> {
+        citadel_deployments::check_deployment_admission_deadline(command.admission_deadline_ms)?;
         self.docker
             .apply_container_config(
                 &command.name,
@@ -276,9 +277,17 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         actor: Uuid,
         command: &'a mut RuntimeDeploymentCommand,
         cancel: &'a tokio_util::sync::CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<Vec<citadel_deployments::DeploymentAdmissionMessage>, DeploymentError>>
+    {
         Box::pin(async move {
             use citadel_platforms::security::{PolicyMode, Protection};
+            crate::persistence::postgres::platforms::security::wait_for_prior_policy_write(
+                &self.pool, platform,
+            )
+            .await
+            .map_err(|error| DeploymentError::Storage(error.to_string()))?;
+            command.admission_deadline_ms = None;
+            command.no_new_privileges = false;
             let started = chrono::Utc::now();
             let (revision, mut admission) =
                 crate::persistence::postgres::platforms::security::execution_admission(
@@ -325,23 +334,23 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .filter(|mount| mount["Type"] == "bind")
                 .map(|mount| mount["Source"].as_str().unwrap_or_default().to_owned())
                 .collect();
-            if !binds.is_empty() {
-                if !admission.storage.use_host_binds {
-                    return Err(DeploymentError::Forbidden);
-                }
-                let target = self.platform(platform).await?;
-                if target.connector == citadel_platforms::ConnectorKind::Local {
+            if !binds.is_empty() && !admission.storage.use_host_binds {
+                return Err(DeploymentError::Forbidden);
+            }
+            let target = self.platform(platform).await?;
+            if target.connector == citadel_platforms::ConnectorKind::Local {
+                if !binds.is_empty() {
                     self.docker
                         .verify_workload_binds(&binds)
                         .await
                         .map_err(|reason| DeploymentError::Validation(reason.into()))?;
-                } else {
-                    self.agent_for(&target, cancel)
-                        .await?
-                        .verify_bind_sources(binds, cancel)
-                        .await
-                        .map_err(agent_runtime)?;
                 }
+            } else {
+                self.agent_for(&target, cancel)
+                    .await?
+                    .verify_deployment_admission(binds, cancel)
+                    .await
+                    .map_err(agent_runtime)?;
             }
             let policy = admission.effective_policy(None, chrono::Utc::now());
             if policy.mode == PolicyMode::Disabled {
@@ -467,15 +476,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     "Lifecycle: enable Read-only root filesystem. Attach writable volumes where the application needs to store data.".into(),
                 ));
             }
-            if policy.mode == PolicyMode::Evaluate
-                && policy.protections.contains(&Protection::NoNewPrivileges)
-            {
-                violations.push((
-                    "spec.lifeCycleSpec",
-                    "Security options: no-new-privileges would be applied in Enforced mode.".into(),
-                ));
-            }
-            let mut findings: Vec<String> = violations
+            let findings: Vec<String> = violations
                 .iter()
                 .map(|(_, reason)| reason.clone())
                 .collect();
@@ -486,10 +487,22 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 command.deployment_id,
                 revision,
                 started,
-                (&findings, requests.as_slice(), true),
+                (&findings, requests.as_slice(), None, None),
             )
             .await
             .map_err(|e| DeploymentError::Conflict(e.to_string()))?;
+            use citadel_deployments::DeploymentAdmissionMessage;
+            let mut messages: Vec<_> = findings
+                .into_iter()
+                .map(DeploymentAdmissionMessage::Violation)
+                .collect();
+            if policy.mode == PolicyMode::Evaluate
+                && policy.protections.contains(&Protection::NoNewPrivileges)
+            {
+                messages.push(DeploymentAdmissionMessage::Advisory(
+                    "Security options: no-new-privileges would be applied in Enforced mode.".into(),
+                ));
+            }
             if policy.mode == PolicyMode::Enforced {
                 if let Some((field, message)) = violations.into_iter().next() {
                     return Err(DeploymentError::FieldValidation { field, message });
@@ -502,12 +515,22 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         &admission.support,
                     )
                 {
-                    findings.push(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.into());
+                    messages.push(DeploymentAdmissionMessage::Grant(
+                        citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.into(),
+                    ));
                 }
+                command.admission_deadline_ms = admission
+                    .required_grant_deadline(
+                        None,
+                        config["NanoCpus"].as_i64(),
+                        config["Memory"].as_i64(),
+                        &requests,
+                    )
+                    .map(|d| d.timestamp_millis());
                 command.no_new_privileges =
                     policy.protections.contains(&Protection::NoNewPrivileges);
             }
-            Ok(findings)
+            Ok(messages)
         })
     }
     fn image_content_changed<'a>(
@@ -943,6 +966,7 @@ mod tests {
 
     fn command() -> RuntimeDeploymentCommand {
         RuntimeDeploymentCommand {
+            admission_deadline_ms: None,
             no_new_privileges: false,
             deployment_id: Uuid::from_u128(0x1234),
             name: "web".to_owned(),

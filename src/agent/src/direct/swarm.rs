@@ -396,7 +396,8 @@ impl SwarmService for Runtime {
             .await
             .map_err(docker_error)?;
         let mut result = mutation(result, None)?;
-        result.get_mut().admission_findings = findings;
+        result.get_mut().admission_findings = findings.violations;
+        result.get_mut().admission_notices = findings.notices;
         result.get_mut().admission_accepted = Some(true);
         Ok(result)
     }
@@ -452,7 +453,8 @@ impl SwarmService for Runtime {
             .await
             .map_err(docker_error)?;
         let mut result = mutation(result, Some(r.service_id))?;
-        result.get_mut().admission_findings = findings;
+        result.get_mut().admission_findings = findings.violations;
+        result.get_mut().admission_notices = findings.notices;
         result.get_mut().admission_accepted = Some(true);
         Ok(result)
     }

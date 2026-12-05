@@ -46,6 +46,7 @@
           "DeploymentStopped",
           "DeploymentPaused",
           "DeploymentApplied",
+          "DeploymentPolicyEvaluated",
           "DeploymentOperationRejected",
           "DeploymentDegraded",
           "DeploymentAdopted",
@@ -99,6 +100,7 @@
           "StackPaused",
           "StackApplied",
           "StackRollback",
+          "StackPolicyEvaluated",
           "StackOperationRejected",
           "StackDegraded",
           "StackDriftDetected",
@@ -4656,6 +4658,25 @@
         ],
         "type": "object"
       },
+      "ContainerActionOutcomeView": {
+        "properties": {
+          "operationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyFindings": {
+            "items": {
+              "$ref": "#/components/schemas/ContainerPolicyFindingsView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operationId",
+          "policyFindings"
+        ],
+        "type": "object"
+      },
       "ContainerAdoptionDraft": {
         "properties": {
           "canImportSensitiveEnvironmentValues": {
@@ -5183,6 +5204,52 @@
           "publishedPorts",
           "observedAt",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "ContainerPolicyFindingsView": {
+        "properties": {
+          "evaluatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "platformId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyRevision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/MemberPolicyViolation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "resourceId",
+          "platformId",
+          "policyRevision",
+          "evaluatedAt",
+          "violations"
         ],
         "type": "object"
       },
@@ -7079,6 +7146,9 @@
               "string",
               "null"
             ]
+          },
+          "policyViolation": {
+            "type": "boolean"
           },
           "progress": {
             "oneOf": [
@@ -10975,6 +11045,22 @@
         "required": [
           "swarmServices",
           "capabilities"
+        ],
+        "type": "object"
+      },
+      "MemberPolicyViolation": {
+        "properties": {
+          "affectedMembers": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "affectedMembers"
         ],
         "type": "object"
       },
@@ -15340,6 +15426,47 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "DeploymentPolicyEvaluated"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "operation_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "operation_id",
+              "action",
+              "revision",
+              "findings",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "DeploymentOperationRejected"
                 ],
                 "type": "string"
@@ -15372,6 +15499,47 @@
             },
             "required": [
               "reason",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "StackPolicyEvaluated"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "operation_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "operation_id",
+              "action",
+              "revision",
+              "findings",
               "$type"
             ],
             "type": "object"
@@ -20657,6 +20825,12 @@
               "null"
             ]
           },
+          "policyFindings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "serviceName": {
             "type": "string"
           },
@@ -21303,6 +21477,12 @@
             ]
           },
           "progressMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
             "type": [
               "string",
               "null"
@@ -36266,6 +36446,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -36392,6 +36582,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -36644,6 +36844,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -38855,6 +39065,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -38981,6 +39201,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -39107,6 +39337,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -60527,6 +60767,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -60643,6 +60893,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -60891,6 +61151,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },

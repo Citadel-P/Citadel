@@ -145,6 +145,13 @@ pub trait StackRepository: Send + Sync {
         rollback_release_id: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
     ) -> BoxFuture<'_, Result<StackOperationClaim, StackError>>;
+    fn record_apply_finding<'a>(
+        &'a self,
+        stack: Uuid,
+        release: Uuid,
+        version: i64,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
     fn record_apply_source<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -157,7 +164,7 @@ pub trait StackRepository: Send + Sync {
         result: &'a StackRuntimeResult,
         bindings: &'a [crate::ResourceBindingSnapshot],
         source: Option<&'a crate::StackReleaseSource>,
-        container_ids: Option<&'a [String]>,
+        container_ids: Option<&'a AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn fail_apply<'a>(
         &'a self,
@@ -201,6 +208,7 @@ pub trait StackRepository: Send + Sync {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        evaluated_operation: Option<Uuid>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn release_state<'a>(
         &'a self,

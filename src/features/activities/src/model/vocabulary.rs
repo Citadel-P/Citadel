@@ -86,6 +86,7 @@ database_string_enum! {
         DeploymentStopped,
         DeploymentPaused,
         DeploymentApplied,
+        DeploymentPolicyEvaluated,
         DeploymentOperationRejected,
         DeploymentDegraded,
         DeploymentAdopted,
@@ -139,6 +140,7 @@ database_string_enum! {
         StackPaused,
         StackApplied,
         StackRollback,
+        StackPolicyEvaluated,
         StackOperationRejected,
         StackDegraded,
         StackDriftDetected,
@@ -250,6 +252,7 @@ impl ActivityEventType {
             | Self::DeploymentStopped
             | Self::DeploymentPaused
             | Self::DeploymentApplied
+            | Self::DeploymentPolicyEvaluated
             | Self::DeploymentOperationRejected
             | Self::DeploymentDegraded
             | Self::DeploymentAdopted => ActivityResourceType::Deployment,
@@ -303,6 +306,7 @@ impl ActivityEventType {
             | Self::StackPaused
             | Self::StackApplied
             | Self::StackRollback
+            | Self::StackPolicyEvaluated
             | Self::StackOperationRejected
             | Self::StackDegraded
             | Self::StackDriftDetected

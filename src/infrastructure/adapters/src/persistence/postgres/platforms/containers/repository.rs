@@ -29,11 +29,13 @@ impl ContainerRepository for PostgresContainerRepository {
     fn finish_claim<'a>(
         &'a self,
         claim: &'a ContainerClaim,
+        evidence: ContainerCompletionEvidence,
     ) -> BoxFuture<'a, Result<ContainerCompletion, RuntimeCapabilityError>> {
         Box::pin(super::completion::finish(
             &self.pool,
             claim.operation_id,
             Some(claim),
+            evidence,
         ))
     }
 
@@ -44,7 +46,12 @@ impl ContainerRepository for PostgresContainerRepository {
         &self,
         claim: Uuid,
     ) -> BoxFuture<'_, Result<ContainerCompletion, RuntimeCapabilityError>> {
-        Box::pin(super::completion::finish(&self.pool, claim, None))
+        Box::pin(super::completion::finish(
+            &self.pool,
+            claim,
+            None,
+            ContainerCompletionEvidence::Reconciled,
+        ))
     }
 
     fn resolve_ids<'a>(

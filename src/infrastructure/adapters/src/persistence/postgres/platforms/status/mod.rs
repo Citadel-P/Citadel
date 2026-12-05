@@ -588,9 +588,10 @@ pub(super) async fn activity(
         ActivityEvent::new_deployment_result_event
     };
     let status = match &info {
-        ActivityEventInfo::DeploymentDegraded { .. } | ActivityEventInfo::StackDegraded { .. } => {
-            ActivityStatus::Warning
-        }
+        ActivityEventInfo::DeploymentPolicyEvaluated { .. }
+        | ActivityEventInfo::StackPolicyEvaluated { .. }
+        | ActivityEventInfo::DeploymentDegraded { .. }
+        | ActivityEventInfo::StackDegraded { .. } => ActivityStatus::Warning,
         ActivityEventInfo::DeploymentOperationRejected { .. }
         | ActivityEventInfo::StackOperationRejected { .. } => ActivityStatus::Failure,
         _ => ActivityStatus::Success,

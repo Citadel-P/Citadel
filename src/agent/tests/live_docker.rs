@@ -418,9 +418,10 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
     assert!(!inspect.layers.is_empty());
     let mut deployment = deployment_service_client::DeploymentServiceClient::new(channel);
     let result = deployment
-        .apply(sign(
+        .apply_with_admission(sign(
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ApplyDeploymentRequest {
+                admission_deadline_ms: None,
                 no_new_privileges: false,
                 image_id: "redis:latest".into(),
                 name: format!("{prefix}-deployment"),
@@ -429,7 +430,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
                     ..Default::default()
                 }),
             },
-            "/citadel.deployments.v1.DeploymentService/Apply",
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
         ))
         .await
         .unwrap()

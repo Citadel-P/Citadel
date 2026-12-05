@@ -401,10 +401,16 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     let host = Harness::start().await;
     let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
     let r = ApplyDeploymentRequest {
-        no_new_privileges: false,
+        admission_deadline_ms: None,
+        no_new_privileges: true,
         image_id: "redis".into(),
         name: "cache".into(),
         spec: Some(DeploymentSpec {
+            life_cycle_spec: Some(LifeCycleSpec {
+                run_as_uid: Some(1001),
+                read_only_root: true,
+                ..Default::default()
+            }),
             ports: vec!["6379:6379".into()],
             volumes: vec!["cache:/data:ro".into()],
             resource_spec: Some(ResourceSpec {
@@ -415,10 +421,10 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
         }),
     };
     let result = client
-        .apply(signed(
+        .apply_with_admission(signed(
             &host.id,
             r,
-            "/citadel.deployments.v1.DeploymentService/Apply",
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
             [12; 16],
         ))
         .await
@@ -434,6 +440,12 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
         .iter()
         .find(|(_, path, _)| path.starts_with("/v1.49/containers/create"))
         .unwrap();
+    assert_eq!(body["User"], "1001");
+    assert_eq!(
+        body["HostConfig"]["SecurityOpt"],
+        serde_json::json!(["no-new-privileges:true"])
+    );
+    assert_eq!(body["HostConfig"]["ReadonlyRootfs"], true);
     assert_eq!(body["HostConfig"]["NanoCpus"], 1000000000);
     assert_eq!(body["HostConfig"]["Memory"], 268435456);
     assert_eq!(body["HostConfig"]["Mounts"][0]["ReadOnly"], true);

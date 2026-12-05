@@ -10,9 +10,9 @@ use tonic::{Request, Response, Status};
 
 #[tonic::async_trait]
 impl DeploymentService for Runtime {
-    async fn verify_bind_sources(
+    async fn verify_deployment_admission(
         &self,
-        req: Request<VerifyBindSourcesRequest>,
+        req: Request<VerifyDeploymentAdmissionRequest>,
     ) -> Result<Response<()>, Status> {
         self.docker
             .verify_workload_binds(&req.into_inner().sources)
@@ -21,12 +21,14 @@ impl DeploymentService for Runtime {
         Ok(Response::new(()))
     }
 
-    async fn apply(
+    async fn apply_with_admission(
         &self,
         request: Request<ApplyDeploymentRequest>,
     ) -> Result<Response<ApplyDeploymentResponse>, Status> {
         let r = request.into_inner();
         let body = create_body(&r)?;
+        citadel_deployments::check_deployment_admission_deadline(r.admission_deadline_ms)
+            .map_err(error)?;
         let result = self
             .docker
             .apply_container_config(&r.name, &r.image_id, &body, &self.shutdown)
@@ -105,6 +107,7 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
 fn error(e: DeploymentError) -> Status {
     match e {
         DeploymentError::Cancelled => Status::cancelled("Deployment cancelled"),
+        DeploymentError::Conflict(v) => Status::failed_precondition(v),
         DeploymentError::Validation(v) => Status::invalid_argument(v),
         e => Status::unavailable(e.to_string()),
     }
@@ -116,6 +119,7 @@ mod tests {
     #[test]
     fn wire_units_mounts_and_presence_are_preserved() {
         let r = ApplyDeploymentRequest {
+            admission_deadline_ms: None,
             no_new_privileges: false,
             image_id: "nginx".into(),
             name: "test".into(),

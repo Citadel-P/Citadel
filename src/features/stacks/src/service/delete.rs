@@ -62,7 +62,7 @@ impl StackService {
         administrator: bool,
         ids: &[Uuid],
         action: StackAction,
-    ) -> Result<(), StackError> {
+    ) -> Result<citadel_platforms::containers::ContainerActionOutcome, StackError> {
         let ids = ids
             .iter()
             .copied()
@@ -80,11 +80,13 @@ impl StackService {
             .claim_state(actor, administrator, &ids, action)
             .await?;
         let cancellation = self.shutdown.child_token();
+        let operation_id = Uuid::now_v7();
         let mut members = Vec::with_capacity(claims.len());
         for claim in &claims {
             let result = tokio::time::timeout(
                 self.timeout.min(Duration::from_secs(120)),
-                self.runtime.prepare_state(claim, action, &cancellation),
+                self.runtime
+                    .prepare_state(claim, action, operation_id, &cancellation),
             )
             .await
             .unwrap_or_else(|_| {
@@ -113,7 +115,7 @@ impl StackService {
                 self.timeout.min(Duration::from_secs(120)),
                 self.runtime.change_state(
                     claim.platform_id,
-                    &members[index],
+                    &members[index].ids,
                     action,
                     &cancellation,
                 ),
@@ -122,7 +124,13 @@ impl StackService {
             match outcome {
                 Ok(Ok(container_ids)) => {
                     self.store
-                        .complete_state(actor, claim, state_action_status(action), &container_ids)
+                        .complete_state(
+                            actor,
+                            claim,
+                            state_action_status(action),
+                            &container_ids,
+                            (!members[index].findings.is_empty()).then_some(operation_id),
+                        )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateChanged");
                 }
@@ -132,20 +140,26 @@ impl StackService {
                     if release_from < claims.len() {
                         self.release_state(&claims[release_from..], None).await?;
                     }
-                    return Err(error);
+                    return Err(batch_state_error(error, &claims, index, ambiguous));
                 }
                 Err(_) => {
                     if index + 1 < claims.len() {
                         self.release_state(&claims[index + 1..], None).await?;
                     }
-                    return Err(StackError::Runtime(
+                    return Err(batch_state_error(StackError::Runtime(
                         "The Stack state operation timed out. Citadel will reconcile its runtime outcome."
                             .to_owned(),
-                    ));
+                    ), &claims, index, true));
                 }
             }
         }
-        Ok(())
+        Ok(citadel_platforms::containers::ContainerActionOutcome {
+            operation_id,
+            findings: members
+                .into_iter()
+                .flat_map(|member| member.findings)
+                .collect(),
+        })
     }
 
     async fn release_state(
@@ -159,4 +173,26 @@ impl StackService {
         }
         Ok(())
     }
+}
+
+fn batch_state_error(
+    error: StackError,
+    claims: &[crate::StackStateClaim],
+    index: usize,
+    ambiguous: bool,
+) -> StackError {
+    if claims.len() == 1 {
+        return error;
+    }
+    let status = if ambiguous {
+        "has an unconfirmed outcome. Citadel will reconcile it"
+    } else {
+        "failed"
+    };
+    StackError::Conflict(format!(
+        "{index} of {} Stack commands completed. The command for Stack {} {status}. Remaining commands skipped: {}.",
+        claims.len(),
+        claims[index].name,
+        claims.len() - index - 1
+    ))
 }

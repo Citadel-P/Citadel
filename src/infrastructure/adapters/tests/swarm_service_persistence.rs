@@ -163,7 +163,17 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         .listen(citadel_runtime::RuntimeSignal::SwarmServiceOperations.channel())
         .await
         .unwrap();
+    // Recovery can confirm manager acceptance without seeing the original admission response.
+    sqlx::query("UPDATE swarmservices SET warnings=$3 WHERE id=$1 AND operationid=$2")
+        .bind(created.id)
+        .bind(claim.operation_id)
+        .bind(serde_json::json!(["Recorded before dispatch"]))
+        .execute(&pool)
+        .await
+        .unwrap();
     let accepted = RuntimeServiceResult {
+        policy_violations: Vec::new(),
+        admission_notices: Vec::new(),
         docker_service_id: format!("docker-{suffix}"),
         version_index: 4,
         accepted: true,
@@ -171,7 +181,7 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         rollout_error: None,
         runtime_hash: claim.desired_hash.clone(),
         applied_digest: Some("sha256:fixture".to_owned()),
-        warnings: Vec::new(),
+        warnings: vec!["Admission finding at acceptance".into()],
     };
     store.mark_accepted(&claim, &accepted).await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
@@ -199,12 +209,26 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
 
     let completed = RuntimeServiceResult {
         rollout_complete: true,
+        warnings: vec![],
         ..accepted
     };
     store
         .complete_operation(actor, &claim, &completed)
         .await
         .unwrap();
+    let retained: serde_json::Value =
+        sqlx::query_scalar("SELECT warnings FROM swarmservices WHERE id=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        retained,
+        serde_json::json!([
+            "Recorded before dispatch",
+            "Admission finding at acceptance"
+        ])
+    );
     assert!(
         store
             .active_operation_claims(None, 25)
@@ -370,7 +394,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .await
         .unwrap();
     store.mark_attempted(&claim).await.unwrap();
-    sqlx::query("UPDATE swarmservices SET targetruntimehash='target',preparedat=now()-interval '3 minutes',attemptedat=now()-interval '3 minutes' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE swarmservices SET warnings='[\"Set a memory ceiling.\"]',targetruntimehash='target',preparedat=now()-interval '3 minutes',attemptedat=now()-interval '3 minutes' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
     let service = RuntimeSwarmService {
         id: "runtime-service".into(),
         version_index: 4,
@@ -434,6 +458,9 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    let warnings: serde_json::Value = sqlx::query_scalar("SELECT info::jsonb->'Warnings' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'")
+        .bind(created.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
     inventory.persist(&snapshot).await.unwrap();
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(
@@ -458,7 +485,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .fail_operation(actor, &next, "transport disconnected", true)
         .await
         .unwrap();
-    sqlx::query("UPDATE swarmservices SET preparedat=now()-interval '4 minutes',attemptedat=now()-interval '4 minutes',completedat=now()-interval '1 minute' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE swarmservices SET warnings='[\"Set a memory ceiling.\"]',preparedat=now()-interval '4 minutes',attemptedat=now()-interval '4 minutes',completedat=now()-interval '1 minute' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
     snapshot.observed_at = chrono::Utc::now();
     inventory.persist(&snapshot).await.unwrap();
     assert_eq!(
@@ -468,6 +495,10 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    let reason: String = sqlx::query_scalar("SELECT info::jsonb->>'Reason' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'")
+        .bind(created.id).fetch_one(&pool).await.unwrap();
+    assert!(reason.ends_with("\nSet a memory ceiling."), "{reason}");
+
     use citadel_adapters::persistence::postgres::{
         notifications::PostgresNotifications,
         tags::{PostgresTagRepository, links::USAGE_CHANGED_CHANNEL},

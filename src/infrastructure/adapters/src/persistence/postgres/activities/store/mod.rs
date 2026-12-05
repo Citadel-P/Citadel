@@ -284,6 +284,8 @@ INSERT INTO activityevents (
     eventtype, info, createdbyactorid, status, createdat
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (resourceid,eventtype,((info::jsonb)->>'operation_id'))
+WHERE eventtype IN ('DeploymentPolicyEvaluated','StackPolicyEvaluated') DO NOTHING
 "#,
     )
     .bind(activity.id())
@@ -300,11 +302,32 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     .await
     .map_err(storage)?
     .rows_affected();
+    if affected == 0
+        && matches!(
+            activity.event_type(),
+            ActivityEventType::DeploymentPolicyEvaluated | ActivityEventType::StackPolicyEvaluated
+        )
+    {
+        return Ok(());
+    }
     if affected != 1 {
         return Err(IdentityError::Storage(
             "Activity insert did not affect exactly one row.".to_owned(),
         ));
     }
+    Ok(())
+}
+
+pub(crate) async fn record_policy_outcome(
+    tx: &mut Transaction<'_, Postgres>,
+    owners: &[Uuid],
+    operation: Uuid,
+    outcome: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE activityevents SET info=(info::jsonb || jsonb_build_object('outcome',$3::text))::text
+        WHERE resourceid=ANY($1) AND eventtype IN ('DeploymentPolicyEvaluated','StackPolicyEvaluated')
+          AND info::jsonb->>'operation_id'=$2")
+        .bind(owners).bind(operation.to_string()).bind(outcome).execute(&mut **tx).await?;
     Ok(())
 }
 

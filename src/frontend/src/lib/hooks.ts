@@ -100,7 +100,8 @@ export function useActionMutation<K extends KnownResourceName>(
   const { mutateAsync, isPending } = useMutate(key, { ...options, ...ownsErrorFeedback });
   return {
     isPending,
-    mutateAsync: (variables: UseMutateVariables<K>) => runWithProgress(context, () => mutateAsync(variables)),
+    mutateAsync: (variables: UseMutateVariables<K>) =>
+      runWithProgress({ ...context, operation: key }, () => mutateAsync(variables)),
   };
 }
 
@@ -443,6 +444,7 @@ interface UseStreamProgressOptions<TRequest, TItem> {
   // A predicate to check if an item in the stream represents an error
   getError?: (item: TItem) => string | undefined | null;
   getMessageSeverity?: (item: TItem) => StreamLogSeverity | undefined | null;
+  getCompletionMessage?: (item: TItem) => string | undefined;
   getIsComplete?: (item: TItem) => boolean;
 }
 
@@ -637,12 +639,14 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   getError,
   getMessageSeverity,
   getIsComplete,
+  getCompletionMessage,
   method,
 }: UseStreamProgressOptions<TRequest, TItem>): StreamProgressState {
   const [history, setHistory] = useState<StreamLogEntry[]>([]);
   const [activeItems, setActiveItems] = useState<Map<string, string>>(new Map());
   const [internalError, setInternalError] = useState<string | undefined>();
 
+  const [terminalMessage, setTerminalMessage] = useState<string>();
   const bufferRef = useRef('');
   const abortControllerRef = useRef<AbortController | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
@@ -762,7 +766,11 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
               const { id, status, progress, progressMessage, stream, message, type } = item;
               const errorMessage = getError?.(item);
               const messageSeverity = normalizeStreamLogSeverity(item.severity) ?? getMessageSeverity?.(item);
-              isComplete ||= getIsComplete?.(item) === true;
+              const completion = getCompletionMessage?.(item);
+              if (completion) setTerminalMessage(completion);
+              if (getIsComplete?.(item)) {
+                isComplete = true;
+              }
 
               if (errorMessage) {
                 if (compactDockerComposeOutput) {
@@ -888,11 +896,19 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
 
       return isComplete;
     },
-    [compactDockerComposeOutput, getError, getIsComplete, getMessageSeverity, streamFieldIsMetadata],
+    [
+      compactDockerComposeOutput,
+      getError,
+      getIsComplete,
+      getCompletionMessage,
+      getMessageSeverity,
+      streamFieldIsMetadata,
+    ],
   );
 
   const resetTimer = useCallback(() => {
     startRef.current = null;
+    setTerminalMessage(undefined);
     setElapsedMs(0);
   }, []);
 
@@ -903,20 +919,21 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     mutate,
   } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method);
 
+  const outcomeError =
+    internalError ||
+    (streamError ? (streamError as Error).message || errorMessageDefault : undefined) ||
+    (isSuccess && getCompletionMessage && !terminalMessage
+      ? 'The stream ended before Citadel confirmed the outcome. Check the workload’s Activities for the result.'
+      : undefined);
   const logs = useMemo<StreamLogEntry[]>(() => {
     const activeLogs = Array.from(activeItems.values()).map((message) => ({ message }));
     const combined = [...history, ...activeLogs];
     if (combined.length === 0 && isPending) return [{ message: pendingMessage ?? 'Connecting to registry...' }];
-    if (combined.length === 0 && (internalError || streamError)) {
-      return [
-        {
-          message: internalError || (streamError as Error | null)?.message || errorMessageDefault,
-          severity: 'error' as const,
-        },
-      ];
+    if (outcomeError && !combined.some((entry) => entry.message === outcomeError)) {
+      return [...combined, { message: outcomeError, severity: 'error' }];
     }
     return combined;
-  }, [history, activeItems, isPending, internalError, streamError, errorMessageDefault, pendingMessage]);
+  }, [history, activeItems, isPending, outcomeError, pendingMessage]);
 
   const hasWarning = useMemo(() => logs.some((log) => log.severity === 'warning'), [logs]);
 
@@ -948,15 +965,19 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   }, [isPending]);
 
   useEffect(() => {
-    if (isSuccess && !internalError) toast.success(successMessage);
-  }, [isSuccess, internalError, successMessage]);
+    if (isSuccess && !outcomeError) {
+      const message = terminalMessage ?? successMessage;
+      if (hasWarning && terminalMessage) toast.warning(message);
+      else toast.success(message);
+    }
+  }, [isSuccess, outcomeError, successMessage, hasWarning, terminalMessage]);
 
   const status: StreamStatus = useMemo(() => {
     if (isPending) return 'pending';
-    if (internalError || streamError) return 'error';
+    if (outcomeError) return 'error';
     if (hasWarning) return 'warning';
     return 'success';
-  }, [hasWarning, isPending, internalError, streamError]);
+  }, [hasWarning, isPending, outcomeError]);
 
   const elapsedLabel = useMemo(() => (Math.floor(elapsedMs / 100) / 10).toFixed(1).replace('.', ','), [elapsedMs]);
 
@@ -965,7 +986,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     isPending,
     isSuccess,
     status,
-    error: internalError || (streamError as any)?.message,
+    error: outcomeError,
     elapsedMs,
     elapsedLabel,
   };

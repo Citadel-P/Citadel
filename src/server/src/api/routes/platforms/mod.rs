@@ -674,6 +674,7 @@ mod registration;
 mod security;
 use registration::*;
 mod containers;
+pub(crate) use containers::action_response as container_action_response;
 use containers::*;
 mod images;
 use images::*;

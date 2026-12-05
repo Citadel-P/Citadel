@@ -84,6 +84,7 @@ message StackApplyResponse {
     optional int32 exit_code = 3;
     optional string stack_status = 4;
     optional string host_request_json = 5;
+    optional string policy_service = 6;
 }
 
 enum StackApplyEventType {
