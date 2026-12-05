@@ -75,6 +75,21 @@ impl EdgeRuntime {
     }
 }
 impl citadel_platforms::PlatformInfoPort for EdgeRuntime {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), citadel_platforms::RuntimeCapabilityError>> {
+        Box::pin(async move {
+            unary(
+                &self.session,
+                EdgeCommandKind::PlatformRefreshHostUpdates,
+                (),
+                cancel,
+            )
+            .await
+        })
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,

@@ -194,7 +194,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 
   return (
     <div className="p-2">
-      <SheetHeader>
+      <SheetHeader className="border-b-0">
         <EventSheetTitle
           title={formatActivityTitle(activity)}
           eventId={activity.id}
@@ -267,6 +267,7 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
               resourceType={event.resourceType}
               resourceId={event.resourceId ?? ''}
               resourceName={event.resourceName}
+              resourcePath={event.resourcePath}
             />
             <div className="flex flex-row gap-4">
               <AlertEventActions
@@ -294,7 +295,7 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
           </DetailSection>
         )}
         <MonacoEditor
-          value={serializeData(data!.data.info)}
+          value={serializeData(event.info)}
           filename={`alert-event-info-${event.id}.json`}
           className="my-0 mx-0 min-h-55"
           title="Info"
@@ -359,6 +360,15 @@ type InfoOf<T extends PublicActivityEventInfo['$type']> = Extract<PublicActivity
 type ActivityInfoRendererMap = {
   [K in PublicActivityEventInfo['$type']]?: (info: InfoOf<K>, activity: ActivityView) => React.ReactNode;
 };
+
+function renderPolicyEvaluation(info: InfoOf<'DeploymentPolicyEvaluated' | 'StackPolicyEvaluated'>) {
+  return (
+    <div className="flex flex-col gap-4">
+      {info.outcome && <KeyValueBlock label={info.action} value={info.outcome} />}
+      <KeyValueBlock label="Policy findings" value={info.findings} />
+    </div>
+  );
+}
 
 const activityInfoRenderers: ActivityInfoRendererMap = {
   DashboardCreated: (info, activity) => (
@@ -470,6 +480,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
+  DeploymentPolicyEvaluated: renderPolicyEvaluation,
+  StackPolicyEvaluated: renderPolicyEvaluation,
+  DeploymentOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
   DeploymentRenamed: (info) => (
@@ -632,6 +645,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       </div>
     );
   },
+  StackOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   StackDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftDetected: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftResolved: (info) => <KeyValueBlock label="Resolved drift fingerprint" value={info.previousFingerprint} />,
@@ -772,6 +786,10 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   PlatformCreated: (info, activity) => (
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Initial configuration" />
+  ),
+
+  PlatformProtectionsChanged: (info) => (
+    <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
   ),
 
   PlatformDeleted: (info, activity) => (
@@ -937,6 +955,8 @@ export function ActivityAlertZone({
     | InfoOf<'GitRepoPulled'>
     | InfoOf<'GitRepoCloned'>
     | InfoOf<'DeploymentApplied'>
+    | InfoOf<'DeploymentOperationRejected'>
+    | InfoOf<'StackOperationRejected'>
     | InfoOf<'StackApplied'>
     | InfoOf<'StackRollback'>
     | null
@@ -954,7 +974,7 @@ export function ActivityAlertZone({
       date={date}
       action={action}
       type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'}>
-      <span className="whitespace-pre-wrap break-words">{info.result?.message}</span>
+      <span className="whitespace-pre-wrap break-words">{'reason' in info ? info.reason : info.result?.message}</span>
     </AlertMessage>
   );
 }
@@ -1662,6 +1682,8 @@ function useApplyDeploymentProgress(params: DeployParams) {
     request,
     successMessage: 'Deployment applied successfully',
     errorMessageDefault: 'Failed to deploy',
+    getCompletionMessage: (item) => (item.status === 'Completed' ? (item.progressMessage ?? undefined) : undefined),
+    getMessageSeverity: (item) => (item.policyViolation ? 'warning' : undefined),
     getError: (item) => item.errorMessage,
   });
 }
@@ -1677,8 +1699,9 @@ function useSwarmServiceProgress(params: SwarmServiceMutationParams) {
   return useStreamProgress<ScaleSwarmServiceInput | Record<string, never>, SwarmServiceProgressItem>({
     endpoint: `api/v1/swarmServices/${params.id}/${params.action}`,
     request,
-    successMessage: 'Swarm Service operation completed successfully',
+    successMessage: 'Swarm Service request processed',
     errorMessageDefault: 'Swarm Service operation failed',
+    getCompletionMessage: (item) => (item.isCompleted && !item.errorMessage ? (item.message ?? undefined) : undefined),
     getError: (item) => item.errorMessage,
     getMessageSeverity: (item) => (item.isWarning ? 'warning' : item.isCompleted ? 'success' : undefined),
     getIsComplete: (item) => item.isCompleted === true,
@@ -1716,6 +1739,10 @@ function useApplyStackProgress(params: StackDeployParams) {
     errorMessageDefault: 'Failed to deploy',
     compactDockerComposeOutput: true,
     getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
+    getCompletionMessage: (item) =>
+      item.type === 'CommandCompleted' && item.stackStatus === 'Healthy'
+        ? (item.progressMessage ?? undefined)
+        : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
   });
 
@@ -1723,6 +1750,7 @@ function useApplyStackProgress(params: StackDeployParams) {
 }
 
 function getStackStreamMessageSeverity(item: StackStreamItem) {
+  if (item.type === 'PolicyFinding' && (item.progressMessage || item.message)) return 'warning';
   if (
     item.stackStatus === StackReleaseStatus.Degraded ||
     item.stackStatus?.toString() === StackReleaseStatus.Degraded ||
@@ -1749,6 +1777,11 @@ function useRollbackStackProgress(params: StackRollbackParams) {
     request,
     successMessage: 'Stack rolled back successfully',
     errorMessageDefault: 'Failed to rollback',
+    getCompletionMessage: (item) =>
+      item.type === 'CommandCompleted' && item.stackStatus === 'Healthy'
+        ? (item.progressMessage ?? undefined)
+        : undefined,
+    getMessageSeverity: getStackStreamMessageSeverity,
     compactDockerComposeOutput: true,
     getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
   });

@@ -89,6 +89,7 @@ const columns = (
         resourceType: event.resourceType,
         resourceId: event.resourceId ?? undefined,
         resourceName: event.resourceName,
+        resourcePath: event.resourcePath,
       },
     }),
   }),

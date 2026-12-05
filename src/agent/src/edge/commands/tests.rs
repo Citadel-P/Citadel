@@ -207,7 +207,10 @@ async fn every_generated_command_reaches_its_protobuf_decoder() {
             count += 1;
         }
     }
-    assert_eq!(count, 78);
+    assert_eq!(count, 81);
+    for retired in [70, 80, 111, 112, 124] {
+        assert!(EdgeCommandKind::try_from(retired).is_err());
+    }
     assert_eq!(h.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -248,6 +251,7 @@ async fn unary_success_and_failure_emit_exactly_one_terminal_and_preserve_maps()
             EdgeCommandKind::ContainerInspect,
             InspectContainerRequest {
                 container_id: "failure".into(),
+                ..Default::default()
             },
         ),
     )
@@ -358,6 +362,7 @@ async fn deadline_cancel_input_overflow_and_session_drop_release_owned_work() {
         EdgeCommandKind::ContainerInspect,
         InspectContainerRequest {
             container_id: "pending".into(),
+            ..Default::default()
         },
     );
     request.timeout_ms = 20;
@@ -834,6 +839,7 @@ async fn swarm_volume_browsing_runs_packaged_rust_helper_and_cleans_up() {
             EdgeCommandKind::ContainerStart,
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             }
             .encode_to_vec(),
         ),
@@ -1040,6 +1046,7 @@ async fn process_snapshot_uses_read_only_edge_dispatch() {
             EdgeCommandKind::ContainerProcesses,
             InspectContainerRequest {
                 container_id: "fixture".into(),
+                ..Default::default()
             },
         ),
     )

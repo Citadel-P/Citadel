@@ -652,6 +652,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    caller: None,
                     expected_version: Some(before.row_version),
                     service_names: vec!["missing".into()]
                 }
@@ -665,6 +666,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                caller: None,
                 expected_version: Some(before.row_version),
                 service_names: vec!["web".into()],
             },
@@ -692,6 +694,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                caller: None,
                 expected_version: Some(snapshot.row_version),
                 service_names: vec!["web".into()],
             },

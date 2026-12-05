@@ -21,6 +21,7 @@ fn spec() -> SwarmServiceSpec {
         environment: vec!["B=2".to_owned(), "A=1".to_owned()],
         labels: BTreeMap::from([("Mixed.Key".to_owned(), "web".to_owned())]),
         user: None,
+        read_only_root: false,
         working_directory: None,
         health_check: None,
         stop_grace_period_nanoseconds: None,

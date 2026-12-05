@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod capabilities;
+pub mod host_updates;
 pub use capabilities::{
     ContainerInventoryPort, ContainerStatsPort, ImageInventoryPort, NetworkInventoryPort,
     NetworkMutationPort, NetworkObservationPort, PlatformInfoPort, PlatformStatsPort,
@@ -64,11 +65,12 @@ pub use statistics::{
     WorkloadStatSeries, validate_running_task,
 };
 pub mod runtime;
+pub mod security;
 pub use runtime::{
-    AuthorizedPlatformReader, AuthorizedReadError, HostDiskUsage, PlatformHealthPort,
-    PlatformRuntimePort, PlatformSummary, RuntimeCapabilityError, RuntimeContainerSummary,
-    RuntimeErrorKind, RuntimePlatformInfo, RuntimePlatformStats, RuntimeStatsStream,
-    RuntimeSwarmInfo, RuntimeSwarmPeer,
+    AuthorizedPlatformReader, AuthorizedReadError, DockerSecurityObservation, HostDiskUsage,
+    PlatformHealthPort, PlatformRuntimePort, PlatformSummary, RuntimeCapabilityError,
+    RuntimeContainerSummary, RuntimeErrorKind, RuntimePlatformInfo, RuntimePlatformStats,
+    RuntimeStatsStream, RuntimeSwarmInfo, RuntimeSwarmPeer,
 };
 
 mod metadata;

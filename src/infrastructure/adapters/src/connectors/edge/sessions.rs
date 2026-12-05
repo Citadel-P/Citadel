@@ -673,12 +673,14 @@ fn node_command_allowed(kind: EdgeCommandKind) -> bool {
         PlatformCheckHealth
             | PlatformAgentUpdateInfo
             | PlatformAgentUpdateDrain
+            | PlatformRefreshHostUpdates
             | PlatformGetInfo
             | PlatformStatsStream
             | PlatformDaemonEventsStream
             | ContainerList
             | ContainerLogsStream
             | ContainerInspect
+            | ContainerCheckAdmission
             | ContainerProcesses
             | ContainerCreate
             | ContainerStart

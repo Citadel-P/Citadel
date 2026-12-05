@@ -7,6 +7,23 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
+/// Terminal trust follows the immutable container configuration, including after a grant is revoked.
+pub fn terminal_requires_administrator(document: &Value) -> bool {
+    let host = &document["HostConfig"];
+    !host.is_object()
+        || document["Mounts"]
+            .as_array()
+            .is_none_or(|mounts| mounts.iter().any(|m| m["Type"] == "bind"))
+        || host["Privileged"] == true
+        || host["NetworkMode"] == "host"
+        || ["Devices", "DeviceRequests", "DeviceCgroupRules"]
+            .iter()
+            .any(|key| {
+                host[*key]
+                    .as_array()
+                    .is_some_and(|values| !values.is_empty())
+            })
+}
 impl ContainerInspectionPort for DockerClient {
     fn processes<'a>(
         &'a self,
@@ -36,7 +53,9 @@ impl ContainerInspectionPort for DockerClient {
                 () = cancel.cancelled() => return Err(RuntimeCapabilityError::new(RuntimeErrorKind::Cancelled, "operation cancelled", false)),
                 result = self.inspect_container_document(id) => result.map_err(crate::client::runtime::normalize_docker_error)?,
             };
+            let restricted = terminal_requires_administrator(&document);
             let mut document = document;
+            document["TerminalRequiresAdministrator"] = Value::Bool(restricted);
             document["HealthMetadataObserved"] =
                 Value::Bool(document.get("Config").is_some_and(Value::is_object));
             map_inspection(document, id)
@@ -265,4 +284,22 @@ fn field_name(name: &str) -> String {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn terminal_trust_uses_effective_mounts_and_namespaces_without_a_live_grant() {
+        let mut doc = json!({"HostConfig":{"NetworkMode":"bridge"},"Mounts":[{"Type":"volume"}]});
+        assert!(!terminal_requires_administrator(&doc));
+        doc["HostConfig"]["NetworkMode"] = json!("host");
+        assert!(terminal_requires_administrator(&doc));
+        doc["HostConfig"]["NetworkMode"] = json!("bridge");
+        doc["Mounts"] = json!([{"Type":"bind"}]);
+        assert!(terminal_requires_administrator(&doc));
+        assert!(terminal_requires_administrator(&Value::Null));
+    }
 }

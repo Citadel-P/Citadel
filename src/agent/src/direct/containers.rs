@@ -26,6 +26,7 @@ impl Runtime {
         let results = futures_util::stream::iter(ids.ids.into_iter().map(|id| {
             let docker = self.docker.clone();
             let runtime = self.clone();
+            let deadline = ids.grant_deadlines_ms.get(&id).copied().map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
             async move {
                 let _data = if action == ContainerAction::Start { runtime.data_command(&id).await.map_err(|error| (id.clone(), error))? } else { None };
                 let _permit = tokio::select! {
@@ -33,7 +34,7 @@ impl Runtime {
                     permit = self.mutations.acquire() => permit.map_err(|_| (id.clone(), Status::cancelled("Agent shutting down")))?,
                 };
                 docker
-                    .change_container_state(&id, action)
+                    .change_container_state_before(&id, action, deadline)
                     .await
                     .map_err(|e| (id, docker_error(e)))
             }
@@ -181,17 +182,53 @@ impl container_service_server::ContainerService for Runtime {
             truncated: value.truncated,
         }))
     }
+    async fn check_admission(
+        &self,
+        r: Request<CheckAdmissionRequest>,
+    ) -> Result<Response<CheckAdmissionResponse>, Status> {
+        let targets = r.into_inner().targets;
+        if targets.is_empty() || targets.len() > citadel_platforms::containers::MAX_CONTAINER_BATCH
+        {
+            return Err(Status::invalid_argument("Invalid admission batch size."));
+        }
+        let targets = targets
+            .into_iter()
+            .map(|t| serde_json::from_str(&t.policy_json).map(|p| (t.id, p)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Status::invalid_argument("Invalid Platform protections."))?;
+        let decisions = self
+            .docker
+            .check_container_admission_batch(&targets)
+            .await
+            .map_err(runtime_error)?;
+        Ok(Response::new(CheckAdmissionResponse { decisions }))
+    }
     async fn inspect(
         &self,
         r: Request<InspectContainerRequest>,
     ) -> Result<Response<InspectContainerResponse>, Status> {
-        Ok(Response::new(mapping::inspect_container_response(
-            &self
+        let request = r.into_inner();
+        if let Some(policy) = request.workload_admission_json {
+            let admission = serde_json::from_str(&policy)
+                .map_err(|_| Status::invalid_argument("Invalid Platform protections."))?;
+            let findings = self
                 .docker
-                .inspect_container_document(&r.into_inner().container_id)
+                .check_existing_container(&request.container_id, &admission)
                 .await
-                .map_err(docker_error)?,
-        )))
+                .map_err(runtime_error)?;
+            return Ok(Response::new(InspectContainerResponse {
+                id: request.container_id,
+                admission_evaluated: true,
+                admission_findings: findings,
+                ..Default::default()
+            }));
+        }
+        let doc = self
+            .docker
+            .inspect_container_document(&request.container_id)
+            .await
+            .map_err(docker_error)?;
+        Ok(Response::new(mapping::inspect_container_response(&doc)))
     }
     async fn create(
         &self,

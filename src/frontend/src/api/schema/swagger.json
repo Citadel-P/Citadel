@@ -57,6 +57,8 @@
           "DeploymentStopped",
           "DeploymentPaused",
           "DeploymentApplied",
+          "DeploymentPolicyEvaluated",
+          "DeploymentOperationRejected",
           "DeploymentDegraded",
           "DeploymentAdopted",
           "PlatformCreated",
@@ -64,6 +66,8 @@
           "PlatformConnected",
           "PlatformDisconnected",
           "PlatformRenamed",
+          "PlatformLimitExceptionChanged",
+          "PlatformProtectionsChanged",
           "PlatformNodeAgentLifecycle",
           "RegistryCreated",
           "RegistryRenamed",
@@ -107,6 +111,8 @@
           "StackPaused",
           "StackApplied",
           "StackRollback",
+          "StackPolicyEvaluated",
+          "StackOperationRejected",
           "StackDegraded",
           "StackDriftDetected",
           "StackDriftResolved",
@@ -1575,6 +1581,8 @@
           "PlatformDiskHigh",
           "PlatformUnreachable",
           "PlatformVersionMismatch",
+          "PlatformHostSecurityUpdatesAvailable",
+          "PlatformHostUpdateChecksStale",
           "UnmanagedContainerCreated",
           "DeploymentImageUpdateAvailable",
           "DeploymentAutoDeployFailed",
@@ -5147,6 +5155,25 @@
         ],
         "type": "object"
       },
+      "ContainerActionOutcomeView": {
+        "properties": {
+          "operationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyFindings": {
+            "items": {
+              "$ref": "#/components/schemas/ContainerPolicyFindingsView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operationId",
+          "policyFindings"
+        ],
+        "type": "object"
+      },
       "ContainerAdoptionDraft": {
         "properties": {
           "canImportSensitiveEnvironmentValues": {
@@ -5674,6 +5701,52 @@
           "publishedPorts",
           "observedAt",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "ContainerPolicyFindingsView": {
+        "properties": {
+          "evaluatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "platformId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyRevision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/MemberPolicyViolation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "resourceId",
+          "platformId",
+          "policyRevision",
+          "evaluatedAt",
+          "violations"
         ],
         "type": "object"
       },
@@ -8833,6 +8906,9 @@
               "null"
             ]
           },
+          "policyViolation": {
+            "type": "boolean"
+          },
           "progress": {
             "oneOf": [
               {
@@ -9240,6 +9316,16 @@
               "null"
             ]
           },
+          "hostUpdates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostUpdatesSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "imageUsedBytes": {
             "format": "int64",
             "type": [
@@ -9271,10 +9357,80 @@
               "null"
             ]
           },
+          "security": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DockerSecurityView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "securityObservedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "volumeUsedBytes": {
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DockerSecurityView": {
+        "properties": {
+          "authorizationPlugins": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cgroupDriver": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cgroupVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpuCfsQuota": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kernelVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memoryLimit": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "securityOptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           }
@@ -9564,6 +9720,23 @@
           "connectionStatus"
         ],
         "type": "object"
+      },
+      "ExceptionMetric": {
+        "enum": [
+          "Cpu",
+          "Memory",
+          "HostNetwork",
+          "HostDevice",
+          "HostPath"
+        ],
+        "type": "string"
+      },
+      "ExceptionScope": {
+        "enum": [
+          "AuthorizedWorkloadExecutions",
+          "SelectedPrincipal"
+        ],
+        "type": "string"
       },
       "ExposedPortsView": {
         "properties": {
@@ -11146,6 +11319,64 @@
         ],
         "type": "object"
       },
+      "GrantLimitException": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maximum": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "metric": {
+            "$ref": "#/components/schemas/ExceptionMetric"
+          },
+          "principal": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ExceptionScope"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "metric",
+          "scope",
+          "reason"
+        ],
+        "type": "object"
+      },
       "HealthAttention": {
         "enum": [
           "Unhealthy",
@@ -11593,6 +11824,31 @@
         ],
         "type": "object"
       },
+      "HostPackageView": {
+        "properties": {
+          "architecture": {
+            "type": "string"
+          },
+          "classification": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "architecture"
+        ],
+        "type": "object"
+      },
       "HostPortBinding": {
         "properties": {
           "hostIP": {
@@ -11608,6 +11864,112 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "HostRequestView": {
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/ExceptionMetric"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "metric",
+          "access",
+          "image",
+          "fingerprint"
+        ],
+        "type": "object"
+      },
+      "HostUpdatesSummary": {
+        "properties": {
+          "checking": {
+            "type": "boolean"
+          },
+          "queriedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refreshedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unavailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checking",
+          "unavailable",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HostUpdatesView": {
+        "properties": {
+          "checking": {
+            "type": "boolean"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/HostPackageView"
+            },
+            "type": "array"
+          },
+          "queriedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refreshedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unavailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checking",
+          "unavailable",
+          "total",
+          "packages"
+        ],
         "type": "object"
       },
       "IdentityResourceAccessSnapshot": {
@@ -12493,6 +12855,29 @@
           "stackSource",
           "spec",
           "previewFingerprint"
+        ],
+        "type": "object"
+      },
+      "InheritedProtections": {
+        "properties": {
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadLimitExceptionView"
+            },
+            "type": "array"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PlatformWorkloadPolicy"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exceptions",
+          "policy",
+          "revision"
         ],
         "type": "object"
       },
@@ -13956,8 +14341,19 @@
       },
       "LifeCycleSpec": {
         "properties": {
+          "readOnlyRoot": {
+            "type": "boolean"
+          },
           "restartPolicy": {
             "$ref": "#/components/schemas/ContainerRestartPolicy"
+          },
+          "runAsUid": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "stopSignal": {
             "oneOf": [
@@ -14343,6 +14739,22 @@
           "secret",
           "otpAuthUri",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "MemberPolicyViolation": {
+        "properties": {
+          "affectedMembers": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "affectedMembers"
         ],
         "type": "object"
       },
@@ -15150,6 +15562,16 @@
           },
           "eligible": {
             "type": "boolean"
+          },
+          "hostUpdates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostUpdatesSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "hostname": {
             "type": "string"
@@ -17179,6 +17601,89 @@
           }
         ]
       },
+      "PlatformExceptionWorkloads": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadExceptionSummaryView"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "items"
+        ],
+        "type": "object"
+      },
+      "PlatformFinding": {
+        "properties": {
+          "evaluatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mixedRevisions": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "resourceId",
+          "resourceType",
+          "name",
+          "revision",
+          "mixedRevisions",
+          "evaluatedAt",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "PlatformFindings": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformFinding"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "unevaluated": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "unevaluated"
+        ],
+        "type": "object"
+      },
       "PlatformPatch": {
         "description": "Omitted fields preserve their stored value. Only address and description allow null.",
         "properties": {
@@ -17207,6 +17712,64 @@
             "$ref": "#/components/schemas/PlatformType"
           }
         },
+        "type": "object"
+      },
+      "PlatformPolicyMode": {
+        "enum": [
+          "Enforced",
+          "Evaluate",
+          "Disabled"
+        ],
+        "type": "string"
+      },
+      "PlatformProtection": {
+        "enum": [
+          "Privileged",
+          "EngineControlMount",
+          "HostNamespaces",
+          "HostDevices",
+          "HostStorage",
+          "AdditionalCapabilities",
+          "ConfinementOverride",
+          "NoNewPrivileges",
+          "NonRoot",
+          "ReadOnlyRoot",
+          "UnsafeSysctls"
+        ],
+        "type": "string"
+      },
+      "PlatformSecurityView": {
+        "properties": {
+          "canManage": {
+            "type": "boolean"
+          },
+          "changedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changedBy": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PlatformWorkloadPolicy"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policy",
+          "revision",
+          "canManage"
+        ],
         "type": "object"
       },
       "PlatformStatView": {
@@ -17447,6 +18010,13 @@
               }
             ]
           },
+          "policyRevision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "pruneHistoricalSwarmTaskContainers": {
             "type": "boolean"
           },
@@ -17518,6 +18088,42 @@
           "clusterId",
           "pruneHistoricalSwarmTaskContainers",
           "capabilities"
+        ],
+        "type": "object"
+      },
+      "PlatformWorkloadPolicy": {
+        "properties": {
+          "maxMemoryBytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxNanoCpus": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlatformPolicyMode"
+          },
+          "protections": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformProtection"
+            },
+            "type": "array"
+          },
+          "restrictLimits": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "protections",
+          "restrictLimits"
         ],
         "type": "object"
       },
@@ -19803,6 +20409,69 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "DeploymentPolicyEvaluated"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "operation_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "operation_id",
+              "action",
+              "revision",
+              "findings",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "DeploymentOperationRejected"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "reason",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "DeploymentDegraded"
                 ],
                 "type": "string"
@@ -19812,6 +20481,69 @@
               }
             },
             "required": [
+              "reason",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "StackPolicyEvaluated"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "operation_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "operation_id",
+              "action",
+              "revision",
+              "findings",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "StackOperationRejected"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
               "reason",
               "$type"
             ],
@@ -20454,6 +21186,47 @@
             },
             "required": [
               "platform",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "PlatformLimitExceptionChanged"
+                ],
+                "type": "string"
+              },
+              "exception_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "revoked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "exception_id",
+              "revoked",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "PlatformProtectionsChanged"
+                ],
+                "type": "string"
+              },
+              "policy": {},
+              "previous": {}
+            },
+            "required": [
+              "previous",
+              "policy",
               "$type"
             ],
             "type": "object"
@@ -22579,6 +23352,23 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ReplacePlatformPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/PlatformWorkloadPolicy"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "policy"
         ],
         "type": "object"
       },
@@ -25799,7 +26589,8 @@
           "Download",
           "ManageNodeAgents",
           "Use",
-          "ManageCredentials"
+          "ManageCredentials",
+          "ManagePlatformSecurity"
         ],
         "type": "string"
       },
@@ -25864,6 +26655,7 @@
           "StdOut",
           "StdErr",
           "SystemMessage",
+          "PolicyFinding",
           "CommandCompleted"
         ],
         "type": "string"
@@ -26420,6 +27212,12 @@
               "string",
               "null"
             ]
+          },
+          "policyFindings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "serviceName": {
             "type": "string"
@@ -27067,6 +27865,12 @@
             ]
           },
           "progressMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
             "type": [
               "string",
               "null"
@@ -29489,6 +30293,9 @@
             },
             "type": "array"
           },
+          "readOnlyRoot": {
+            "type": "boolean"
+          },
           "replicas": {
             "format": "int32",
             "type": [
@@ -29644,6 +30451,9 @@
               "$ref": "#/components/schemas/SwarmServicePort"
             },
             "type": "array"
+          },
+          "readOnlyRoot": {
+            "type": "boolean"
           },
           "replicas": {
             "format": "int32",
@@ -32216,6 +33026,33 @@
         ],
         "type": "object"
       },
+      "WorkloadExceptionSummaryView": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
       "WorkloadHealth": {
         "properties": {
           "attention": {
@@ -32321,6 +33158,106 @@
           "Unknown"
         ],
         "type": "string"
+      },
+      "WorkloadLimitExceptionView": {
+        "properties": {
+          "access": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "creator": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maximum": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "metric": {
+            "$ref": "#/components/schemas/ExceptionMetric"
+          },
+          "principal": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revokedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "metric",
+          "reason",
+          "creator",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "WorkloadLimitExceptions": {
+        "properties": {
+          "canDelegate": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadLimitExceptionView"
+            },
+            "type": "array"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/HostRequestView"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "canDelegate",
+          "items",
+          "requests"
+        ],
+        "type": "object"
       },
       "WorkloadStatusCounts": {
         "properties": {
@@ -44211,6 +45148,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -44337,6 +45284,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -44589,6 +45546,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -47817,6 +48784,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -47943,6 +48920,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -48069,6 +49056,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -59600,6 +60597,1203 @@
           }
         ],
         "summary": "Prune unused Docker resources",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security": {
+      "get": {
+        "operationId": "getPlatformSecurity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSecurityView"
+                }
+              }
+            },
+            "description": "Platform protections"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Get platform security",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      },
+      "put": {
+        "operationId": "replacePlatformPolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacePlatformPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSecurityView"
+                }
+              }
+            },
+            "description": "Updated protections"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Replace platform policy",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/exceptions": {
+      "get": {
+        "operationId": "listPlatformExceptionWorkloads",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformExceptionWorkloads"
+                }
+              }
+            },
+            "description": "Visible workloads with active exceptions"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "List platform exception workloads",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/findings": {
+      "get": {
+        "operationId": "getPlatformFindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformFindings"
+                }
+              }
+            },
+            "description": "Most recent workload checks with policy findings visible to this actor"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Get platform findings",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/hostUpdates": {
+      "get": {
+        "operationId": "getHostUpdates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dockerNodeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HostUpdatesView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Last saved package check for the connected host"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Get host updates",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/hostUpdates/check": {
+      "post": {
+        "operationId": "checkHostUpdates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Host update check requested"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Check host updates",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}": {
+      "get": {
+        "operationId": "getWorkloadProtections",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Deployment, Stack or SwarmService",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InheritedProtections"
+                }
+              }
+            },
+            "description": "Policy inherited by the authorized workload"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Get workload protections",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions": {
+      "get": {
+        "operationId": "listWorkloadLimitExceptions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadLimitExceptions"
+                }
+              }
+            },
+            "description": "Active and recent workload exceptions"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "List workload limit exceptions",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      },
+      "post": {
+        "operationId": "grantWorkloadLimitException",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantLimitException"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Exception granted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Grant workload limit exception",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}": {
+      "delete": {
+        "operationId": "revokeWorkloadLimitException",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resourceId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "exceptionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Exception revoked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Revoke workload limit exception",
         "tags": [
           "Platforms"
         ],
@@ -76577,6 +78771,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -76693,6 +78897,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },
@@ -76941,6 +79155,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerActionOutcomeView"
+                }
+              }
+            },
+            "description": "Completed with policy findings"
+          },
           "204": {
             "description": "Success"
           },

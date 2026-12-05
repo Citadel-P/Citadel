@@ -10,6 +10,7 @@ pub(crate) struct EventRefreshSender {
     containers: DirtySender<uuid::Uuid>,
     images: DirtySender<uuid::Uuid>,
     platform: DirtySender<uuid::Uuid>,
+    host_updates: DirtySender<uuid::Uuid>,
     networks: DirtySender<uuid::Uuid>,
     volumes: DirtySender<uuid::Uuid>,
     swarm: super::swarm_reconciliation::DirtySender,
@@ -18,6 +19,7 @@ pub(crate) struct EventRefreshReceivers {
     containers: DirtyReceiver<uuid::Uuid>,
     images: DirtyReceiver<uuid::Uuid>,
     platform: DirtyReceiver<uuid::Uuid>,
+    host_updates: DirtyReceiver<uuid::Uuid>,
     networks: DirtyReceiver<uuid::Uuid>,
     volumes: DirtyReceiver<uuid::Uuid>,
     swarm: super::swarm_reconciliation::DirtyReceiver,
@@ -28,6 +30,7 @@ pub(crate) fn event_refresh_channels(
 ) -> (EventRefreshSender, EventRefreshReceivers) {
     let (containers, c) = channel(capacity, DEBOUNCE);
     let (images, i) = channel(capacity, DEBOUNCE);
+    let (host_updates, host_updates_rx) = channel(capacity, DEBOUNCE);
     let (platform, platform_rx) = channel(capacity, DEBOUNCE);
     let (networks, networks_rx) = channel(capacity, DEBOUNCE);
     let (volumes, volumes_rx) = channel(capacity, DEBOUNCE);
@@ -38,6 +41,7 @@ pub(crate) fn event_refresh_channels(
             containers,
             images,
             platform,
+            host_updates,
             networks,
             volumes,
             swarm,
@@ -46,6 +50,7 @@ pub(crate) fn event_refresh_channels(
             containers: c,
             images: i,
             platform: platform_rx,
+            host_updates: host_updates_rx,
             networks: networks_rx,
             volumes: volumes_rx,
             swarm: swarm_rx,
@@ -66,6 +71,9 @@ impl EventRefreshSender {
         let sender = match request.refresh.projection_kind() {
             Some(ProjectionKind::Containers) => &self.containers,
             Some(ProjectionKind::Images) => &self.images,
+            Some(ProjectionKind::Platform) if request.refresh == EventRefresh::HostUpdates => {
+                &self.host_updates
+            }
             Some(ProjectionKind::Platform) => &self.platform,
             Some(ProjectionKind::Networks) => &self.networks,
             Some(ProjectionKind::Volumes) => &self.volumes,
@@ -114,6 +122,15 @@ pub(crate) async fn run_refresh_workers<S, E, C, CF, P, PF>(
             cancellation,
             receivers.images,
             EventRefresh::Resource(Images),
+            2,
+            retry,
+            &collect,
+            &persist
+        ),
+        run_scope(
+            cancellation,
+            receivers.host_updates,
+            EventRefresh::HostUpdates,
             2,
             retry,
             &collect,

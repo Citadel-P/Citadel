@@ -156,6 +156,10 @@ schema_model! {
     #[serde(rename_all = "camelCase")]
     #[schema(as = LifeCycleSpec)]
     pub struct LifeCycleSpecSchema {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_as_uid: Option<u32>,
+    #[serde(default)]
+    pub read_only_root: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub stop_timeout: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

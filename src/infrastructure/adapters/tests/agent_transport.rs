@@ -41,6 +41,9 @@ struct FixtureService {
 
 #[tonic::async_trait]
 impl PlatformService for FixtureService {
+    async fn refresh_host_updates(&self, _: Request<()>) -> Result<Response<()>, Status> {
+        Err(Status::unimplemented("host updates"))
+    }
     async fn set_agent_update_drain(
         &self,
         _: tonic::Request<citadel_contracts::citadel::platforms::v1::AgentUpdateDrainRequest>,

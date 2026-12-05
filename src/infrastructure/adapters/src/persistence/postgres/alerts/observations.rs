@@ -23,7 +23,7 @@ impl PostgresAlertRepository {
         let row = sqlx::query("WITH candidate AS (SELECT id FROM alertobservations WHERE availableat<=CURRENT_TIMESTAMP AND (claimedat IS NULL OR claimedat<CURRENT_TIMESTAMP-INTERVAL '2 minutes') ORDER BY availableat,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE alertobservations o SET claimowner=$1,claimedat=CURRENT_TIMESTAMP,attempts=attempts+1 FROM candidate c WHERE o.id=c.id RETURNING o.id,o.payload")
             .bind(owner).fetch_optional(&self.pool).await.map_err(storage)?;
         let Some(row) = row else {
-            return Ok(false);
+            return self.process_due_host_updates().await;
         };
         let id: Uuid = row.try_get("id").map_err(storage)?;
         let result = async {

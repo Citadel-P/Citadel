@@ -10,6 +10,7 @@ impl PostgresStackRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let mut claims = Vec::with_capacity(ids.len());
+            let operation_id = Uuid::now_v7();
             let mut ids = ids.to_vec();
             ids.sort_unstable();
             for id in &ids {
@@ -21,7 +22,7 @@ impl PostgresStackRepository {
                     policy::ChangeStackState::REQUIREMENT,
                 )
                 .await?;
-                let row = sqlx::query("SELECT s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+                let row = sqlx::query("SELECT s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r FOR SHARE OF p")
                     .bind(id)
                     .fetch_optional(&mut *tx)
                     .await
@@ -56,6 +57,7 @@ impl PostgresStackRepository {
                 let name: String = row.try_get("name").map_err(storage)?;
                 let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
                 claims.push(StackStateClaim {
+                    operation_id: Some(operation_id),
                     stack_id: *id,
                     release_id: row.try_get("currentstackreleaseid").map_err(storage)?,
                     platform_id: row.try_get("platformid").map_err(storage)?,
@@ -82,10 +84,11 @@ impl PostgresStackRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
-                sqlx::query("UPDATE stacks SET controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,rowversion=rowversion+1 WHERE id=$1")
+                sqlx::query("UPDATE stacks SET controlstate='Processing',stateoperationid=$4,controlstartedat=$2,controltriggeredby=$3,rowversion=rowversion+1 WHERE id=$1")
                     .bind(claim.stack_id)
                     .bind(now)
                     .bind(actor.value())
+                    .bind(operation_id)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
@@ -108,6 +111,7 @@ impl PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        outcome: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let info = match status {
@@ -127,10 +131,11 @@ impl PostgresStackRepository {
                 }
             };
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let locked = sqlx::query_scalar::<_, String>("SELECT name FROM stacks WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3 FOR NO KEY UPDATE")
+            let locked = sqlx::query_scalar::<_, String>("SELECT name FROM stacks WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3 AND stateoperationid IS NOT DISTINCT FROM $4 FOR NO KEY UPDATE")
                 .bind(claim.stack_id)
                 .bind(claim.release_id)
                 .bind(claim.actor_id)
+                .bind(claim.operation_id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)?
@@ -143,7 +148,7 @@ impl PostgresStackRepository {
                 .await
                 .map_err(storage)?
                 .rows_affected();
-            let stack_changed = sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3")
+            let stack_changed = sqlx::query("UPDATE stacks SET controlstate='Idle',stateoperationid=NULL,controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3")
                 .bind(claim.stack_id)
                 .bind(claim.release_id)
                 .bind(claim.actor_id)
@@ -155,6 +160,16 @@ impl PostgresStackRepository {
                 return Err(StackError::Conflict(
                     "The Stack state operation was superseded.".to_owned(),
                 ));
+            }
+            if let Some(operation) = claim.operation_id {
+                crate::persistence::postgres::activities::store::record_policy_outcome(
+                    &mut tx,
+                    &[claim.stack_id],
+                    operation,
+                    outcome,
+                )
+                .await
+                .map_err(storage)?;
             }
             insert_stack_activity(
                 &mut tx,
@@ -175,14 +190,16 @@ impl PostgresStackRepository {
     pub(super) fn release_state_impl<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<citadel_stacks::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             for claim in claims {
-                let locked = sqlx::query_scalar::<_, Uuid>("SELECT currentstackreleaseid FROM stacks WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3 FOR NO KEY UPDATE")
+                let locked = sqlx::query_scalar::<_, Uuid>("SELECT currentstackreleaseid FROM stacks WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3 AND stateoperationid IS NOT DISTINCT FROM $4 FOR NO KEY UPDATE")
                     .bind(claim.stack_id)
                     .bind(claim.release_id)
                     .bind(claim.actor_id)
+                    .bind(claim.operation_id)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(storage)?;
@@ -196,13 +213,47 @@ impl PostgresStackRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
-                sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3")
+                sqlx::query("UPDATE stacks SET controlstate='Idle',stateoperationid=NULL,controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing' AND controltriggeredby=$3")
                     .bind(claim.stack_id)
                     .bind(claim.release_id)
                     .bind(claim.actor_id)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
+                if let Some(operation) = claim.operation_id {
+                    let outcome = if rejection
+                        .as_ref()
+                        .is_some_and(|r| r.stack_id == claim.stack_id)
+                    {
+                        "Command rejected"
+                    } else {
+                        "Command not dispatched"
+                    };
+                    crate::persistence::postgres::activities::store::record_policy_outcome(
+                        &mut tx,
+                        &[claim.stack_id],
+                        operation,
+                        outcome,
+                    )
+                    .await
+                    .map_err(storage)?;
+                }
+                if let Some(rejected) = rejection.as_ref().filter(|r| r.stack_id == claim.stack_id)
+                {
+                    insert_stack_activity(
+                        &mut tx,
+                        claim.stack_id,
+                        &claim.name,
+                        claim.platform_id,
+                        ActorId::new(claim.actor_id),
+                        ActivityEventInfo::StackOperationRejected {
+                            action: format!("{:?}", rejected.action),
+                            reason: rejected.reason.to_owned(),
+                        },
+                        ActivityStatus::Failure,
+                    )
+                    .await?;
+                }
             }
             tx.commit().await.map_err(storage)?;
             Ok(())
@@ -216,7 +267,7 @@ impl PostgresStackRepository {
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<(ActorId, StackStateClaim)>, StackError>> {
         Box::pin(async move {
-            sqlx::query("SELECT s.id,s.name,s.controltriggeredby,s.currentstackreleaseid,r.platformid,r.spec,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.controlstate='Processing' AND s.containeroperationid IS NULL AND s.controlstartedat <= $1 AND r.status='Pending' AND s.controltriggeredby IS NOT NULL ORDER BY s.controlstartedat,s.id LIMIT $2")
+            sqlx::query("SELECT s.id,s.name,s.stateoperationid,s.controltriggeredby,s.currentstackreleaseid,r.platformid,r.spec,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.controlstate='Processing' AND s.containeroperationid IS NULL AND s.controlstartedat <= $1 AND r.status='Pending' AND s.controltriggeredby IS NOT NULL ORDER BY s.controlstartedat,s.id LIMIT $2")
                 .bind(started_before)
                 .bind(limit)
                 .fetch_all(&self.pool)
@@ -230,6 +281,7 @@ impl PostgresStackRepository {
                     let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
                     let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
                     Ok((actor, StackStateClaim {
+                        operation_id: row.try_get("stateoperationid").map_err(storage)?,
                         stack_id: id,
                         release_id: row.try_get("currentstackreleaseid").map_err(storage)?,
                         platform_id: row.try_get("platformid").map_err(storage)?,

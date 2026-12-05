@@ -245,12 +245,15 @@ impl StackService {
 
     pub async fn import(
         &self,
-        actor: ActorId,
+        caller: impl Into<crate::StackCaller>,
         administrator: bool,
         mut input: ImportComposeProject,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        let caller = caller.into();
+        let actor = caller.actor();
         normalize_name(&mut input.name)?;
         normalize_description(&mut input.description)?;
+        caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
         let claim = self
             .runtime

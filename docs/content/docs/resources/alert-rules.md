@@ -455,6 +455,7 @@ Choose a type based on the condition you need to investigate:
 | Area | Alert types |
 | --- | --- |
 | Platform capacity | `PlatformCpuHigh`, `PlatformRamHigh`, `PlatformDiskHigh` |
+| Host package monitoring | `PlatformHostSecurityUpdatesAvailable` (enabled by default), `PlatformHostUpdateChecksStale` (opt-in) |
 | Platform availability and inventory | `PlatformUnreachable`, `PlatformVersionMismatch`, `UnmanagedContainerCreated` |
 | Deployment | `DeploymentImageUpdateAvailable`, `DeploymentAutoUpdated`, `DeploymentAutoDeployFailed`, `DeploymentConfigurationResolutionFailed` |
 | Swarm Service | `SwarmServiceOperationFailed` |

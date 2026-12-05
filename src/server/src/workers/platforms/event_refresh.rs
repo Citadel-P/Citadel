@@ -174,7 +174,7 @@ async fn refresh_event_scope(
 
 pub(crate) fn refresh_metric(refresh: EventRefresh) -> RuntimeWork {
     match refresh {
-        EventRefresh::Platform => RuntimeWork::EventPlatformRefresh,
+        EventRefresh::Platform | EventRefresh::HostUpdates => RuntimeWork::EventPlatformRefresh,
         EventRefresh::Resource(ReconciliationScope::Containers) => {
             RuntimeWork::EventContainersRefresh
         }

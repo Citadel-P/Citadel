@@ -183,6 +183,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Start",
         ))
@@ -193,6 +194,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             InspectContainerRequest {
                 container_id: id.clone(),
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Inspect",
         ))
@@ -356,6 +358,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Pause",
         ))
@@ -366,6 +369,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Unpause",
         ))
@@ -417,9 +421,11 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
     assert!(!inspect.layers.is_empty());
     let mut deployment = deployment_service_client::DeploymentServiceClient::new(channel);
     let result = deployment
-        .apply(sign(
+        .apply_with_admission(sign(
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ApplyDeploymentRequest {
+                admission_deadline_ms: None,
+                no_new_privileges: false,
                 image_id: "redis:latest".into(),
                 name: format!("{prefix}-deployment"),
                 spec: Some(DeploymentSpec {
@@ -427,7 +433,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
                     ..Default::default()
                 }),
             },
-            "/citadel.deployments.v1.DeploymentService/Apply",
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
         ))
         .await
         .unwrap()

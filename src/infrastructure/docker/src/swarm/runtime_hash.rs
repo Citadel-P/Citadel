@@ -31,6 +31,9 @@ pub fn hash(spec: &Value) -> String {
     sequence(&mut value, strings(&container["Command"]), true);
     sequence(&mut value, strings(&container["Args"]), true);
     sequence(&mut value, strings(&container["Env"]), false);
+    if container["ReadOnly"] == true {
+        append(&mut value, "ReadOnlyRoot");
+    }
     append(&mut value, &text(&container["User"]));
     append(&mut value, &text(&container["Dir"]));
     sequence(&mut value, strings(&health["Test"]), true);

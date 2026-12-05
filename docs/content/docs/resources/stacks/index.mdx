@@ -40,6 +40,10 @@ Existing Standalone Stacks without a retained definition need a successful full 
 establish expected membership. A failed, interrupted, or service-scoped Apply can
 leave mixed membership, so expected coverage remains unknown until a full Apply succeeds.
 
+If Core restarts during a Compose Apply and cannot confirm completion, the Activity
+reports the interruption. Check the running services and any post-deploy commands
+before retrying.
+
 For Git Compose projects, unresolved Compose definitions, or incomplete Swarm
 membership, expected coverage may be unknown. The summary explains this instead
 of claiming everything is healthy. Swarm observations come from each task's own
@@ -94,6 +98,23 @@ behavior, Task operations, and rollback limitations.
 Use [Deployments](/resources/deployments) for individual Standalone containers
 or [Swarm Services](/resources/swarm-services) for independently managed
 Swarm Services.
+
+### Engine socket access
+
+Before starting or replacing containers, Citadel checks the Compose configuration
+after pre-deploy commands, file overrides and variable substitution. Apply rejects
+a service that requests `use_api_socket` or declares a mount exposing a known
+Docker or Podman control socket, even read-only. This includes mounting the
+socket’s parent directory or using that directory as a named volume’s driver
+device. Remove the reported setting and apply again. A rejection during this
+check leaves the current Compose project running.
+
+For Swarm Stacks, Citadel checks the native Docker Stack configuration. During
+conversion it checks both the Swarm target and the Compose recovery configuration
+before taking down the existing project.
+
+The check examines the declared mount sources. Host filesystem aliases and the
+backing storage of pre-existing external volumes require separate verification.
 
 ## Image updates
 
@@ -175,11 +196,14 @@ protection is active.
 ## Local command trust boundary
 
 Local pre/post-deployment shell commands run with the operating-system access of
-the Core or Agent executing the Stack. They are trusted code: they can access
-host files and any Docker daemon available to that process. Only grant this
-capability to users trusted with that access.
+the Core or Agent executing the Stack. They can access host files and the Docker daemon available to that process.
+Saving a Stack configuration containing these commands and applying or rolling back
+to it require a signed-in human administrator. Automated applies cannot execute
+these commands. Remove the commands to allow ordinary Stack execution again.
 
 Commands receive explicit workload variables and selected tool settings (PATH,
 locale, timezone, proxy and CA paths), rather than the complete Core environment.
 Compose uses the staged working directory and private registry configuration.
 This reduces accidental secret inheritance; it does not sandbox shell commands.
+
+Keep Compose includes, environment files, build contexts, and Dockerfiles within the staged project. Use a Build Project for advanced build options and reference the resulting image from the Stack.

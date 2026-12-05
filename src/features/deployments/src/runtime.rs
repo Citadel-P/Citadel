@@ -5,6 +5,13 @@ use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 pub trait DeploymentRuntime: Send + Sync {
+    fn admit_container<'a>(
+        &'a self,
+        platform: Uuid,
+        actor: Uuid,
+        command: &'a mut RuntimeDeploymentCommand,
+        _cancel: &'a tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>>;
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a Deployment,
@@ -84,9 +91,10 @@ pub trait DeploymentRuntime: Send + Sync {
         &'a self,
         platform_id: Uuid,
         deployment_id: Uuid,
+        apply_version: i64,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
-        let _ = (platform_id, deployment_id, cancellation);
+        let _ = (platform_id, deployment_id, apply_version, cancellation);
         Box::pin(async { Ok(None) })
     }
 }

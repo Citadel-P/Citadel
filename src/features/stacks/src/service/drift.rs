@@ -198,19 +198,43 @@ impl StackService {
             policy.auto_start_stopped_containers = true;
             policy.auto_resume_paused_containers = true;
         }
+        let operation = Uuid::now_v7();
         let actions = self
             .runtime
             .reconcile(
                 stack.platform_id.ok_or(StackError::NotFound)?,
+                id,
+                actor.value(),
+                operation,
                 &before.drifts,
                 &policy,
                 &self.shutdown.child_token(),
             )
-            .await?;
+            .await;
+        let actions = match actions {
+            Ok(actions) => actions,
+            Err(error) => {
+                let outcome = if matches!(error, StackError::RuntimeRejected(_)) {
+                    "Repair rejected"
+                } else {
+                    "Repair outcome unconfirmed"
+                };
+                self.store.settle_repair(id, operation, outcome).await?;
+                return Err(error);
+            }
+        };
         let after = if actions.is_empty() {
             None
         } else {
-            Some(self.drift(actor, administrator, id).await?)
+            match self.drift(actor, administrator, id).await {
+                Ok(report) => Some(report),
+                Err(error) => {
+                    self.store
+                        .settle_repair(id, operation, "Repair outcome unconfirmed")
+                        .await?;
+                    return Err(error);
+                }
+            }
         };
         let status = if after.as_ref().is_some_and(|report| !report.has_drift)
             && actions.iter().all(|action| action.succeeded)
@@ -226,6 +250,24 @@ impl StackService {
         } else {
             crate::StackReconciliationStatus::Partial
         };
+        if actions
+            .iter()
+            .any(|action| !action.policy_findings.is_empty())
+        {
+            self.store
+                .settle_repair(
+                    id,
+                    operation,
+                    match status {
+                        crate::StackReconciliationStatus::Reconciled => "Drift repaired",
+                        crate::StackReconciliationStatus::RequiresReapply => {
+                            "Repair requires reapply"
+                        }
+                        _ => "Repair incomplete",
+                    },
+                )
+                .await?;
+        }
         self.notifier.changed(id, "reconciled");
         if status == crate::StackReconciliationStatus::Reconciled
             && let Some(alerts) = &self.alerts

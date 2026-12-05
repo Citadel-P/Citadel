@@ -103,13 +103,13 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn assert_images(&self, digest: &str, available: bool) {
+    async fn assert_images(&self, digest: &str, available: bool, status: StackReleaseStatus) {
         let stack = self
             .store
             .get_authorized(self.actor, true, self.id)
             .await
             .unwrap();
-        assert_eq!(stack.status, StackReleaseStatus::Healthy);
+        assert_eq!(stack.status, status);
         assert_eq!(
             stack.control_state,
             citadel_primitives::ResourceControlState::Idle
@@ -168,7 +168,8 @@ async fn apply_without_registry_skips_refresh_without_a_warning() {
             .as_deref()
             .is_some_and(|message| message.contains("could not be refreshed"))
     }));
-    f.assert_images("sha256:old", true).await;
+    f.assert_images("sha256:old", true, StackReleaseStatus::Healthy)
+        .await;
     f.dispose().await;
 }
 
@@ -232,7 +233,8 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
     )
     .await;
     assert_eq!(f.scanner.calls.load(Ordering::Relaxed), 3);
-    f.assert_images("sha256:pulled", true).await;
+    f.assert_images("sha256:pulled", true, StackReleaseStatus::Healthy)
+        .await;
     let persisted = f.store.get_authorized(f.actor, true, f.id).await.unwrap();
     assert!(
         !persisted
@@ -248,10 +250,21 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
-async fn recovery_refreshes_images_without_replaying_docker_apply() {
+async fn running_project_does_not_confirm_an_interrupted_apply() {
     let f = Fixture::new(Some(Uuid::from_u128(0x100))).await;
-    f.store
+    sqlx::query("UPDATE stacks SET lastappliedcontainers=ARRAY['previous-container'] WHERE id=$1")
+        .bind(f.id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let claim = f
+        .store
         .claim_apply(f.actor, true, f.id, None, None)
+        .await
+        .unwrap();
+    let reason = "Service web: configure a numeric non-root user.";
+    f.store
+        .record_apply_finding(f.id, claim.release_id, claim.row_version, reason)
         .await
         .unwrap();
     assert_eq!(
@@ -261,8 +274,9 @@ async fn recovery_refreshes_images_without_replaying_docker_apply() {
             .unwrap(),
         1
     );
-    f.assert_images("sha256:pulled", false).await;
-    assert_eq!(f.scanner.calls.load(Ordering::Relaxed), 1);
+    f.assert_images("sha256:old", true, StackReleaseStatus::Failed)
+        .await;
+    assert_eq!(f.scanner.calls.load(Ordering::Relaxed), 0);
     assert!(f.runtime.apply_calls.lock().unwrap().is_empty());
     assert_eq!(
         f.service
@@ -273,9 +287,23 @@ async fn recovery_refreshes_images_without_replaying_docker_apply() {
     );
     assert_eq!(
         f.scanner.calls.load(Ordering::Relaxed),
-        1,
+        0,
         "settled recovery is not replayed"
     );
+    let recovered: Vec<(String, String)> = sqlx::query_as(
+        "SELECT status,info::jsonb->'Result'->>'Message' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied'"
+    ).bind(f.id).fetch_all(&f.pool).await.unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].0, "Failure");
+    assert!(recovered[0].1.contains("could not be confirmed"));
+    assert!(recovered[0].1.contains(reason));
+    let members: Vec<String> =
+        sqlx::query_scalar("SELECT lastappliedcontainers FROM stacks WHERE id=$1")
+            .bind(f.id)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(members, ["previous-container"]);
     f.dispose().await;
 }
 
@@ -291,7 +319,8 @@ async fn browser_disconnect_does_not_cancel_the_post_apply_refresh() {
     drop(progress);
     f.scanner.release.notify_one();
     f.owner.drain(StdDuration::from_secs(5)).await.unwrap();
-    f.assert_images("sha256:pulled", false).await;
+    f.assert_images("sha256:pulled", false, StackReleaseStatus::Healthy)
+        .await;
     assert_eq!(f.runtime.apply_calls.lock().unwrap().len(), 1);
     f.dispose().await;
 }
@@ -338,7 +367,8 @@ async fn verify_interrupted_refresh(timeout: bool) {
             .unwrap()
             .is_cancelled()
     );
-    f.assert_images("sha256:old", true).await;
+    f.assert_images("sha256:old", true, StackReleaseStatus::Healthy)
+        .await;
     assert_eq!(f.runtime.apply_calls.lock().unwrap().len(), 1);
     f.dispose().await;
 }

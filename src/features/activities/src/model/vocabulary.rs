@@ -86,6 +86,8 @@ database_string_enum! {
         DeploymentStopped,
         DeploymentPaused,
         DeploymentApplied,
+        DeploymentPolicyEvaluated,
+        DeploymentOperationRejected,
         DeploymentDegraded,
         DeploymentAdopted,
         PlatformCreated,
@@ -93,6 +95,8 @@ database_string_enum! {
         PlatformConnected,
         PlatformDisconnected,
         PlatformRenamed,
+        PlatformLimitExceptionChanged,
+        PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         RegistryCreated,
         RegistryRenamed,
@@ -136,6 +140,8 @@ database_string_enum! {
         StackPaused,
         StackApplied,
         StackRollback,
+        StackPolicyEvaluated,
+        StackOperationRejected,
         StackDegraded,
         StackDriftDetected,
         StackDriftResolved,
@@ -246,12 +252,16 @@ impl ActivityEventType {
             | Self::DeploymentStopped
             | Self::DeploymentPaused
             | Self::DeploymentApplied
+            | Self::DeploymentPolicyEvaluated
+            | Self::DeploymentOperationRejected
             | Self::DeploymentDegraded
             | Self::DeploymentAdopted => ActivityResourceType::Deployment,
             Self::PlatformCreated
             | Self::PlatformDeleted
             | Self::PlatformConnected
             | Self::PlatformDisconnected
+            | Self::PlatformLimitExceptionChanged
+            | Self::PlatformProtectionsChanged
             | Self::PlatformRenamed
             | Self::PlatformNodeAgentLifecycle => ActivityResourceType::Platform,
             Self::RegistryCreated
@@ -296,6 +306,8 @@ impl ActivityEventType {
             | Self::StackPaused
             | Self::StackApplied
             | Self::StackRollback
+            | Self::StackPolicyEvaluated
+            | Self::StackOperationRejected
             | Self::StackDegraded
             | Self::StackDriftDetected
             | Self::StackDriftResolved

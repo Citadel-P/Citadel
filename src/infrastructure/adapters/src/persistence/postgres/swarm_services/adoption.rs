@@ -384,6 +384,7 @@ fn definition(service: &SwarmServiceMessage) -> Result<SwarmServiceSpec, SwarmSe
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         user: (!d.user.is_empty()).then(|| d.user.clone()),
+        read_only_root: d.read_only_root,
         working_directory: (!d.working_directory.is_empty()).then(|| d.working_directory.clone()),
         health_check: d.health_check.as_ref().map(|h| SwarmServiceHealthCheck {
             test: h.test.clone(),

@@ -45,6 +45,14 @@ impl Agent {
         let cancellation = cancellation.child_token();
         let _guard = cancellation.clone().drop_guard();
         let terminal_tasks = self.components.terminal_tasks;
+        if let Some(address) = self.components.docker.packagekit_address() {
+            let docker = self.components.docker.clone();
+            let stop = cancellation.child_token();
+            terminal_tasks.spawn("host-package-updates", async move {
+                docker.monitor_host_updates(address, stop).await;
+                Ok::<(), std::convert::Infallible>(())
+            });
+        }
         let terminal_stop = self.components.terminal_shutdown;
         let _terminal_guard = terminal_stop.clone().drop_guard();
         let edge_stop = cancellation.clone();

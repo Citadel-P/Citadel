@@ -9,6 +9,10 @@ Docker Swarm. Use **Swarm Services** for independently managed Services; use a
 application. Connect a [Swarm Platform](/resources/platforms/docker-swarm)
 before creating a Service.
 
+If the Platform requires non-root tasks, enter a numeric non-root UID in **User**.
+Enable **Read-only root filesystem** when the application can run with only its
+explicit writable mounts. Both settings apply to every replica.
+
 ## Health
 
 The **Health** icon in the table and beside **Backup** shows the current tasks'

@@ -19,7 +19,7 @@ import {
   FormShell,
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect } from '@/components/custom/described-select';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useMutate, useRead } from '@/lib/hooks';
@@ -633,6 +633,11 @@ const formatDate = (value: unknown) => {
   return new Date(value as string).toLocaleString();
 };
 
+const platformTypeOptions = Object.entries(platformTypeInfo).map(([value, info]) => ({
+  value: value as PlatformType,
+  ...info,
+}));
+
 const PlatformTypeSelector = ({
   value,
   onChange,
@@ -642,25 +647,14 @@ const PlatformTypeSelector = ({
   onChange: (value: PlatformType) => void;
   disabled?: boolean;
 }) => {
-  const selected = platformTypeInfo[value as keyof typeof platformTypeInfo] ?? platformTypeInfo[PlatformType.Docker];
-
   return (
-    <Select value={value} onValueChange={(next) => onChange(next as PlatformType)} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-lg">
-        <SelectValue>{selected.label}</SelectValue>
-      </SelectTrigger>
-
-      <SelectContent>
-        {Object.entries(platformTypeInfo).map(([key, info]) => (
-          <SelectItem key={key} value={key}>
-            <div className="flex flex-col">
-              <span className="font-medium">{info.label}</span>
-              <span className="text-xs text-muted-foreground">{info.description}</span>
-            </div>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <DescribedSelect
+      value={value}
+      onValueChange={onChange}
+      options={platformTypeOptions}
+      disabled={disabled}
+      className="w-full max-w-lg"
+    />
   );
 };
 
@@ -675,45 +669,26 @@ const ConnectorTypeSelector = ({
   disabled?: boolean;
   localDisabled?: boolean;
 }) => {
-  const selected = connectorInfo[value as keyof typeof connectorInfo] ?? connectorInfo[PlatformConnectorType.Local];
-  const SelectedIcon = selected.icon;
+  const options = Object.entries(connectorInfo).map(([key, info]) => {
+    const unavailable = localDisabled && key === PlatformConnectorType.Local;
+    return {
+      ...info,
+      value: key as PlatformConnectorType,
+      disabled: unavailable,
+      description: unavailable ? 'A Local platform is already configured.' : info.description,
+    };
+  });
 
   return (
-    <Select
+    <DescribedSelect
       value={value}
       onValueChange={(next) => {
         if (localDisabled && next === PlatformConnectorType.Local) return;
-        onChange(next as PlatformConnectorType);
+        onChange(next);
       }}
-      disabled={disabled}>
-      <SelectTrigger className="w-full max-w-lg">
-        <SelectValue>
-          <div className="flex items-center gap-2">
-            <SelectedIcon className="size-4" />
-            <span>{selected.label}</span>
-          </div>
-        </SelectValue>
-      </SelectTrigger>
-
-      <SelectContent>
-        {Object.entries(connectorInfo).map(([key, info]) => {
-          const Icon = info.icon;
-          const isLocal = key === PlatformConnectorType.Local;
-          return (
-            <SelectItem key={key} value={key} disabled={localDisabled && isLocal}>
-              <div className="flex items-center gap-2">
-                <Icon className="size-4" />
-                <div className="flex flex-col">
-                  <span className="font-medium">{info.label}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {localDisabled && isLocal ? 'A Local platform is already configured.' : info.description}
-                  </span>
-                </div>
-              </div>
-            </SelectItem>
-          );
-        })}
-      </SelectContent>
-    </Select>
+      options={options}
+      disabled={disabled}
+      className="w-full max-w-lg"
+    />
   );
 };

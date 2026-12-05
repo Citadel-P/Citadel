@@ -50,6 +50,7 @@ impl SwarmServiceProgressItem {
 
 #[derive(Debug, Clone)]
 pub struct ServiceOperationClaim {
+    pub actor_id: Uuid,
     pub operation_id: Uuid,
     pub id: Uuid,
     pub platform_id: Uuid,
@@ -71,6 +72,8 @@ pub struct ServiceDeletionClaim {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeServiceResult {
+    pub policy_violations: Vec<String>,
+    pub admission_notices: Vec<String>,
     pub docker_service_id: String,
     pub version_index: i64,
     pub accepted: bool,

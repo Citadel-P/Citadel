@@ -173,6 +173,7 @@ impl PostgresStackRepository {
                 new_platform,
             )
             .await?;
+            authorize_host_commands(&mut tx, actor, administrator, spec).await?;
             spec.validate_update_behavior(platform_kind)?;
             validate_references(&mut tx, spec).await?;
             let old_name: String = row.try_get("name").map_err(storage)?;
@@ -201,6 +202,20 @@ impl PostgresStackRepository {
             if changed_definition && old_status == StackReleaseStatus::Healthy {
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,r.spec,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
                     .bind(Uuid::now_v7()).bind(release_id).execute(&mut *tx).await.map_err(storage)?;
+            }
+            if old_platform != new_platform {
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]' WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                sqlx::query("UPDATE workloadlimitexceptions SET revokedat=now() WHERE stackid=$1 AND revokedat IS NULL")
+                    .bind(id).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query("DELETE FROM workloadassessments WHERE stackid=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
             }
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
@@ -401,6 +416,7 @@ impl PostgresStackRepository {
                 .ok_or(StackError::NotFound)?;
             let platform_kind =
                 ensure_platform(&mut tx, actor, administrator, input.platform_id).await?;
+            authorize_host_commands(&mut tx, actor, administrator, &input.spec).await?;
             input.spec.validate_update_behavior(platform_kind)?;
             if claim.platform_id != input.platform_id
                 || claim.project_name != input.project_name
@@ -721,6 +737,7 @@ pub(crate) async fn create_in_transaction(
     input: &CreateStack,
 ) -> Result<(), StackError> {
     let platform_kind = ensure_platform(tx, actor, administrator, input.platform_id).await?;
+    authorize_host_commands(tx, actor, administrator, &input.spec).await?;
     input.spec.validate_update_behavior(platform_kind)?;
     validate_references(tx, &input.spec).await?;
     lock_name(tx, &input.name).await?;

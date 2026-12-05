@@ -129,6 +129,19 @@ impl ApplicationGroupReader {
         // to a replacement container or continue using a stale node projection.
         let mut changes = self.realtime.as_ref().map(|hub| hub.subscribe());
         let target = self.terminal_target(p, g).await?;
+        if !p.is_administrator() {
+            let inspection = self
+                .runtime
+                .container_inspection(target.platform_id, target.docker_node_id.as_deref(), cancel)
+                .await
+                .map_err(failure)?
+                .inspection(&target.container_id, cancel)
+                .await
+                .map_err(failure)?;
+            if inspection["terminalRequiresAdministrator"] != false {
+                return Err(RealtimeReadError::Authorization);
+            }
+        }
         let TerminalSession { input, mut output } = self
             .runtime
             .streams(target.platform_id, target.docker_node_id.as_deref())

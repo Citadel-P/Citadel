@@ -10,11 +10,12 @@ use citadel_contracts::citadel::containers::v1::container_service_server::{
     ContainerService, ContainerServiceServer,
 };
 use citadel_contracts::citadel::containers::v1::{
-    ContainerIds, ContainerLogRequest, ContainerLogResponse, ContainerProcessesResponse,
-    ContainersStatsResponse, CreateContainerRequest, CreateContainerResponse,
-    DeleteContainerRequest, ExecBinaryRequest, ExecClientMessage, ExecExit, ExecOutput,
-    ExecServerMessage, InspectContainerRequest, ListContainersRequest, ListContainersResponse,
-    StreamContainerStatsRequest, StreamContainersStatsRequest, StreamType, exec_server_message,
+    CheckAdmissionRequest, CheckAdmissionResponse, ContainerIds, ContainerLogRequest,
+    ContainerLogResponse, ContainerProcessesResponse, ContainersStatsResponse,
+    CreateContainerRequest, CreateContainerResponse, DeleteContainerRequest, ExecBinaryRequest,
+    ExecClientMessage, ExecExit, ExecOutput, ExecServerMessage, InspectContainerRequest,
+    ListContainersRequest, ListContainersResponse, StreamContainerStatsRequest,
+    StreamContainersStatsRequest, StreamType, exec_server_message,
 };
 use citadel_contracts::citadel::deployments::v1::deployment_service_server::{
     DeploymentService as AgentDeploymentService, DeploymentServiceServer,
@@ -73,7 +74,14 @@ struct MutationFixture {
 
 #[tonic::async_trait]
 impl AgentDeploymentService for MutationFixture {
-    async fn apply(
+    async fn verify_deployment_admission(
+        &self,
+        req: Request<citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest>,
+    ) -> Result<Response<()>, Status> {
+        require_signature(&req)?;
+        Ok(Response::new(()))
+    }
+    async fn apply_with_admission(
         &self,
         request: Request<ApplyDeploymentRequest>,
     ) -> Result<Response<ApplyDeploymentResponse>, Status> {
@@ -99,6 +107,12 @@ type TestStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 #[tonic::async_trait]
 impl ContainerService for MutationFixture {
+    async fn check_admission(
+        &self,
+        _: Request<CheckAdmissionRequest>,
+    ) -> Result<Response<CheckAdmissionResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
     async fn list(
         &self,
         request: Request<ListContainersRequest>,
@@ -332,12 +346,12 @@ impl ContainerService for MutationFixture {
 
 #[tonic::async_trait]
 impl AgentStackService for MutationFixture {
-    type ApplyStream = TestStream<StackApplyResponse>;
+    type ApplyWithAdmissionStream = TestStream<StackApplyResponse>;
 
-    async fn apply(
+    async fn apply_with_admission(
         &self,
         request: Request<StackApplyRequest>,
-    ) -> Result<Response<Self::ApplyStream>, Status> {
+    ) -> Result<Response<Self::ApplyWithAdmissionStream>, Status> {
         require_signature(&request)?;
         let request = request.get_ref();
         assert_eq!(request.project_name.as_deref(), Some("agent-stack"));
@@ -373,6 +387,8 @@ impl AgentStackService for MutationFixture {
         self.stack_apply_calls.fetch_add(1, Ordering::Relaxed);
         Ok(Response::new(Box::pin(futures_util::stream::iter([Ok(
             StackApplyResponse {
+                policy_service: None,
+                host_request_json: None,
                 r#type: StackApplyEventType::CommandCompleted as i32,
                 message: Some("done".to_owned()),
                 exit_code: Some(0),
@@ -549,6 +565,7 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
     assert_eq!(applied.state, RuntimeContainerState::Running);
     let stack = client
         .apply_stack(
+            &Default::default(),
             &stack_claim(),
             &StackApplySource {
                 files: vec![StackSourceFile {
@@ -789,6 +806,8 @@ fn network_input() -> CreateRuntimeNetwork {
 
 fn deployment_command() -> RuntimeDeploymentCommand {
     RuntimeDeploymentCommand {
+        admission_deadline_ms: None,
+        no_new_privileges: false,
         deployment_id: uuid::Uuid::now_v7(),
         name: "web".to_owned(),
         image_id: "sha256:image".to_owned(),

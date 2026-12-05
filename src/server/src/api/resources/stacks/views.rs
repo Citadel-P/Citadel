@@ -241,6 +241,8 @@ impl From<citadel_stacks::StackConfig> for StackConfigView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StackStreamItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     #[serde(rename = "type")]
     pub event_type: StackApplyEventType,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,6 +270,7 @@ impl From<citadel_stacks::StackProgressItem> for StackStreamItem {
             (None, value.message)
         };
         Self {
+            service: value.service,
             event_type: value.event_type.into(),
             message,
             progress_message,
@@ -284,6 +287,7 @@ pub enum StackApplyEventType {
     StdOut,
     StdErr,
     SystemMessage,
+    PolicyFinding,
     CommandCompleted,
 }
 
@@ -293,6 +297,7 @@ impl From<citadel_stacks::StackApplyEventType> for StackApplyEventType {
             citadel_stacks::StackApplyEventType::Unknown => Self::Unknown,
             citadel_stacks::StackApplyEventType::StdOut => Self::StdOut,
             citadel_stacks::StackApplyEventType::StdErr => Self::StdErr,
+            citadel_stacks::StackApplyEventType::PolicyFinding => Self::PolicyFinding,
             citadel_stacks::StackApplyEventType::SystemMessage => Self::SystemMessage,
             citadel_stacks::StackApplyEventType::CommandCompleted => Self::CommandCompleted,
         }

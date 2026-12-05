@@ -77,24 +77,66 @@ impl ContainerRuntimeRouter {
     }
 }
 
+async fn change_local(
+    docker: &DockerClient,
+    permits: &tokio::sync::Semaphore,
+    id: &str,
+    action: ContainerAction,
+    deadline_ms: Option<i64>,
+) -> Result<(), RuntimeCapabilityError> {
+    let deadline = deadline_ms.map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
+    let _permit = permits.acquire().await.map_err(|_| cancelled())?;
+    docker
+        .change_container_state_before(id, action, deadline)
+        .await
+        .map_err(citadel_docker::client::runtime::normalize_docker_error)
+}
+
+mod admission;
 impl ContainerMutationRuntime for ContainerRuntimeRouter {
     fn mutate<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
         target: &'a ContainerTarget,
         action: ContainerAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
-        self.mutate_batch(std::slice::from_ref(target), action, cancellation)
+        Box::pin(async move {
+            self.mutate_batch(
+                actor,
+                None,
+                std::slice::from_ref(target),
+                action,
+                cancellation,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                ContainerBatchError::BeforeDispatch { reason, .. }
+                | ContainerBatchError::Uncertain(reason) => reason,
+            })
+        })
     }
     fn mutate_batch<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
+        operation_id: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             let _mutation = RuntimeWork::ContainerMutation.start();
             RuntimeWork::ContainerMutation.units(targets.len() as u64);
+            let (findings, deadlines) = if matches!(
+                action,
+                ContainerAction::Start | ContainerAction::Restart | ContainerAction::Unpause
+            ) {
+                self.check_admission(actor, operation_id, targets, action, cancellation)
+                    .await?
+            } else {
+                Default::default()
+            };
             let mut errors = Vec::new();
             for targets in groups(targets).values() {
                 let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=self.resolve(targets[0], cancellation)=>result };
@@ -105,16 +147,19 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                         continue;
                     }
                 };
+                let deadlines = &deadlines;
                 if let Runtime::Local(runtime) = runtime {
                     // No tasks are spawned; the shared permit also bounds concurrent
                     // operations on this Local daemon, including verification.
-                    let mut pending = futures_util::stream::iter(targets.iter().map(|t| (*t).clone()).collect::<Vec<_>>()).map(|target| async move {
-                        let work = async {
-                            let _permit = self.local_calls.acquire().await.map_err(|_| cancelled())?;
-                            runtime.change_container_state(&target.docker_id, action).await.map_err(citadel_docker::client::runtime::normalize_docker_error)
-                        };
-                        let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=work=>result };
-                        (target.id, result)
+                    let local_targets: Vec<_> = targets.iter().map(|t| (*t).clone()).collect();
+                    let mut pending = futures_util::stream::iter(local_targets).map(|target| {
+                        let id = target.id;
+                        let deadline = deadlines.get(&id).copied();
+                        async move {
+                            let work = change_local(runtime, &self.local_calls, &target.docker_id, action, deadline);
+                            let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=work=>result };
+                            (id, result)
+                        }
                     }).buffer_unordered(CONTAINER_IO_CONCURRENCY);
                     while let Some((id, result)) = pending.next().await {
                         if let Err(error) = result {
@@ -123,7 +168,13 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                     }
                 } else {
                     let ids: Vec<_> = targets.iter().map(|t| t.docker_id.clone()).collect();
-                    let result = mutate_remote(&runtime, ids, action, cancellation).await;
+                    let grant_deadlines_ms = targets
+                        .iter()
+                        .filter_map(|t| deadlines.get(&t.id).map(|d| (t.docker_id.clone(), *d)))
+                        .collect();
+                    let result =
+                        mutate_remote(&runtime, ids, action, grant_deadlines_ms, cancellation)
+                            .await;
                     // Protocols return a batch acknowledgement, not per-ID outcomes.
                     // A failed acknowledgement is ambiguous for every member; verify all.
                     if let Err(error) = result {
@@ -131,7 +182,20 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                     }
                 }
             }
-            container_batch_result(errors)
+            let unconfirmed = errors.len();
+            container_batch_result(errors).map_err(|error| {
+                if unconfirmed < targets.len() {
+                    let accepted = targets.len() - unconfirmed;
+                    tracing::warn!(accepted, unconfirmed, kind=?error.kind, "A container batch partially completed");
+                    return ContainerBatchError::Uncertain(RuntimeCapabilityError::new(
+                        RuntimeErrorKind::Conflict,
+                        format!("The runtime acknowledged {accepted} of {} container commands. The remaining {unconfirmed} could not be confirmed.", targets.len()),
+                        false,
+                    ));
+                }
+                ContainerBatchError::Uncertain(error)
+            })?;
+            Ok(findings)
         })
     }
     fn observe<'a>(
@@ -268,6 +332,7 @@ async fn inspect(
                 EdgeCommandKind::ContainerInspect,
                 InspectContainerRequest {
                     container_id: id.into(),
+                    ..Default::default()
                 },
                 cancellation,
             )
@@ -280,6 +345,7 @@ async fn mutate_remote(
     runtime: &Runtime<'_>,
     ids: Vec<String>,
     action: ContainerAction,
+    grant_deadlines_ms: std::collections::HashMap<String, i64>,
     cancellation: &CancellationToken,
 ) -> Result<(), RuntimeCapabilityError> {
     match runtime {
@@ -292,7 +358,12 @@ async fn mutate_remote(
             }
             _ => {
                 runtime
-                    .change_containers_state(&ids, agent_action(action), cancellation)
+                    .change_containers_state_before(
+                        &ids,
+                        agent_action(action),
+                        grant_deadlines_ms,
+                        cancellation,
+                    )
                     .await
             }
         },
@@ -326,7 +397,10 @@ async fn mutate_remote(
                 crate::connectors::agent::execution::unary::<_, ()>(
                     &runtime.session,
                     kind,
-                    ContainerIds { ids },
+                    ContainerIds {
+                        ids,
+                        grant_deadlines_ms,
+                    },
                     cancellation,
                 )
                 .await
@@ -372,4 +446,54 @@ fn cancelled() -> RuntimeCapabilityError {
         "Container operation cancelled.",
         false,
     )
+}
+
+#[cfg(all(test, unix))]
+mod deadline_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn local_restart_cannot_outlive_a_grant_in_the_execution_queue() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("docker.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let daemon = tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let mut input = [0; 2048];
+            let length = connection.read(&mut input).await.unwrap();
+            assert!(input[..length].starts_with(b"GET /version "));
+            let body = r#"{"ApiVersion":"1.49","MinAPIVersion":"1.41"}"#;
+            connection
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let docker = DockerClient::new(path, Duration::from_secs(2)).unwrap();
+        let permits = tokio::sync::Semaphore::new(1);
+        let held = permits.acquire().await.unwrap();
+        tokio::time::pause();
+        let work = change_local(
+            &docker,
+            &permits,
+            "target",
+            ContainerAction::Restart,
+            Some(chrono::Utc::now().timestamp_millis() + 60000),
+        );
+        tokio::pin!(work);
+        assert!(futures_util::poll!(&mut work).is_pending());
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        drop(held);
+        let error = work.await.unwrap_err();
+        assert!(error.message.contains("expired"), "{error:?}");
+        daemon.await.unwrap();
+    }
 }

@@ -22,14 +22,25 @@ pub trait StackRuntime: Send + Sync {
         claim: &'a StackDeletionClaim,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn prepare_state<'a>(
+        &'a self,
+        claim: &'a crate::StackStateClaim,
+        action: StackAction,
+        operation: Uuid,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<PreparedStackState, StackError>>;
     fn change_state<'a>(
         &'a self,
         platform_id: Uuid,
-        project_name: &'a str,
-        orchestration: StackOrchestrationMode,
+        prepared: &'a PreparedStackState,
         action: StackAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<AppliedStackContainers, StackError>>;
     fn runtime_snapshot<'a>(
         &'a self,
         platform_id: Uuid,
@@ -53,6 +64,9 @@ pub trait StackRuntime: Send + Sync {
     fn reconcile<'a>(
         &'a self,
         platform_id: Uuid,
+        stack_id: Uuid,
+        actor: uuid::Uuid,
+        operation: Uuid,
         drifts: &'a [StackDrift],
         policy: &'a crate::StackDriftPolicy,
         cancellation: &'a CancellationToken,

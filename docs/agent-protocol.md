@@ -60,6 +60,18 @@ not wait for application healthchecks. The final `StackApplyResponse` carries
 health is observed separately by Core. Starting or unhealthy containers must not
 replace that command outcome. Command failures and interrupted streams still fail
 the apply, and successful Compose applies retain their mounted secret files.
+Stack admission sends reviewable host access requests separately from operator logs.
+Core records the access scope, immutable image and configuration fingerprint.
+For Start, Restart and Resume, Core forwards the expiry of a required exception
+with the affected container ID. The Local executor and the Agent recheck expiry
+after acquiring an execution permit, immediately before sending the Docker command.
+
+For managed Swarm Services, the manager first prepares the create or update.
+Core records the admission findings and expected target against the operation.
+Only then does it request execution. The Agent rechecks the prepared target
+before calling Docker. Changes to advisory findings are reported with the
+execution result. Caller authorization denials are reported separately from
+policy findings. Recovery reconciles an uncertain reply against inventory.
 
 ## Image metadata comparisons
 
@@ -480,6 +492,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.containers.v1.ContainerService/Unpause | citadel.containers.v1.ContainerIds | google.protobuf.Empty | unary | CONTAINER_UNPAUSE | 17 | allowed | client/finite.rs:change_container_state | G1 |
 | citadel.containers.v1.ContainerService/Restart | citadel.containers.v1.ContainerIds | google.protobuf.Empty | unary | CONTAINER_RESTART | 18 | allowed | client/finite.rs:change_container_state | G1 |
 | citadel.containers.v1.ContainerService/Delete | citadel.containers.v1.DeleteContainerRequest | google.protobuf.Empty | unary | CONTAINER_DELETE | 19 | allowed | client/finite.rs:delete_container_with_options | G1 |
+| citadel.containers.v1.ContainerService/CheckAdmission | citadel.containers.v1.CheckAdmissionRequest | citadel.containers.v1.CheckAdmissionResponse | unary | CONTAINER_CHECK_ADMISSION | 128 | allowed | containers/admission.rs:check_container_admission_batch | G1 |
 | citadel.containers.v1.ContainerService/Inspect | citadel.containers.v1.InspectContainerRequest | citadel.shared_models.v1.InspectContainerResponse | unary | CONTAINER_INSPECT | 12 | allowed | client/transport/mod.rs:inspect_container_document | G1 |
 | citadel.containers.v1.ContainerService/Create | citadel.containers.v1.CreateContainerRequest | citadel.containers.v1.CreateContainerResponse | unary | CONTAINER_CREATE | 13 | helper-only | client/finite.rs:create_container | G1 |
 | citadel.containers.v1.ContainerService/Exec | citadel.containers.v1.ExecClientMessage | citadel.containers.v1.ExecServerMessage | bidi | CONTAINER_EXEC | 22 | allowed | client/transport/terminal/mod.rs:execute_terminal | G3 |
@@ -487,7 +500,8 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.containers.v1.ContainerService/StreamContainerLogs | citadel.containers.v1.ContainerLogRequest | citadel.containers.v1.ContainerLogResponse | server | CONTAINER_LOGS_STREAM | 11 | allowed | client/transport/mod.rs:open_logs | G4 |
 | citadel.containers.v1.ContainerService/StreamContainersStats | citadel.containers.v1.StreamContainersStatsRequest | citadel.containers.v1.ContainersStatsResponse | server | CONTAINERS_STATS_STREAM | 21 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.containers.v1.ContainerService/StreamContainerStats | citadel.containers.v1.StreamContainerStatsRequest | citadel.shared_models.v1.ContainerMessage | server | CONTAINER_STATS_STREAM | 20 | allowed | client/transport/mod.rs:container_stats | G4 |
-| citadel.deployments.v1.DeploymentService/Apply | citadel.deployments.v1.ApplyDeploymentRequest | citadel.deployments.v1.ApplyDeploymentResponse | unary | DEPLOYMENT_APPLY | 80 | denied | client/deployments.rs:apply_container_config | G6 |
+| citadel.deployments.v1.DeploymentService/VerifyDeploymentAdmission | citadel.deployments.v1.VerifyDeploymentAdmissionRequest | google.protobuf.Empty | unary | DEPLOYMENT_VERIFY_ADMISSION | 130 | denied | client/volume_content_policy.rs:verify_workload_binds | G6 |
+| citadel.deployments.v1.DeploymentService/ApplyWithAdmission | citadel.deployments.v1.ApplyDeploymentRequest | citadel.deployments.v1.ApplyDeploymentResponse | unary | DEPLOYMENT_APPLY_WITH_ADMISSION | 129 | denied | client/deployments.rs:apply_container_config | G6 |
 | citadel.images.v1.ImageService/Get | citadel.images.v1.GetImageRequest | citadel.shared_models.v1.ImageReply | unary | IMAGE_GET | 30 | denied | client/finite.rs:list_images | G1 |
 | citadel.images.v1.ImageService/List | citadel.images.v1.ListImagesRequest | citadel.shared_models.v1.ListImageResponse | unary | IMAGE_LIST | 31 | allowed | client/finite.rs:list_images | G1 |
 | citadel.images.v1.ImageService/Delete | citadel.images.v1.DeleteImageRequest | citadel.images.v1.DeleteImageResponse | unary | IMAGE_DELETE | 33 | denied | client/finite.rs:delete_image | G1 |
@@ -510,18 +524,19 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/UpdateAgent | citadel.platforms.v1.UpdateAgentRequest | citadel.platforms.v1.UpdateAgentResponse | unary | PLATFORM_UPDATE_AGENT | 7 | denied | agent/direct/updates/runtime.rs:start_agent_update | G1 |
 | citadel.platforms.v1.PlatformService/SetAgentUpdateDrain | citadel.platforms.v1.AgentUpdateDrainRequest | citadel.platforms.v1.AgentUpdateDrainResponse | unary | PLATFORM_AGENT_UPDATE_DRAIN | 8 | allowed | agent/direct/updates/runtime.rs:drain_agent_update | G1 |
 | citadel.platforms.v1.PlatformService/GetPlatformInfo | google.protobuf.Empty | citadel.shared_models.v1.PlatformInfoResponse | unary | PLATFORM_GET_INFO | 2 | allowed | client/finite.rs:info | G1 |
+| citadel.platforms.v1.PlatformService/RefreshHostUpdates | google.protobuf.Empty | google.protobuf.Empty | unary | PLATFORM_REFRESH_HOST_UPDATES | 123 | allowed | packagekit.rs:request_host_update_check | G1 |
 | citadel.platforms.v1.PlatformService/CheckHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | unary | PLATFORM_CHECK_HEALTH | 1 | allowed | client/transport/mod.rs:ping | G1 |
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.platforms.v1.PlatformService/StreamDaemonEvent | google.protobuf.Empty | citadel.platforms.v1.DaemonEventResponse | server | PLATFORM_DAEMON_EVENTS_STREAM | 4 | allowed | client/transport/mod.rs:events | G4 |
-| citadel.stacks.v1.StackService/Apply | citadel.stacks.v1.StackApplyRequest | citadel.stacks.v1.StackApplyResponse | server | STACK_APPLY_STREAM | 70 | denied | stacks/mod.rs:apply | G6 |
+| citadel.stacks.v1.StackService/ApplyWithAdmission | citadel.stacks.v1.StackApplyRequest | citadel.stacks.v1.StackApplyResponse | server | STACK_APPLY_WITH_ADMISSION_STREAM | 125 | denied | stacks/mod.rs:apply | G6 |
 | citadel.swarm.v1.SwarmService/ListNodes | citadel.swarm.v1.ListSwarmNodesRequest | citadel.swarm.v1.ListSwarmNodesResponse | unary | SWARM_NODE_LIST | 90 | denied | client/finite.rs:list_swarm_nodes_filtered | G2 |
 | citadel.swarm.v1.SwarmService/InspectNode | citadel.swarm.v1.InspectSwarmNodeRequest | citadel.swarm.v1.SwarmNodeMessage | unary | SWARM_NODE_INSPECT | 91 | denied | client/finite.rs:inspect_swarm_node | G1 |
 | citadel.swarm.v1.SwarmService/UpdateNode | citadel.swarm.v1.UpdateSwarmNodeRequest | google.protobuf.Empty | unary | SWARM_NODE_UPDATE | 115 | denied | client/finite.rs:update_swarm_node | G7 |
 | citadel.swarm.v1.SwarmService/ListServices | citadel.swarm.v1.ListSwarmServicesRequest | citadel.swarm.v1.ListSwarmServicesResponse | unary | SWARM_SERVICE_LIST | 92 | denied | client/finite.rs:list_swarm_services_filtered | G2 |
 | citadel.swarm.v1.SwarmService/InspectService | citadel.swarm.v1.InspectSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMessage | unary | SWARM_SERVICE_INSPECT | 93 | denied | client/finite.rs:inspect_swarm_service | G1 |
-| citadel.swarm.v1.SwarmService/CreateService | citadel.swarm.v1.CreateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_CREATE | 111 | denied | client/finite.rs:create_swarm_service | G7 |
-| citadel.swarm.v1.SwarmService/UpdateService | citadel.swarm.v1.UpdateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_UPDATE | 112 | denied | client/finite.rs:update_swarm_service | G7 |
+| citadel.swarm.v1.SwarmService/PrepareOrCreateService | citadel.swarm.v1.CreateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_PREPARE_OR_CREATE | 131 | denied | client/finite.rs:create_swarm_service | G7 |
+| citadel.swarm.v1.SwarmService/PrepareOrUpdateService | citadel.swarm.v1.UpdateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_PREPARE_OR_UPDATE | 132 | denied | client/finite.rs:update_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/RestartService | citadel.swarm.v1.RestartSwarmServiceRequest | google.protobuf.Empty | unary | SWARM_SERVICE_RESTART | 114 | denied | client/finite.rs:update_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/DeleteService | citadel.swarm.v1.DeleteManagedSwarmServiceRequest | google.protobuf.Empty | unary | SWARM_SERVICE_DELETE | 113 | denied | client/finite.rs:delete_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/GetServiceLogs | citadel.swarm.v1.SwarmLogsRequest | citadel.swarm.v1.SwarmLogsResponse | unary | SWARM_SERVICE_LOGS | 102 | denied | client/transport/mod.rs:open_resource_logs | G4 |
@@ -557,6 +572,8 @@ empty mount list is distinct from missing inventory; coverage reads do not issue
 additional Container inspection commands.
 
 ### Container health observations
+
+Platform info carries the security update count from the complete PackageKit result, including packages beyond the 100 displayed. An absent count means unknown.
 
 Container collection can request health metadata with the additive
 `ListContainersRequest.observe_health` flag. Local, Direct and Edge collection

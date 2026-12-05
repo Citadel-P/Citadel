@@ -186,6 +186,7 @@ fn deployments_creation_error(error: citadel_deployments::DeploymentError) -> Co
     match error {
         Error::Storage(message) | Error::Runtime(message) => CopyError::Storage(message),
         Error::Validation(_)
+        | Error::FieldValidation { .. }
         | Error::NotFound
         | Error::Forbidden
         | Error::Conflict(_)

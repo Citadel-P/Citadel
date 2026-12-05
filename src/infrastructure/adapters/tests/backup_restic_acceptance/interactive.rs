@@ -207,15 +207,61 @@ async fn verify_container_actions(
         docker_id: container,
         node_id: Some(nodes[1].clone()),
     };
+    let actor = citadel_primitives::ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(actor.value())
+        .execute(pool)
+        .await
+        .unwrap();
+    // Owning this container does not grant access to data attached to it.
+    runtime
+        .mutate(
+            actor,
+            &target,
+            ContainerAction::Pause,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let denied = runtime
+        .mutate(
+            actor,
+            &target,
+            ContainerAction::Unpause,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(
+        runtime
+            .observe(&target, &CancellationToken::new())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("paused")
+    );
+    for (kind, level, specific) in [
+        (citadel_primitives::ResourceType::Platform, 1, 0),
+        (
+            citadel_primitives::ResourceType::Volume,
+            2,
+            citadel_primitives::SpecificPermission::Download as i32,
+        ),
+    ] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,$3,$4,$5,$6)")
+            .bind(Uuid::now_v7()).bind(actor.value()).bind(level).bind(platform).bind(kind as i32).bind(specific).execute(pool).await.unwrap();
+    }
     let cancel = CancellationToken::new();
     for (action, expected) in [
-        (ContainerAction::Pause, "paused"),
         (ContainerAction::Unpause, "running"),
         (ContainerAction::Stop, "exited"),
         (ContainerAction::Start, "running"),
         (ContainerAction::Restart, "running"),
     ] {
-        runtime.mutate(&target, action, &cancel).await.unwrap();
+        runtime
+            .mutate(actor, &target, action, &cancel)
+            .await
+            .unwrap();
         assert!(
             runtime
                 .observe(&target, &cancel)
@@ -226,11 +272,12 @@ async fn verify_container_actions(
         );
     }
     runtime
-        .mutate(&target, ContainerAction::Stop, &cancel)
+        .mutate(actor, &target, ContainerAction::Stop, &cancel)
         .await
         .unwrap();
     runtime
         .mutate(
+            actor,
             &target,
             ContainerAction::Delete(DeleteContainerOptions::default()),
             &cancel,

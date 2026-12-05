@@ -258,6 +258,7 @@ impl DeploymentRuntimeRouter {
         command: &RuntimeDeploymentCommand,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeDeploymentResult, DeploymentError> {
+        citadel_deployments::check_deployment_admission_deadline(command.admission_deadline_ms)?;
         self.docker
             .apply_container_config(
                 &command.name,
@@ -270,6 +271,271 @@ impl DeploymentRuntimeRouter {
 }
 
 impl DeploymentRuntime for DeploymentRuntimeRouter {
+    fn admit_container<'a>(
+        &'a self,
+        platform: Uuid,
+        actor: Uuid,
+        command: &'a mut RuntimeDeploymentCommand,
+        cancel: &'a tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<citadel_deployments::DeploymentAdmissionMessage>, DeploymentError>>
+    {
+        Box::pin(async move {
+            use citadel_platforms::security::{PolicyMode, Protection};
+            crate::persistence::postgres::platforms::security::wait_for_prior_policy_write(
+                &self.pool, platform,
+            )
+            .await
+            .map_err(|error| DeploymentError::Storage(error.to_string()))?;
+            command.admission_deadline_ms = None;
+            command.no_new_privileges = false;
+            let started = chrono::Utc::now();
+            let (revision, mut admission) =
+                crate::persistence::postgres::platforms::security::execution_admission(
+                    &self.pool,
+                    platform,
+                    citadel_primitives::ResourceType::Deployment,
+                    command.deployment_id,
+                    actor,
+                )
+                .await
+                .map_err(|e| DeploymentError::Storage(e.to_string()))?;
+            let body = docker_create_body(command)?;
+            let config = &body["HostConfig"];
+            let mounts = config["Mounts"].as_array().into_iter().flatten();
+            let mut named = BTreeMap::new();
+            for mount in mounts.clone().filter(|mount| mount["Type"] == "volume") {
+                if let Some(name) = mount["Source"].as_str() {
+                    let read_only = named.entry(name).or_insert(true);
+                    *read_only &= mount["ReadOnly"] == true;
+                }
+            }
+            if !named.is_empty() {
+                use citadel_platforms::{VolumeObservation, VolumeObservationPort};
+                let runtime = self
+                    .runtime
+                    .volumes(platform, None, cancel)
+                    .await
+                    .map_err(agent_runtime)?;
+                for (name, read_only) in named {
+                    match runtime.observe_volume(name,VolumeObservation::ContentProtection,cancel).await {
+                        Ok(volume) if volume.name==name && volume.content_access_allowed==Some(true) => {
+                            if !admission.storage.allows(read_only) {
+                                return Err(DeploymentError::Forbidden);
+                            }
+                        }
+                        Err(e) if e.kind==RuntimeErrorKind::NotFound=>{}
+                        Err(e)=>return Err(agent_runtime(e)),
+                        _=>return Err(DeploymentError::Validation("Volumes: this volume is protected or its backing store cannot be verified. Choose a dedicated local application volume.".into())),
+                    }
+                }
+            }
+            let binds: Vec<_> = mounts
+                .clone()
+                .filter(|mount| mount["Type"] == "bind")
+                .map(|mount| mount["Source"].as_str().unwrap_or_default().to_owned())
+                .collect();
+            if !binds.is_empty() && !admission.storage.use_host_binds {
+                return Err(DeploymentError::Forbidden);
+            }
+            let target = self.platform(platform).await?;
+            if target.connector == citadel_platforms::ConnectorKind::Local {
+                if !binds.is_empty() {
+                    self.docker
+                        .verify_workload_binds(&binds)
+                        .await
+                        .map_err(|reason| DeploymentError::Validation(reason.into()))?;
+                }
+            } else {
+                self.agent_for(&target, cancel)
+                    .await?
+                    .verify_deployment_admission(binds, cancel)
+                    .await
+                    .map_err(agent_runtime)?;
+            }
+            let policy = admission.effective_policy(None, chrono::Utc::now());
+            if policy.mode == PolicyMode::Disabled {
+                return Ok(Vec::new());
+            }
+            if policy.restrict_limits {
+                use citadel_platforms::PlatformInfoPort;
+                let runtime = self
+                    .runtime
+                    .resolve(platform, None, false, cancel)
+                    .await
+                    .map_err(agent_runtime)?;
+                admission.support = runtime
+                    .get_info(cancel)
+                    .await
+                    .map(|i| i.security)
+                    .unwrap_or_default();
+            }
+            let mut violations: Vec<_> = policy
+                .limit_violations(
+                    config["NanoCpus"].as_i64(),
+                    config["Memory"].as_i64(),
+                    &admission.support,
+                )
+                .into_iter()
+                .map(|message| ("spec.resourceSpec", message))
+                .collect();
+            let mut requests = Vec::new();
+            let has_volume = mounts.clone().any(|mount| mount["Type"] == "volume");
+            let mut host_approved = false;
+            if policy.protections.contains(&Protection::HostStorage) {
+                for mount in mounts.clone().filter(|mount| mount["Type"] == "bind") {
+                    let access = citadel_platforms::security::bind_access(
+                        mount["Source"].as_str().unwrap_or_default(),
+                        mount["Target"].as_str().unwrap_or_default(),
+                        mount["ReadOnly"] == true,
+                    );
+                    if let Some(request) = admission.host_request(
+                        citadel_platforms::security::ExceptionKind::HostPath,
+                        None,
+                        &access,
+                        &command.image_id,
+                        &body,
+                        has_volume,
+                    ) {
+                        let approved = admission.approves_host_request(&request);
+                        requests.push(request);
+                        if approved {
+                            host_approved = true;
+                            continue;
+                        }
+                    }
+                    violations.push(("spec.volumes", "Volumes: this Deployment requests an unapproved host bind mount. Use a named volume or have an administrator review the exact attachment.".into()));
+                }
+            }
+            if policy.protections.contains(&Protection::HostNamespaces) {
+                use citadel_platforms::NetworkObservationPort;
+                for network in command.spec.networks.as_deref().unwrap_or_default() {
+                    if matches!(network.as_str(), "none" | "bridge") {
+                        continue;
+                    }
+                    if network == "host" {
+                        let network_request = admission.host_request(
+                            citadel_platforms::security::ExceptionKind::HostNetwork,
+                            None,
+                            "Host networking",
+                            &command.image_id,
+                            &body,
+                            has_volume,
+                        );
+                        let network_approved = network_request
+                            .as_ref()
+                            .is_some_and(|r| admission.approves_host_request(r));
+                        requests.extend(network_request);
+                        if network_approved {
+                            host_approved = true;
+                            continue;
+                        }
+                        violations
+                            .push(("spec.networks", "Networks: this Deployment shares the host network. Choose an isolated Docker network.".into()));
+                        break;
+                    }
+                    let runtime = self
+                        .runtime
+                        .networks(platform, None, cancel)
+                        .await
+                        .map_err(agent_runtime)?;
+                    let observed = runtime.inspect_network(network, cancel).await.ok();
+                    if let Some(reason) = citadel_platforms::security::network_isolation_finding(
+                        observed.as_ref().map(|network| network.driver.as_str()),
+                    ) {
+                        violations.push(("spec.networks", reason.into()));
+                        break;
+                    }
+                }
+            }
+            if policy.protections.contains(&Protection::NonRoot) {
+                use citadel_platforms::images::ImageInspectionPort;
+                let verified = if let Some(user) = body["User"].as_str().filter(|s| !s.is_empty()) {
+                    citadel_platforms::security::numeric_non_root(user)
+                } else if citadel_platforms::security::immutable_image(&command.image_id) {
+                    self.runtime
+                        .images(platform, None, cancel)
+                        .await
+                        .map_err(agent_runtime)?
+                        .inspect_image(&command.image_id, cancel)
+                        .await
+                        .ok()
+                        .and_then(|image| image.user)
+                        .is_some_and(|user| citadel_platforms::security::numeric_non_root(&user))
+                } else {
+                    false
+                };
+                if !verified {
+                    violations.push((
+                    "spec.lifeCycleSpec.runAsUid",
+                    "Lifecycle: set Runtime user ID to a positive numeric UID so Citadel can verify non-root execution.".into(),
+                ));
+                }
+            }
+            if policy.protections.contains(&Protection::ReadOnlyRoot)
+                && config["ReadonlyRootfs"] != true
+            {
+                violations.push((
+                    "spec.lifeCycleSpec.readOnlyRoot",
+                    "Lifecycle: enable Read-only root filesystem. Attach writable volumes where the application needs to store data.".into(),
+                ));
+            }
+            let findings: Vec<String> = violations
+                .iter()
+                .map(|(_, reason)| reason.clone())
+                .collect();
+            crate::persistence::postgres::platforms::security::record_workload_check(
+                &self.pool,
+                platform,
+                citadel_primitives::ResourceType::Deployment,
+                command.deployment_id,
+                revision,
+                started,
+                (&findings, requests.as_slice(), None, None),
+            )
+            .await
+            .map_err(|e| DeploymentError::Conflict(e.to_string()))?;
+            use citadel_deployments::DeploymentAdmissionMessage;
+            let mut messages: Vec<_> = findings
+                .into_iter()
+                .map(DeploymentAdmissionMessage::Violation)
+                .collect();
+            if policy.mode == PolicyMode::Evaluate
+                && policy.protections.contains(&Protection::NoNewPrivileges)
+            {
+                messages.push(DeploymentAdmissionMessage::Advisory(
+                    "Security options: no-new-privileges would be applied in Enforced mode.".into(),
+                ));
+            }
+            if policy.mode == PolicyMode::Enforced {
+                if let Some((field, message)) = violations.into_iter().next() {
+                    return Err(DeploymentError::FieldValidation { field, message });
+                }
+                if host_approved
+                    || policy.uses_raised_limit(
+                        &admission.policy,
+                        config["NanoCpus"].as_i64(),
+                        config["Memory"].as_i64(),
+                        &admission.support,
+                    )
+                {
+                    messages.push(DeploymentAdmissionMessage::Grant(
+                        citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.into(),
+                    ));
+                }
+                command.admission_deadline_ms = admission
+                    .required_grant_deadline(
+                        None,
+                        config["NanoCpus"].as_i64(),
+                        config["Memory"].as_i64(),
+                        &requests,
+                    )
+                    .map(|d| d.timestamp_millis());
+                command.no_new_privileges =
+                    policy.protections.contains(&Protection::NoNewPrivileges);
+            }
+            Ok(messages)
+        })
+    }
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a citadel_deployments::Deployment,
@@ -426,11 +692,13 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         &'a self,
         platform_id: Uuid,
         deployment_id: Uuid,
+        apply_version: i64,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
         async move {
             let target = self.platform(platform_id).await?;
             let deployment_id = deployment_id.to_string();
+            let version = apply_version.to_string();
             if target.connector == citadel_platforms::ConnectorKind::Local {
                 let containers = tokio::select! {
                     biased;
@@ -441,7 +709,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 let Some(container) = containers
                     .into_iter()
                     .filter(|container| {
-                        container.labels.get(DEPLOYMENT_LABEL) == Some(&deployment_id)
+                        matches_apply(
+                            container.labels.get(DEPLOYMENT_LABEL),
+                            container
+                                .labels
+                                .get(citadel_deployments::APPLY_VERSION_LABEL),
+                            &deployment_id,
+                            &version,
+                        )
                     })
                     .max_by_key(|container| {
                         (
@@ -479,7 +754,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 let Some(container) = containers
                     .into_iter()
                     .filter(|container| {
-                        container.labels.get(DEPLOYMENT_LABEL) == Some(&deployment_id)
+                        matches_apply(
+                            container.labels.get(DEPLOYMENT_LABEL),
+                            container
+                                .labels
+                                .get(citadel_deployments::APPLY_VERSION_LABEL),
+                            &deployment_id,
+                            &version,
+                        )
                     })
                     .max_by_key(|container| {
                         (
@@ -608,6 +890,9 @@ fn docker_create_body(command: &RuntimeDeploymentCommand) -> Result<Value, Deplo
     let lifecycle = command.spec.life_cycle_spec.as_ref();
     let restart = lifecycle.map_or(ContainerRestartPolicy::No, |value| value.restart_policy);
     citadel_docker::client::deployments::CreateConfig {
+        run_as_uid: lifecycle.and_then(|v| v.run_as_uid),
+        read_only_root: lifecycle.is_some_and(|v| v.read_only_root),
+        no_new_privileges: command.no_new_privileges,
         image: &command.image_id,
         labels: command.spec.labels.unwrap_or_default(),
         command: command.spec.command.as_deref(),
@@ -635,6 +920,15 @@ fn normalize_resource_limits(command: &mut RuntimeDeploymentCommand) {
             .filter(|value| *value > 0.0)
             .map(|value| value * 1024.0 * 1024.0);
     }
+}
+
+fn matches_apply(
+    owner: Option<&String>,
+    version: Option<&String>,
+    deployment_id: &str,
+    apply_version: &str,
+) -> bool {
+    owner.is_some_and(|id| id == deployment_id) && version.is_some_and(|v| v == apply_version)
 }
 
 fn add_ownership_labels(command: &mut RuntimeDeploymentCommand) {
@@ -698,8 +992,31 @@ mod tests {
     use citadel_deployments::{DeploymentImageInfo, DeploymentSpec, UpdateBehavior};
     use citadel_docker::client::deployments::observed_container_state;
 
+    #[test]
+    fn recovery_requires_both_the_deployment_and_this_apply_version() {
+        let owner = String::from("deployment");
+        let previous = String::from("11");
+        let current = String::from("12");
+        assert!(!matches_apply(Some(&owner), None, &owner, &current));
+        assert!(!matches_apply(
+            Some(&owner),
+            Some(&previous),
+            &owner,
+            &current
+        ));
+        assert!(!matches_apply(None, Some(&current), &owner, &current));
+        assert!(matches_apply(
+            Some(&owner),
+            Some(&current),
+            &owner,
+            &current
+        ));
+    }
+
     fn command() -> RuntimeDeploymentCommand {
         RuntimeDeploymentCommand {
+            admission_deadline_ms: None,
+            no_new_privileges: false,
             deployment_id: Uuid::from_u128(0x1234),
             name: "web".to_owned(),
             image_id: "sha256:image".to_owned(),
@@ -719,6 +1036,23 @@ mod tests {
             },
             environment_variables: vec!["ACTIVE=resolved".to_owned()],
         }
+    }
+
+    #[test]
+    fn host_network_uses_docker_host_mode_and_excludes_other_networks() {
+        let mut command = command();
+        command.spec.networks = Some(vec!["host".into()]);
+        assert_eq!(
+            docker_create_body(&command).unwrap()["HostConfig"]["NetworkMode"],
+            "host"
+        );
+        command
+            .spec
+            .networks
+            .as_mut()
+            .unwrap()
+            .push("bridge".into());
+        assert!(docker_create_body(&command).is_err());
     }
 
     #[test]

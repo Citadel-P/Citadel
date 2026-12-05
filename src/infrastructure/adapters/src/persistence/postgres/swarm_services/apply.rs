@@ -58,6 +58,7 @@ impl PostgresSwarmServiceRepository {
                 .bind(id).bind(spec.to_storage_value()?).bind(&desired).bind(operation_id).bind(kind.as_str()).bind(new_version).bind(now).bind(actor_id.value()).bind(now.timestamp()).bind(cluster_id)
                 .execute(&mut *tx).await.map_err(database_error)?;
             let claim = ServiceOperationClaim {
+                actor_id: actor_id.value(),
                 operation_id,
                 id,
                 platform_id: row.try_get("platformid").map_err(storage)?,
@@ -104,7 +105,11 @@ impl PostgresSwarmServiceRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let changed = sqlx::query(
-                "UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Accepted',observeddockerversion=$4,warnings=$5,rowversion=rowversion+1,updatedat=$6 WHERE id=$1 AND operationid=$2 AND operationstate='PendingAcceptance'",
+                "UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Accepted',observeddockerversion=$4,
+                 warnings=(SELECT COALESCE(jsonb_agg(message ORDER BY first_seen),'[]'::jsonb) FROM (
+                     SELECT message,min(pos) AS first_seen FROM jsonb_array_elements_text(COALESCE(warnings,'[]'::jsonb) || $5::jsonb)
+                     WITH ORDINALITY AS items(message,pos) GROUP BY message
+                 ) merged),rowversion=rowversion+1,updatedat=$6 WHERE id=$1 AND operationid=$2 AND operationstate='PendingAcceptance'",
             )
             .bind(claim.id)
             .bind(claim.operation_id)
@@ -146,7 +151,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             if row
@@ -157,8 +162,14 @@ impl PostgresSwarmServiceRepository {
                 tx.commit().await.map_err(storage)?;
                 return Ok(());
             }
+            let mut warnings = operation_warnings(&row)?;
+            for warning in &result.warnings {
+                if !warnings.contains(warning) {
+                    warnings.push(warning.clone());
+                }
+            }
             let changed=sqlx::query("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,lastappliedruntimehash=$7,appliedimagedigest=COALESCE($8,appliedimagedigest),health='Healthy',synchronizationstate='InSync',controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')")
-            .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&result.warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
+            .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(SwarmServiceError::Conflict(
@@ -178,7 +189,7 @@ impl PostgresSwarmServiceRepository {
                     &operation_kind,
                     claim.operation_id,
                     operation_spec.replicas,
-                    result.warnings.clone(),
+                    warnings,
                 ),
                 ActivityStatus::Success,
             )
@@ -208,7 +219,7 @@ impl PostgresSwarmServiceRepository {
                 citadel_swarm_services::SwarmServiceSynchronizationState::DesiredChangesPending
             };
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             let changed=sqlx::query("UPDATE swarmservices SET operationstate=$3,completedat=$4,resultcode=$5,resultmessage=$6,health=CASE WHEN $7 THEN health ELSE 'Failed' END,synchronizationstate=$8,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$4 WHERE id=$1 AND operationid=$2 AND operationstate IN ('Prepared','PendingAcceptance','Accepted')")
@@ -220,6 +231,7 @@ impl PostgresSwarmServiceRepository {
                 ));
             }
             if !outcome_unknown {
+                let reason = failure_with_warnings(&row, message)?;
                 insert_swarm_activity(
                     &mut tx,
                     claim.id,
@@ -229,7 +241,7 @@ impl PostgresSwarmServiceRepository {
                     ActivityEventInfo::swarm_service_operation_failed(
                         claim.operation_id,
                         row.try_get("operationkind").map_err(storage)?,
-                        message.to_owned(),
+                        reason,
                     ),
                     ActivityStatus::Failure,
                 )
@@ -248,7 +260,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'_, Result<Vec<(ActorId, ServiceOperationClaim)>, SwarmServiceError>> {
         Box::pin(async move {
             sqlx::query("SELECT id,platformid,dockername,dockerserviceid,dockerversionindex,rowversion,desiredspechash,spec,operationid,operationactorid FROM swarmservices WHERE controlstate='Processing' AND updatecheckid IS NULL AND operationstate='Accepted' AND ($1::uuid IS NULL OR id > $1) AND operationid IS NOT NULL AND operationkind<>'Delete' ORDER BY id LIMIT $2")
-            .bind(after).bind(limit.clamp(1, 100)).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
+            .bind(after).bind(limit.clamp(1, 100)).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
         })
     }
     pub(super) fn stale_operation_claims_impl(
@@ -258,7 +270,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'_, Result<Vec<(ActorId, ServiceOperationClaim)>, SwarmServiceError>> {
         Box::pin(async move {
             sqlx::query("SELECT id,platformid,dockername,dockerserviceid,dockerversionindex,rowversion,desiredspechash,spec,operationid,operationactorid FROM swarmservices WHERE controlstate='Processing' AND updatecheckid IS NULL AND controlstartedat <= $1 AND operationid IS NOT NULL AND operationkind<>'Delete' ORDER BY controlstartedat,id LIMIT $2")
-            .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
+            .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
         })
     }
 }

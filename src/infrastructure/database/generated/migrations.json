@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 12,
+  "schemaVersion": 13,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "31344fc3c5ba9ddb9698ecaa960bc29428e8b2fc172d6c526049faee57d72d0b"
+    "sha256": "96914b8ffafdbae24116a04b0c8deec9b83fd923becb538acb3e9b02257b85e3"
   },
   "migrations": [
     {
@@ -98,6 +98,14 @@
       "name": "default_ui_radius",
       "file": "0012_default_ui_radius.sql",
       "sha256": "d8101e384b0318780d62b8884eddb42d0405a1c08563b1e007cc697ed5f6f8f0",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0013",
+      "name": "platform_security",
+      "file": "0013_platform_security.sql",
+      "sha256": "3b29f7d73054c14cc57243e1ec616b3305fafc05e583f71e07088b42f2baec84",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

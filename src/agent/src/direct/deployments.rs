@@ -10,12 +10,25 @@ use tonic::{Request, Response, Status};
 
 #[tonic::async_trait]
 impl DeploymentService for Runtime {
-    async fn apply(
+    async fn verify_deployment_admission(
+        &self,
+        req: Request<VerifyDeploymentAdmissionRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.docker
+            .verify_workload_binds(&req.into_inner().sources)
+            .await
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(()))
+    }
+
+    async fn apply_with_admission(
         &self,
         request: Request<ApplyDeploymentRequest>,
     ) -> Result<Response<ApplyDeploymentResponse>, Status> {
         let r = request.into_inner();
         let body = create_body(&r)?;
+        citadel_deployments::check_deployment_admission_deadline(r.admission_deadline_ms)
+            .map_err(error)?;
         let result = self
             .docker
             .apply_container_config(&r.name, &r.image_id, &body, &self.shutdown)
@@ -69,6 +82,12 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
         })
         .transpose()?;
     citadel_docker::client::deployments::CreateConfig {
+        run_as_uid: spec.life_cycle_spec.as_ref().and_then(|v| v.run_as_uid),
+        read_only_root: spec
+            .life_cycle_spec
+            .as_ref()
+            .is_some_and(|v| v.read_only_root),
+        no_new_privileges: r.no_new_privileges,
         image: &r.image_id,
         labels: spec.labels.into_iter().collect(),
         command: (!spec.command.is_empty()).then_some(&spec.command),
@@ -80,7 +99,7 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
         nano_cpus: number(resource.nano_cpus)?,
         restart,
         stop_signal: signal,
-        stop_timeout: spec.life_cycle_spec.and_then(|v| v.stop_timeout),
+        stop_timeout: spec.life_cycle_spec.as_ref().and_then(|v| v.stop_timeout),
     }
     .body()
     .map_err(error)
@@ -88,6 +107,7 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
 fn error(e: DeploymentError) -> Status {
     match e {
         DeploymentError::Cancelled => Status::cancelled("Deployment cancelled"),
+        DeploymentError::Conflict(v) => Status::failed_precondition(v),
         DeploymentError::Validation(v) => Status::invalid_argument(v),
         e => Status::unavailable(e.to_string()),
     }
@@ -99,6 +119,8 @@ mod tests {
     #[test]
     fn wire_units_mounts_and_presence_are_preserved() {
         let r = ApplyDeploymentRequest {
+            admission_deadline_ms: None,
+            no_new_privileges: false,
             image_id: "nginx".into(),
             name: "test".into(),
             spec: Some(DeploymentSpec {
@@ -111,6 +133,8 @@ mod tests {
                 }),
                 life_cycle_spec: Some(LifeCycleSpec {
                     stop_timeout: Some(0),
+                    run_as_uid: Some(101),
+                    read_only_root: true,
                     stop_signal: Some(1),
                     restart_policy: 3,
                 }),
@@ -118,6 +142,8 @@ mod tests {
             }),
         };
         let v = create_body(&r).unwrap();
+        assert_eq!(v["User"], "101");
+        assert_eq!(v["HostConfig"]["ReadonlyRootfs"], true);
         assert_eq!(v["HostConfig"]["NanoCpus"], 1_000_000_000i64);
         assert_eq!(v["ExposedPorts"]["53/udp"], json!({}));
         assert_eq!(v["ExposedPorts"]["80/tcp"], json!({}));

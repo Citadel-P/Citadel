@@ -32,9 +32,14 @@ impl SetupKind {
     }
 }
 
+/// Address inside the optional, per-node PackageKit socket volume.
+pub const NODE_AGENT_PACKAGEKIT_ENV: &str =
+    "CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus";
+
 #[derive(Debug, Clone)]
 pub struct NodeAgentSetupPolicy {
     pub bootstrap_lifetime: Duration,
+    pub packagekit_enabled: bool,
     pub setup_timeout: Duration,
     pub supported_architectures: Vec<String>,
     pub limits: NodeAgentLimits,
@@ -58,6 +63,7 @@ impl Default for NodeAgentSetupPolicy {
     fn default() -> Self {
         Self {
             bootstrap_lifetime: Duration::from_secs(600),
+            packagekit_enabled: false,
             setup_timeout: Duration::from_secs(300),
             supported_architectures: vec!["amd64".into(), "arm64".into()],
             limits: NodeAgentLimits::default(),
@@ -597,6 +603,9 @@ fn system_spec(
         "CITADEL_SWARM_NODE_ID={{.Node.ID}}".into(),
         "CITADEL_SWARM_NODE_HOSTNAME={{.Node.Hostname}}".into(),
     ];
+    if options.policy.packagekit_enabled {
+        environment.push(NODE_AGENT_PACKAGEKIT_ENV.into());
+    }
     if ca_config_id.is_some() {
         environment.push("CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH=/citadel-core-ca.crt".into());
     }

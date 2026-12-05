@@ -50,6 +50,9 @@ use uuid::Uuid;
 
 static TEST_LOCK: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 
+#[path = "platforms_http/security.rs"]
+mod security;
+
 #[path = "platforms_http/database.rs"]
 mod database;
 
@@ -633,6 +636,7 @@ async fn fixture_for_cluster(cluster: String) -> Fixture {
         registries: Arc::new(
             citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone()),
         ),
+        security: Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),
         platform_metadata: Arc::new(
             citadel_adapters::persistence::postgres::platforms::PostgresPlatformMetadataRepository::new(
                 pool.clone(),
@@ -718,6 +722,21 @@ async fn docker_fixture_for_cluster(
                     | "/v1.49/configs"
                     | "/v1.49/secrets",
                 ) => "[]",
+                ("GET", "/v1.49/containers/allowed-start/json") => {
+                    r#"{"Id":"allowed-start","Mounts":[],"HostConfig":{"SecurityOpt":["no-new-privileges"]}}"#
+                }
+                ("GET", "/v1.49/containers/evaluated-start/json") => {
+                    r#"{"Id":"evaluated-start","State":{"Status":"running","Running":true},"Mounts":[],"HostConfig":{"CgroupnsMode":"host"}}"#
+                }
+                (
+                    "POST",
+                    "/v1.49/containers/evaluated-start/start"
+                    | "/v1.49/containers/evaluated-start/restart"
+                    | "/v1.49/containers/evaluated-start/unpause",
+                ) => "",
+                ("GET", "/v1.49/containers/rejected-start/json") => {
+                    r#"{"Id":"rejected-start","Mounts":[],"HostConfig":{"CgroupnsMode":"host","SecurityOpt":["no-new-privileges"]}}"#
+                }
                 ("GET", "/v1.49/nodes") => {
                     r#"[{"ID":"node-1","Spec":{"Role":"manager","Availability":"active","Labels":{}},"Description":{"Hostname":"manager","Platform":{"OS":"linux","Architecture":"x86_64"}},"Status":{"State":"ready"},"ManagerStatus":{"Leader":true,"Reachability":"reachable"}}]"#
                 }
@@ -800,6 +819,7 @@ fn snapshot(platform_id: Uuid) -> RuntimeInventorySnapshot {
     RuntimeInventorySnapshot {
         platform_id,
         info: RuntimePlatformInfo {
+            host_updates: None,
             daemon_id: "daemon-test".into(),
             server_version: "28.0.0".into(),
             operating_system: "Linux".into(),
@@ -812,6 +832,7 @@ fn snapshot(platform_id: Uuid) -> RuntimeInventorySnapshot {
             containers_paused: 0,
             containers_stopped: 0,
             api_version: "1.49".into(),
+            security: Default::default(),
             minimum_api_version: "1.24".into(),
             agent_version: None,
             swarm: Some(citadel_platforms::RuntimeSwarmInfo {

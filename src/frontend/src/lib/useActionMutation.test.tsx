@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
-import { toast } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { useActionMutation, useHTTPErrorHandler } from '@/lib/hooks';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -52,5 +52,44 @@ it('clears the progress toast after a slow success and shows none for a fast one
   await waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(loading).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it('replaces progress with one warning containing each remediation after a confirmed start', async () => {
+  const { loading, error } = spies();
+  const warning = vi.spyOn(toast, 'warning').mockClear();
+  const remedies = ['Use --cgroupns=private.', 'Use --security-opt=no-new-privileges.'];
+  respond(
+    () =>
+      HttpResponse.json({
+        operationId: 'op',
+        policyFindings: [
+          { resourceId: 'd1', violations: remedies.map((message) => ({ message, affectedMembers: 1 })) },
+        ],
+      }),
+    700,
+  );
+  const { user } = renderCitadel(
+    <>
+      <Probe />
+      <Toaster />
+    </>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Run' }));
+  const toggle = await screen.findByRole('button', { name: 'View details' });
+  const title = 'Deployment started with 2 policy violations.';
+  const id = loading.mock.calls[0][1]?.id;
+  expect(warning).toHaveBeenCalledOnce();
+  expect(warning).toHaveBeenCalledWith(title, expect.objectContaining({ id }));
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await user.click(toggle);
+  for (const remedy of remedies) expect(await screen.findByText(remedy)).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).toHaveFocus();
+  expect(warning).toHaveBeenLastCalledWith(title, expect.objectContaining({ id }));
+  expect(screen.getAllByText(title)).toHaveLength(1);
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+  for (const remedy of remedies) expect(screen.queryByText(remedy)).not.toBeInTheDocument();
   expect(error).not.toHaveBeenCalled();
 });

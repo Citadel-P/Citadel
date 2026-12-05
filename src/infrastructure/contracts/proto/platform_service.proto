@@ -6,6 +6,7 @@ import "shared_models.proto";
 package citadel.platforms.v1;
 
 service PlatformService {
+    rpc RefreshHostUpdates (google.protobuf.Empty) returns (google.protobuf.Empty);
     rpc SetAgentUpdateDrain (AgentUpdateDrainRequest) returns (AgentUpdateDrainResponse);
     rpc GetAgentUpdateInfo (google.protobuf.Empty) returns (AgentUpdateInfo);
     rpc UpdateAgent (UpdateAgentRequest) returns (UpdateAgentResponse);

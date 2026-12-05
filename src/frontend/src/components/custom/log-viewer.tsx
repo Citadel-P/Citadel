@@ -549,12 +549,12 @@ export const LogViewer = memo(
     }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, wrapLines, showTimestamps]);
 
     return (
-      <div data-slot="log-viewer" className="h-full overflow-hidden rounded-md border">
+      <div data-slot="log-viewer" className="flex h-full items-start overflow-hidden rounded-md border text-xs">
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className={cn('flex max-h-150 items-start overflow-x-hidden overflow-y-auto text-xs', className)}>
-          <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden px-4">
+          className={cn('max-h-150 min-w-0 flex-1 overflow-auto', className)}>
+          <div className={cn('px-4', !wrapLines && 'w-max min-w-full')}>
             {renderedLogs.length > 0 ? (
               <>
                 <div style={{ height: rows[0]?.start ?? 0 }} aria-hidden />
@@ -576,59 +576,57 @@ export const LogViewer = memo(
               <div className="py-4 text-muted-foreground italic">{emptyMessage}</div>
             )}
           </div>
-          <div
-            className={cn(
-              'sticky top-0 flex shrink-0 flex-col gap-2 p-2',
-              !enableSearch && !enableTimestamps && !availableContainers.length && !allowWrap && !onClear && 'hidden',
-            )}>
-            {enableTimestamps && (
-              <QuickAction
-                label="Timestamps"
-                icon={<Timer className="h-3.5 w-3.5" />}
-                active={showTimestamps}
-                onClick={() => setShowTimestamps(!showTimestamps)}
-              />
-            )}
-            {availableContainers.length > 0 && (
-              <LogContainerFilter
-                containers={availableContainers}
-                selectedContainers={selectedContainers}
-                onToggle={toggleContainerFilter}
-              />
-            )}
-            {allowWrap && (
-              <QuickAction
-                label="Wrap Lines"
-                icon={<WrapText className="h-3.5 w-3.5" />}
-                active={wrapLines}
-                onClick={() => setWrapLines(!wrapLines)}
-              />
-            )}
-            {onClear && (
-              <QuickAction label="Clear Console" icon={<Eraser className="h-3.5 w-3.5" />} onClick={onClear} />
-            )}
-            {enableSearch && (
-              <div className="relative">
-                {searchOpen && (
-                  <LogSearch
-                    query={query}
-                    current={currentMatch}
-                    total={matches.length}
-                    onQueryChange={setQuery}
-                    onStep={stepMatch}
-                    onClose={closeSearch}
-                  />
-                )}
-                <QuickAction
-                  ref={searchButtonRef}
-                  label="Search logs"
-                  icon={<Search className="h-3.5 w-3.5" />}
-                  active={searchOpen}
-                  onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+        </div>
+        <div
+          className={cn(
+            'flex shrink-0 flex-col gap-2 p-2',
+            !enableSearch && !enableTimestamps && !availableContainers.length && !allowWrap && !onClear && 'hidden',
+          )}>
+          {enableTimestamps && (
+            <QuickAction
+              label="Timestamps"
+              icon={<Timer className="h-3.5 w-3.5" />}
+              active={showTimestamps}
+              onClick={() => setShowTimestamps(!showTimestamps)}
+            />
+          )}
+          {availableContainers.length > 0 && (
+            <LogContainerFilter
+              containers={availableContainers}
+              selectedContainers={selectedContainers}
+              onToggle={toggleContainerFilter}
+            />
+          )}
+          {allowWrap && (
+            <QuickAction
+              label="Wrap Lines"
+              icon={<WrapText className="h-3.5 w-3.5" />}
+              active={wrapLines}
+              onClick={() => setWrapLines(!wrapLines)}
+            />
+          )}
+          {onClear && <QuickAction label="Clear Console" icon={<Eraser className="h-3.5 w-3.5" />} onClick={onClear} />}
+          {enableSearch && (
+            <div className="relative">
+              {searchOpen && (
+                <LogSearch
+                  query={query}
+                  current={currentMatch}
+                  total={matches.length}
+                  onQueryChange={setQuery}
+                  onStep={stepMatch}
+                  onClose={closeSearch}
                 />
-              </div>
-            )}
-          </div>
+              )}
+              <QuickAction
+                ref={searchButtonRef}
+                label="Search logs"
+                icon={<Search className="h-3.5 w-3.5" />}
+                active={searchOpen}
+                onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              />
+            </div>
+          )}
         </div>
       </div>
     );

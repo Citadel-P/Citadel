@@ -450,8 +450,20 @@ fn stack_source() -> StackApplySource {
 }
 fn stack(fixture: &Fixture, orchestration: StackOrchestrationMode) -> LocalStackApply {
     LocalStackApply {
+        admission: citadel_platforms::security::WorkloadAdmission {
+            policy: citadel_platforms::security::WorkloadPolicy {
+                mode: citadel_platforms::security::PolicyMode::Evaluate,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         docker: fixture.docker(),
-        endpoint: endpoint(),
+        client: citadel_docker::client::DockerClient::with_endpoint(
+            endpoint(),
+            std::time::Duration::from_secs(10),
+            "/host",
+        )
+        .unwrap(),
         project_name: "test-stack".into(),
         orchestration,
         destroy_before_deploy: false,
@@ -503,6 +515,7 @@ async fn stack_apply_stages_and_cleans_files_for_compose_and_swarm_including_fai
                 r#"
 root=$(dirname "$0")
 pwd > "$root/workspace"
+case " $* " in *' stack config '*|*' config --format json '*) echo '{"services":{}}'; exit 0;; esac
 test "$(cat compose.yml)" = 'services: {}'
 test "$DOCKER_HOST" = tcp://fixture-docker:2375
 test -z "$DOCKER_CONTEXT$DOCKER_TLS_VERIFY$DOCKER_CERT_PATH"
@@ -510,18 +523,17 @@ printf '%s\n' "$@" > "$root/args"
 test "$1" = --config
 test "$(stat -c %a "$2/config.json")" = 600
 printf 'applying\n'
-test "$FAIL" = false
+test -z "${FAIL-}"
+test ! -f "$root/fail"
 "#,
             );
+            if fail {
+                std::fs::write(fixture.0.join("fail"), []).unwrap();
+            }
             let result = stack(&fixture, mode)
                 .apply(
                     &stack_source(),
-                    &[
-                        format!("FAIL={fail}"),
-                        "DOCKER_HOST=tcp://wrong:1234".into(),
-                        "DOCKER_CONTEXT=wrong".into(),
-                        "DOCKER_TLS_VERIFY=1".into(),
-                    ],
+                    &["FAIL=application value".into()],
                     Some(("registry.example", "fixture-auth")),
                     &CancellationToken::new(),
                     None,
@@ -555,10 +567,68 @@ test "$FAIL" = false
 }
 
 #[tokio::test]
+async fn compose_rechecks_only_required_grants_after_shutdown() {
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode};
+    for granted_service in ["db", "web"] {
+        let fixture = Fixture::new(
+            r#"
+root=$(dirname "$0")
+case " $* " in
+  *' config --format json '*) cat "$root/rendered";;
+  *' down '*) touch "$root/down"; sleep 4;;
+  *' up '*) touch "$root/up";;
+esac
+"#,
+        );
+        let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+        runtime.destroy_before_deploy = true;
+        runtime.admission.policy.mode = PolicyMode::Enforced;
+        runtime.admission.review_key = Some(uuid::Uuid::now_v7());
+        let image = format!("example@sha256:{}", "a".repeat(64));
+        let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "security_opt":["no-new-privileges:true"]});
+        let request = runtime
+            .admission
+            .host_request(
+                ExceptionKind::HostNetwork,
+                Some(granted_service),
+                "Host networking",
+                &image,
+                &service,
+                false,
+            )
+            .unwrap();
+        runtime.admission.allowances = vec![LimitAllowance {
+            metric: ExceptionKind::HostNetwork,
+            maximum: None,
+            service: Some(granted_service.into()),
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(3)),
+            host_request: Some(request),
+        }];
+        if granted_service != "web" {
+            service.as_object_mut().unwrap().remove("network_mode");
+        }
+        let rendered = serde_json::json!({"services":{"web":service}});
+        std::fs::write(fixture.0.join("rendered"), rendered.to_string()).unwrap();
+        let result = runtime
+            .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
+            .await;
+        assert!(fixture.0.join("down").exists(), "{result:?}");
+        if granted_service == "web" {
+            assert!(result.unwrap_err().to_string().contains("expired"));
+            assert!(!fixture.0.join("up").exists());
+        } else {
+            assert_eq!(result.unwrap().status, StackReleaseStatus::Healthy);
+            assert!(fixture.0.join("up").exists());
+        }
+    }
+}
+
+#[tokio::test]
 async fn failed_swarm_conversion_restores_compose_without_removing_volumes() {
     let fixture = Fixture::new(
         r#"
 root=$(dirname "$0")
+case " $* " in *' stack config '*|*' config --format json '*) echo '{"services":{}}'; exit 0;; esac
 printf '%s\n' "$*" >> "$root/calls"
 case "$1" in stack) exit 7;; esac
 "#,
@@ -814,4 +884,168 @@ async fn real_buildkit_terminal_failure_has_authoritative_history_evidence() {
         logs.0.lock().unwrap()
     );
     assert!(!error.is_known_not_started());
+}
+
+#[tokio::test]
+async fn compose_preflight_denial_leaves_the_running_project_alone() {
+    for (response, expected) in [
+        (
+            r#"echo '{"services":{"worker":{"volumes":[{"type":"bind","source":"/var/run/docker.sock","read_only":true}]}}}'"#,
+            "worker grants engine control through volumes",
+        ),
+        ("echo private-test-value; exit 1", "Could not verify"),
+        ("echo private-test-value", "Could not verify"),
+    ] {
+        let fixture = Fixture::new(&format!(
+            r#"case " $* " in *' config --format json '*) {response};; *) touch "$(dirname "$0")/mutation";; esac"#
+        ));
+        let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+        runtime.destroy_before_deploy = true;
+        let error = runtime
+            .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("private-test-value"));
+        assert!(!fixture.0.join("mutation").exists());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
+async fn compose_preflight_checks_interpolated_profile_service_in_an_override() {
+    let fixture = Fixture::new(
+        r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
+    );
+    let mut source = stack_source();
+    source.files[0].content =
+        b"services:\n  web:\n    image: example\n    profiles: [manual]\n    depends_on: [dependency]\n  dependency:\n    image: example\n    volumes: [/run:/data:ro]\n".to_vec();
+    source.files.push(StackSourceFile {
+        relative_path: "extra.yaml".into(),
+        content: b"services:\n  web:\n    volumes:\n      - \"${TEST_MOUNT}:/data:ro\"\n".to_vec(),
+    });
+    source.compose_paths.push("extra.yaml".into());
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.service_names = vec!["web".into()];
+    let error = runtime
+        .apply(
+            &source,
+            &["TEST_MOUNT=/run".into()],
+            None,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("web grants engine control through volumes"),
+        "{error}"
+    );
+    assert!(!fixture.0.join("mutation").exists());
+    let denied = runtime
+        .apply(
+            &source,
+            &["TEST_MOUNT=/srv/example".into()],
+            None,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("require an administrator"));
+    assert!(!fixture.0.join("mutation").exists());
+    runtime.admission.storage.use_host_binds = true;
+    let unverified = runtime
+        .apply(
+            &source,
+            &["TEST_MOUNT=/srv/example".into()],
+            None,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        unverified
+            .to_string()
+            .contains("Cannot verify bind sources")
+    );
+    assert!(!fixture.0.join("mutation").exists());
+    // The dependency still has its denied mount, but a service-scoped up does not start it.
+    source.files.last_mut().unwrap().content =
+        b"services:\n  web:\n    tmpfs: [ /data ]\n".to_vec();
+    let ordinary = runtime
+        .apply(&source, &[], None, &CancellationToken::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(ordinary.status, StackReleaseStatus::Healthy);
+    assert!(fixture.0.join("mutation").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires Docker CLI; renders native Swarm configuration without contacting a daemon"]
+async fn swarm_preflight_denies_a_resolved_driver_device_before_deploy() {
+    let fixture = Fixture::new(
+        r#"case " $* " in *' stack config '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
+    );
+    let mut source = stack_source();
+    source.files[0].content = b"version: '3.8'\nservices:\n  web:\n    image: example\n    volumes: [data:/data]\nvolumes:\n  data:\n    driver: local\n    driver_opts:\n      type: none\n      o: bind\n      device: ${TEST_MOUNT}\n".to_vec();
+    let runtime = stack(&fixture, StackOrchestrationMode::DockerSwarm);
+    let error = runtime
+        .apply(
+            &source,
+            &["TEST_MOUNT=/run".into()],
+            None,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("web grants engine control through volumes"),
+        "{error}"
+    );
+    assert!(!fixture.0.join("mutation").exists());
+}
+
+#[tokio::test]
+async fn conversion_checks_both_models_before_stopping_compose() {
+    for unsafe_mode in ["compose", "swarm"] {
+        let fixture = Fixture::new(
+            r#"case " $* " in
+            *' config --format json '*) mode=compose;;
+            *' stack config '*) mode=swarm;;
+            *) touch "$(dirname "$0")/mutation"; exit 0;;
+        esac
+        if [ "$mode" = "$(cat "$(dirname "$0")/unsafe-mode")" ]; then
+            echo '{"services":{"worker":{"volumes":[{"type":"bind","source":"/run"}]}}}'
+        else
+            echo '{"services":{}}'
+        fi"#,
+        );
+        std::fs::write(fixture.0.join("unsafe-mode"), unsafe_mode).unwrap();
+        std::fs::write(fixture.0.join("compose.yml"), "services: {}").unwrap();
+        let runtime = stack(&fixture, StackOrchestrationMode::DockerSwarm);
+        let error = runtime
+            .apply_directory(
+                &fixture.0,
+                &stack_source(),
+                &[],
+                None,
+                true,
+                &CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("worker grants engine control through volumes"),
+            "{error}"
+        );
+        assert!(!fixture.0.join("mutation").exists());
+    }
 }

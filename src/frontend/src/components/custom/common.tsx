@@ -895,11 +895,13 @@ export const TargetCell = ({
   resourceId,
   resourceName,
   dockerNodeId,
+  resourcePath,
 }: {
   resourceType: ActivityResourceType | AlertResourceType;
   resourceId: string | undefined;
   resourceName: string | undefined;
   dockerNodeId?: string | null;
+  resourcePath?: string | null;
 }) => {
   const resourceConfig: Partial<Record<string, { Icon: any; path: string }>> = {
     [ActivityResourceType.Dashboard]: { Icon: CitadelIcons.Dashboard, path: `/dashboards/${resourceId}` },
@@ -934,11 +936,12 @@ export const TargetCell = ({
   const config = resourceConfig[resourceType];
   if (!config) return null;
   const { Icon, path } = config;
+  const target = resourcePath?.startsWith(`${path}#`) || resourcePath?.startsWith(`${path}?`) ? resourcePath : path;
 
   return (
     <div className="flex flex-row items-center gap-2">
       <Icon width={13} height={13} className="text-foreground/80" />
-      <Link to={path} className="table-link">
+      <Link to={target} className="table-link">
         {resourceName}
       </Link>
     </div>

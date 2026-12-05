@@ -591,6 +591,16 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
                 id.simple()
             );
             let request = StackApplyRequest {
+                workload_admission_json: serde_json::to_string(
+                    &citadel_platforms::security::WorkloadAdmission {
+                        policy: citadel_platforms::security::WorkloadPolicy {
+                            mode: citadel_platforms::security::PolicyMode::Evaluate,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
                 stack_name: project.clone(),
                 project_name: Some(project.clone()),
                 registry_auth: Some(STANDARD.encode(format!("fixture:{PASSWORD}"))),
@@ -603,8 +613,8 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             };
             let mut stack: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
                 .stream(
-                    Kind::StackApplyStream,
-                    "/citadel.stacks.v1.StackService/Apply",
+                    Kind::StackApplyWithAdmissionStream,
+                    "/citadel.stacks.v1.StackService/ApplyWithAdmission",
                     request,
                 )
                 .await;

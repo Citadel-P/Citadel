@@ -459,15 +459,7 @@ async fn reconcile_deployment(
             _ => None,
         };
         if let Some(info) = info {
-            activity(
-                &mut tx,
-                &row,
-                platform,
-                info,
-                next == DeploymentStatus::Degraded,
-                false,
-            )
-            .await?;
+            activity(&mut tx, &row, platform, info, false).await?;
         }
     }
     tx.commit().await?;
@@ -574,15 +566,7 @@ async fn reconcile_stacks(
                 _ => None,
             };
             if let Some(info) = info {
-                activity(
-                    tx,
-                    &row,
-                    platform,
-                    info,
-                    next == StackReleaseStatus::Degraded,
-                    true,
-                )
-                .await?;
+                activity(tx, &row, platform, info, true).await?;
             }
         }
     }
@@ -593,7 +577,6 @@ pub(super) async fn activity(
     row: &sqlx::postgres::PgRow,
     platform: Uuid,
     info: ActivityEventInfo,
-    warning: bool,
     stack: bool,
 ) -> Result<()> {
     let actor = row
@@ -604,17 +587,22 @@ pub(super) async fn activity(
     } else {
         ActivityEvent::new_deployment_result_event
     };
+    let status = match &info {
+        ActivityEventInfo::DeploymentPolicyEvaluated { .. }
+        | ActivityEventInfo::StackPolicyEvaluated { .. }
+        | ActivityEventInfo::DeploymentDegraded { .. }
+        | ActivityEventInfo::StackDegraded { .. } => ActivityStatus::Warning,
+        ActivityEventInfo::DeploymentOperationRejected { .. }
+        | ActivityEventInfo::StackOperationRejected { .. } => ActivityStatus::Failure,
+        _ => ActivityStatus::Success,
+    };
     let event = constructor(
         row.try_get("id")?,
         row.try_get("name")?,
         platform,
         ActorId::new(actor),
         info,
-        if warning {
-            ActivityStatus::Warning
-        } else {
-            ActivityStatus::Success
-        },
+        status,
         chrono::Utc::now(),
     )
     .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;

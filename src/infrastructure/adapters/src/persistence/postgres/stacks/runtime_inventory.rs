@@ -3,6 +3,31 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+pub(crate) async fn storage_continuity(
+    pool: &PgPool,
+    claim: &citadel_stacks::StackOperationClaim,
+) -> Result<citadel_platforms::security::StackStorageContinuity, StackError> {
+    let (container_ids, sqlx::types::Json(service_mounts)) = sqlx::query_as(
+        "SELECT s.lastappliedcontainers,s.appliedservicemounts FROM stacks s
+         JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.stackid=s.id
+         WHERE s.id=$1 AND r.id=$2 AND r.platformid=$3 AND s.rowversion=$4
+           AND s.controlstate='Processing' AND r.status='Applying'",
+    )
+    .bind(claim.stack_id)
+    .bind(claim.release_id)
+    .bind(claim.platform_id)
+    .bind(claim.row_version)
+    .fetch_optional(pool)
+    .await
+    .map_err(storage)?
+    .ok_or_else(|| StackError::Conflict("The Stack apply claim is no longer current.".into()))?;
+    Ok(citadel_platforms::security::StackStorageContinuity {
+        stack_id: claim.stack_id,
+        container_ids,
+        service_mounts,
+    })
+}
+
 pub(crate) async fn swarm_snapshot(
     pool: &PgPool,
     platform_id: Uuid,

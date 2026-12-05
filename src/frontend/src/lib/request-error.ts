@@ -56,6 +56,11 @@ export function notifyRequestError(error: unknown, options?: { title?: string; i
     reported.add(error);
     setTimeout(() => reported.delete(error), 0);
   }
-  toast.error(options?.title ?? 'Request failed', { id: options?.id, description: requestErrorMessage(error) });
+  const feedback = { id: options?.id, description: requestErrorMessage(error) };
+  if (isMaintenanceError(error)) {
+    toast.info('Update maintenance', feedback);
+  } else {
+    toast.error(options?.title ?? 'Request failed', feedback);
+  }
   return true;
 }

@@ -18,7 +18,7 @@ impl citadel_stacks::StackSourceMaterializerPort for Source {
     }
 }
 
-async fn actor(
+pub(super) async fn actor(
     pool: &sqlx::PgPool,
     admin: &ActorPrincipal,
     write: bool,

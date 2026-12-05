@@ -71,14 +71,14 @@ pub(crate) async fn persist_metadata(
 INSERT INTO swarmnoderuntimeprojectionstates (
     platformid, dockernodeid, reconciliationstartedat, reconciliationcompletedat,
     lastsuccessfulreconciliationat, reconciliationgeneration, isstale,
-    agentversion, dockerversion)
-VALUES ($1, $2, $3, CASE WHEN $6 THEN now() END, CASE WHEN $6 THEN now() END, 1, NOT $6, $4, $5)
+    agentversion, dockerversion, hostupdates)
+VALUES ($1, $2, $3, CASE WHEN $6 THEN now() END, CASE WHEN $6 THEN now() END, 1, NOT $6, $4, $5, $7)
 ON CONFLICT (platformid, dockernodeid) DO UPDATE
 SET reconciliationstartedat=$3, reconciliationcompletedat=CASE WHEN $6 THEN now() END,
     lastsuccessfulreconciliationat=CASE WHEN $6 THEN now() ELSE swarmnoderuntimeprojectionstates.lastsuccessfulreconciliationat END,
     reconciliationgeneration=swarmnoderuntimeprojectionstates.reconciliationgeneration+1,
     isstale=NOT $6, stalesince=CASE WHEN $6 THEN NULL ELSE now() END, stalereason=CASE WHEN $6 THEN NULL ELSE 'Recovery in progress' END,
-    agentversion=$4, dockerversion=$5
+    agentversion=$4, dockerversion=$5, hostupdates=retained_host_updates(swarmnoderuntimeprojectionstates.hostupdates,$7)
 WHERE swarmnoderuntimeprojectionstates.reconciliationstartedat IS NULL
    OR swarmnoderuntimeprojectionstates.reconciliationstartedat < $3
 "#,
@@ -89,10 +89,21 @@ WHERE swarmnoderuntimeprojectionstates.reconciliationstartedat IS NULL
     .bind(&info.agent_version)
     .bind(&info.server_version)
     .bind(complete)
+    .bind(info.host_updates.as_ref().map(Json))
     .execute(&mut **tx)
     .await
     .map_err(storage)?
     .rows_affected();
+    if accepted != 0 {
+        crate::persistence::postgres::alerts::host_updates::record(
+            tx,
+            platform_id,
+            node_id,
+            info.host_updates.as_ref(),
+        )
+        .await
+        .map_err(storage)?;
+    }
     Ok(accepted != 0)
 }
 

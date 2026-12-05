@@ -1,5 +1,3 @@
-import { UpdateDetails, useAvailableUpdate } from '../update-notice';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Info } from 'lucide-react';
 import LogoIcon from '@/assets/logo.svg?react';
 import { SidebarMenu } from './sidebar-menu';
@@ -25,7 +23,6 @@ export const Sidebar = () => {
   const { applicationInfo } = useAppContext();
   const { data: profileResponse } = useRead('getCurrentProfile');
   const { entitlements } = useLicenseEntitlements();
-  const update = useAvailableUpdate();
   const version = applicationInfo?.version ?? '-';
   const licenseType = entitlements?.effectiveEdition ?? '-';
   const isAdministrator = profileResponse?.data?.authorization.isAdministrator === true;
@@ -51,17 +48,7 @@ export const Sidebar = () => {
       <SidebarUtilities />
 
       <SidebarFooter className={cn('shrink-0 justify-center py-1', sidebarMinimized ? 'h-10' : 'h-9 px-4')}>
-        {sidebarMinimized && update ? (
-          <UpdateDetails update={update}>
-            <SidebarMenuButton
-              tooltip={`Citadel ${update.version} available`}
-              aria-label={`Citadel ${update.version} available`}
-              className="relative">
-              <Info className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden="true" />
-            </SidebarMenuButton>
-          </UpdateDetails>
-        ) : sidebarMinimized ? (
+        {sidebarMinimized ? (
           <SidebarMenuButton asChild tooltip={`Version ${version} · ${licenseType}`}>
             <a
               href="https://github.com/Citadel-P/Citadel"
@@ -73,29 +60,14 @@ export const Sidebar = () => {
           </SidebarMenuButton>
         ) : (
           <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-2xs text-muted-foreground">
-            {update ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link
-                    to="/updates"
-                    aria-label={`Citadel ${update.version} available`}
-                    className="flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                    <span className="max-w-[16ch] truncate">v {version}</span>
-                    <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent>Citadel {update.version} available</TooltipContent>
-              </Tooltip>
-            ) : (
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://github.com/Citadel-P/Citadel"
-                title={`v ${version}`}
-                className="min-w-0 max-w-[16ch] truncate hover:text-foreground hover:underline">
-                v {version}
-              </a>
-            )}
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href="https://github.com/Citadel-P/Citadel"
+              title={`v ${version}`}
+              className="min-w-0 max-w-[16ch] truncate hover:text-foreground hover:underline">
+              v {version}
+            </a>
             {isAdministrator ? (
               <Link to="/license" className="shrink-0 whitespace-nowrap hover:text-foreground">
                 {licenseType}

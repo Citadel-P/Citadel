@@ -71,8 +71,12 @@ pub(crate) async fn run_scope<S, E, C, CF, P, PF>(
 fn outcome_metric(refresh: EventRefresh, retry: bool) -> RuntimeWork {
     use citadel_platforms::jobs::ReconciliationScope;
     match (refresh, retry) {
-        (EventRefresh::Platform, true) => RuntimeWork::PlatformRefreshRetry,
-        (EventRefresh::Platform, false) => RuntimeWork::PlatformRefreshDiscarded,
+        (EventRefresh::Platform | EventRefresh::HostUpdates, true) => {
+            RuntimeWork::PlatformRefreshRetry
+        }
+        (EventRefresh::Platform | EventRefresh::HostUpdates, false) => {
+            RuntimeWork::PlatformRefreshDiscarded
+        }
         (EventRefresh::Resource(ReconciliationScope::Containers), true) => {
             RuntimeWork::ContainerRefreshRetry
         }

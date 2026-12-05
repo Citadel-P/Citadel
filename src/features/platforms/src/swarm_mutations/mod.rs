@@ -359,7 +359,13 @@ pub async fn service_guard(
         .owns_runtime_service(pid, id)
         .await
         .map_err(|e| crate::AuthorizedReadError::Storage(e.to_string()))?;
-    if managed || service.ownership == "System" {
+    if managed
+        || service.stack_id.is_some()
+        || !matches!(
+            service.ownership.as_str(),
+            "Unmanaged" | "DockerStackExternal"
+        )
+    {
         return Err(read_conflict(
             "This Service must be changed through its Citadel owner.",
         ));

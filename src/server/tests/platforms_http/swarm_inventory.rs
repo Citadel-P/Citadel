@@ -22,7 +22,7 @@ pub(super) async fn fixture_swarm() -> (Fixture, Arc<Mutex<DockerState>>) {
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(&f.docker_socket).await;
     let cluster = format!("cluster-{}", f.platform_id);
-    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','clusterId',$2::text,'nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE swarmsecretprojections SET servicenames='[]' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)
@@ -463,13 +463,31 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
     )
     .await;
     assert_eq!(node["runningTaskCount"], 1);
-    // Service validation rejects managed Services, not native
-    // Stack members. Their inventory Restart action remains available.
+    // Stack-owned services use the owning Stack's policy and cannot be restarted directly.
     sqlx::query("UPDATE swarmserviceprojections SET ownership='CitadelStack' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)
         .await
         .unwrap();
+    assert_status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "services/service-1/restart"),
+            f.administrator.clone(),
+            Value::Null,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE swarmserviceprojections SET ownership='DockerStackExternal' WHERE platformid=$1",
+    )
+    .bind(f.platform_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
     assert_status(
         send_json(
             &f,

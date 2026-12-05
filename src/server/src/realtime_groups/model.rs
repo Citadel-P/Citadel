@@ -77,6 +77,9 @@ impl Group {
     }
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
+        if event.resource_type == "PlatformFindings" {
+            return matches!(self.topic(), Topic::Platforms);
+        }
         if let Topic::DeploymentStats(_) | Topic::ServiceStats(_) = self.topic() {
             let service = matches!(self.topic(), Topic::ServiceStats(_));
             let owner = if service {

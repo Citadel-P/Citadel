@@ -33,6 +33,7 @@ export function DetailSection({
   children,
   collapse,
   actions,
+  footer,
 }: {
   title: string;
   description?: string;
@@ -40,6 +41,7 @@ export function DetailSection({
   children: ReactNode;
   collapse?: { open: boolean; onOpenChange: (open: boolean) => void };
   actions?: ReactNode;
+  footer?: ReactNode;
 }) {
   const descriptionId = useId();
   const sectionClassName = 'min-w-0 overflow-hidden rounded-lg border bg-sidebar';
@@ -62,6 +64,7 @@ export function DetailSection({
           </h2>
           <CollapsibleContent className="border-t">
             <div className="min-w-0 space-y-4 p-(--surface-padding)">{children}</div>
+            {footer && <div className="border-t bg-muted/30 p-(--surface-padding)">{footer}</div>}
           </CollapsibleContent>
         </section>
       </Collapsible>
@@ -78,6 +81,7 @@ export function DetailSection({
         {actions && <div className="shrink-0">{actions}</div>}
       </div>
       <div className="min-w-0 space-y-4 p-(--surface-padding)">{children}</div>
+      {footer && <div className="border-t bg-muted/30 p-(--surface-padding)">{footer}</div>}
     </section>
   );
 }

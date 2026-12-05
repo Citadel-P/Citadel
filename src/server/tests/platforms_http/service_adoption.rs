@@ -409,3 +409,71 @@ async fn service_adoption_rejects_unauthorized_stale_tampered_and_conflicting_so
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(f.docker_socket).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn policy_denied_operations_release_an_adopted_swarm_service() {
+    let (f, runtime) = setup().await;
+    let admin = f.administrator.clone();
+    let draft = json_body(send(&f, &url(&f, "adoption-draft"), Some(admin.clone())).await).await;
+    let adopted = json_body(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "adopt"),
+            admin.clone(),
+            input(&draft),
+        )
+        .await,
+    )
+    .await;
+    let path = format!("/api/v1/swarmServices/{}", adopted["id"].as_str().unwrap());
+    sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}',workloadpolicy->'protections' || '\"NonRoot\"'::jsonb) WHERE id=$1")
+        .bind(f.platform_id).execute(&f.pool).await.unwrap();
+    for (action, body) in [
+        ("apply", Value::Null),
+        ("scale", json!({"replicas":2})),
+        ("force-update", Value::Null),
+    ] {
+        let progress = json_body(
+            send_json(
+                &f,
+                Method::POST,
+                &format!("{path}/{action}"),
+                admin.clone(),
+                body,
+            )
+            .await,
+        )
+        .await;
+        assert!(
+            progress.as_array().unwrap().last().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("non-zero UID"),
+            "{action}: {progress}"
+        );
+        let saved = json_body(send(&f, &path, Some(admin.clone())).await).await;
+        assert_eq!(saved["controlState"], "Idle");
+        assert_eq!(saved["currentOperation"]["state"], "Rejected");
+        let failures: Vec<(Uuid, String, Value)> = sqlx::query_as(
+            "SELECT createdbyactorid, status, info::jsonb FROM activityevents
+             WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'
+             AND info::jsonb->>'OperationId'=$2",
+        )
+        .bind(Uuid::parse_str(adopted["id"].as_str().unwrap()).unwrap())
+        .bind(saved["currentOperation"]["id"].as_str().unwrap())
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(failures.len(), 1);
+        let (actor_id, status, info) = &failures[0];
+        assert_eq!(*actor_id, admin.actor_id.value());
+        assert_eq!(status, "Failure");
+        assert_eq!(info["Kind"], saved["currentOperation"]["kind"]);
+        assert!(info["Reason"].as_str().unwrap().contains("non-zero UID"));
+        assert!(runtime.lock().await.mutations.is_empty());
+    }
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}

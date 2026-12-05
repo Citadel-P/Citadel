@@ -9,10 +9,11 @@ pub use spec::{
 };
 mod operations;
 pub use operations::{
-    ResolvedStackBindings, ResolvedStackBuildImageBinding, StackApplyEventType, StackApplySource,
-    StackBinding, StackDeletionClaim, StackImportClaim, StackOperationClaim, StackProgressItem,
+    AppliedStackContainers, PreparedStackState, ResolvedStackBindings,
+    ResolvedStackBuildImageBinding, StackApplyEventType, StackApplySource, StackBinding,
+    StackDeletionClaim, StackImportClaim, StackOperationClaim, StackProgressItem,
     StackRuntimeContainer, StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot,
-    StackSourceFile, StackStateClaim,
+    StackSourceFile, StackStateClaim, StackStateRejection,
 };
 mod drift;
 pub use drift::{

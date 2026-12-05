@@ -370,6 +370,8 @@ fn descriptor(
         "architecture": info.architecture,
         "apiVersion": info.api_version,
         "minimumApiVersion": info.minimum_api_version,
+        "security": info.security,
+        "securityObservedAt": snapshot.observed_at,
     });
     if let Some(swarm) = swarm {
         let object = value.as_object_mut().expect("descriptor is an object");

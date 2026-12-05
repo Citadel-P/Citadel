@@ -363,26 +363,32 @@ impl SwarmService for Runtime {
             .map_err(docker_error)?;
         Ok(Response::new(()))
     }
-    async fn create_service(
+    async fn prepare_or_create_service(
         &self,
         r: Request<CreateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
         let r = r.into_inner();
-        let spec = super::swarm_spec::managed(
-            r.spec
-                .ok_or_else(|| Status::invalid_argument("Service spec required"))?,
-            r.docker_name,
-            r.labels,
-            None,
-        )?;
+        let request = r
+            .spec
+            .ok_or_else(|| Status::invalid_argument("Service spec required"))?;
+        let admission = serde_json::from_str(&r.workload_admission_json)
+            .map_err(|_| Status::invalid_argument("Platform protections required."))?;
+        let mut spec = super::swarm_spec::managed(request, r.docker_name, r.labels, None)?;
+        let checked =
+            prepare_service(&mut spec, &admission, &self.docker, r.prepared.as_ref()).await?;
+        if r.prepared.is_none() || checked.prepared.is_none() {
+            return Ok(Response::new(checked));
+        }
         let result = self
             .docker
             .create_swarm_service_authenticated(&spec, Some(&r.registry_auth))
             .await
             .map_err(docker_error)?;
-        mutation(result, None)
+        let mut response = mutation(result, None)?;
+        response.get_mut().prepared = checked.prepared;
+        Ok(response)
     }
-    async fn update_service(
+    async fn prepare_or_update_service(
         &self,
         r: Request<UpdateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
@@ -396,13 +402,22 @@ impl SwarmService for Runtime {
         if live.version.index != r.version_index {
             return Err(Status::failed_precondition("Service version changed"));
         }
-        let spec = super::swarm_spec::managed(
-            r.spec
-                .ok_or_else(|| Status::invalid_argument("Service spec required"))?,
+        let request = r
+            .spec
+            .ok_or_else(|| Status::invalid_argument("Service spec required"))?;
+        let admission = serde_json::from_str(&r.workload_admission_json)
+            .map_err(|_| Status::invalid_argument("Platform protections required."))?;
+        let mut spec = super::swarm_spec::managed(
+            request,
             text(&live.spec, "Name"),
             r.labels,
             Some(live.spec),
         )?;
+        let checked =
+            prepare_service(&mut spec, &admission, &self.docker, r.prepared.as_ref()).await?;
+        if r.prepared.is_none() || checked.prepared.is_none() {
+            return Ok(Response::new(checked));
+        }
         let result = self
             .docker
             .update_swarm_service_authenticated(
@@ -413,7 +428,9 @@ impl SwarmService for Runtime {
             )
             .await
             .map_err(docker_error)?;
-        mutation(result, Some(r.service_id))
+        let mut response = mutation(result, Some(r.service_id))?;
+        response.get_mut().prepared = checked.prepared;
+        Ok(response)
     }
     async fn create_system_service(
         &self,
@@ -510,6 +527,51 @@ impl Runtime {
         Ok(Response::new(()))
     }
 }
+async fn prepare_service(
+    spec: &mut serde_json::Value,
+    admission: &citadel_platforms::security::WorkloadAdmission,
+    docker: &citadel_docker::client::DockerClient,
+    expected: Option<&PreparedSwarmAdmission>,
+) -> Result<SwarmServiceMutationResponse, Status> {
+    use citadel_docker::swarm::protections::AdmissionError;
+    let report =
+        match citadel_docker::swarm::protections::admit_target(spec, admission, docker).await {
+            Ok(report) => report,
+            Err(AdmissionError::PermissionDenied(reason)) => {
+                return Ok(SwarmServiceMutationResponse {
+                    authorization_denial: Some(reason.into()),
+                    ..Default::default()
+                });
+            }
+            Err(AdmissionError::Policy(reason)) => {
+                return Ok(SwarmServiceMutationResponse {
+                    policy_denial: Some(reason),
+                    ..Default::default()
+                });
+            }
+        };
+    let prepared = PreparedSwarmAdmission {
+        target_hash: citadel_docker::swarm::inspection::runtime_hash(spec),
+        force_update: spec
+            .pointer("/TaskTemplate/ForceUpdate")
+            .and_then(serde_json::Value::as_i64),
+        findings: report.violations,
+        notices: report.notices,
+    };
+    if expected.is_some_and(|expected| {
+        expected.target_hash != prepared.target_hash
+            || expected.force_update != prepared.force_update
+    }) {
+        return Err(Status::failed_precondition(
+            "Service admission changed before dispatch. Retry the operation.",
+        ));
+    }
+    Ok(SwarmServiceMutationResponse {
+        prepared: Some(prepared),
+        ..Default::default()
+    })
+}
+
 fn mutation(
     v: serde_json::Value,
     id: Option<String>,
@@ -526,5 +588,6 @@ fn mutation(
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect(),
+        ..Default::default()
     }))
 }

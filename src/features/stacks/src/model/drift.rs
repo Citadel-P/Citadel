@@ -129,6 +129,7 @@ pub enum StackReconciliationActionType {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackReconciliationAction {
+    pub policy_findings: Vec<String>,
     pub container_id: String,
     pub service_name: String,
     pub action: StackReconciliationActionType,

@@ -5,6 +5,19 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub trait PlatformInfoPort: Send + Sync {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async {
+            Err(RuntimeCapabilityError::new(
+                RuntimeErrorKind::Unavailable,
+                "Host update monitoring is unavailable.",
+                false,
+            ))
+        })
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,

@@ -15,7 +15,11 @@ vi.mock('@/lib/use-profile-date-time', () => ({
 
 it('links alert targets and sorts by their displayed names instead of resource paths', async () => {
   const items: AlertEventView[] = [
-    { resourceType: AlertResourceType.Platform, resourceName: 'Zulu', resourcePath: '/a' },
+    {
+      resourceType: AlertResourceType.Platform,
+      resourceName: 'Zulu',
+      resourcePath: '/platforms/edit/resource-0#security',
+    },
     { resourceType: AlertResourceType.BackupPolicy, resourceName: 'Daily backup', resourcePath: '/z' },
     { resourceType: AlertResourceType.Deployment, resourceName: 'App', resourcePath: '/m' },
     { resourceType: AlertResourceType.Updates, resourceName: 'Citadel updates', resourcePath: '/updates' },
@@ -24,7 +28,7 @@ it('links alert targets and sorts by their displayed names instead of resource p
     id: `alert-${index}`,
     resourceId: `resource-${index}`,
     alertRuleId: 'rule',
-    type: AlertType.PlatformUnreachable,
+    type: index === 0 ? AlertType.PlatformHostSecurityUpdatesAvailable : AlertType.PlatformUnreachable,
     severity: AlertSeverity.Warning,
     status: AlertEventStatus.Active,
     message: 'Test alert',
@@ -48,7 +52,7 @@ it('links alert targets and sorts by their displayed names instead of resource p
     />,
   );
 
-  expect(screen.getByRole('link', { name: 'Zulu' })).toHaveAttribute('href', '/platforms/edit/resource-0');
+  expect(screen.getByRole('link', { name: 'Zulu' })).toHaveAttribute('href', '/platforms/edit/resource-0#security');
   expect(screen.getByRole('link', { name: 'Daily backup' })).toHaveAttribute(
     'href',
     '/backup-policies/edit/resource-1',

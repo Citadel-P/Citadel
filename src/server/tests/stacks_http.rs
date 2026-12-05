@@ -26,9 +26,9 @@ use citadel_primitives::ActorId;
 use citadel_server::api::routes::{stacks as stacks_http, stacks::StacksHttpState};
 use citadel_stacks::{
     ComposeProjectRuntimeService, NoopStackChangeNotifier, ResolvedStackBindings, StackApplySource,
-    StackBindingResolverPort, StackDeletionClaim, StackError, StackImportClaim, StackImportKind,
-    StackOperationClaim, StackOrchestrationMode, StackReleaseStatus, StackRuntime,
-    StackRuntimeResult, StackRuntimeSnapshot, StackService,
+    StackBindingResolverPort, StackChangeNotifier, StackDeletionClaim, StackError,
+    StackImportClaim, StackImportKind, StackOperationClaim, StackOrchestrationMode,
+    StackReleaseStatus, StackRuntime, StackRuntimeResult, StackRuntimeSnapshot, StackService,
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -82,6 +82,8 @@ struct CompletingStackRuntime {
     import_claim: Mutex<Option<StackImportClaim>>,
     import_reads: std::sync::atomic::AtomicUsize,
     state_failure: AtomicU8,
+    denied_start: Mutex<Option<Uuid>>,
+    state_commands: AtomicU8,
     apply_failure: AtomicU8,
     hold_apply: AtomicU8,
     runtime_state: AtomicU8,
@@ -120,6 +122,8 @@ impl StackRuntime for CompletingStackRuntime {
                         prefixed,
                         error,
                         citadel_stacks::StackProgressItem {
+                            service: None,
+                            host_request: None,
                             event_type: citadel_stacks::StackApplyEventType::CommandCompleted,
                             message: None,
                             exit_code: Some(1),
@@ -195,15 +199,35 @@ impl StackRuntime for CompletingStackRuntime {
         })
     }
 
+    fn prepare_state<'a>(
+        &'a self,
+        claim: &'a citadel_stacks::StackStateClaim,
+        _action: citadel_stacks::StackAction,
+        _operation: Uuid,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::PreparedStackState, StackError>> {
+        Box::pin(async move {
+            if *self.denied_start.lock().unwrap() == Some(claim.stack_id) {
+                return Err(StackError::RuntimeRejected(
+                    "Platform protections denied this start.".into(),
+                ));
+            }
+            Ok(citadel_stacks::PreparedStackState {
+                ids: vec!["container-1".into()],
+                ..Default::default()
+            })
+        })
+    }
+
     fn change_state<'a>(
         &'a self,
         _platform_id: Uuid,
-        _project_name: &'a str,
-        _orchestration: StackOrchestrationMode,
+        _prepared: &'a citadel_stacks::PreparedStackState,
         _action: citadel_stacks::StackAction,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         Box::pin(async move {
+            self.state_commands.fetch_add(1, Ordering::Relaxed);
             match self.state_failure.load(Ordering::Relaxed) {
                 1 => Err(StackError::RuntimeRejected(
                     "state command rejected".to_owned(),
@@ -247,6 +271,33 @@ impl StackRuntime for CompletingStackRuntime {
             Ok(Some(out))
         })
     }
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::AppliedStackContainers, StackError>> {
+        Box::pin(async move {
+            let snapshot = self
+                .runtime_snapshot(
+                    claim.platform_id,
+                    &claim.project_name,
+                    StackOrchestrationMode::DockerCompose,
+                    cancellation,
+                )
+                .await?;
+            let observed: Vec<_> = snapshot
+                .containers
+                .into_iter()
+                .map(|c| c.docker_container_id)
+                .collect();
+            Ok(citadel_stacks::AppliedStackContainers {
+                service_mounts: vec![],
+                applied: observed.clone(),
+                observed,
+            })
+        })
+    }
+
     fn runtime_snapshot<'a>(
         &'a self,
         _platform_id: Uuid,
@@ -288,6 +339,9 @@ impl StackRuntime for CompletingStackRuntime {
     fn reconcile<'a>(
         &'a self,
         _platform_id: Uuid,
+        _stack_id: Uuid,
+        _actor: Uuid,
+        _operation: Uuid,
         _drifts: &'a [citadel_stacks::StackDrift],
         policy: &'a citadel_stacks::StackDriftPolicy,
         _cancellation: &'a CancellationToken,
@@ -392,6 +446,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         Duration::days(30),
     ));
     let runtime = Arc::new(CompletingStackRuntime::default());
+    let notifications = Arc::new(preflight::StateNotifications::default());
     let materializer = Arc::new(import_authorization::Source::default());
     let scanner = Arc::new(updates::Scanner::new(pool.clone()));
     let stacks = Arc::new(
@@ -402,7 +457,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Arc::new(PostgresStackRepository::new(pool.clone())),
             runtime.clone(),
             Arc::new(FixtureBindings),
-            Arc::new(NoopStackChangeNotifier),
+            notifications.clone(),
             CancellationToken::new(),
         )
         .with_source_materializer(materializer.clone())
@@ -555,6 +610,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .await;
     assert_eq!(cleared["description"], Value::Null);
     contracts::verify(&app, &admin, id).await;
+    contracts::host_commands(&app, &pool, &admin, platform_id, id).await;
 
     runtime.runtime_state.store(2, Ordering::Relaxed);
     runtime.hold_apply.store(1, Ordering::Relaxed);
@@ -685,6 +741,16 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             .unwrap()
             .contains("Invalid Stack specification")
     );
+    preflight::denied_batch_releases_claims(
+        &app,
+        &pool,
+        &admin,
+        platform_id,
+        id,
+        &runtime,
+        &notifications,
+    )
+    .await;
     capabilities::verify_runtime(&app, &pool, &admin, id).await;
     capabilities::verify_releases(&app, &pool, &admin, id).await;
     drift::verify(&app, &pool, &stacks, &admin, id, &runtime).await;
@@ -1153,6 +1219,13 @@ async fn request(
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
         .unwrap();
     if let Some(principal) = principal {
+        // This fixture injects the authenticated extensions normally set by the bearer middleware.
+        let caller = if principal.is_administrator() && principal.credential_id.is_none() {
+            citadel_stacks::StackCaller::InteractiveAdministrator(principal.actor_id)
+        } else {
+            principal.actor_id.into()
+        };
+        request.extensions_mut().insert(caller);
         request.extensions_mut().insert(principal);
     }
     app.clone().oneshot(request).await.unwrap()

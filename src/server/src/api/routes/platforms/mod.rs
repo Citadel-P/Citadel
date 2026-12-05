@@ -121,6 +121,7 @@ pub struct PlatformsHttpState {
     pub platforms: Arc<PlatformReadService>,
     pub registrations: Arc<PlatformRegistrationService>,
     pub registries: Arc<dyn citadel_registries::RegistryRepository>,
+    pub security: Arc<dyn citadel_platforms::security::PlatformSecurityRepository>,
     pub platform_metadata: Arc<dyn citadel_platforms::PlatformMetadataRepository>,
     pub realtime: Option<RealtimeHub>,
     pub stats_sample_max_age: std::time::Duration,
@@ -162,6 +163,24 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Platform
         .normalized_routes(utoipa_axum::routes!(rename))
         .normalized_routes(utoipa_axum::routes!(prune))
         .normalized_routes(utoipa_axum::routes!(get_platform))
+        .normalized_routes(utoipa_axum::routes!(
+            security::get_policy,
+            security::set_policy
+        ))
+        .normalized_routes(utoipa_axum::routes!(security::workload_policy))
+        .normalized_routes(utoipa_axum::routes!(
+            security::exceptions::exception_workloads
+        ))
+        .normalized_routes(utoipa_axum::routes!(
+            security::exceptions::list_limit_exceptions,
+            security::exceptions::grant_limit_exception
+        ))
+        .normalized_routes(utoipa_axum::routes!(
+            security::exceptions::revoke_limit_exception
+        ))
+        .normalized_routes(utoipa_axum::routes!(security::findings))
+        .normalized_routes(utoipa_axum::routes!(security::check_host_updates))
+        .normalized_routes(utoipa_axum::routes!(security::host_updates))
         .normalized_routes(utoipa_axum::routes!(enroll))
         .normalized_routes(utoipa_axum::routes!(status))
         .normalized_routes(utoipa_axum::routes!(node_coverage))
@@ -652,8 +671,10 @@ fn platform_metadata_error(error: citadel_platforms::PlatformMetadataError) -> A
 }
 
 mod registration;
+mod security;
 use registration::*;
 mod containers;
+pub(crate) use containers::action_response as container_action_response;
 use containers::*;
 mod images;
 use images::*;

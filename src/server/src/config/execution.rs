@@ -122,6 +122,11 @@ impl ExecutionConfig {
                 bounded("CITADEL_EDGE_AGENT_NODE_AGENT_SETUP_MINUTES", 5, 1, 20)? as u64 * 60,
             ),
             supported_architectures: architectures,
+            packagekit_enabled: string("CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED")
+                .map(|value| value.parse::<bool>())
+                .transpose()
+                .map_err(|e| invalid("CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED", e))?
+                .unwrap_or(false),
             limits: citadel_platforms::node_agents::setup::NodeAgentLimits {
                 nano_cpus: bounded(
                     "CITADEL_EDGE_AGENT_NODE_AGENT_LIMIT_NANO_CPUS",

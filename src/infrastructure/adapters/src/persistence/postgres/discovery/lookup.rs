@@ -237,6 +237,25 @@ impl LookupReader for PostgresLookupStore {
                     group: None,
                 }]));
             }
+            if request.source.is_none()
+                && let Some(platform) = request.platform_id
+                && matches!(request.target, Deployment | Stack | SwarmService)
+            {
+                let member = if request.target == Stack {
+                    "EXISTS(SELECT 1 FROM stackreleases r WHERE r.id=resource.currentstackreleaseid AND r.stackid=resource.id AND r.platformid=$5)"
+                } else {
+                    "resource.platformid=$5"
+                };
+                return Ok(LookupResult::Rows(
+                    self.rows(
+                        caller,
+                        request.target,
+                        &format!("{ACCESS} AND {member}"),
+                        Some(platform),
+                    )
+                    .await?,
+                ));
+            }
             let condition = match (request.source, request.target, request.source_id) {
                 (Some(Deployment), Platform, None) => {
                     format!("{ACCESS} AND resource.platformdescriptor->>'$type'<>'DockerSwarm'")

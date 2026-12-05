@@ -45,7 +45,7 @@ export function ResourceDetailHeader({
           {actions}
         </div>
       </div>
-      {footer && <div className="rounded-b-lg border-t bg-muted/25 px-(--surface-padding) py-2">{footer}</div>}
+      {footer && <div className="rounded-b-lg border-t px-(--surface-padding) py-2">{footer}</div>}
     </header>
   );
 }

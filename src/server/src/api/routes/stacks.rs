@@ -180,7 +180,7 @@ macro_rules! state_action {
                 )
                 .await?;
             }
-            api_result(
+            let outcome = api_result(
                 state
                     .stacks
                     .change_state(
@@ -193,7 +193,7 @@ macro_rules! state_action {
                     .map_err(stack_error),
                 &headers,
             )?;
-            Ok(StatusCode::NO_CONTENT.into_response())
+            Ok(crate::api::routes::platforms::container_action_response(outcome))
         }
     };
 }
@@ -207,6 +207,7 @@ state_action!(
     summary = "Start Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),
@@ -264,6 +265,7 @@ state_action!(
     summary = "Resume Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),
@@ -283,6 +285,7 @@ state_action!(
     summary = "Restart Stacks",
     request_body = Vec<Uuid>,
     responses(
+        (status = 200, description = "Completed with policy findings", body = crate::api::resources::platforms::operation_views::ContainerActionOutcomeView),
         (status = 204, description = "Success"),
         crate::openapi::errors::ResourceMutationErrors
     ),
@@ -599,6 +602,7 @@ async fn validate_import_draft(
 )]
 async fn import(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<(Uuid, String)>, PathRejection>,
     headers: HeaderMap,
@@ -658,7 +662,14 @@ async fn import(
     let value = api_result(
         state
             .stacks
-            .import(principal.actor_id, principal.is_administrator(), input)
+            .import(
+                caller
+                    .map(|Extension(value)| value)
+                    .filter(|c| c.actor() == principal.actor_id)
+                    .unwrap_or_else(|| principal.actor_id.into()),
+                principal.is_administrator(),
+                input,
+            )
             .await
             .map_err(stack_error),
         &headers,
@@ -688,6 +699,7 @@ async fn import(
 )]
 async fn create(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
     input: Result<Json<CreateStackInput>, JsonRejection>,
@@ -709,7 +721,14 @@ async fn create(
     let value = api_result(
         state
             .stacks
-            .create(principal.actor_id, principal.is_administrator(), input)
+            .create(
+                caller
+                    .map(|Extension(value)| value)
+                    .filter(|c| c.actor() == principal.actor_id)
+                    .unwrap_or_else(|| principal.actor_id.into()),
+                principal.is_administrator(),
+                input,
+            )
             .await
             .map_err(stack_error),
         &headers,
@@ -743,6 +762,7 @@ async fn create(
 )]
 async fn update(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
@@ -756,7 +776,10 @@ async fn update(
         state
             .stacks
             .update(
-                principal.actor_id,
+                caller
+                    .map(|Extension(value)| value)
+                    .filter(|c| c.actor() == principal.actor_id)
+                    .unwrap_or_else(|| principal.actor_id.into()),
                 principal.is_administrator(),
                 id,
                 input.into(),
@@ -982,6 +1005,7 @@ async fn check_updates(
 )]
 async fn apply(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
     input: Result<Json<ApplyStackInput>, JsonRejection>,
@@ -993,7 +1017,10 @@ async fn apply(
         state
             .stacks
             .apply(
-                principal.actor_id,
+                caller
+                    .map(|Extension(value)| value)
+                    .filter(|c| c.actor() == principal.actor_id)
+                    .unwrap_or_else(|| principal.actor_id.into()),
                 principal.is_administrator(),
                 input.into(),
             )
@@ -1020,6 +1047,7 @@ async fn apply(
 )]
 async fn rollback(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
     input: Result<Json<RollbackStackInput>, JsonRejection>,
@@ -1031,7 +1059,10 @@ async fn rollback(
         state
             .stacks
             .rollback(
-                principal.actor_id,
+                caller
+                    .map(|Extension(value)| value)
+                    .filter(|c| c.actor() == principal.actor_id)
+                    .unwrap_or_else(|| principal.actor_id.into()),
                 principal.is_administrator(),
                 input.into(),
             )

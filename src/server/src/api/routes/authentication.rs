@@ -81,6 +81,17 @@ pub async fn authentication_middleware(
         {
             return error_response(error, request.headers());
         }
+        let actor = authenticated.principal.actor_id;
+        let caller = if let Some(run) = authenticated.script_run_id {
+            citadel_stacks::StackCaller::Action { actor, run }
+        } else if authenticated.principal.is_administrator()
+            && authenticated.principal.credential_id.is_none()
+        {
+            citadel_stacks::StackCaller::InteractiveAdministrator(actor)
+        } else {
+            actor.into()
+        };
+        request.extensions_mut().insert(caller);
         request.extensions_mut().insert(authenticated.principal);
     }
     next.run(request).await

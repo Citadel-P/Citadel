@@ -2,6 +2,19 @@ import { toast } from 'sonner';
 import { canShowCachedResource, notifyRequestError, requestErrorMessage, responseError } from './request-error';
 
 describe('request failure feedback', () => {
+  it('shows update maintenance as information and other unavailable responses as errors', () => {
+    const info = vi.spyOn(toast, 'info');
+    const failure = vi.spyOn(toast, 'error');
+    const detail = 'Citadel is preparing an update. New work is temporarily unavailable.';
+    notifyRequestError({ status: 503, error: { type: 'maintenance', detail } }, { id: 'action', title: 'Run failed' });
+    expect(info).toHaveBeenCalledWith('Update maintenance', { id: 'action', description: detail });
+    expect(failure).not.toHaveBeenCalled();
+
+    notifyRequestError({ status: 503, error: { type: 'unavailable', detail: 'Agent unreachable.' } });
+    expect(failure).toHaveBeenCalledWith('Request failed', { description: 'Agent unreachable.' });
+    expect(info).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores deliberate cancellation without hiding timeouts or network failures', () => {
     const notice = vi.spyOn(toast, 'error');
     notifyRequestError(new DOMException('Request cancelled', 'AbortError'));

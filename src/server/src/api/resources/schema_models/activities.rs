@@ -636,11 +636,37 @@ pub enum ActivityEventInfoSchema {
         container_ids: Vec<String>,
     },
 
+    DeploymentPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
+    DeploymentOperationRejected {
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
     DeploymentDegraded {
         #[serde(rename = "Reason")]
         reason: String,
     },
 
+    StackPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
+    StackOperationRejected {
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
     StackDegraded {
         #[serde(rename = "Reason")]
         reason: String,
@@ -849,6 +875,14 @@ pub enum ActivityEventInfoSchema {
         platform: citadel_activities::PlatformActivitySnapshot,
     },
 
+    PlatformLimitExceptionChanged {
+        exception_id: uuid::Uuid,
+        revoked: bool,
+    },
+    PlatformProtectionsChanged {
+        previous: serde_json::Value,
+        policy: serde_json::Value,
+    },
     PlatformRenamed {
         #[serde(rename = "OldName")]
         old_name: String,
@@ -1617,8 +1651,41 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::DeploymentPaused { container_ids } => {
                 Self::DeploymentPaused { container_ids }
             }
+            citadel_activities::ActivityEventInfo::DeploymentPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            } => Self::DeploymentPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            },
+            citadel_activities::ActivityEventInfo::DeploymentOperationRejected {
+                action,
+                reason,
+            } => Self::DeploymentOperationRejected { action, reason },
             citadel_activities::ActivityEventInfo::DeploymentDegraded { reason } => {
                 Self::DeploymentDegraded { reason }
+            }
+            citadel_activities::ActivityEventInfo::StackPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            } => Self::StackPolicyEvaluated {
+                outcome,
+                operation_id,
+                action,
+                revision,
+                findings,
+            },
+            citadel_activities::ActivityEventInfo::StackOperationRejected { action, reason } => {
+                Self::StackOperationRejected { action, reason }
             }
             citadel_activities::ActivityEventInfo::StackDegraded { reason } => {
                 Self::StackDegraded { reason }
@@ -1762,6 +1829,17 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::PlatformCreated { platform } => {
                 Self::PlatformCreated { platform }
             }
+            citadel_activities::ActivityEventInfo::PlatformLimitExceptionChanged {
+                exception_id,
+                revoked,
+            } => Self::PlatformLimitExceptionChanged {
+                exception_id,
+                revoked,
+            },
+            citadel_activities::ActivityEventInfo::PlatformProtectionsChanged {
+                previous,
+                policy,
+            } => Self::PlatformProtectionsChanged { previous, policy },
             citadel_activities::ActivityEventInfo::PlatformRenamed { old_name, new_name } => {
                 Self::PlatformRenamed { old_name, new_name }
             }
@@ -2086,6 +2164,8 @@ enum_schema!(
         DeploymentStopped,
         DeploymentPaused,
         DeploymentApplied,
+        DeploymentPolicyEvaluated,
+        DeploymentOperationRejected,
         DeploymentDegraded,
         DeploymentAdopted,
         PlatformCreated,
@@ -2093,6 +2173,8 @@ enum_schema!(
         PlatformConnected,
         PlatformDisconnected,
         PlatformRenamed,
+        PlatformLimitExceptionChanged,
+        PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         RegistryCreated,
         RegistryRenamed,
@@ -2136,6 +2218,8 @@ enum_schema!(
         StackPaused,
         StackApplied,
         StackRollback,
+        StackPolicyEvaluated,
+        StackOperationRejected,
         StackDegraded,
         StackDriftDetected,
         StackDriftResolved,

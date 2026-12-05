@@ -293,7 +293,11 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             },
             &[],
             None,
-            Some(&["rollback-container".to_owned()]),
+            Some(&citadel_stacks::AppliedStackContainers {
+                service_mounts: vec![],
+                observed: vec!["rollback-container".into()],
+                applied: vec!["rollback-container".into()],
+            }),
         )
         .await
         .unwrap();
@@ -339,7 +343,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .unwrap(),
         "Pending"
     );
-    store.release_state(&state_claims).await.unwrap();
+    store.release_state(&state_claims, None).await.unwrap();
     assert_eq!(
         store
             .get_authorized(actor, true, created.id)
@@ -384,6 +388,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             &state_claims[0],
             StackReleaseStatus::Stopped,
             &["container-one".to_owned()],
+            "Command completed",
         )
         .await
         .unwrap();
@@ -1059,6 +1064,11 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         status: StackReleaseStatus::Healthy,
         messages: vec![],
     };
+    let observed = citadel_stacks::AppliedStackContainers {
+        service_mounts: vec![],
+        observed: vec!["verified".into()],
+        applied: vec!["verified".into()],
+    };
     let mut inventory = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
         .bind(claim.platform_id)
@@ -1070,7 +1080,7 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         .bind(Uuid::now_v7()).bind(format!("container-{}", stack.id)).bind(claim.platform_id).bind(stack.id).execute(&mut *inventory).await.unwrap();
     tokio::time::timeout(
         Duration::from_secs(5),
-        store.complete_apply(actor, &claim, &result, &[], None, None),
+        store.complete_apply(actor, &claim, &result, &[], None, Some(&observed)),
     )
     .await
     .unwrap()
@@ -1108,7 +1118,178 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         .complete_apply(actor, &next, &result, &[], None, None)
         .await
         .unwrap();
+    let retained = || {
+        sqlx::query_scalar::<_, Vec<String>>("SELECT lastappliedcontainers FROM stacks WHERE id=$1")
+            .bind(stack.id)
+            .fetch_one(&pool)
+    };
+    assert_eq!(
+        retained().await.unwrap(),
+        ["verified"],
+        "unavailable inventory retains verified owners"
+    );
+    let last = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let empty = citadel_stacks::AppliedStackContainers {
+        service_mounts: vec![],
+        observed: vec![],
+        applied: vec![],
+    };
+    store
+        .complete_apply(actor, &last, &result, &[], None, Some(&empty))
+        .await
+        .unwrap();
+    assert!(
+        retained().await.unwrap().is_empty(),
+        "authoritative empty inventory clears prior owners"
+    );
     pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn expired_swarm_apply_unlocks_policy_and_fences_late_completion() {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{PlatformSecurityRepository, PolicyError, PolicyMode};
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    sqlx::query("UPDATE platforms SET platformdescriptor=$2 WHERE id=$1")
+        .bind(stack.platform_id)
+        .bind(json!({"$type":"DockerSwarm","controlAvailable":true}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claim.platform_type,
+        citadel_platforms::PlatformKind::DockerSwarm
+    );
+    store
+        .record_apply_finding(
+            stack.id,
+            claim.release_id,
+            claim.row_version,
+            "Evaluate warning",
+        )
+        .await
+        .unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    let saved = security.read_policy(claim.platform_id).await.unwrap();
+    let mut policy = saved.policy;
+    policy.mode = if policy.mode == PolicyMode::Evaluate {
+        PolicyMode::Enforced
+    } else {
+        PolicyMode::Evaluate
+    };
+    let change = || {
+        security.replace_policy(
+            claim.platform_id,
+            saved.revision,
+            actor.value(),
+            policy.clone(),
+        )
+    };
+    assert!(matches!(change().await, Err(PolicyError::ApplyingWorkload)));
+    let (_, stale) = store
+        .stale_apply_claims(i64::MAX, 64)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, c)| c.stack_id == stack.id)
+        .unwrap();
+    store
+        .expire_apply(actor, &stale, "Completion unconfirmed")
+        .await
+        .unwrap();
+    assert_eq!(change().await.unwrap().revision, saved.revision + 1);
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(current.status, StackReleaseStatus::Unknown);
+    assert_eq!(
+        current.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    let evidence: String = sqlx::query_scalar(
+        "SELECT info FROM activityevents WHERE resourceid=$1 AND status='Failure'",
+    )
+    .bind(stack.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(evidence.contains("Evaluate warning") && evidence.contains("Completion unconfirmed"));
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    assert!(matches!(
+        store
+            .complete_apply(actor, &claim, &result, &[], None, None)
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn interrupted_state_and_drift_repair_settle_their_own_evaluate_activity() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    store
+        .complete_apply(actor, &claim, &result, &[], None, None)
+        .await
+        .unwrap();
+    let state = store
+        .claim_state(actor, true, &[stack.id], citadel_stacks::StackAction::Stop)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let operation = state.operation_id.unwrap();
+    let repair = Uuid::now_v7();
+    for op in [operation, repair] {
+        sqlx::query("INSERT INTO activityevents(id,createdbyactorid,eventtype,info,platformid,resourceid,resourcename,resourcetype,status) VALUES($1,$2,'StackPolicyEvaluated',$3,$4,$5,'stack','Stack','Success')")
+          .bind(Uuid::now_v7()).bind(actor.value()).bind(json!({"operation_id":op,"findings":["Set a memory ceiling."],"outcome":null}).to_string()).bind(claim.platform_id).bind(stack.id).execute(&pool).await.unwrap();
+    }
+    let (_, recovered) = store
+        .stale_state_claims(i64::MAX, 64)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, c)| c.stack_id == stack.id)
+        .unwrap();
+    assert_eq!(recovered.operation_id, Some(operation));
+    store
+        .complete_state(
+            actor,
+            &recovered,
+            StackReleaseStatus::Stopped,
+            &[],
+            "Recovery observed Stopped",
+        )
+        .await
+        .unwrap();
+    store
+        .settle_repair(stack.id, repair, "Repair completed")
+        .await
+        .unwrap();
+    for (op, outcome) in [
+        (operation, "Recovery observed Stopped"),
+        (repair, "Repair completed"),
+    ] {
+        let info: serde_json::Value = sqlx::query_scalar("SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND info::jsonb->>'operation_id'=$2").bind(stack.id).bind(op.to_string()).fetch_one(&pool).await.unwrap();
+        assert_eq!(info["outcome"], outcome);
+        assert_eq!(info["findings"], json!(["Set a memory ceiling."]));
+    }
 }
 
 #[tokio::test]
@@ -1388,6 +1569,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             &stops[0],
             StackReleaseStatus::Stopped,
             &["web".into()],
+            "Command completed",
         )
         .await
         .unwrap();
@@ -1451,6 +1633,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             None,
             None,
             citadel_stacks::StackApplyOptions {
+                caller: None,
                 expected_version: None,
                 service_names: vec!["web".into()],
             },
@@ -1674,4 +1857,107 @@ async fn grouped_drift_discards_successful_reply_from_replaced_edge_session() {
         .unwrap();
         assert_eq!(result.unwrap().is_none(), replace);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
+    use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
+    use citadel_contracts::citadel::{
+        containers::v1::{
+            CheckAdmissionRequest, CheckAdmissionResponse, ContainerAdmissionDecision, ContainerIds,
+        },
+        edge::v1::{EdgeCommandKind, core_envelope},
+    };
+    use citadel_stacks::{StackAction, StackStateClaim};
+    use prost::Message;
+    let (pool, _store, actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    sqlx::query("UPDATE platforms SET connectortype='EdgeAgent' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let project = citadel_stacks::normalize_project_name(&stack.name, stack.id);
+    for id in ["needs-grant", "sibling"] {
+        sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,stack,state,updated) VALUES($1,0,$2,'image',$2,$3,'[]',$4,$5,'Running',0)")
+            .bind(Uuid::now_v7()).bind(id).bind(platform).bind(stack.id).bind(&project)
+            .execute(&pool).await.unwrap();
+    }
+    let edge = EdgeRegistry::default();
+    let (session, mut commands) = edge
+        .register(EdgeTarget::platform(platform), Uuid::now_v7())
+        .unwrap();
+    let docker = DockerClient::new("/unused", Duration::from_secs(2)).unwrap();
+    let runtime = StackRuntimeRouter::new(pool.clone(), docker, None).with_edge(edge);
+    let cancel = CancellationToken::new();
+    let deadline = chrono::Utc::now().timestamp_millis() - 1;
+    let operation = Uuid::now_v7();
+    let claim = StackStateClaim {
+        operation_id: Some(operation),
+        stack_id: stack.id,
+        release_id: stack.current_stack_release_id,
+        platform_id: platform,
+        name: stack.name.clone(),
+        project_name: project,
+        platform_type: citadel_platforms::PlatformKind::Docker,
+        previous_status: StackReleaseStatus::Healthy,
+        actor_id: actor.value(),
+    };
+    let command = async {
+        let prepared = runtime
+            .prepare_state(&claim, StackAction::Restart, operation, &cancel)
+            .await
+            .unwrap();
+        runtime
+            .change_state(platform, &prepared, StackAction::Restart, &cancel)
+            .await
+            .unwrap();
+    };
+    let peer = async {
+        let envelope = commands.recv().await.unwrap();
+        let core_envelope::Body::Command(command) = envelope.body.unwrap() else {
+            panic!("expected admission")
+        };
+        assert_eq!(
+            command.kind,
+            EdgeCommandKind::ContainerCheckAdmission as i32
+        );
+        let request = CheckAdmissionRequest::decode(command.payload.as_slice()).unwrap();
+        assert_eq!(request.targets.len(), 2);
+        let id = Uuid::parse_str(&envelope.command_id).unwrap();
+        session.output(
+            id,
+            CheckAdmissionResponse {
+                decisions: request
+                    .targets
+                    .into_iter()
+                    .map(|target| ContainerAdmissionDecision {
+                        grant_deadline_ms: (target.id == "needs-grant").then_some(deadline),
+                        id: target.id,
+                        ..Default::default()
+                    })
+                    .collect(),
+            }
+            .encode_to_vec(),
+        );
+        session.complete(id, true);
+        let envelope = commands.recv().await.unwrap();
+        let core_envelope::Body::Command(command) = envelope.body.unwrap() else {
+            panic!("expected restart")
+        };
+        assert_eq!(command.kind, EdgeCommandKind::ContainerRestart as i32);
+        let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
+        assert_eq!(request.ids, ["needs-grant", "sibling"]);
+        assert_eq!(
+            request.grant_deadlines_ms,
+            [("needs-grant".into(), deadline)].into()
+        );
+        session.complete(Uuid::parse_str(&envelope.command_id).unwrap(), true);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(command, peer)
+    })
+    .await
+    .unwrap();
 }

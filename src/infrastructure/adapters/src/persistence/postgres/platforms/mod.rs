@@ -22,6 +22,7 @@ mod queries;
 use queries::*;
 
 mod metadata;
+pub mod security;
 
 pub use metadata::PostgresPlatformMetadataRepository;
 

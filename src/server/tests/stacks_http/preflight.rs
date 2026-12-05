@@ -66,3 +66,86 @@ pub(super) async fn verify(
         .await
         .unwrap();
 }
+
+#[derive(Default)]
+pub(super) struct StateNotifications(Mutex<Vec<Uuid>>);
+
+impl StackChangeNotifier for StateNotifications {
+    fn changed(&self, id: Uuid, event: &'static str) {
+        if event == "stateChanged" {
+            self.0.lock().unwrap().push(id);
+        }
+    }
+}
+
+pub(super) async fn denied_batch_releases_claims(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+    first: Uuid,
+    runtime: &CompletingStackRuntime,
+    notifications: &StateNotifications,
+) {
+    let second = response_json(request(app, Method::POST, "/api/v1/stacks", Some(admin.clone()), Some(json!({
+        "name":format!("batch-denied-{first}"),"platformId":platform, "stackSource":"WebEditor",
+        "spec":{"$type":"WebEditor","composeFile":"services: {web: {image: nginx:alpine}}","updateBehavior":"Disabled","destroyBeforeDeploy":false}
+    }))).await).await;
+    let second = Uuid::parse_str(second["id"].as_str().unwrap()).unwrap();
+    let later = first.max(second);
+    *runtime.denied_start.lock().unwrap() = Some(later);
+    notifications.0.lock().unwrap().clear();
+    let count = runtime.state_commands.load(Ordering::Relaxed);
+    let response = request(
+        app,
+        Method::POST,
+        "/api/v1/stacks/start",
+        Some(admin.clone()),
+        Some(json!([first, second])),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(runtime.state_commands.load(Ordering::Relaxed), count);
+    let mut expected = [first, second];
+    expected.sort();
+    assert_eq!(notifications.0.lock().unwrap().as_slice(), expected);
+    let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
+        "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
+         WHERE resourceid=ANY($1) AND eventtype='StackOperationRejected'",
+    )
+    .bind(&expected[..])
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        failures,
+        vec![(
+            later,
+            admin.actor_id.value(),
+            "Failure".into(),
+            json!({
+                "$type":"StackOperationRejected", "Action":"Start", "Reason":"Platform protections denied this start."
+            })
+        )]
+    );
+    for id in [first, second] {
+        let row = response_json(
+            request(
+                app,
+                Method::GET,
+                &format!("/api/v1/stacks/{id}"),
+                Some(admin.clone()),
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(row["controlState"], "Idle");
+    }
+    *runtime.denied_start.lock().unwrap() = None;
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(second)
+        .execute(pool)
+        .await
+        .unwrap();
+}

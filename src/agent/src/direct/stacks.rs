@@ -10,11 +10,11 @@ use tonic::{Request, Response, Status};
 mod tests;
 #[tonic::async_trait]
 impl StackService for Runtime {
-    type ApplyStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
-    async fn apply(
+    type ApplyWithAdmissionStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
+    async fn apply_with_admission(
         &self,
         r: Request<StackApplyRequest>,
-    ) -> Result<Response<Self::ApplyStream>, Status> {
+    ) -> Result<Response<Self::ApplyWithAdmissionStream>, Status> {
         let r = r.into_inner();
         let permit = self
             .mutations
@@ -36,9 +36,18 @@ impl StackService for Runtime {
                 v.path
             },
         };
+        let admission: citadel_platforms::security::WorkloadAdmission =
+            serde_json::from_str(&r.workload_admission_json).map_err(|_| {
+                Status::invalid_argument("A valid Platform workload policy is required.")
+            })?;
+        admission
+            .policy
+            .validate()
+            .map_err(Status::invalid_argument)?;
         let runtime = LocalStackApply {
+            admission,
             docker: self.docker_cli.clone(),
-            endpoint: self.docker.endpoint().clone(),
+            client: self.docker.clone(),
             project_name: r
                 .project_name
                 .as_ref()
@@ -85,13 +94,16 @@ impl StackService for Runtime {
                             prepared
                         }).await.map_err(|_| Status::internal("Stack secret retention task failed"))?;
                     }
+                    for item in result.messages.into_iter().filter(|item| item.host_request.is_some()).take(64) {
+                        yield event(item);
+                    }
                     // Apply reports command completion. Core observes container health separately.
-                    yield StackApplyResponse{r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
+                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
                 }
                 Err(citadel_stacks::StackError::Cancelled)=>Err(Status::cancelled("Stack apply cancelled"))?,
                 Err(error)=>{
-                    yield StackApplyResponse{r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
-                    yield StackApplyResponse{r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};
+                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
+                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};
                 }
             }
         })))
@@ -103,9 +115,12 @@ fn event(v: citadel_stacks::StackProgressItem) -> StackApplyResponse {
             citadel_stacks::StackApplyEventType::Unknown => 0,
             citadel_stacks::StackApplyEventType::StdOut => 1,
             citadel_stacks::StackApplyEventType::StdErr => 2,
+            citadel_stacks::StackApplyEventType::PolicyFinding => 5,
             citadel_stacks::StackApplyEventType::SystemMessage => 3,
             citadel_stacks::StackApplyEventType::CommandCompleted => 4,
         },
+        policy_service: v.service,
+        host_request_json: v.host_request.map(|request| request.evidence()),
         message: v.message,
         exit_code: v.exit_code,
         stack_status: v.stack_status.map(|v| v.as_str().into()),
