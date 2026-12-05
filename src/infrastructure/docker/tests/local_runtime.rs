@@ -568,7 +568,7 @@ test ! -f "$root/fail"
 
 #[tokio::test]
 async fn compose_rechecks_only_required_grants_after_shutdown() {
-    use citadel_platforms::security::{LimitAllowance, LimitMetric, PolicyMode};
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode};
     for granted_service in ["db", "web"] {
         let fixture = Fixture::new(
             r#"
@@ -589,15 +589,16 @@ esac
         let request = runtime
             .admission
             .host_request(
-                LimitMetric::HostNetwork,
+                ExceptionKind::HostNetwork,
                 Some(granted_service),
                 "Host networking",
                 &image,
                 &service,
+                false,
             )
             .unwrap();
         runtime.admission.allowances = vec![LimitAllowance {
-            metric: LimitMetric::HostNetwork,
+            metric: ExceptionKind::HostNetwork,
             maximum: None,
             service: Some(granted_service.into()),
             expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(3)),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::api::resources::platforms::limit_exceptions::*;
-use citadel_platforms::security::{ExceptionChange, LimitAllowance, LimitMetric};
+use citadel_platforms::security::{ExceptionChange, ExceptionKind, LimitAllowance};
 
 pub(super) fn workload_kind(kind: &str, headers: &HeaderMap) -> HttpResult<ResourceType> {
     match kind {
@@ -164,10 +164,10 @@ pub(crate) async fn grant_limit_exception(
             );
         }
     }
-    let metric: LimitMetric = input.metric.into();
+    let metric: ExceptionKind = input.metric.into();
     let host_request = match (metric, input.fingerprint.as_deref()) {
         (
-            LimitMetric::HostNetwork | LimitMetric::HostDevice | LimitMetric::HostPath,
+            ExceptionKind::HostNetwork | ExceptionKind::HostDevice | ExceptionKind::HostPath,
             Some(token),
         ) => {
             let requests = api_result(
@@ -188,7 +188,7 @@ pub(crate) async fn grant_limit_exception(
                 &headers,
             )?)
         }
-        (LimitMetric::Cpu | LimitMetric::Memory, None) => None,
+        (ExceptionKind::Cpu | ExceptionKind::Memory, None) => None,
         _ => {
             return api_result(
                 Err(ApiError::Validation(

@@ -69,7 +69,9 @@ after acquiring an execution permit, immediately before sending the Docker comma
 For managed Swarm Services, the manager first prepares the create or update.
 Core records the admission findings and expected target against the operation.
 Only then does it request execution. The Agent rechecks the prepared target
-before calling Docker. Recovery reconciles an uncertain reply against inventory.
+before calling Docker. Changes to advisory findings are reported with the
+execution result. Caller authorization denials are reported separately from
+policy findings. Recovery reconciles an uncertain reply against inventory.
 
 ## Image metadata comparisons
 

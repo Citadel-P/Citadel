@@ -258,6 +258,7 @@ impl StackRepository for PostgresStackRepository {
             } else {
                 StackReleaseStatus::Failed
             },
+            (!unknown).then_some("Stack webhook Apply failed."),
         )
     }
 
@@ -267,7 +268,12 @@ impl StackRepository for PostgresStackRepository {
         claim: &'a StackOperationClaim,
         message: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.fail_apply_impl(actor, claim, message, StackReleaseStatus::Unknown)
+        let status = if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
+            StackReleaseStatus::Unknown
+        } else {
+            StackReleaseStatus::Failed
+        };
+        self.fail_apply_impl(actor, claim, message, status, None)
     }
 
     fn stale_apply_claims(

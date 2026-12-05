@@ -86,6 +86,14 @@ pub(super) fn evaluate(
         });
     let mut requests = Vec::new();
     let mut used_host_exception = false;
+    let has_volume = service["volumes_from"]
+        .as_array()
+        .is_some_and(|sources| !sources.is_empty())
+        || service["volumes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|mount| mount["type"] == "volume");
     let mut approved = |rule: Protection, metric, access: &str| {
         if orchestration != super::StackOrchestrationMode::DockerCompose
             || !policy.protections.contains(&rule)
@@ -108,6 +116,7 @@ pub(super) fn evaluate(
             access,
             service["image"].as_str().unwrap_or_default(),
             &config,
+            has_volume,
         ) else {
             return false;
         };
@@ -116,13 +125,13 @@ pub(super) fn evaluate(
         used_host_exception |= allowed;
         allowed
     };
-    use citadel_platforms::security::LimitMetric;
+    use citadel_platforms::security::ExceptionKind;
     let network_allowed = service["network_mode"] == "host"
         && !other_namespace
         && !host_network
         && approved(
             Protection::HostNamespaces,
-            LimitMetric::HostNetwork,
+            ExceptionKind::HostNetwork,
             "Host networking",
         );
     for (field, remedy) in [
@@ -159,7 +168,7 @@ pub(super) fn evaluate(
     let device_allowed = !other_devices
         && orchestration == super::StackOrchestrationMode::DockerCompose
         && single_device(&service["devices"]).is_some_and(|access| {
-            approved(Protection::HostDevices, LimitMetric::HostDevice, &access)
+            approved(Protection::HostDevices, ExceptionKind::HostDevice, &access)
         });
     check(
         Protection::HostDevices,
@@ -188,7 +197,7 @@ pub(super) fn evaluate(
             Some("bind") => match (m["source"].as_str(), m["target"].as_str()) {
                 (Some(source), Some(target)) => !approved(
                     Protection::HostStorage,
-                    LimitMetric::HostPath,
+                    ExceptionKind::HostPath,
                     &citadel_platforms::security::bind_access(
                         source,
                         target,
@@ -481,7 +490,7 @@ mod tests {
 #[cfg(test)]
 mod host_exception_tests {
     use super::*;
-    use citadel_platforms::security::{LimitAllowance, LimitMetric};
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance};
     use serde_json::json;
 
     #[test]
@@ -594,7 +603,7 @@ mod host_exception_tests {
                     !checked
                         .requests
                         .iter()
-                        .any(|r| r.metric == LimitMetric::HostDevice)
+                        .any(|r| r.metric == ExceptionKind::HostDevice)
                 );
             }
         }

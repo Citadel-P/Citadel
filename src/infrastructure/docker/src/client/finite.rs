@@ -358,6 +358,18 @@ impl DockerClient {
             ContainerAction::Restart => (Some("SIGINT"), Some(5)),
             _ => (None, None),
         };
+        self.change_container_state_with_stop_options(id, action, grant_deadline, signal, timeout)
+            .await
+    }
+
+    pub async fn change_container_state_with_stop_options(
+        &self,
+        id: &str,
+        action: citadel_platforms::containers::ContainerAction,
+        grant_deadline: Option<ContainerGrantDeadline>,
+        signal: Option<&str>,
+        timeout: Option<i32>,
+    ) -> Result<(), DockerError> {
         use citadel_platforms::containers::ContainerAction::*;
         validate_identifier(id)?;
         let api = ContainerApiClient::new(self.configuration().await?);

@@ -12,7 +12,7 @@ pub struct WorkloadTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum LimitMetric {
+pub enum ExceptionKind {
     Cpu,
     Memory,
     HostNetwork,
@@ -23,7 +23,7 @@ pub enum LimitMetric {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LimitAllowance {
-    pub metric: LimitMetric,
+    pub metric: ExceptionKind,
     pub maximum: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_request: Option<super::HostRequest>,
@@ -72,8 +72,8 @@ impl WorkloadAdmission {
             end
         }
         let limits = [
-            (LimitMetric::Cpu, cpu, self.policy.max_nano_cpus),
-            (LimitMetric::Memory, memory, self.policy.max_memory_bytes),
+            (ExceptionKind::Cpu, cpu, self.policy.max_nano_cpus),
+            (ExceptionKind::Memory, memory, self.policy.max_memory_bytes),
         ];
         let limit_deadlines = limits.into_iter().filter_map(|(metric, actual, bound)| {
             let actual = actual?;
@@ -106,9 +106,11 @@ impl WorkloadAdmission {
                 continue;
             }
             let bound = match grant.metric {
-                LimitMetric::Cpu => &mut policy.max_nano_cpus,
-                LimitMetric::Memory => &mut policy.max_memory_bytes,
-                LimitMetric::HostNetwork | LimitMetric::HostDevice | LimitMetric::HostPath => {
+                ExceptionKind::Cpu => &mut policy.max_nano_cpus,
+                ExceptionKind::Memory => &mut policy.max_memory_bytes,
+                ExceptionKind::HostNetwork
+                | ExceptionKind::HostDevice
+                | ExceptionKind::HostPath => {
                     continue;
                 }
             };
@@ -131,7 +133,7 @@ mod tests {
         a.policy.restrict_limits = true;
         a.policy.max_memory_bytes = Some(1024);
         let grant = |service: &str, until| LimitAllowance {
-            metric: LimitMetric::Memory,
+            metric: ExceptionKind::Memory,
             maximum: Some(4096),
             host_request: None,
             service: Some(service.into()),
@@ -166,7 +168,7 @@ mod tests {
         admission.policy.restrict_limits = true;
         admission.policy.max_memory_bytes = Some(1024);
         admission.allowances = vec![LimitAllowance {
-            metric: LimitMetric::Memory,
+            metric: ExceptionKind::Memory,
             maximum: Some(2048),
             host_request: None,
             service: Some("database".into()),

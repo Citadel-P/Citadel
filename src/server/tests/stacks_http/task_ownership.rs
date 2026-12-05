@@ -258,3 +258,98 @@ async fn verify_failed_completion(
     );
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    let repository = Arc::new(PostgresStackRepository::new(pool.clone()));
+    let actor = ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);
+    let git = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/repository.git','Idle')")
+        .bind(git).bind(actor.value()).bind(git.to_string()).execute(&pool).await.unwrap();
+    let runtime = Arc::new(CompletingStackRuntime::default());
+    let shutdown = CancellationToken::new();
+    let service = StackService::new(
+        Arc::new(TrackedStackTasks::new(DynamicTasks::new(shutdown.clone()))),
+        repository.clone(),
+        runtime.clone(),
+        Arc::new(FixtureBindings),
+        Arc::new(NoopStackChangeNotifier),
+        shutdown,
+    )
+    .with_entitlements(Arc::new(super::drift::Entitlements(true)));
+    let commit = "a".repeat(40);
+    for (kind, expected) in [
+        ("Docker", StackReleaseStatus::Failed),
+        ("DockerSwarm", StackReleaseStatus::Unknown),
+    ] {
+        let platform = Uuid::now_v7();
+        sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',0,0,0,$2,0,$3,'Online',0)")
+            .bind(platform).bind(platform.to_string()).bind(json!({"$type":kind}))
+            .execute(&pool).await.unwrap();
+        for dispatched in [None, Some(commit.as_str())] {
+            let stack = repository.create(actor, true, &citadel_stacks::CreateStack {
+                name: format!("webhook-{}", Uuid::now_v7()),
+                platform_id: platform,
+                description: None,
+                stack_source: citadel_stacks::StackSource::Git,
+                spec: serde_json::from_value(json!({
+                    "$type":"Git","gitRepoId":git,"branch":"main","composePaths":["compose.yml"],
+                    "updateBehavior":"StackAutoDeploy",
+                    "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"disposable-stack-webhook-secret"}
+                })).unwrap(),
+                drift_policy: None, tag_ids: vec![], duplicate_source: None,
+            }).await.unwrap();
+            repository
+                .enqueue_webhook(&stack, dispatched)
+                .await
+                .unwrap();
+            let job = repository
+                .ready_webhooks(10)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|job| job.stack_id == stack.id)
+                .unwrap();
+            let claim = repository
+                .claim_apply(actor, true, stack.id, None, Some(job.id))
+                .await
+                .unwrap();
+            let source = citadel_stacks::StackReleaseSource::from_storage_value(json!({
+                "SourceType":"Git",
+                "GitRepositoryId":git,
+                "Branch":"main",
+                "ResolvedCommitSha":commit,
+            }))
+            .unwrap();
+            repository
+                .record_apply_source(&claim, &source)
+                .await
+                .unwrap();
+            service
+                .reconcile_stale_operations(std::time::Duration::ZERO, 10)
+                .await
+                .unwrap();
+
+            sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE id=$1")
+                .bind(job.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(service.process_webhooks().await.unwrap(), 0);
+            let current = repository
+                .get_authorized(actor, true, stack.id)
+                .await
+                .unwrap();
+            assert_eq!(current.status, expected);
+            assert!(runtime.apply_calls.lock().unwrap().is_empty());
+        }
+    }
+}

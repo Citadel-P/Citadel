@@ -10,6 +10,7 @@ mod storage_usage;
 mod transport;
 mod volume_content_policy;
 pub(crate) use volume_content_policy::OperationMounts;
+pub use volume_content_policy::WorkloadVolumeError;
 mod volume_events;
 mod volume_observations;
 pub use endpoint::DockerEndpoint;

@@ -483,7 +483,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     sqlx::query("UPDATE platforms SET connectortype='EdgeAgent',workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Evaluate'::text)) WHERE id=$1")
         .bind(platform).execute(&pool).await.unwrap();
     store.mark_attempted(&next).await.unwrap();
-    let failure = failed_edge_update(&pool, &next, false).await;
+    let failure = failed_edge_update(&pool, &next, EdgeUpdate::LostReply).await;
     assert!(
         matches!(
             failure,
@@ -523,13 +523,18 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .await
         .unwrap();
     store.mark_attempted(&denied).await.unwrap();
-    let error = failed_edge_update(&pool, &denied, true).await;
+    let error = failed_edge_update(&pool, &denied, EdgeUpdate::AuthorizationDenied).await;
     assert!(
         matches!(
             error,
             citadel_swarm_services::SwarmServiceError::RuntimeRejected(_)
         ),
         "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("Host bind mounts require an administrator")
     );
     store
         .fail_operation(actor, &denied, &error.to_string(), false)
@@ -542,6 +547,35 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
             .await
             .unwrap();
     assert_eq!(findings, ["Set a memory ceiling."]);
+    let checked_again = store
+        .claim_operation(
+            actor,
+            true,
+            citadel_swarm_services::ServiceOperationRequest {
+                id: created.id,
+                kind: ServiceOperationKind::Apply,
+                replicas: None,
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    store.mark_attempted(&checked_again).await.unwrap();
+    let error = failed_edge_update(&pool, &checked_again, EdgeUpdate::LostInspection).await;
+    assert!(matches!(
+        error,
+        citadel_swarm_services::SwarmServiceError::Runtime(_)
+    ));
+    store
+        .fail_operation(
+            actor,
+            &checked_again,
+            "Test fixture did not observe a rollout",
+            false,
+        )
+        .await
+        .unwrap();
+
     use citadel_adapters::persistence::postgres::{
         notifications::PostgresNotifications,
         tags::{PostgresTagRepository, links::USAGE_CHANGED_CHANNEL},
@@ -627,11 +661,18 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     pool.close().await;
 }
 
+#[derive(Clone, Copy)]
+enum EdgeUpdate {
+    LostReply,
+    AuthorizationDenied,
+    LostInspection,
+}
+
 // A manager only receives permission to mutate after Core has persisted the exact admission reply.
 async fn failed_edge_update(
     pool: &sqlx::PgPool,
     claim: &citadel_swarm_services::ServiceOperationClaim,
-    deny_actor: bool,
+    outcome: EdgeUpdate,
 ) -> citadel_swarm_services::SwarmServiceError {
     use citadel_adapters::connectors::{
         edge::{EdgeRegistry, EdgeTarget},
@@ -677,8 +718,15 @@ async fn failed_edge_update(
                 UpdateManagedSwarmServiceRequest::decode(command.payload.as_slice()).unwrap();
             assert_eq!(request.operation_id, claim.operation_id.to_string());
             assert_eq!(request.prepared.as_ref(), commit.then_some(&prepared));
-            if deny_actor {
-                session.fail(id, "permission_denied");
+            if matches!(outcome, EdgeUpdate::AuthorizationDenied) {
+                session.output(
+                    id,
+                    SwarmServiceMutationResponse {
+                        authorization_denial: Some("Host bind mounts require an administrator to execute this Swarm service.".into()),
+                        ..Default::default()
+                    }.encode_to_vec(),
+                );
+                session.complete(id, true);
                 break;
             }
             if commit {
@@ -690,6 +738,43 @@ async fn failed_edge_update(
                         serde_json::json!(["Set a memory ceiling."])
                     )
                 );
+                if matches!(outcome, EdgeUpdate::LostInspection) {
+                    let mut latest = prepared.clone();
+                    latest
+                        .findings
+                        .push("Could not verify network isolation.".into());
+                    session.output(
+                        id,
+                        SwarmServiceMutationResponse {
+                            service_id: "service".into(),
+                            prepared: Some(latest),
+                            ..Default::default()
+                        }
+                        .encode_to_vec(),
+                    );
+                    session.complete(id, true);
+                    let envelope = commands.recv().await.unwrap();
+                    assert!(matches!(
+                        envelope.body,
+                        Some(core_envelope::Body::Command(command))
+                            if command.kind == EdgeCommandKind::SwarmServiceInspect as i32
+                    ));
+                    let warnings: serde_json::Value = sqlx::query_scalar(
+                        "SELECT warnings FROM swarmservices WHERE id=$1 AND operationid=$2",
+                    )
+                    .bind(claim.id)
+                    .bind(claim.operation_id)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        warnings,
+                        serde_json::json!([
+                            "Set a memory ceiling.",
+                            "Could not verify network isolation."
+                        ])
+                    );
+                }
                 session.close();
             } else {
                 session.output(

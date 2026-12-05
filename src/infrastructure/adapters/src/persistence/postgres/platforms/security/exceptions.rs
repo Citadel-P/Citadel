@@ -1,5 +1,5 @@
 use super::*;
-use citadel_platforms::security::{LimitAllowance, LimitMetric, WorkloadAdmission};
+use citadel_platforms::security::{ExceptionKind, LimitAllowance, WorkloadAdmission};
 use citadel_primitives::ResourceType;
 
 const TARGET: &str = "platformid=$2 AND COALESCE(deploymentid,stackid,swarmserviceid)=$3 AND CASE WHEN deploymentid IS NOT NULL THEN 1 WHEN stackid IS NOT NULL THEN 2 ELSE 20 END=$4";
@@ -7,11 +7,11 @@ const APPLICABLE: &str = "revokedat IS NULL AND (expiresat IS NULL OR expiresat>
 fn allowance(row: &PgRow) -> Result<LimitAllowance, PolicyError> {
     Ok(LimitAllowance {
         metric: match row.try_get::<&str, _>("metric").map_err(storage)? {
-            "Cpu" => LimitMetric::Cpu,
-            "Memory" => LimitMetric::Memory,
-            "HostNetwork" => LimitMetric::HostNetwork,
-            "HostDevice" => LimitMetric::HostDevice,
-            "HostPath" => LimitMetric::HostPath,
+            "Cpu" => ExceptionKind::Cpu,
+            "Memory" => ExceptionKind::Memory,
+            "HostNetwork" => ExceptionKind::HostNetwork,
+            "HostDevice" => ExceptionKind::HostDevice,
+            "HostPath" => ExceptionKind::HostPath,
             _ => return Err(storage("Invalid limit metric")),
         },
         host_request: row
@@ -255,8 +255,8 @@ pub(super) async fn change(
                 .map_err(storage)?
                 .0;
             let metric = match allowance.metric {
-                LimitMetric::Cpu | LimitMetric::Memory => {
-                    let (name, base) = if allowance.metric == LimitMetric::Cpu {
+                ExceptionKind::Cpu | ExceptionKind::Memory => {
+                    let (name, base) = if allowance.metric == ExceptionKind::Cpu {
                         ("Cpu", policy.max_nano_cpus)
                     } else {
                         ("Memory", policy.max_memory_bytes)
@@ -271,16 +271,18 @@ pub(super) async fn change(
                     }
                     name
                 }
-                LimitMetric::HostNetwork | LimitMetric::HostDevice | LimitMetric::HostPath => {
+                ExceptionKind::HostNetwork
+                | ExceptionKind::HostDevice
+                | ExceptionKind::HostPath => {
                     let request = allowance.host_request.as_ref().ok_or(PolicyError::Invalid(
                         "Select a host access request from the latest workload check.",
                     ))?;
-                    let (name, rule) = if allowance.metric == LimitMetric::HostNetwork {
+                    let (name, rule) = if allowance.metric == ExceptionKind::HostNetwork {
                         (
                             "HostNetwork",
                             citadel_platforms::security::Protection::HostNamespaces,
                         )
-                    } else if allowance.metric == LimitMetric::HostPath {
+                    } else if allowance.metric == ExceptionKind::HostPath {
                         (
                             "HostPath",
                             citadel_platforms::security::Protection::HostStorage,

@@ -9,7 +9,18 @@ pub struct AdmissionReport {
     pub notices: Vec<String>,
 }
 
-pub fn authorize_objects(spec: &Value, admission: &WorkloadAdmission) -> Result<(), &'static str> {
+pub enum AdmissionError {
+    PermissionDenied(&'static str),
+    Policy(String),
+}
+
+impl From<&'static str> for AdmissionError {
+    fn from(message: &'static str) -> Self {
+        Self::Policy(message.to_owned())
+    }
+}
+
+fn authorize_objects(spec: &Value, admission: &WorkloadAdmission) -> Result<(), AdmissionError> {
     if !admission.storage.use_swarm_objects
         && ["Secrets", "Configs"].iter().any(|key| {
             spec["TaskTemplate"]["ContainerSpec"][*key]
@@ -17,9 +28,9 @@ pub fn authorize_objects(spec: &Value, admission: &WorkloadAdmission) -> Result<
                 .is_some_and(|items| !items.is_empty())
         })
     {
-        return Err(
+        return Err(AdmissionError::PermissionDenied(
             "Secrets and configs: attaching an existing Swarm object requires Execute on its Platform.",
-        );
+        ));
     }
     Ok(())
 }
@@ -169,9 +180,13 @@ pub async fn admit_target(
     spec: &mut Value,
     admission: &WorkloadAdmission,
     docker: &crate::client::DockerClient,
-) -> Result<AdmissionReport, String> {
-    let mut findings = admit(spec, admission, docker.endpoint())?;
-    let target = verify_target(spec, admission, docker).await?;
+) -> Result<AdmissionReport, AdmissionError> {
+    authorize_objects(spec, admission)?;
+    verify_storage(spec, docker, admission.storage).await?;
+    let mut findings = admit(spec, admission, docker.endpoint()).map_err(AdmissionError::Policy)?;
+    let target = verify_target(spec, admission, docker)
+        .await
+        .map_err(AdmissionError::Policy)?;
     findings.notices.extend(target.notices);
     for reason in target.violations {
         if !findings.violations.contains(&reason) {
@@ -181,12 +196,11 @@ pub async fn admit_target(
     Ok(findings)
 }
 
-pub async fn verify_target(
+async fn verify_target(
     spec: &Value,
     admission: &WorkloadAdmission,
     docker: &crate::client::DockerClient,
 ) -> Result<AdmissionReport, String> {
-    verify_storage(spec, docker, admission.storage).await?;
     let policy = &admission.policy;
     let mut findings = Vec::new();
     if policy.mode == PolicyMode::Disabled {
@@ -307,7 +321,7 @@ async fn verify_storage(
     spec: &Value,
     docker: &crate::client::DockerClient,
     access: citadel_platforms::security::WorkloadStorageAccess,
-) -> Result<(), String> {
+) -> Result<(), AdmissionError> {
     let mut binds = Vec::new();
     let mut names = std::collections::BTreeMap::new();
     for mount in spec["TaskTemplate"]["ContainerSpec"]["Mounts"]
@@ -342,9 +356,9 @@ async fn verify_storage(
         }
     }
     if !binds.is_empty() && !access.use_host_binds {
-        return Err(
-            "Host bind mounts require an administrator to execute this Swarm service.".into(),
-        );
+        return Err(AdmissionError::PermissionDenied(
+            "Host bind mounts require an administrator to execute this Swarm service.",
+        ));
     }
     if !binds.is_empty() || !names.is_empty() {
         docker
@@ -355,7 +369,12 @@ async fn verify_storage(
     docker
         .verify_workload_volumes(&names, access)
         .await
-        .map_err(String::from)
+        .map_err(|error| match error {
+            crate::client::WorkloadVolumeError::PermissionDenied => {
+                AdmissionError::PermissionDenied(error.message())
+            }
+            crate::client::WorkloadVolumeError::Verification(message) => message.into(),
+        })
 }
 
 #[cfg(test)]

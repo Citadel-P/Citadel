@@ -90,7 +90,7 @@ pub(super) async fn claim(
         .try_get::<Option<String>, _>("dispatchedcommitsha")
         .map_err(storage)?
     {
-        let applied: bool = sqlx::query_scalar("SELECT lower(COALESCE(source->>'ResolvedCommitSha',source->>'resolvedCommitSha',''))=lower($2) FROM stackreleases WHERE id=$1")
+        let applied: bool = sqlx::query_scalar("SELECT status='Healthy' AND lower(COALESCE(source->>'ResolvedCommitSha',source->>'resolvedCommitSha',''))=lower($2) FROM stackreleases WHERE id=$1")
             .bind(release_id).bind(commit).fetch_one(&mut **tx).await.map_err(storage)?;
         if applied {
             return Err(StackError::NotFound);

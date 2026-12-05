@@ -27,6 +27,7 @@ use tonic::{metadata::MetadataValue, transport::Channel};
 #[derive(Default)]
 struct DockerState {
     calls: AtomicUsize,
+    fail_network_inspection: std::sync::atomic::AtomicBool,
     created: Mutex<Vec<serde_json::Value>>,
     requests: Mutex<Vec<(String, String, serde_json::Value)>>,
     registry_headers: Mutex<Vec<String>>,
@@ -142,6 +143,7 @@ async fn mock_docker(
         "/v1.49/images/redis/history"=>json!([{"Id":"layer","Created":123,"Size":9007199254740993i64,"CreatedBy":"RUN true","Comment":"fixture"}]),
         "/v1.49/images/create"=>return ([("content-type","application/json")],"{\"status\":\"Downloading\",\"progressDetail\":{\"current\":0,\"total\":100}}\n{\"errorDetail\":{\"code\":123,\"message\":\"pull failed\"},\"error\":\"pull failed\"}\n").into_response(),
         "/v1.49/networks/create"=>json!({"Id":"net","Warning":""}),
+        "/v1.49/networks/net" if state.fail_network_inspection.load(Ordering::SeqCst) => return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
         "/v1.49/networks/net"=>json!({"Name":"frontend","Id":"net","Driver":"overlay","Scope":"swarm","EnableIPv4":false,"EnableIPv6":true,"Attachable":true,"IPAM":{"Driver":"default","Config":[{"Subnet":"2001:db8::/64","Gateway":"2001:db8::1"}]},"Containers":{},"Peers":[]}),
         "/v1.49/configs/config" if method=="GET"=>json!({"ID":"config","Version":{"Index":9007199254740993u64},"Spec":{"Name":"settings","Data":"AP8BAg==","Labels":{"old":"value"}}}),
         "/v1.49/configs/config/update"=>return axum::http::StatusCode::OK.into_response(),
@@ -661,6 +663,113 @@ fn tokio_stream_for_test<T: Send + 'static>(
     value: T,
 ) -> impl futures_util::Stream<Item = T> + Send {
     futures_util::stream::iter([value])
+}
+
+#[tokio::test]
+async fn swarm_storage_authorization_denial_is_separate_from_policy_findings() {
+    use citadel_contracts::citadel::swarm::v1::*;
+    use citadel_platforms::security::{PolicyMode, WorkloadAdmission};
+    let host = Harness::start().await;
+    let mut client = swarm_service_client::SwarmServiceClient::new(host.channel().await);
+    let mut admission = WorkloadAdmission::default();
+    admission.policy.mode = PolicyMode::Evaluate;
+    let request = CreateManagedSwarmServiceRequest {
+        workload_admission_json: serde_json::to_string(&admission).unwrap(),
+        docker_name: "worker".into(),
+        spec: Some(SwarmServiceMutationSpecMessage {
+            image: "registry.example/worker".into(),
+            scheduling_mode: "Replicated".into(),
+            replicas: Some(0),
+            mounts: vec![SwarmMountSpecMessage {
+                kind: "bind".into(),
+                source: "/var/workload".into(),
+                target: "/data".into(),
+                read_only: true,
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let reply = client
+        .prepare_or_create_service(signed(
+            &host.id,
+            request,
+            "/citadel.swarm.v1.SwarmService/PrepareOrCreateService",
+            [75; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(
+        reply
+            .authorization_denial
+            .unwrap()
+            .contains("Host bind mounts require an administrator")
+    );
+    assert!(reply.policy_denial.is_none());
+    assert!(reply.prepared.is_none());
+    assert!(
+        host.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(method, _, _)| method != "POST")
+    );
+}
+
+#[tokio::test]
+async fn swarm_evaluate_keeps_the_new_warning_and_executes_the_prepared_target_once() {
+    use citadel_contracts::citadel::swarm::v1::*;
+    use citadel_platforms::security::{PolicyMode, WorkloadAdmission};
+    let host = Harness::start().await;
+    let mut client = swarm_service_client::SwarmServiceClient::new(host.channel().await);
+    let mut admission = WorkloadAdmission::default();
+    admission.policy.mode = PolicyMode::Evaluate;
+    let mut request = CreateManagedSwarmServiceRequest {
+        workload_admission_json: serde_json::to_string(&admission).unwrap(),
+        docker_name: "worker".into(),
+        spec: Some(SwarmServiceMutationSpecMessage {
+            image: "registry.example/worker".into(),
+            scheduling_mode: "Replicated".into(),
+            replicas: Some(0),
+            network_ids: vec!["net".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let method = "/citadel.swarm.v1.SwarmService/PrepareOrCreateService";
+    let original = client
+        .prepare_or_create_service(signed(&host.id, request.clone(), method, [73; 16]))
+        .await
+        .unwrap()
+        .into_inner()
+        .prepared
+        .unwrap();
+    assert!(original.findings.is_empty());
+    host.state
+        .fail_network_inspection
+        .store(true, Ordering::SeqCst);
+    request.prepared = Some(original.clone());
+    let committed = client
+        .prepare_or_create_service(signed(&host.id, request, method, [74; 16]))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(committed.service_id, "service");
+    let latest = committed.prepared.unwrap();
+    assert_eq!(latest.target_hash, original.target_hash);
+    assert_eq!(latest.findings.len(), 1);
+    let calls = host.state.requests.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(
+                |(method, path, _)| method == "POST" && path.starts_with("/v1.49/services/create")
+            )
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

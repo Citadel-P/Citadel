@@ -257,7 +257,7 @@ impl StackService {
                     // Compose can reuse existing containers. Their health and release labels
                     // cannot confirm completion of this command and its post-deploy steps.
                     self.store
-                        .fail_apply(actor, &claim, "Stack Apply was interrupted and completion could not be confirmed. Verify the workload before retrying.", false)
+                        .expire_apply(actor, &claim, "Stack Apply was interrupted and completion could not be confirmed. Verify the workload before retrying.")
                         .await?;
                     self.notifier.changed(claim.stack_id, "reconciled");
                     count += 1;

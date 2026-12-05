@@ -1,5 +1,5 @@
 use super::record_workload_check;
-use citadel_platforms::security::{HostRequest, LimitMetric, PolicyError};
+use citadel_platforms::security::{ExceptionKind, HostRequest, PolicyError};
 use citadel_primitives::ResourceType;
 use sqlx::{PgPool, types::Json};
 use std::collections::BTreeMap;
@@ -30,7 +30,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         (findings[1].clone(), Some("worker".into())),
     ]);
     let request = HostRequest {
-        metric: LimitMetric::HostNetwork,
+        metric: ExceptionKind::HostNetwork,
         service: Some("worker".into()),
         access: "Host networking".into(),
         image: "worker".into(),

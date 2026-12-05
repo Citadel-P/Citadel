@@ -255,7 +255,7 @@ mod tests {
     #[tokio::test]
     async fn host_review_evidence_is_retained_without_forwarding_it_to_operator_progress() {
         let request = citadel_platforms::security::HostRequest {
-            metric: citadel_platforms::security::LimitMetric::HostNetwork,
+            metric: citadel_platforms::security::ExceptionKind::HostNetwork,
             service: Some("monitor".into()),
             access: "Host networking".into(),
             image: format!("example@sha256:{}", "a".repeat(64)),

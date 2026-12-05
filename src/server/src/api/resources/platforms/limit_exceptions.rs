@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use citadel_platforms::security::{HostRequest, LimitException, LimitMetric};
+use citadel_platforms::security::{ExceptionKind, HostRequest, LimitException};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -27,18 +27,18 @@ pub enum ExceptionMetric {
     HostDevice,
     HostPath,
 }
-impl From<LimitMetric> for ExceptionMetric {
-    fn from(value: LimitMetric) -> Self {
+impl From<ExceptionKind> for ExceptionMetric {
+    fn from(value: ExceptionKind) -> Self {
         match value {
-            LimitMetric::Cpu => Self::Cpu,
-            LimitMetric::Memory => Self::Memory,
-            LimitMetric::HostNetwork => Self::HostNetwork,
-            LimitMetric::HostDevice => Self::HostDevice,
-            LimitMetric::HostPath => Self::HostPath,
+            ExceptionKind::Cpu => Self::Cpu,
+            ExceptionKind::Memory => Self::Memory,
+            ExceptionKind::HostNetwork => Self::HostNetwork,
+            ExceptionKind::HostDevice => Self::HostDevice,
+            ExceptionKind::HostPath => Self::HostPath,
         }
     }
 }
-impl From<ExceptionMetric> for LimitMetric {
+impl From<ExceptionMetric> for ExceptionKind {
     fn from(value: ExceptionMetric) -> Self {
         match value {
             ExceptionMetric::Cpu => Self::Cpu,

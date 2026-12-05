@@ -147,7 +147,7 @@ impl DockerClient {
         }
         self.verify_volumes_in_operation(&volumes, admission.storage, snapshot)
             .await
-            .map_err(denied)?;
+            .map_err(|error| denied(error.message()))?;
         self.verify_binds_in_operation(&binds, snapshot)
             .await
             .map_err(denied)?;

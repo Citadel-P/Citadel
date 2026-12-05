@@ -128,6 +128,18 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
+            if let Some(job_id) = webhook_job_id
+                && release_id != current_release
+            {
+                sqlx::query(
+                    "UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$2 WHERE id=$1",
+                )
+                .bind(job_id)
+                .bind(release_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            }
             let platform = sqlx::query("SELECT platformdescriptor FROM platforms WHERE id=$1")
                 .bind(platform_id)
                 .fetch_one(&mut *tx)
@@ -414,6 +426,7 @@ impl PostgresStackRepository {
         claim: &'a StackOperationClaim,
         message: &'a str,
         status: StackReleaseStatus,
+        webhook_failure: Option<&'static str>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let unknown = status == StackReleaseStatus::Applying;
@@ -432,7 +445,7 @@ impl PostgresStackRepository {
                 ));
             }
             if !unknown {
-                webhooks::settle(&mut tx, claim, Some("Stack webhook Apply failed.")).await?;
+                webhooks::settle(&mut tx, claim, webhook_failure).await?;
                 let snapshot = stack_snapshot(
                     claim.stack_id,
                     &claim.name,

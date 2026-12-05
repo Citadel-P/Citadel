@@ -328,11 +328,15 @@ pub(super) async fn check_rendered(
                     write_existing: true,
                     ..Default::default()
                 };
-                client.verify_workload_volumes(&continued, access).await?;
+                client
+                    .verify_workload_volumes(&continued, access)
+                    .await
+                    .map_err(|error| error.message())?;
             }
             client
                 .verify_workload_volumes(&referenced, runtime.admission.storage)
                 .await
+                .map_err(|error| error.message())
         };
         tokio::select! {
             biased;

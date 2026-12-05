@@ -170,59 +170,20 @@ pub(super) async fn check_host_updates(
             .map_err(platform_error),
         &headers,
     )?;
-    if platform.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-        use futures_util::{StreamExt, stream};
-        let coverage = api_result(
-            state
-                .node_agent_coverage
-                .read(&platform)
-                .await
-                .map_err(ApiError::internal),
-            &headers,
-        )?;
-        let targets: Vec<_> = coverage
-            .nodes
-            .into_iter()
-            .filter(|n| {
-                n.docker_reachable
-                    && n.compatible
-                    && !n.projection_stale
-                    && n.host_updates.is_some()
-            })
-            .map(|node| (node.data_source != "ManagerConnector").then_some(node.docker_node_id))
-            .collect();
-        let runtime = &state.runtime;
-        let token = &cancel;
-        let mut results = stream::iter(targets)
-            .map(|node| async move {
-                runtime
-                    .request_host_update_check(id, node.as_deref(), token)
-                    .await
-            })
-            .buffer_unordered(4);
-        let mut accepted = 0usize;
-        while let Some(result) = results.next().await {
-            if result.is_ok() {
-                accepted += 1;
-            }
-        }
-        if accepted == 0 {
-            return api_result(
-                Err(ApiError::Conflict(
-                    "No current Swarm collector accepted a host update check.".into(),
-                )),
-                &headers,
-            );
-        }
-        return Ok(no_store(StatusCode::ACCEPTED.into_response()));
-    }
-    let result = state
-        .runtime
-        .request_host_update_check(id, None, &cancel)
-        .await;
-    match result {
+    use citadel_platforms::host_updates::{HostUpdateCheckError, check_host_updates};
+    match check_host_updates(
+        &platform,
+        state.node_agent_coverage.as_ref(),
+        state.runtime.as_ref(),
+        &cancel,
+    )
+    .await
+    {
         Ok(()) => Ok(no_store(StatusCode::ACCEPTED.into_response())),
-        Err(e) => Ok(runtime_error_response(e, &headers)),
+        Err(HostUpdateCheckError::Coverage(error)) => {
+            api_result(Err(ApiError::internal(error)), &headers)
+        }
+        Err(HostUpdateCheckError::Runtime(error)) => Ok(runtime_error_response(error, &headers)),
     }
 }
 

@@ -410,7 +410,7 @@ impl AgentExecutionClient {
         }
     }
 
-    pub async fn create_managed_swarm_service(
+    pub async fn prepare_or_create_swarm_service(
         &self,
         request: citadel_contracts::citadel::swarm::v1::CreateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
@@ -421,7 +421,7 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .create_managed_swarm_service(request, cancellation)
+                    .prepare_or_create_swarm_service(request, cancellation)
                     .await
             }
             Self::Edge(session) => {
@@ -436,7 +436,7 @@ impl AgentExecutionClient {
         }
     }
 
-    pub async fn update_managed_swarm_service(
+    pub async fn prepare_or_update_swarm_service(
         &self,
         request: citadel_contracts::citadel::swarm::v1::UpdateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
@@ -447,7 +447,7 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .update_managed_swarm_service(request, cancellation)
+                    .prepare_or_update_swarm_service(request, cancellation)
                     .await
             }
             Self::Edge(session) => {

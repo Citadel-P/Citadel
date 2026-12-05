@@ -1,5 +1,5 @@
 //! Approval identity for a specific effective workload configuration.
-use super::{LimitMetric, WorkloadAdmission};
+use super::{ExceptionKind, WorkloadAdmission};
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use std::fmt::Write;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostRequest {
-    pub metric: LimitMetric,
+    pub metric: ExceptionKind,
     pub service: Option<String>,
     pub access: String,
     pub image: String,
@@ -34,29 +34,14 @@ impl HostRequest {
 impl WorkloadAdmission {
     pub fn host_request(
         &self,
-        metric: LimitMetric,
+        metric: ExceptionKind,
         service: Option<&str>,
         access: &str,
         image: &str,
         config: &serde_json::Value,
+        has_volume: bool,
     ) -> Option<HostRequest> {
-        // The image fingerprint cannot attest to executable content supplied by other volume writers.
-        let has_volume = if service.is_some() {
-            config["volumes_from"]
-                .as_array()
-                .is_some_and(|sources| !sources.is_empty())
-                || config["volumes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|m| m["type"] == "volume")
-        } else {
-            config["HostConfig"]["Mounts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|m| m["Type"] == "volume")
-        };
+        // A reviewed image cannot attest to executable content supplied by other volume writers.
         if has_volume {
             return None;
         }
@@ -104,30 +89,28 @@ mod tests {
             ..Default::default()
         };
         let image = format!("sha256:{}", "a".repeat(64));
-        for (service, config) in [
-            (
-                None,
-                json!({"HostConfig":{"Mounts":[{"Type":"volume","ReadOnly":true}]}}),
-            ),
-            (
-                Some("web"),
-                json!({"volumes":[{"type":"volume","read_only":true}]}),
-            ),
-            (Some("web"), json!({"volumes_from":["writer"]})),
-        ] {
+        for service in [None, Some("web")] {
             assert!(
                 admission
-                    .host_request(LimitMetric::HostNetwork, service, "host", &image, &config)
+                    .host_request(
+                        ExceptionKind::HostNetwork,
+                        service,
+                        "host",
+                        &image,
+                        &json!({}),
+                        true
+                    )
                     .is_none()
             );
             assert!(
                 admission
                     .host_request(
-                        LimitMetric::HostNetwork,
+                        ExceptionKind::HostNetwork,
                         service,
                         "host",
                         &image,
-                        &json!({})
+                        &json!({}),
+                        false
                     )
                     .is_some()
             );

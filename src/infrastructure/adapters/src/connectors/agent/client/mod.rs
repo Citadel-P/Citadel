@@ -1405,11 +1405,16 @@ impl AgentClient {
 
     /// Mutations are deliberately dispatched once. A lost response is ambiguous and
     /// the durable Citadel operation is reconciled by its operation label.
-    pub async fn create_managed_swarm_service(
+    pub async fn prepare_or_create_swarm_service(
         &self,
         request: CreateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
     ) -> Result<SwarmServiceMutationResponse, RuntimeCapabilityError> {
+        let operation = if request.prepared.is_some() {
+            "creating a Swarm Service through the Agent"
+        } else {
+            "preparing a Swarm Service create through the Agent"
+        };
         let request = self.signer.sign(
             request,
             CREATE_SWARM_SERVICE_METHOD,
@@ -1420,18 +1425,23 @@ impl AgentClient {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
             result = tokio::time::timeout(self.operation_timeout, client.prepare_or_create_service(request)) => {
-                result.map_err(|_| timeout_error("creating a Swarm Service through the Agent"))?
+                result.map_err(|_| timeout_error(operation))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
             }
         }
     }
 
-    pub async fn update_managed_swarm_service(
+    pub async fn prepare_or_update_swarm_service(
         &self,
         request: UpdateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
     ) -> Result<SwarmServiceMutationResponse, RuntimeCapabilityError> {
+        let operation = if request.prepared.is_some() {
+            "updating a Swarm Service through the Agent"
+        } else {
+            "preparing a Swarm Service update through the Agent"
+        };
         let request = self.signer.sign(
             request,
             UPDATE_SWARM_SERVICE_METHOD,
@@ -1442,7 +1452,7 @@ impl AgentClient {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
             result = tokio::time::timeout(self.operation_timeout, client.prepare_or_update_service(request)) => {
-                result.map_err(|_| timeout_error("updating a Swarm Service through the Agent"))?
+                result.map_err(|_| timeout_error(operation))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
             }

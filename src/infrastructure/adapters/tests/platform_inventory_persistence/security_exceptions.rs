@@ -1,7 +1,7 @@
 use super::*;
 use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
 use citadel_platforms::security::{
-    ExceptionChange, HostRequest, LimitAllowance, LimitMetric, PlatformSecurityRepository,
+    ExceptionChange, ExceptionKind, HostRequest, LimitAllowance, PlatformSecurityRepository,
     PolicyError, WorkloadTarget,
 };
 use citadel_primitives::ResourceType;
@@ -29,7 +29,7 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         id,
     };
     let request = HostRequest {
-        metric: LimitMetric::HostNetwork,
+        metric: ExceptionKind::HostNetwork,
         service: None,
         access: "Host networking".into(),
         image: format!("sha256:{}", "a".repeat(64)),
@@ -164,7 +164,7 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
     };
     let change = ExceptionChange::Grant {
         allowance: LimitAllowance {
-            metric: LimitMetric::Memory,
+            metric: ExceptionKind::Memory,
             maximum: Some(2048),
             host_request: None,
             service: None,

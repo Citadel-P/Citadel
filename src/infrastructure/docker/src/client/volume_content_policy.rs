@@ -151,7 +151,7 @@ impl DockerClient {
         &self,
         names: &std::collections::BTreeMap<String, (bool, bool)>,
         access: citadel_platforms::security::WorkloadStorageAccess,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), WorkloadVolumeError> {
         self.verify_volumes_in_operation(names, access, &OperationMounts::default())
             .await
     }
@@ -160,7 +160,7 @@ impl DockerClient {
         names: &std::collections::BTreeMap<String, (bool, bool)>,
         access: citadel_platforms::security::WorkloadStorageAccess,
         snapshot: &OperationMounts,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), WorkloadVolumeError> {
         if names.is_empty() {
             return Ok(());
         }
@@ -170,9 +170,7 @@ impl DockerClient {
             match self.volume_metadata(name).await {
                 Ok(volume) if &volume.name == name => {
                     if !access.allows(read_only) {
-                        return Err(
-                            "Attaching an existing volume requires Platform Read and Volume Download. Writable mounts also require Volume Write.",
-                        );
+                        return Err(WorkloadVolumeError::PermissionDenied);
                     }
                     volumes.push(volume);
                 }
@@ -180,7 +178,7 @@ impl DockerClient {
                     if status == reqwest::StatusCode::NOT_FOUND && !required => {}
                 _ => {
                     return Err(
-                        "Citadel could not inspect an attached volume. Verify that it exists and is accessible on the owning daemon.",
+                        "Citadel could not inspect an attached volume. Verify that it exists and is accessible on the owning daemon.".into(),
                     );
                 }
             }
@@ -193,7 +191,7 @@ impl DockerClient {
         }
         if self.daemon_generation() != generation {
             return Err(
-                "The Docker daemon changed during the volume check. Retry so Citadel can verify the current mounts.",
+                "The Docker daemon changed during the volume check. Retry so Citadel can verify the current mounts.".into(),
             );
         }
         if volumes
@@ -201,7 +199,7 @@ impl DockerClient {
             .any(|v| v.content_access_allowed != Some(true))
         {
             return Err(
-                "The workload references protected storage or an unverifiable volume backing store. Choose a dedicated local application volume.",
+                "The workload references protected storage or an unverifiable volume backing store. Choose a dedicated local application volume.".into(),
             );
         }
         Ok(())
@@ -231,6 +229,28 @@ impl DockerClient {
         for volume in volumes {
             policy.apply(volume);
         }
+    }
+}
+
+pub enum WorkloadVolumeError {
+    PermissionDenied,
+    Verification(&'static str),
+}
+
+impl WorkloadVolumeError {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::PermissionDenied => {
+                "Attaching an existing volume requires Platform Read and Volume Download. Writable mounts also require Volume Write."
+            }
+            Self::Verification(message) => message,
+        }
+    }
+}
+
+impl From<&'static str> for WorkloadVolumeError {
+    fn from(message: &'static str) -> Self {
+        Self::Verification(message)
     }
 }
 

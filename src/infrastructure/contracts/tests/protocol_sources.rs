@@ -66,7 +66,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "b526f51dc0d4085c7c64c49b8dfb28d5ed7de54ef2141c3aa1d0965a59cf1617",
+            "51eb595621919900d67734c1471a79b8cf4820d14b0744d1124d4e0737485266",
         ),
     ];
     for (name, source, expected) in sources {

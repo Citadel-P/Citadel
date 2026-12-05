@@ -319,6 +319,8 @@ If the provider payload does not include changed paths, Citadel syncs the reposi
 
 Webhook activities record queued work, rejected requests, and configuration skips. Routine checks with no new commit or relevant changes, filtered branches, and unsupported events stay out of activity history; their reason remains in the webhook response. Recorded activity details include the request id, provider event, delivery id, branch, commit, repository identity, and skip reason when one exists.
 
+Citadel can retry a confirmed Apply failure up to two times, with a delay between attempts. If recovery cannot confirm an interrupted Apply, it closes the webhook job. Check the workload and its Activity before retrying.
+
 ### Forgejo and Gitea
 
 Forgejo and Gitea can use the GitHub-compatible webhook mode.

@@ -379,6 +379,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .map(|message| ("spec.resourceSpec", message))
                 .collect();
             let mut requests = Vec::new();
+            let has_volume = mounts.clone().any(|mount| mount["Type"] == "volume");
             let mut host_approved = false;
             if policy.protections.contains(&Protection::HostStorage) {
                 for mount in mounts.clone().filter(|mount| mount["Type"] == "bind") {
@@ -388,11 +389,12 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         mount["ReadOnly"] == true,
                     );
                     if let Some(request) = admission.host_request(
-                        citadel_platforms::security::LimitMetric::HostPath,
+                        citadel_platforms::security::ExceptionKind::HostPath,
                         None,
                         &access,
                         &command.image_id,
                         &body,
+                        has_volume,
                     ) {
                         let approved = admission.approves_host_request(&request);
                         requests.push(request);
@@ -412,11 +414,12 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     }
                     if network == "host" {
                         let network_request = admission.host_request(
-                            citadel_platforms::security::LimitMetric::HostNetwork,
+                            citadel_platforms::security::ExceptionKind::HostNetwork,
                             None,
                             "Host networking",
                             &command.image_id,
                             &body,
+                            has_volume,
                         );
                         let network_approved = network_request
                             .as_ref()

@@ -280,10 +280,16 @@ impl SwarmServiceRuntimeRouter {
         );
         let started = chrono::Utc::now();
         let (revision, admission) = self.admission(claim).await?;
-        citadel_docker::swarm::protections::authorize_objects(&spec, &admission)
-            .map_err(|reason| SwarmServiceError::RuntimeRejected(reason.into()))?;
+        use citadel_docker::swarm::protections::AdmissionError;
         let result = tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled),
         result = citadel_docker::swarm::protections::admit_target(&mut spec, &admission, &self.docker) => result };
+        let result = match result {
+            Ok(report) => Ok(report),
+            Err(AdmissionError::Policy(reason)) => Err(reason),
+            Err(AdmissionError::PermissionDenied(reason)) => {
+                return Err(SwarmServiceError::RuntimeRejected(reason.into()));
+            }
+        };
         self.record_admission(
             claim,
             revision,
@@ -356,7 +362,7 @@ impl SwarmServiceRuntimeRouter {
         let dispatch = |prepared| async {
             if let Some(service_id) = &claim.docker_service_id {
                 agent
-                    .update_managed_swarm_service(
+                    .prepare_or_update_swarm_service(
                         UpdateManagedSwarmServiceRequest {
                             workload_admission_json: workload_admission_json.clone(),
                             prepared,
@@ -375,7 +381,7 @@ impl SwarmServiceRuntimeRouter {
                     .await
             } else {
                 agent
-                    .create_managed_swarm_service(
+                    .prepare_or_create_swarm_service(
                         CreateManagedSwarmServiceRequest {
                             workload_admission_json: workload_admission_json.clone(),
                             prepared,
@@ -395,6 +401,9 @@ impl SwarmServiceRuntimeRouter {
         let checked = dispatch(None)
             .await
             .map_err(|error| SwarmServiceError::RuntimeRejected(error.to_string()))?;
+        if let Some(reason) = checked.authorization_denial {
+            return Err(SwarmServiceError::RuntimeRejected(reason));
+        }
         if let Some(reason) = checked.policy_denial {
             self.record_admission(
                 claim,
@@ -411,7 +420,7 @@ impl SwarmServiceRuntimeRouter {
                 "The Agent did not report its admission decision.".into(),
             )
         })?;
-        let report = citadel_docker::swarm::protections::AdmissionReport {
+        let mut report = citadel_docker::swarm::protections::AdmissionReport {
             violations: prepared.findings.clone(),
             notices: prepared.notices.clone(),
         };
@@ -426,8 +435,34 @@ impl SwarmServiceRuntimeRouter {
         )
         .await?;
         let response = dispatch(Some(prepared)).await?;
-        if let Some(reason) = response.policy_denial {
+        if let Some(reason) = response.authorization_denial.or(response.policy_denial) {
             return Err(SwarmServiceError::RuntimeRejected(reason));
+        }
+        if let Some(latest) = response.prepared {
+            let count = report.violations.len() + report.notices.len();
+            for finding in latest.findings {
+                if !report.violations.contains(&finding) {
+                    report.violations.push(finding);
+                }
+            }
+            for notice in latest.notices {
+                if !report.notices.contains(&notice) {
+                    report.notices.push(notice);
+                }
+            }
+            if report.violations.len() + report.notices.len() != count {
+                let messages = report
+                    .violations
+                    .iter()
+                    .chain(&report.notices)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                crate::persistence::postgres::swarm_services::runtime_observation::save_admission(
+                    &self.pool, claim, &messages,
+                )
+                .await
+                .map_err(|error| SwarmServiceError::Runtime(error.to_string()))?;
+            }
         }
         let mut warnings = report.notices.clone();
         warnings.extend(report.violations.iter().cloned());
@@ -871,6 +906,7 @@ fn agent_runtime(error: citadel_platforms::RuntimeCapabilityError) -> SwarmServi
         citadel_platforms::RuntimeErrorKind::InvalidRequest
             | citadel_platforms::RuntimeErrorKind::Conflict
             | citadel_platforms::RuntimeErrorKind::Authentication
+            | citadel_platforms::RuntimeErrorKind::PermissionDenied
     ) {
         SwarmServiceError::RuntimeRejected(error.to_string())
     } else {

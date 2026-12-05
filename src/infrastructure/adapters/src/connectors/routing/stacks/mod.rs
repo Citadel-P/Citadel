@@ -7,7 +7,7 @@ use citadel_stacks::{
     StackReconciliationActionType, StackReleaseStatus, StackRuntime, StackRuntimeContainer,
     StackRuntimeResult, StackRuntimeSnapshot,
 };
-use futures_util::{FutureExt, future::BoxFuture};
+use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -33,6 +33,7 @@ pub struct StackRuntimeRouter {
     pool: PgPool,
     docker: DockerClient,
     runtime: super::platforms::runtime::PlatformRuntimeRouter,
+    local_calls: std::sync::Arc<tokio::sync::Semaphore>,
     image_cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
 }
 
@@ -48,6 +49,9 @@ impl StackRuntimeRouter {
             ),
             pool,
             docker,
+            local_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                citadel_platforms::containers::CONTAINER_IO_CONCURRENCY,
+            )),
             image_cache: Default::default(),
         }
     }
@@ -245,11 +249,7 @@ impl StackRuntimeRouter {
                     return Err(StackError::RuntimeRejected(reason));
                 }
                 if let Some(end) = decision.grant_deadline_ms {
-                    prepared.grant_deadline_ms = Some(
-                        prepared
-                            .grant_deadline_ms
-                            .map_or(end, |earliest| earliest.min(end)),
-                    );
+                    prepared.grant_deadlines_ms.insert(decision.id.clone(), end);
                 }
                 findings.push((decision.id, decision.findings));
             }
@@ -698,30 +698,51 @@ impl StackRuntime for StackRuntimeRouter {
                 }
             }
             if target.connector == citadel_platforms::ConnectorKind::Local {
-                let command = match action {
-                    StackAction::Start => "start",
-                    StackAction::Stop => "stop",
-                    StackAction::Pause => "pause",
-                    StackAction::Resume => "unpause",
-                    StackAction::Restart => "restart",
+                use citadel_platforms::containers::{CONTAINER_IO_CONCURRENCY, ContainerAction};
+                let action = match action {
+                    StackAction::Start => ContainerAction::Start,
+                    StackAction::Stop => ContainerAction::Stop,
+                    StackAction::Pause => ContainerAction::Pause,
+                    StackAction::Resume => ContainerAction::Unpause,
+                    StackAction::Restart => ContainerAction::Restart,
                 };
-                let mut args = Vec::with_capacity(ids.len() + 1);
-                args.push(command.to_owned());
-                args.extend(ids.iter().cloned());
-                prepared.check_deadline(chrono::Utc::now().timestamp_millis())?;
-                let result = run_docker(
-                    self.docker.endpoint(),
-                    &args,
-                    &std::env::temp_dir(),
-                    &[],
-                    cancellation,
-                    None,
-                )
-                .await?;
-                if result.status == StackReleaseStatus::Healthy {
-                    Ok(ids.to_vec())
-                } else {
-                    Err(StackError::RuntimeRejected(last_message(&result)))
+                let mut results = stream::iter(ids.clone())
+                    .map(|id| async move {
+                        let deadline = prepared.grant_deadlines_ms.get(&id).copied()
+                            .map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
+                        let _permit = self.local_calls.acquire().await.map_err(|_| {
+                            citadel_platforms::RuntimeCapabilityError::new(
+                                citadel_platforms::RuntimeErrorKind::Cancelled,
+                                "The Stack operation was cancelled.",
+                                false,
+                            )
+                        })?;
+                        self.docker.change_container_state_with_stop_options(&id, action, deadline, None, None)
+                            .await.map_err(citadel_docker::client::runtime::normalize_docker_error)
+                    })
+                    .buffer_unordered(CONTAINER_IO_CONCURRENCY);
+                let mut rejected = None;
+                let mut unconfirmed = None;
+                loop {
+                    use citadel_platforms::RuntimeErrorKind;
+                    tokio::select! {
+                        biased;
+                        () = cancellation.cancelled() => return Err(StackError::Cancelled),
+                        next = results.next() => match next {
+                            Some(Err(error)) if matches!(error.kind, RuntimeErrorKind::Conflict | RuntimeErrorKind::InvalidRequest | RuntimeErrorKind::NotFound | RuntimeErrorKind::PermissionDenied) => {
+                                rejected.get_or_insert(error.message);
+                            }
+                            Some(Err(error)) => { unconfirmed.get_or_insert(error.message); }
+                            Some(Ok(())) => {}
+                            None => break,
+                        },
+                    }
+                }
+                if let Some(message) = unconfirmed {
+                    return Err(StackError::Runtime(message));
+                }
+                if let Some(message) = rejected {
+                    return Err(StackError::RuntimeRejected(message));
                 }
             } else {
                 let action = match action {
@@ -732,22 +753,24 @@ impl StackRuntime for StackRuntimeRouter {
                     StackAction::Restart => AgentContainerAction::Restart,
                 };
                 let agent = self.agent_for(&target, cancellation).await?;
-                prepared.check_deadline(chrono::Utc::now().timestamp_millis())?;
                 agent
                     .change_containers_state_before(
                         ids,
                         action,
                         ids.iter()
                             .filter_map(|id| {
-                                prepared.grant_deadline_ms.map(|end| (id.clone(), end))
+                                prepared
+                                    .grant_deadlines_ms
+                                    .get(id)
+                                    .map(|&end| (id.clone(), end))
                             })
                             .collect(),
                         cancellation,
                     )
                     .await
                     .map_err(agent_error)?;
-                Ok(ids.to_vec())
             }
+            Ok(ids.to_vec())
         }
         .boxed()
     }

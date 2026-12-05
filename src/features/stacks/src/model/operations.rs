@@ -172,18 +172,9 @@ pub struct StackStateClaim {
 #[derive(Default)]
 pub struct PreparedStackState {
     pub policy_revision: Option<i64>,
-    pub grant_deadline_ms: Option<i64>,
+    pub grant_deadlines_ms: std::collections::HashMap<String, i64>,
     pub ids: Vec<String>,
     pub findings: Vec<citadel_platforms::containers::ContainerPolicyFindings>,
-}
-
-impl PreparedStackState {
-    pub fn check_deadline(&self, now_ms: i64) -> Result<(), StackError> {
-        if self.grant_deadline_ms.is_some_and(|end| now_ms >= end) {
-            return Err(StackError::RuntimeRejected("A required workload exception expired. Review the Platform protections and retry the Stack action.".into()));
-        }
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

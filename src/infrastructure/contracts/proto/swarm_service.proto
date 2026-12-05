@@ -213,6 +213,7 @@ message SwarmServiceMutationResponse {
   reserved 3, 4, 5;
   PreparedSwarmAdmission prepared = 6;
   optional string policyDenial = 7;
+  optional string authorizationDenial = 8;
 }
 message SwarmResourceCreateResponse { string resourceId = 1; }
 

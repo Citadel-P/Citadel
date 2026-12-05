@@ -1858,3 +1858,106 @@ async fn grouped_drift_discards_successful_reply_from_replaced_edge_session() {
         assert_eq!(result.unwrap().is_none(), replace);
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
+    use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
+    use citadel_contracts::citadel::{
+        containers::v1::{
+            CheckAdmissionRequest, CheckAdmissionResponse, ContainerAdmissionDecision, ContainerIds,
+        },
+        edge::v1::{EdgeCommandKind, core_envelope},
+    };
+    use citadel_stacks::{StackAction, StackStateClaim};
+    use prost::Message;
+    let (pool, _store, actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    sqlx::query("UPDATE platforms SET connectortype='EdgeAgent' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let project = citadel_stacks::normalize_project_name(&stack.name, stack.id);
+    for id in ["needs-grant", "sibling"] {
+        sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,stack,state,updated) VALUES($1,0,$2,'image',$2,$3,'[]',$4,$5,'Running',0)")
+            .bind(Uuid::now_v7()).bind(id).bind(platform).bind(stack.id).bind(&project)
+            .execute(&pool).await.unwrap();
+    }
+    let edge = EdgeRegistry::default();
+    let (session, mut commands) = edge
+        .register(EdgeTarget::platform(platform), Uuid::now_v7())
+        .unwrap();
+    let docker = DockerClient::new("/unused", Duration::from_secs(2)).unwrap();
+    let runtime = StackRuntimeRouter::new(pool.clone(), docker, None).with_edge(edge);
+    let cancel = CancellationToken::new();
+    let deadline = chrono::Utc::now().timestamp_millis() - 1;
+    let operation = Uuid::now_v7();
+    let claim = StackStateClaim {
+        operation_id: Some(operation),
+        stack_id: stack.id,
+        release_id: stack.current_stack_release_id,
+        platform_id: platform,
+        name: stack.name.clone(),
+        project_name: project,
+        platform_type: citadel_platforms::PlatformKind::Docker,
+        previous_status: StackReleaseStatus::Healthy,
+        actor_id: actor.value(),
+    };
+    let command = async {
+        let prepared = runtime
+            .prepare_state(&claim, StackAction::Restart, operation, &cancel)
+            .await
+            .unwrap();
+        runtime
+            .change_state(platform, &prepared, StackAction::Restart, &cancel)
+            .await
+            .unwrap();
+    };
+    let peer = async {
+        let envelope = commands.recv().await.unwrap();
+        let core_envelope::Body::Command(command) = envelope.body.unwrap() else {
+            panic!("expected admission")
+        };
+        assert_eq!(
+            command.kind,
+            EdgeCommandKind::ContainerCheckAdmission as i32
+        );
+        let request = CheckAdmissionRequest::decode(command.payload.as_slice()).unwrap();
+        assert_eq!(request.targets.len(), 2);
+        let id = Uuid::parse_str(&envelope.command_id).unwrap();
+        session.output(
+            id,
+            CheckAdmissionResponse {
+                decisions: request
+                    .targets
+                    .into_iter()
+                    .map(|target| ContainerAdmissionDecision {
+                        grant_deadline_ms: (target.id == "needs-grant").then_some(deadline),
+                        id: target.id,
+                        ..Default::default()
+                    })
+                    .collect(),
+            }
+            .encode_to_vec(),
+        );
+        session.complete(id, true);
+        let envelope = commands.recv().await.unwrap();
+        let core_envelope::Body::Command(command) = envelope.body.unwrap() else {
+            panic!("expected restart")
+        };
+        assert_eq!(command.kind, EdgeCommandKind::ContainerRestart as i32);
+        let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
+        assert_eq!(request.ids, ["needs-grant", "sibling"]);
+        assert_eq!(
+            request.grant_deadlines_ms,
+            [("needs-grant".into(), deadline)].into()
+        );
+        session.complete(Uuid::parse_str(&envelope.command_id).unwrap(), true);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(command, peer)
+    })
+    .await
+    .unwrap();
+}
