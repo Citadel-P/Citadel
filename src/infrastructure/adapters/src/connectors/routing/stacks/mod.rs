@@ -202,9 +202,9 @@ impl StackRuntimeRouter {
         operation: Uuid,
         action: &str,
         cancel: &CancellationToken,
-    ) -> Result<Vec<citadel_platforms::containers::ContainerPolicyFindings>, StackError> {
+    ) -> Result<citadel_stacks::PreparedStackState, StackError> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
         let (revision, admission) =
             crate::persistence::postgres::platforms::security::execution_admission(
@@ -222,6 +222,10 @@ impl StackRuntimeRouter {
             .await
             .map_err(agent_error)?;
         let started = chrono::Utc::now();
+        let mut prepared = citadel_stacks::PreparedStackState {
+            policy_revision: Some(revision),
+            ..Default::default()
+        };
         let mut findings = Vec::new();
         for chunk in ids.chunks(citadel_platforms::containers::MAX_CONTAINER_BATCH) {
             let targets = chunk
@@ -240,17 +244,26 @@ impl StackRuntimeRouter {
                     ).await.map_err(storage)?;
                     return Err(StackError::RuntimeRejected(reason));
                 }
+                if let Some(end) = decision.grant_deadline_ms {
+                    prepared.grant_deadline_ms = Some(
+                        prepared
+                            .grant_deadline_ms
+                            .map_or(end, |earliest| earliest.min(end)),
+                    );
+                }
                 findings.push((decision.id, decision.findings));
             }
         }
         if admission.policy.mode == citadel_platforms::security::PolicyMode::Disabled {
-            return Ok(Vec::new());
+            return Ok(prepared);
         }
-        crate::persistence::postgres::platforms::containers::admission::record_stack(
-            &self.pool, operation, stack, actor, platform, action, findings, revision, started,
-        )
-        .await
-        .map_err(agent_error)
+        prepared.findings =
+            crate::persistence::postgres::platforms::containers::admission::record_stack(
+                &self.pool, operation, stack, actor, platform, action, findings, revision, started,
+            )
+            .await
+            .map_err(agent_error)?;
+        Ok(prepared)
     }
 
     async fn compose_container_ids(
@@ -639,7 +652,7 @@ impl StackRuntime for StackRuntimeRouter {
             if ids.is_empty() {
                 return Err(StackError::NotFound);
             }
-            let findings = if matches!(
+            let mut prepared = if matches!(
                 action,
                 StackAction::Start | StackAction::Restart | StackAction::Resume
             ) {
@@ -654,21 +667,36 @@ impl StackRuntime for StackRuntimeRouter {
                 )
                 .await?
             } else {
-                Vec::new()
+                Default::default()
             };
-            Ok(citadel_stacks::PreparedStackState { ids, findings })
+            prepared.ids = ids;
+            Ok(prepared)
         })
     }
 
     fn change_state<'a>(
         &'a self,
         platform_id: Uuid,
-        ids: &'a [String],
+        prepared: &'a citadel_stacks::PreparedStackState,
         action: StackAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         async move {
             let target = self.platform(platform_id).await?;
+            let ids = &prepared.ids;
+            if let Some(revision) = prepared.policy_revision {
+                let current = crate::persistence::postgres::platforms::security::policy_revision(
+                    &self.pool,
+                    platform_id,
+                )
+                .await
+                .map_err(storage)?;
+                if current != revision {
+                    return Err(StackError::RuntimeRejected(
+                        "Platform protections changed. Retry the Stack action.".into(),
+                    ));
+                }
+            }
             if target.connector == citadel_platforms::ConnectorKind::Local {
                 let command = match action {
                     StackAction::Start => "start",
@@ -680,6 +708,7 @@ impl StackRuntime for StackRuntimeRouter {
                 let mut args = Vec::with_capacity(ids.len() + 1);
                 args.push(command.to_owned());
                 args.extend(ids.iter().cloned());
+                prepared.check_deadline(chrono::Utc::now().timestamp_millis())?;
                 let result = run_docker(
                     self.docker.endpoint(),
                     &args,
@@ -702,8 +731,9 @@ impl StackRuntime for StackRuntimeRouter {
                     StackAction::Resume => AgentContainerAction::Unpause,
                     StackAction::Restart => AgentContainerAction::Restart,
                 };
-                self.agent_for(&target, cancellation)
-                    .await?
+                let agent = self.agent_for(&target, cancellation).await?;
+                prepared.check_deadline(chrono::Utc::now().timestamp_millis())?;
+                agent
                     .change_containers_state(ids, action, cancellation)
                     .await
                     .map_err(agent_error)?;
@@ -818,7 +848,7 @@ impl StackRuntime for StackRuntimeRouter {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let findings = self
+            let mut prepared = self
                 .check_existing(
                     platform_id,
                     stack_id,
@@ -829,10 +859,11 @@ impl StackRuntime for StackRuntimeRouter {
                     cancellation,
                 )
                 .await?;
-            let mut findings: std::collections::BTreeMap<_, _> = findings
-                .into_iter()
-                .map(|check| (check.docker_id, check.violations))
-                .collect();
+            let mut findings: std::collections::BTreeMap<_, _> =
+                std::mem::take(&mut prepared.findings)
+                    .into_iter()
+                    .map(|check| (check.docker_id, check.violations))
+                    .collect();
             let mut actions = Vec::new();
             for drift in drifts {
                 let selected = match drift {
@@ -843,7 +874,7 @@ impl StackRuntime for StackRuntimeRouter {
                         container_id,
                         service_name,
                         StackReconciliationActionType::StartContainer,
-                        AgentContainerAction::Start,
+                        StackAction::Start,
                     )),
                     StackDrift::ContainerPaused {
                         container_id,
@@ -852,7 +883,7 @@ impl StackRuntime for StackRuntimeRouter {
                         container_id,
                         service_name,
                         StackReconciliationActionType::ResumeContainer,
-                        AgentContainerAction::Unpause,
+                        StackAction::Resume,
                     )),
                     StackDrift::ExtraContainer {
                         container_id,
@@ -881,40 +912,13 @@ impl StackRuntime for StackRuntimeRouter {
                     }
                     _ => None,
                 };
-                if let Some((container_id, service_name, action_type, agent_action)) = selected {
-                    let result = if target.connector == citadel_platforms::ConnectorKind::Local {
-                        let command = if agent_action == AgentContainerAction::Start {
-                            "start"
-                        } else {
-                            "unpause"
-                        };
-                        run_docker(
-                            self.docker.endpoint(),
-                            &[command.to_owned(), container_id.clone()],
-                            &std::env::temp_dir(),
-                            &[],
-                            cancellation,
-                            None,
-                        )
+                if let Some((container_id, service_name, action_type, state_action)) = selected {
+                    prepared.ids.clear();
+                    prepared.ids.push(container_id.clone());
+                    let result = self
+                        .change_state(platform_id, &prepared, state_action, cancellation)
                         .await
-                        .and_then(|result| {
-                            if result.status == StackReleaseStatus::Healthy {
-                                Ok(())
-                            } else {
-                                Err(StackError::RuntimeRejected(last_message(&result)))
-                            }
-                        })
-                    } else {
-                        self.agent_for(&target, cancellation)
-                            .await?
-                            .change_containers_state(
-                                std::slice::from_ref(container_id),
-                                agent_action,
-                                cancellation,
-                            )
-                            .await
-                            .map_err(agent_error)
-                    };
+                        .map(|_| ());
                     let mut action =
                         reconciliation_action(container_id, service_name, action_type, result);
                     action.policy_findings = findings.remove(container_id).unwrap_or_default();

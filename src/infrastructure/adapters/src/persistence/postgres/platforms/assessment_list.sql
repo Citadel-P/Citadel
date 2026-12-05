@@ -1,14 +1,14 @@
 , workloads AS (
-    SELECT d.id,d.name,1 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete
+    SELECT d.id,d.name,1 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete,a.findingservices
     FROM deployments d LEFT JOIN workloadassessments a ON a.deploymentid=d.id AND a.platformid=d.platformid
     WHERE d.platformid=$2
     UNION ALL
-    SELECT s.id,s.name,2 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete
+    SELECT s.id,s.name,2 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete,a.findingservices
     FROM stackreleases r JOIN stacks s ON s.id=r.stackid AND s.currentstackreleaseid=r.id
     LEFT JOIN workloadassessments a ON a.stackid=s.id AND a.platformid=r.platformid
     WHERE r.platformid=$2
     UNION ALL
-    SELECT s.id,s.name,20 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete
+    SELECT s.id,s.name,20 AS kind,a.policyrevision,a.evaluatedat,a.findings,a.complete,a.findingservices
     FROM swarmservices s LEFT JOIN workloadassessments a ON a.swarmserviceid=s.id AND a.platformid=s.platformid
     WHERE s.platformid=$2
 ), visible AS (
@@ -22,21 +22,20 @@
 ))
 ), runtime_findings AS (
     SELECT COALESCE(f.deploymentid,f.stackid) AS id, CASE WHEN f.stackid IS NULL THEN 1 ELSE 2 END AS kind,
-           max(f.evaluatedat) AS evaluatedat, array_agg(DISTINCT message ORDER BY message) AS findings
+           min(f.policyrevision) AS policyrevision, max(f.evaluatedat) AS evaluatedat, array_agg(DISTINCT message ORDER BY message) AS findings
     FROM containerpolicyfindings f
     JOIN containers c ON c.id=f.containerid AND c.platformid=f.platformid AND c.dockercontainerid=f.dockercontainerid
         AND c.deploymentid IS NOT DISTINCT FROM f.deploymentid AND c.stackid IS NOT DISTINCT FROM f.stackid
-    JOIN platforms p ON p.id=f.platformid AND p.policyrevision=f.policyrevision
     CROSS JOIN LATERAL unnest(f.findings) AS reason(value)
     CROSS JOIN LATERAL (SELECT concat_ws(' — ',c.composeservicename,reason.value) AS message) AS detail
     WHERE f.platformid=$2 GROUP BY 1,2
 ), current_findings AS (
-    SELECT v.id,v.name,v.kind,p.policyrevision,GREATEST(CASE WHEN v.policyrevision=p.policyrevision THEN v.evaluatedat END,r.evaluatedat) AS evaluatedat,v.complete,
-           ARRAY(SELECT DISTINCT reason FROM unnest(
-               CASE WHEN v.policyrevision=p.policyrevision THEN v.findings ELSE ARRAY[]::text[] END || r.findings
-           ) AS reason ORDER BY reason LIMIT 64) AS findings
-    FROM visible v JOIN platforms p ON p.id=$2 LEFT JOIN runtime_findings r ON r.kind=v.kind AND r.id=v.id
-
+    SELECT v.id,v.name,v.kind,
+           LEAST(CASE WHEN cardinality(v.findings)>0 THEN v.policyrevision END,r.policyrevision,
+                 (SELECT min((v.findingservices->reason->>'revision')::bigint) FROM unnest(v.findings) AS reason)) AS policyrevision,
+           GREATEST(CASE WHEN cardinality(v.findings)>0 THEN v.evaluatedat END,r.evaluatedat) AS evaluatedat,v.complete,
+           ARRAY(SELECT DISTINCT reason FROM unnest(v.findings || r.findings) AS reason ORDER BY reason LIMIT 64) AS findings
+    FROM visible v LEFT JOIN runtime_findings r ON r.kind=v.kind AND r.id=v.id
 )
 SELECT counts.unevaluated, findings.*
 FROM (SELECT count(*) FILTER (WHERE complete IS NOT TRUE OR policyrevision IS DISTINCT FROM (SELECT policyrevision FROM platforms WHERE id=$2)) AS unevaluated FROM visible) counts

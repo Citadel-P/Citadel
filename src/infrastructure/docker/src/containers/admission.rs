@@ -1,5 +1,6 @@
 //! Preflight an existing immutable container on the daemon that owns its mounts.
 use crate::client::DockerClient;
+use citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
     security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root},
@@ -27,16 +28,13 @@ impl DockerClient {
     ) -> Result<Vec<String>, RuntimeCapabilityError> {
         self.check_container_in_operation(id, admission, &crate::client::OperationMounts::default())
             .await
+            .map(|decision| decision.findings)
     }
 
     pub async fn check_container_admission_batch(
         &self,
         targets: &[(String, WorkloadAdmission)],
-    ) -> Result<
-        Vec<citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision>,
-        RuntimeCapabilityError,
-    > {
-        use citadel_contracts::citadel::containers::v1::ContainerAdmissionDecision;
+    ) -> Result<Vec<ContainerAdmissionDecision>, RuntimeCapabilityError> {
         if targets.is_empty() || targets.len() > citadel_platforms::containers::MAX_CONTAINER_BATCH
         {
             return Err(denied("Invalid container admission batch size."));
@@ -48,23 +46,23 @@ impl DockerClient {
             let result = self
                 .check_container_in_operation(id, policy, &snapshot)
                 .await;
-            let (findings, denial) = match result {
-                Ok(findings) => (findings, None),
+            let decision = match result {
+                Ok(decision) => decision,
                 Err(error)
                     if matches!(
                         error.kind,
                         RuntimeErrorKind::Conflict | RuntimeErrorKind::InvalidRequest
                     ) =>
                 {
-                    (Vec::new(), Some(error.message))
+                    ContainerAdmissionDecision {
+                        id: id.clone(),
+                        denial: Some(error.message),
+                        ..Default::default()
+                    }
                 }
                 Err(error) => return Err(error),
             };
-            decisions.push(ContainerAdmissionDecision {
-                id: id.clone(),
-                findings,
-                denial,
-            });
+            decisions.push(decision);
         }
         if generation != self.daemon_generation() {
             return Err(denied(
@@ -78,7 +76,7 @@ impl DockerClient {
         id: &str,
         admission: &WorkloadAdmission,
         snapshot: &crate::client::OperationMounts,
-    ) -> Result<Vec<String>, RuntimeCapabilityError> {
+    ) -> Result<ContainerAdmissionDecision, RuntimeCapabilityError> {
         let doc = self.inspect_container_document(id).await.map_err(|error| {
             let error = crate::client::runtime::normalize_docker_error(error);
             RuntimeCapabilityError::new(
@@ -101,7 +99,7 @@ impl DockerClient {
         doc: &Value,
         admission: &WorkloadAdmission,
         snapshot: &crate::client::OperationMounts,
-    ) -> Result<Vec<String>, RuntimeCapabilityError> {
+    ) -> Result<ContainerAdmissionDecision, RuntimeCapabilityError> {
         let mounts = doc["Mounts"]
             .as_array()
             .ok_or_else(|| denied("Docker did not report this container's mounts. Check the container on its owning daemon before retrying."))?;
@@ -153,12 +151,14 @@ impl DockerClient {
         self.verify_binds_in_operation(&binds, snapshot)
             .await
             .map_err(denied)?;
-        let policy = admission.effective_policy(
-            doc["Config"]["Labels"]["com.docker.compose.service"].as_str(),
-            chrono::Utc::now(),
-        );
+        let service = doc["Config"]["Labels"]["com.docker.compose.service"].as_str();
+        let policy = admission.effective_policy(service, chrono::Utc::now());
+        let mut decision = ContainerAdmissionDecision {
+            id: doc["Id"].as_str().unwrap_or_default().into(),
+            ..Default::default()
+        };
         if policy.mode == PolicyMode::Disabled {
-            return Ok(vec![]);
+            return Ok(decision);
         }
         let h = &doc["HostConfig"];
         if !h.is_object() {
@@ -171,14 +171,15 @@ impl DockerClient {
         } else {
             Default::default()
         };
-        let mut findings = policy.limit_violations(
-            h["NanoCpus"]
-                .as_i64()
-                .filter(|v| *v > 0)
-                .or_else(|| quota_nanos(h["CpuQuota"].as_i64(), h["CpuPeriod"].as_i64())),
-            h["Memory"].as_i64(),
-            &support,
-        );
+        let cpu = h["NanoCpus"]
+            .as_i64()
+            .filter(|v| *v > 0)
+            .or_else(|| quota_nanos(h["CpuQuota"].as_i64(), h["CpuPeriod"].as_i64()));
+        let memory = h["Memory"].as_i64();
+        decision.grant_deadline_ms = admission
+            .required_grant_deadline(service, cpu, memory, &[])
+            .map(|time| time.timestamp_millis());
+        let mut findings = policy.limit_violations(cpu, memory, &support);
         let mut shared_namespace = false;
         for (key, namespace, remedy) in [
             (
@@ -326,7 +327,8 @@ impl DockerClient {
                 findings.join(" ")
             )));
         }
-        Ok(findings)
+        decision.findings = findings;
+        Ok(decision)
     }
 }
 
@@ -372,7 +374,8 @@ mod tests {
         let findings = client
             .admit_existing_container(&doc, &admission, &crate::client::OperationMounts::default())
             .await
-            .unwrap();
+            .unwrap()
+            .findings;
         assert_eq!(findings.len(), 3);
         assert!(
             findings
@@ -392,6 +395,7 @@ mod tests {
                 )
                 .await
                 .unwrap()
+                .findings
                 .is_empty()
         );
     }

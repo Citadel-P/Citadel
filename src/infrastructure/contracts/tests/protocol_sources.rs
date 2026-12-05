@@ -11,6 +11,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // empty/default responses never prove deletion and ordinary settlement remains unchanged.
     // Volume system classification adds field 14; existing field numbers are unchanged.
     // Image requests add opt-in identity-only reads. Volume inspect adds a read mode with Details as the default.
+    // Admission responses add the container grant deadline, Stack service and Swarm notices.
     let sources = [
         (
             "script_service.proto",
@@ -35,7 +36,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "fccfbcd70486a5f706cf3ed23373f1d13b42c2a3eaa8127876ab162d0618f71b",
+            "2843750677cbae550c1121c00f788300ed05f9771e81119b9c20e2ab7599664f",
         ),
         (
             "deployment_service.proto",
@@ -45,7 +46,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "29ea52468614166e93b20eca36a5feeb5f6dca04cdafbf292c27be3148256b6d",
+            "535a5013e11376d6a3b693557c601d1a01c0d0a73d1b11de258ca01c10d76d42",
         ),
         (
             "image_service.proto",
@@ -65,7 +66,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "40cb39c11618e2273d9f07c558a2ee9e5d0ef029581897f4079e14209ff558ff",
+            "5f602d8fe66225180fdffdaecb0e62b4803371ebfde36de03123711f1f680ecb",
         ),
     ];
     for (name, source, expected) in sources {

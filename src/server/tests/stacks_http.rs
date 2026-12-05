@@ -214,7 +214,7 @@ impl StackRuntime for CompletingStackRuntime {
             }
             Ok(citadel_stacks::PreparedStackState {
                 ids: vec!["container-1".into()],
-                findings: vec![],
+                ..Default::default()
             })
         })
     }
@@ -222,7 +222,7 @@ impl StackRuntime for CompletingStackRuntime {
     fn change_state<'a>(
         &'a self,
         _platform_id: Uuid,
-        _ids: &'a [String],
+        _prepared: &'a citadel_stacks::PreparedStackState,
         _action: citadel_stacks::StackAction,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {

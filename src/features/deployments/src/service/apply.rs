@@ -90,7 +90,12 @@ impl DeploymentService {
             let cancellation = self.shutdown.child_token();
             let observed = self
                 .runtime
-                .observe_deployment(claim.platform_id, claim.id, &cancellation)
+                .observe_deployment(
+                    claim.platform_id,
+                    claim.id,
+                    claim.row_version,
+                    &cancellation,
+                )
                 .await;
             cancellation.cancel();
             match observed {
@@ -291,6 +296,14 @@ impl ApplyOperation {
             self.report_admission(messages).await?;
         }
 
+        command
+            .spec
+            .labels
+            .get_or_insert_with(Default::default)
+            .insert(
+                crate::APPLY_VERSION_LABEL.into(),
+                self.claim.row_version.to_string(),
+            );
         let runtime_result = self
             .runtime
             .apply_container(self.claim.platform_id, &command, cancellation)

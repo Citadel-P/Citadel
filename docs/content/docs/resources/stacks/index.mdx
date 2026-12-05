@@ -40,6 +40,10 @@ Existing Standalone Stacks without a retained definition need a successful full 
 establish expected membership. A failed, interrupted, or service-scoped Apply can
 leave mixed membership, so expected coverage remains unknown until a full Apply succeeds.
 
+If Core restarts during a Compose Apply and cannot confirm completion, the Activity
+reports the interruption. Check the running services and any post-deploy commands
+before retrying.
+
 For Git Compose projects, unresolved Compose definitions, or incomplete Swarm
 membership, expected coverage may be unknown. The summary explains this instead
 of claiming everything is healthy. Swarm observations come from each task's own

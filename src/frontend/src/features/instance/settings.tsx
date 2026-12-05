@@ -222,6 +222,7 @@ export function InstanceSettingsForm() {
     <div className="space-y-4">
       <InstanceStatus />
       <FormShell
+        groupHeaderDivider
         draftKey="instance:configuration"
         draftVersion={JSON.stringify([1, settings.minimumMfaPolicy, settings.deploymentOverrides])}
         schema={schema}

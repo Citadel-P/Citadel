@@ -138,6 +138,17 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
             .await,
         Err(PolicyError::ApplyingWorkload)
     ));
+    sqlx::query("UPDATE stackreleases SET status='Pending' WHERE id=$1")
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .replace_policy(platform, 0, actor, policy.clone())
+            .await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
     sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
         .bind(release)
         .execute(&pool)

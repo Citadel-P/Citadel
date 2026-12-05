@@ -239,27 +239,6 @@ impl StackService {
             )
             .await;
             match result {
-                Ok(Ok(Some(result))) if result.status == StackReleaseStatus::Healthy => {
-                    let container_ids =
-                        applied_container_ids(self.runtime.as_ref(), &claim, &self.shutdown).await;
-                    self.store
-                        .complete_apply(actor, &claim, &result, &[], None, container_ids.as_ref())
-                        .await?;
-                    if let Err(error) = super::update_checks::refresh_applied_images(
-                        self.store.as_ref(),
-                        self.update_scanner.as_deref(),
-                        actor,
-                        true,
-                        &claim,
-                        &self.shutdown,
-                    )
-                    .await
-                    {
-                        tracing::warn!(stack_id=%claim.stack_id, %error, "Recovered Stack image update status could not be refreshed");
-                    }
-                    self.notifier.changed(claim.stack_id, "reconciled");
-                    count += 1;
-                }
                 Ok(Ok(Some(result)))
                     if matches!(
                         result.status,
@@ -273,6 +252,15 @@ impl StackService {
                         .unwrap_or("Stack runtime reported a failed deployment.");
                     self.store.fail_apply(actor, &claim, message, false).await?;
                     self.notifier.changed(claim.stack_id, "failed");
+                    count += 1;
+                }
+                Ok(Ok(_)) => {
+                    // Compose can reuse existing containers. Their health and release labels
+                    // cannot confirm completion of this command and its post-deploy steps.
+                    self.store
+                        .fail_apply(actor, &claim, "Stack Apply was interrupted and completion could not be confirmed. Verify the workload before retrying.", false)
+                        .await?;
+                    self.notifier.changed(claim.stack_id, "reconciled");
                     count += 1;
                 }
                 _ => {}

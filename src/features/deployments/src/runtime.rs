@@ -91,9 +91,10 @@ pub trait DeploymentRuntime: Send + Sync {
         &'a self,
         platform_id: Uuid,
         deployment_id: Uuid,
+        apply_version: i64,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
-        let _ = (platform_id, deployment_id, cancellation);
+        let _ = (platform_id, deployment_id, apply_version, cancellation);
         Box::pin(async { Ok(None) })
     }
 }

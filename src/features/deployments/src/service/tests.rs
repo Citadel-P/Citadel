@@ -731,6 +731,7 @@ impl DeploymentRuntime for ObservedApplyRuntime {
         &'a self,
         _: Uuid,
         _: Uuid,
+        _: i64,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
         let result = self.0.clone();
@@ -949,7 +950,12 @@ async fn dropping_apply_progress_does_not_cancel_the_claimed_operation() {
     .unwrap();
 
     assert_eq!(completions.load(Ordering::Relaxed), 1);
-    assert_eq!(commands.lock().unwrap()[0].deployment_id, deployment_id);
+    let commands = commands.lock().unwrap();
+    assert_eq!(commands[0].deployment_id, deployment_id);
+    assert_eq!(
+        commands[0].spec.labels.as_ref().unwrap()[crate::APPLY_VERSION_LABEL],
+        "1"
+    );
 }
 
 #[tokio::test]
@@ -1260,6 +1266,7 @@ impl DeploymentRuntime for UnavailableObservationRuntime {
         &'a self,
         _: Uuid,
         _: Uuid,
+        _: i64,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
         async { Err(DeploymentError::Runtime("daemon unavailable".into())) }.boxed()

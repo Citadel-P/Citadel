@@ -77,6 +77,8 @@ pub struct DeletionClaim {
     pub spec: DeploymentSpec,
 }
 
+pub const APPLY_VERSION_LABEL: &str = "com.citadel.apply-version";
+
 #[derive(Debug, Clone)]
 pub struct ApplyClaim {
     pub admission_messages: Vec<DeploymentAdmissionMessage>,

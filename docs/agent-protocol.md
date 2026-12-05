@@ -62,6 +62,8 @@ replace that command outcome. Command failures and interrupted streams still fai
 the apply, and successful Compose applies retain their mounted secret files.
 Stack admission sends reviewable host access requests separately from operator logs.
 Core records the access scope, immutable image and configuration fingerprint.
+For Stack lifecycle actions, container admission also reports when a required
+limit exception expires. Core checks that deadline before dispatching the command.
 
 ## Image metadata comparisons
 

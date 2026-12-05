@@ -32,7 +32,7 @@ pub trait StackRuntime: Send + Sync {
     fn change_state<'a>(
         &'a self,
         platform_id: Uuid,
-        ids: &'a [String],
+        prepared: &'a PreparedStackState,
         action: StackAction,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;

@@ -292,7 +292,7 @@ pub enum PolicyError {
     NotFound,
     #[error("The Platform protections changed. Review the current policy and try again.")]
     Conflict,
-    #[error("A workload is applying. Retry the security change when the operation finishes.")]
+    #[error("A workload operation is in progress. Retry the security change when it finishes.")]
     ApplyingWorkload,
     #[error("{0}")]
     Invalid(&'static str),

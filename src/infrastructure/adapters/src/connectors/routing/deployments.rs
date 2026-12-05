@@ -689,11 +689,13 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         &'a self,
         platform_id: Uuid,
         deployment_id: Uuid,
+        apply_version: i64,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<RuntimeDeploymentResult>, DeploymentError>> {
         async move {
             let target = self.platform(platform_id).await?;
             let deployment_id = deployment_id.to_string();
+            let version = apply_version.to_string();
             if target.connector == citadel_platforms::ConnectorKind::Local {
                 let containers = tokio::select! {
                     biased;
@@ -704,7 +706,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 let Some(container) = containers
                     .into_iter()
                     .filter(|container| {
-                        container.labels.get(DEPLOYMENT_LABEL) == Some(&deployment_id)
+                        matches_apply(
+                            container.labels.get(DEPLOYMENT_LABEL),
+                            container
+                                .labels
+                                .get(citadel_deployments::APPLY_VERSION_LABEL),
+                            &deployment_id,
+                            &version,
+                        )
                     })
                     .max_by_key(|container| {
                         (
@@ -742,7 +751,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 let Some(container) = containers
                     .into_iter()
                     .filter(|container| {
-                        container.labels.get(DEPLOYMENT_LABEL) == Some(&deployment_id)
+                        matches_apply(
+                            container.labels.get(DEPLOYMENT_LABEL),
+                            container
+                                .labels
+                                .get(citadel_deployments::APPLY_VERSION_LABEL),
+                            &deployment_id,
+                            &version,
+                        )
                     })
                     .max_by_key(|container| {
                         (
@@ -903,6 +919,15 @@ fn normalize_resource_limits(command: &mut RuntimeDeploymentCommand) {
     }
 }
 
+fn matches_apply(
+    owner: Option<&String>,
+    version: Option<&String>,
+    deployment_id: &str,
+    apply_version: &str,
+) -> bool {
+    owner.is_some_and(|id| id == deployment_id) && version.is_some_and(|v| v == apply_version)
+}
+
 fn add_ownership_labels(command: &mut RuntimeDeploymentCommand) {
     let labels = command.spec.labels.get_or_insert_with(BTreeMap::new);
     labels.insert(MANAGED_LABEL.to_owned(), "true".to_owned());
@@ -963,6 +988,27 @@ mod tests {
     use super::*;
     use citadel_deployments::{DeploymentImageInfo, DeploymentSpec, UpdateBehavior};
     use citadel_docker::client::deployments::observed_container_state;
+
+    #[test]
+    fn recovery_requires_both_the_deployment_and_this_apply_version() {
+        let owner = String::from("deployment");
+        let previous = String::from("11");
+        let current = String::from("12");
+        assert!(!matches_apply(Some(&owner), None, &owner, &current));
+        assert!(!matches_apply(
+            Some(&owner),
+            Some(&previous),
+            &owner,
+            &current
+        ));
+        assert!(!matches_apply(None, Some(&current), &owner, &current));
+        assert!(matches_apply(
+            Some(&owner),
+            Some(&current),
+            &owner,
+            &current
+        ));
+    }
 
     fn command() -> RuntimeDeploymentCommand {
         RuntimeDeploymentCommand {

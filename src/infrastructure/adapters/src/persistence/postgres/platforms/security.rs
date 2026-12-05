@@ -55,13 +55,21 @@ async fn require_workload_idle(
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id AND s.currentstackreleaseid=r.id
         WHERE r.platformid=$1 AND ($2::uuid IS NULL OR s.id=$2) AND s.controlstate='Processing'
-        AND r.status='Applying' UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND ($2::uuid IS NULL OR d.id=$2) AND d.controlstate='Processing' AND d.status='Applying')")
+        AND r.status IN ('Applying','Pending') UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND ($2::uuid IS NULL OR d.id=$2) AND d.controlstate='Processing' AND d.status='Applying')")
         .bind(platform).bind(workload).fetch_one(&mut **tx).await.map_err(storage)?;
     if busy {
         Err(PolicyError::ApplyingWorkload)
     } else {
         Ok(())
     }
+}
+
+pub(crate) async fn policy_revision(pool: &PgPool, platform: Uuid) -> Result<i64, PolicyError> {
+    sqlx::query_scalar("SELECT policyrevision FROM platforms WHERE id=$1")
+        .bind(platform)
+        .fetch_one(pool)
+        .await
+        .map_err(storage)
 }
 
 pub(crate) async fn admission_policy(
@@ -104,17 +112,23 @@ pub(crate) async fn record_workload_check(
         _ => return Err(PolicyError::Invalid("Unsupported workload.")),
     };
     let (findings, requests, checked_services, services) = evidence;
+    // Fresh findings use the service name directly. Carry a sibling's service and
+    // original revision together when a partial check retains its evidence.
     let statement = format!("WITH recorded AS (INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests,complete,findingservices)
         SELECT p.id,w.id,p.policyrevision,$4,$5,$6,$7,$9 FROM platforms p JOIN {table} w ON w.platformid=p.id
         WHERE p.id=$1 AND w.id=$2 AND p.policyrevision=$3
         ON CONFLICT ({column}) DO UPDATE SET platformid=EXCLUDED.platformid,policyrevision=EXCLUDED.policyrevision,
-        findingservices=CASE WHEN EXCLUDED.complete OR workloadassessments.policyrevision<>EXCLUDED.policyrevision OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findingservices ELSE
-        COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each_text(workloadassessments.findingservices)
-                  WHERE (value=ANY($8)) IS NOT TRUE),'{{}}'::jsonb) || EXCLUDED.findingservices END,
-        evaluatedat=EXCLUDED.evaluatedat,complete=EXCLUDED.complete,findings=CASE WHEN EXCLUDED.complete OR workloadassessments.policyrevision<>EXCLUDED.policyrevision
+        findingservices=CASE WHEN EXCLUDED.complete OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findingservices ELSE
+        COALESCE((SELECT jsonb_object_agg(old_reason, jsonb_build_object('service', service, 'revision', COALESCE((scope->>'revision')::bigint, workloadassessments.policyrevision)))
+                  FROM unnest(workloadassessments.findings) AS old_reason
+                  CROSS JOIN LATERAL (SELECT workloadassessments.findingservices->old_reason AS scope) meta
+                  CROSS JOIN LATERAL (SELECT COALESCE(scope->>'service',scope->>0) AS service) owner
+                  WHERE (service=ANY($8)) IS NOT TRUE AND NOT (old_reason=ANY(EXCLUDED.findings))),'{{}}'::jsonb) || EXCLUDED.findingservices END,
+        evaluatedat=EXCLUDED.evaluatedat,complete=EXCLUDED.complete,findings=CASE WHEN EXCLUDED.complete
         OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findings ELSE
         ARRAY(SELECT reason FROM unnest(EXCLUDED.findings || ARRAY(SELECT old_reason FROM unnest(workloadassessments.findings) AS old_reason
-               WHERE ((workloadassessments.findingservices->>old_reason)=ANY($8)) IS NOT TRUE)) WITH ORDINALITY AS r(reason,pos)
+               CROSS JOIN LATERAL (SELECT workloadassessments.findingservices->old_reason AS scope) meta
+               WHERE (COALESCE(scope->>'service',scope->>0)=ANY($8)) IS NOT TRUE)) WITH ORDINALITY AS r(reason,pos)
               GROUP BY reason ORDER BY min(pos) LIMIT 64) END,hostrequests=CASE WHEN EXCLUDED.complete OR workloadassessments.policyrevision<>EXCLUDED.policyrevision
         OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.hostrequests ELSE
         EXCLUDED.hostrequests || COALESCE((SELECT jsonb_agg(req ORDER BY pos)

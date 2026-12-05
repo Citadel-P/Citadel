@@ -17,8 +17,8 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
     let stack = Uuid::now_v7();
     let release = Uuid::now_v7();
     let actor = citadel_identity::SYSTEM_ACTOR_ID;
-    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///var/run/docker.sock','Local',1,0,1048576,$2,0,'{}','Online',0)")
-        .bind(platform).bind(format!("scope-{platform}")).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$3,'Local',1,0,1048576,$2,0,'{}','Online',0)")
+        .bind(platform).bind(format!("scope-{platform}")).bind(format!("unix:///tmp/{platform}.sock")).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid) VALUES($1,$2,$3,'WebEditor','{}','{}',$4)")
         .bind(stack).bind(format!("scope-{stack}")).bind(actor).bind(release).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,'{}',$4,'Healthy','1')")
@@ -87,4 +87,63 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
     assert_eq!(remaining, ["worker finding"]);
     assert_eq!(requests.0, [request]);
     assert!(!complete);
+    sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    use citadel_platforms::security::PlatformSecurityRepository;
+    let store = super::PostgresPlatformSecurity(pool.clone());
+    let report = store
+        .findings(platform, citadel_primitives::ActorId::new(actor), true)
+        .await
+        .unwrap();
+    assert_eq!(report.unevaluated, 1);
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(report.items[0].resource_id, stack);
+    assert_eq!(report.items[0].revision, 0);
+    assert_eq!(report.items[0].reasons, ["worker finding"]);
+
+    let api_findings = vec!["new api finding".to_string()];
+    let api_scope = BTreeMap::from([(api_findings[0].clone(), Some("api".into()))]);
+    for (offset, service, findings) in [
+        (2, "api", api_findings.as_slice()),
+        (3, "worker", &[]),
+        (4, "api", &[]),
+    ] {
+        record_workload_check(
+            &pool,
+            platform,
+            ResourceType::Stack,
+            stack,
+            1,
+            started + chrono::Duration::seconds(offset),
+            (
+                findings,
+                &[],
+                Some(&[service.into()]),
+                (!findings.is_empty()).then_some(&api_scope),
+            ),
+        )
+        .await
+        .unwrap();
+        let report = store
+            .findings(platform, citadel_primitives::ActorId::new(actor), true)
+            .await
+            .unwrap();
+        match offset {
+            2 => {
+                assert_eq!(report.items[0].revision, 0);
+                assert_eq!(
+                    report.items[0].reasons,
+                    ["new api finding", "worker finding"]
+                );
+            }
+            3 => {
+                assert_eq!(report.items[0].revision, 1);
+                assert_eq!(report.items[0].reasons, ["new api finding"]);
+            }
+            _ => assert!(report.items.is_empty()),
+        }
+    }
 }

@@ -115,7 +115,7 @@ impl StackService {
                 self.timeout.min(Duration::from_secs(120)),
                 self.runtime.change_state(
                     claim.platform_id,
-                    &members[index].ids,
+                    &members[index],
                     action,
                     &cancellation,
                 ),
@@ -138,7 +138,18 @@ impl StackService {
                     let ambiguous = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
                     let release_from = if ambiguous { index + 1 } else { index };
                     if release_from < claims.len() {
-                        self.release_state(&claims[release_from..], None).await?;
+                        let rejection = match &error {
+                            StackError::RuntimeRejected(reason) => {
+                                Some(crate::StackStateRejection {
+                                    stack_id: claim.stack_id,
+                                    action,
+                                    reason,
+                                })
+                            }
+                            _ => None,
+                        };
+                        self.release_state(&claims[release_from..], rejection)
+                            .await?;
                     }
                     return Err(batch_state_error(error, &claims, index, ambiguous));
                 }
@@ -189,10 +200,15 @@ fn batch_state_error(
     } else {
         "failed"
     };
-    StackError::Conflict(format!(
+    let mut message = format!(
         "{index} of {} Stack commands completed. The command for Stack {} {status}. Remaining commands skipped: {}.",
         claims.len(),
         claims[index].name,
         claims.len() - index - 1
-    ))
+    );
+    if let StackError::RuntimeRejected(reason) = error {
+        message.push(' ');
+        message.push_str(&reason);
+    }
+    StackError::Conflict(message)
 }

@@ -595,3 +595,40 @@ async fn drift_pass_reuses_only_successful_identical_desired_inputs() {
         .unwrap();
     assert_eq!(reader.0.load(Ordering::SeqCst), 3);
 }
+
+#[test]
+fn queued_stack_command_rejects_the_grant_at_its_deadline() {
+    use citadel_platforms::security::{LimitAllowance, LimitMetric, WorkloadAdmission};
+    let checked = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    let expiry = checked + chrono::Duration::seconds(1);
+    let mut admission = WorkloadAdmission::default();
+    admission.policy.restrict_limits = true;
+    admission.policy.max_memory_bytes = Some(1024);
+    admission.allowances.push(LimitAllowance {
+        metric: LimitMetric::Memory,
+        maximum: Some(2048),
+        service: Some("db".into()),
+        host_request: None,
+        expires_at: Some(expiry),
+    });
+    let service = Some("db");
+    let memory = Some(2048);
+    assert!(!admission.policy.limit_bounds(None, memory).is_empty());
+    assert!(
+        admission
+            .effective_policy(service, checked)
+            .limit_bounds(None, memory)
+            .is_empty()
+    );
+    let prepared = crate::PreparedStackState {
+        grant_deadline_ms: admission
+            .required_grant_deadline(service, None, memory, &[])
+            .map(|d| d.timestamp_millis()),
+        ..Default::default()
+    };
+    assert!(prepared.check_deadline(checked.timestamp_millis()).is_ok());
+    assert!(matches!(
+        prepared.check_deadline(expiry.timestamp_millis()),
+        Err(crate::StackError::RuntimeRejected(_))
+    ));
+}

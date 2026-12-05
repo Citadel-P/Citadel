@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
-import { toast } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { useActionMutation, useHTTPErrorHandler } from '@/lib/hooks';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -69,15 +69,27 @@ it('replaces progress with one warning containing each remediation after a confi
       }),
     700,
   );
-  const { user } = renderCitadel(<Probe />);
+  const { user } = renderCitadel(
+    <>
+      <Probe />
+      <Toaster />
+    </>,
+  );
   await user.click(screen.getByRole('button', { name: 'Run' }));
-  await waitFor(() => expect(warning).toHaveBeenCalledOnce());
-  const [title, options] = warning.mock.calls[0];
-  expect(title).toBe('Deployment started with 2 policy violations.');
-  expect(options?.id).toBe(loading.mock.calls[0][1]?.id);
-  if (typeof options?.description === 'function') throw new Error('Expected inline details');
-  render(<>{options?.description}</>);
-  await user.click(screen.getByText('View details'));
-  for (const remedy of remedies) expect(screen.getByText(remedy)).toBeVisible();
+  const toggle = await screen.findByRole('button', { name: 'View details' });
+  const title = 'Deployment started with 2 policy violations.';
+  const id = loading.mock.calls[0][1]?.id;
+  expect(warning).toHaveBeenCalledOnce();
+  expect(warning).toHaveBeenCalledWith(title, expect.objectContaining({ id }));
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await user.click(toggle);
+  for (const remedy of remedies) expect(await screen.findByText(remedy)).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).toHaveFocus();
+  expect(warning).toHaveBeenLastCalledWith(title, expect.objectContaining({ id }));
+  expect(screen.getAllByText(title)).toHaveLength(1);
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+  for (const remedy of remedies) expect(screen.queryByText(remedy)).not.toBeInTheDocument();
   expect(error).not.toHaveBeenCalled();
 });

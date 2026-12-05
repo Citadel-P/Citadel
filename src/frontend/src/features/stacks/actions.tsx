@@ -7,6 +7,7 @@ import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
 import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
+import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -177,18 +178,11 @@ export const syncAction: ActionConfig<StackView, any> = {
         ];
         if (findings.length) {
           const kind = message.kind === 'success' ? 'warning' : message.kind;
-          toast[kind](`${message.title} · ${findings.length} policy violation${findings.length === 1 ? '' : 's'}`, {
-            description: (
-              <details>
-                <summary>View details</summary>
-                <ul>
-                  {findings.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </details>
-            ),
-          });
+          showPolicyFindingsToast(
+            kind,
+            `${message.title} · ${findings.length} policy violation${findings.length === 1 ? '' : 's'}`,
+            findings.map((item) => <li key={item}>{item}</li>),
+          );
         } else {
           toast[message.kind](message.title, { description: message.description });
         }
