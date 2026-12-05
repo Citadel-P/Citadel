@@ -2,7 +2,7 @@
 mod engine_access;
 mod environment;
 mod source_access;
-pub use engine_access::exposes_socket;
+pub use engine_access::{exposes_socket, swarm_volume_mount};
 mod protections;
 
 use crate::client::DockerEndpoint;

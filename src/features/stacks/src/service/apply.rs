@@ -222,11 +222,10 @@ impl StackService {
                 // release was accepted. Release the expired claim as recoverable;
                 // the authoritative Swarm snapshot owns convergence and metadata checks.
                 self.store
-                    .fail_apply(
+                    .expire_apply(
                         actor,
                         &claim,
                         "Stack deployment was interrupted before its outcome could be confirmed.",
-                        true,
                     )
                     .await?;
                 self.notifier.changed(claim.stack_id, "reconciled");
@@ -288,7 +287,16 @@ impl StackService {
                         .map(|container| container.docker_container_id.clone())
                         .collect::<Vec<_>>();
                     self.store
-                        .complete_state(actor, &claim, status, &container_ids, None)
+                        .complete_state(
+                            actor,
+                            &claim,
+                            status,
+                            &container_ids,
+                            &format!(
+                                "Recovery observed {}. Command completion was not confirmed.",
+                                status.as_str()
+                            ),
+                        )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateReconciled");
                     count += 1;

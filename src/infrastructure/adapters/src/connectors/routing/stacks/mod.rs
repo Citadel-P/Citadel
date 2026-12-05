@@ -734,7 +734,16 @@ impl StackRuntime for StackRuntimeRouter {
                 let agent = self.agent_for(&target, cancellation).await?;
                 prepared.check_deadline(chrono::Utc::now().timestamp_millis())?;
                 agent
-                    .change_containers_state(ids, action, cancellation)
+                    .change_containers_state_before(
+                        ids,
+                        action,
+                        ids.iter()
+                            .filter_map(|id| {
+                                prepared.grant_deadline_ms.map(|end| (id.clone(), end))
+                            })
+                            .collect(),
+                        cancellation,
+                    )
                     .await
                     .map_err(agent_error)?;
                 Ok(ids.to_vec())
@@ -775,6 +784,7 @@ impl StackRuntime for StackRuntimeRouter {
             let release = claim.release_id.to_string();
             let mut observed = Vec::new();
             let mut applied = Vec::new();
+            let mut service_mounts = std::collections::BTreeSet::new();
             let prefix = format!("{}_", claim.project_name);
             for c in containers {
                 if c.id.is_empty() || c.labels.get(namespace) != Some(&claim.project_name) {
@@ -796,13 +806,34 @@ impl StackRuntime for StackRuntimeRouter {
                     })
                     && (!swarm || (c.is_swarm_task && c.state == "running"))
                 {
+                    if swarm && let Some(service) = service {
+                        service_mounts.extend(
+                            c.mounts
+                                .as_ref()
+                                .and_then(|v| v.as_array())
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|m| {
+                                    citadel_docker::stacks::swarm_volume_mount(
+                                        service,
+                                        c.labels.get("com.docker.swarm.service.id"),
+                                        c.labels.get("com.docker.swarm.node.id"),
+                                        m,
+                                    )
+                                }),
+                        );
+                    }
                     applied.push(c.id.clone());
                 }
                 observed.push(c.id);
             }
             observed.sort_unstable();
             applied.sort_unstable();
-            Ok(citadel_stacks::AppliedStackContainers { observed, applied })
+            Ok(citadel_stacks::AppliedStackContainers {
+                observed,
+                applied,
+                service_mounts: service_mounts.into_iter().collect(),
+            })
         }
         .boxed()
     }
@@ -826,6 +857,7 @@ impl StackRuntime for StackRuntimeRouter {
         platform_id: Uuid,
         stack_id: Uuid,
         actor: Uuid,
+        operation: Uuid,
         drifts: &'a [StackDrift],
         policy: &'a StackDriftPolicy,
         cancellation: &'a CancellationToken,
@@ -854,7 +886,7 @@ impl StackRuntime for StackRuntimeRouter {
                     stack_id,
                     actor,
                     &ids,
-                    Uuid::now_v7(),
+                    operation,
                     "Repair",
                     cancellation,
                 )

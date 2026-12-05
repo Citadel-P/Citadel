@@ -294,6 +294,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             &[],
             None,
             Some(&citadel_stacks::AppliedStackContainers {
+                service_mounts: vec![],
                 observed: vec!["rollback-container".into()],
                 applied: vec!["rollback-container".into()],
             }),
@@ -387,7 +388,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             &state_claims[0],
             StackReleaseStatus::Stopped,
             &["container-one".to_owned()],
-            None,
+            "Command completed",
         )
         .await
         .unwrap();
@@ -1063,6 +1064,11 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         status: StackReleaseStatus::Healthy,
         messages: vec![],
     };
+    let observed = citadel_stacks::AppliedStackContainers {
+        service_mounts: vec![],
+        observed: vec!["verified".into()],
+        applied: vec!["verified".into()],
+    };
     let mut inventory = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
         .bind(claim.platform_id)
@@ -1074,7 +1080,7 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         .bind(Uuid::now_v7()).bind(format!("container-{}", stack.id)).bind(claim.platform_id).bind(stack.id).execute(&mut *inventory).await.unwrap();
     tokio::time::timeout(
         Duration::from_secs(5),
-        store.complete_apply(actor, &claim, &result, &[], None, None),
+        store.complete_apply(actor, &claim, &result, &[], None, Some(&observed)),
     )
     .await
     .unwrap()
@@ -1112,7 +1118,178 @@ async fn stack_completion_allows_inventory_and_is_idempotent() {
         .complete_apply(actor, &next, &result, &[], None, None)
         .await
         .unwrap();
+    let retained = || {
+        sqlx::query_scalar::<_, Vec<String>>("SELECT lastappliedcontainers FROM stacks WHERE id=$1")
+            .bind(stack.id)
+            .fetch_one(&pool)
+    };
+    assert_eq!(
+        retained().await.unwrap(),
+        ["verified"],
+        "unavailable inventory retains verified owners"
+    );
+    let last = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let empty = citadel_stacks::AppliedStackContainers {
+        service_mounts: vec![],
+        observed: vec![],
+        applied: vec![],
+    };
+    store
+        .complete_apply(actor, &last, &result, &[], None, Some(&empty))
+        .await
+        .unwrap();
+    assert!(
+        retained().await.unwrap().is_empty(),
+        "authoritative empty inventory clears prior owners"
+    );
     pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn expired_swarm_apply_unlocks_policy_and_fences_late_completion() {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{PlatformSecurityRepository, PolicyError, PolicyMode};
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    sqlx::query("UPDATE platforms SET platformdescriptor=$2 WHERE id=$1")
+        .bind(stack.platform_id)
+        .bind(json!({"$type":"DockerSwarm","controlAvailable":true}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claim.platform_type,
+        citadel_platforms::PlatformKind::DockerSwarm
+    );
+    store
+        .record_apply_finding(
+            stack.id,
+            claim.release_id,
+            claim.row_version,
+            "Evaluate warning",
+        )
+        .await
+        .unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    let saved = security.read_policy(claim.platform_id).await.unwrap();
+    let mut policy = saved.policy;
+    policy.mode = if policy.mode == PolicyMode::Evaluate {
+        PolicyMode::Enforced
+    } else {
+        PolicyMode::Evaluate
+    };
+    let change = || {
+        security.replace_policy(
+            claim.platform_id,
+            saved.revision,
+            actor.value(),
+            policy.clone(),
+        )
+    };
+    assert!(matches!(change().await, Err(PolicyError::ApplyingWorkload)));
+    let (_, stale) = store
+        .stale_apply_claims(i64::MAX, 64)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, c)| c.stack_id == stack.id)
+        .unwrap();
+    store
+        .expire_apply(actor, &stale, "Completion unconfirmed")
+        .await
+        .unwrap();
+    assert_eq!(change().await.unwrap().revision, saved.revision + 1);
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(current.status, StackReleaseStatus::Unknown);
+    assert_eq!(
+        current.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    let evidence: String = sqlx::query_scalar(
+        "SELECT info FROM activityevents WHERE resourceid=$1 AND status='Failure'",
+    )
+    .bind(stack.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(evidence.contains("Evaluate warning") && evidence.contains("Completion unconfirmed"));
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    assert!(matches!(
+        store
+            .complete_apply(actor, &claim, &result, &[], None, None)
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn interrupted_state_and_drift_repair_settle_their_own_evaluate_activity() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    store
+        .complete_apply(actor, &claim, &result, &[], None, None)
+        .await
+        .unwrap();
+    let state = store
+        .claim_state(actor, true, &[stack.id], citadel_stacks::StackAction::Stop)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let operation = state.operation_id.unwrap();
+    let repair = Uuid::now_v7();
+    for op in [operation, repair] {
+        sqlx::query("INSERT INTO activityevents(id,createdbyactorid,eventtype,info,platformid,resourceid,resourcename,resourcetype,status) VALUES($1,$2,'StackPolicyEvaluated',$3,$4,$5,'stack','Stack','Success')")
+          .bind(Uuid::now_v7()).bind(actor.value()).bind(json!({"operation_id":op,"findings":["Set a memory ceiling."],"outcome":null}).to_string()).bind(claim.platform_id).bind(stack.id).execute(&pool).await.unwrap();
+    }
+    let (_, recovered) = store
+        .stale_state_claims(i64::MAX, 64)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, c)| c.stack_id == stack.id)
+        .unwrap();
+    assert_eq!(recovered.operation_id, Some(operation));
+    store
+        .complete_state(
+            actor,
+            &recovered,
+            StackReleaseStatus::Stopped,
+            &[],
+            "Recovery observed Stopped",
+        )
+        .await
+        .unwrap();
+    store
+        .settle_repair(stack.id, repair, "Repair completed")
+        .await
+        .unwrap();
+    for (op, outcome) in [
+        (operation, "Recovery observed Stopped"),
+        (repair, "Repair completed"),
+    ] {
+        let info: serde_json::Value = sqlx::query_scalar("SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND info::jsonb->>'operation_id'=$2").bind(stack.id).bind(op.to_string()).fetch_one(&pool).await.unwrap();
+        assert_eq!(info["outcome"], outcome);
+        assert_eq!(info["findings"], json!(["Set a memory ceiling."]));
+    }
 }
 
 #[tokio::test]
@@ -1392,7 +1569,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             &stops[0],
             StackReleaseStatus::Stopped,
             &["web".into()],
-            None,
+            "Command completed",
         )
         .await
         .unwrap();

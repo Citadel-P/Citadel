@@ -3774,3 +3774,6 @@ ALTER TABLE deployments ADD COLUMN applyfindings jsonb NOT NULL DEFAULT '[]'::js
 CREATE UNIQUE INDEX ux_activityevents_policy_evaluation
 ON activityevents(resourceid,eventtype,((info::jsonb)->>'operation_id'))
 WHERE eventtype IN ('DeploymentPolicyEvaluated','StackPolicyEvaluated');
+
+ALTER TABLE stacks ADD COLUMN stateoperationid uuid;
+ALTER TABLE stacks ADD COLUMN appliedservicemounts jsonb NOT NULL DEFAULT '[]';

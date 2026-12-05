@@ -62,8 +62,14 @@ replace that command outcome. Command failures and interrupted streams still fai
 the apply, and successful Compose applies retain their mounted secret files.
 Stack admission sends reviewable host access requests separately from operator logs.
 Core records the access scope, immutable image and configuration fingerprint.
-For Stack lifecycle actions, container admission also reports when a required
-limit exception expires. Core checks that deadline before dispatching the command.
+For Start, Restart and Resume, Core forwards the expiry of a required exception
+with the affected container ID. The Local executor and the Agent recheck expiry
+after acquiring an execution permit, immediately before sending the Docker command.
+
+For managed Swarm Services, the manager first prepares the create or update.
+Core records the admission findings and expected target against the operation.
+Only then does it request execution. The Agent rechecks the prepared target
+before calling Docker. Recovery reconciles an uncertain reply against inventory.
 
 ## Image metadata comparisons
 
@@ -527,8 +533,8 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.swarm.v1.SwarmService/UpdateNode | citadel.swarm.v1.UpdateSwarmNodeRequest | google.protobuf.Empty | unary | SWARM_NODE_UPDATE | 115 | denied | client/finite.rs:update_swarm_node | G7 |
 | citadel.swarm.v1.SwarmService/ListServices | citadel.swarm.v1.ListSwarmServicesRequest | citadel.swarm.v1.ListSwarmServicesResponse | unary | SWARM_SERVICE_LIST | 92 | denied | client/finite.rs:list_swarm_services_filtered | G2 |
 | citadel.swarm.v1.SwarmService/InspectService | citadel.swarm.v1.InspectSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMessage | unary | SWARM_SERVICE_INSPECT | 93 | denied | client/finite.rs:inspect_swarm_service | G1 |
-| citadel.swarm.v1.SwarmService/CreateServiceWithAdmission | citadel.swarm.v1.CreateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_CREATE_WITH_ADMISSION | 126 | denied | client/finite.rs:create_swarm_service | G7 |
-| citadel.swarm.v1.SwarmService/UpdateServiceWithAdmission | citadel.swarm.v1.UpdateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_UPDATE_WITH_ADMISSION | 127 | denied | client/finite.rs:update_swarm_service | G7 |
+| citadel.swarm.v1.SwarmService/PrepareOrCreateService | citadel.swarm.v1.CreateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_PREPARE_OR_CREATE | 131 | denied | client/finite.rs:create_swarm_service | G7 |
+| citadel.swarm.v1.SwarmService/PrepareOrUpdateService | citadel.swarm.v1.UpdateManagedSwarmServiceRequest | citadel.swarm.v1.SwarmServiceMutationResponse | unary | SWARM_SERVICE_PREPARE_OR_UPDATE | 132 | denied | client/finite.rs:update_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/RestartService | citadel.swarm.v1.RestartSwarmServiceRequest | google.protobuf.Empty | unary | SWARM_SERVICE_RESTART | 114 | denied | client/finite.rs:update_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/DeleteService | citadel.swarm.v1.DeleteManagedSwarmServiceRequest | google.protobuf.Empty | unary | SWARM_SERVICE_DELETE | 113 | denied | client/finite.rs:delete_swarm_service | G7 |
 | citadel.swarm.v1.SwarmService/GetServiceLogs | citadel.swarm.v1.SwarmLogsRequest | citadel.swarm.v1.SwarmLogsResponse | unary | SWARM_SERVICE_LOGS | 102 | denied | client/transport/mod.rs:open_resource_logs | G4 |

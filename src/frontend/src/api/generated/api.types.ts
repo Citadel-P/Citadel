@@ -6010,6 +6010,7 @@ export interface PlatformExceptionWorkloads {
 export interface PlatformFinding {
   /** @format date-time */
   evaluatedAt: string;
+  mixedRevisions: boolean;
   name: string;
   reasons: string[];
   /** @format uuid */

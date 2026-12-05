@@ -335,13 +335,13 @@ impl SwarmService for Fixture {
     ) -> Result<Response<ListSwarmServicesResponse>, Status> {
         Err(Status::unimplemented("not exercised"))
     }
-    async fn create_service_with_admission(
+    async fn prepare_or_create_service(
         &self,
         _: Request<CreateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {
         Err(Status::unimplemented("not exercised"))
     }
-    async fn update_service_with_admission(
+    async fn prepare_or_update_service(
         &self,
         _: Request<UpdateManagedSwarmServiceRequest>,
     ) -> Result<Response<SwarmServiceMutationResponse>, Status> {

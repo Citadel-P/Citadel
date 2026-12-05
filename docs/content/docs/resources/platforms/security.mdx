@@ -46,7 +46,7 @@ These controls apply to operations performed through Citadel. Restrict direct ac
 - **Stack** — use the apply or rollback progress sheet to identify the Compose service and its setting. For a Git-backed Stack, make the correction in its source repository. Checking one service covers only that service.
 - **Swarm Service** — a scale or update request can be accepted while replicas are still converging. Read the acceptance message for findings, then check the Service’s Activities for the rollout outcome.
 
-Workload Activities retain past operation details. **Platform → Security → Policy findings** shows findings for workloads you can view. A later clean check can clear a current finding while the earlier Activity remains available.
+Workload Activities retain past operation details. **Platform → Security → Policy findings** shows findings for workloads you can view. A later clean check can clear a current finding while the earlier Activity remains available. Checking one Stack service preserves findings and approval requests for its siblings. **Checked across multiple policy revisions** means the displayed findings came from checks against different versions of the policy.
 
 ## Workload resource exceptions
 

@@ -1,4 +1,4 @@
-import { PlatformSecurityTab } from './platform-security';
+import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
 import { Activity, Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
@@ -134,6 +134,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
         label: 'Security',
         Icon: Shield,
         route: { href: (platform) => `/platforms/edit/${platform.id}#security` },
+        Count: PlatformSecurityCount,
         Content: ({ resource }) => (
           <PlatformSecurityTab platform={resource} canCheck={hasCapability(resource, 'canWrite')} />
         ),

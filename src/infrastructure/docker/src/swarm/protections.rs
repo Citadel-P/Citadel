@@ -9,6 +9,21 @@ pub struct AdmissionReport {
     pub notices: Vec<String>,
 }
 
+pub fn authorize_objects(spec: &Value, admission: &WorkloadAdmission) -> Result<(), &'static str> {
+    if !admission.storage.use_swarm_objects
+        && ["Secrets", "Configs"].iter().any(|key| {
+            spec["TaskTemplate"]["ContainerSpec"][*key]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        })
+    {
+        return Err(
+            "Secrets and configs: attaching an existing Swarm object requires Execute on its Platform.",
+        );
+    }
+    Ok(())
+}
+
 pub fn admit(
     spec: &mut Value,
     admission: &WorkloadAdmission,
@@ -19,15 +34,6 @@ pub fn admit(
     let limits = &task["Resources"]["Limits"];
     let mut findings =
         policy.limit_bounds(limits["NanoCPUs"].as_i64(), limits["MemoryBytes"].as_i64());
-    if !admission.storage.use_swarm_objects
-        && ["Secrets", "Configs"].iter().any(|key| {
-            task["ContainerSpec"][*key]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-        })
-    {
-        return Err("Secrets and configs: attaching an existing Swarm object requires Execute on its Platform.".into());
-    }
     let host_network = task["Networks"]
         .as_array()
         .into_iter()

@@ -26,6 +26,7 @@ impl Runtime {
         let results = futures_util::stream::iter(ids.ids.into_iter().map(|id| {
             let docker = self.docker.clone();
             let runtime = self.clone();
+            let deadline = ids.grant_deadlines_ms.get(&id).copied().map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
             async move {
                 let _data = if action == ContainerAction::Start { runtime.data_command(&id).await.map_err(|error| (id.clone(), error))? } else { None };
                 let _permit = tokio::select! {
@@ -33,7 +34,7 @@ impl Runtime {
                     permit = self.mutations.acquire() => permit.map_err(|_| (id.clone(), Status::cancelled("Agent shutting down")))?,
                 };
                 docker
-                    .change_container_state(&id, action)
+                    .change_container_state_before(&id, action, deadline)
                     .await
                     .map_err(|e| (id, docker_error(e)))
             }

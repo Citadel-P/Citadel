@@ -11,11 +11,18 @@ impl ContainerRuntimeRouter {
         targets: &[ContainerTarget],
         action: ContainerAction,
         cancel: &CancellationToken,
-    ) -> Result<Vec<ContainerPolicyFindings>, ContainerBatchError> {
+    ) -> Result<
+        (
+            Vec<ContainerPolicyFindings>,
+            std::collections::HashMap<uuid::Uuid, i64>,
+        ),
+        ContainerBatchError,
+    > {
         let before_dispatch = |reason| ContainerBatchError::BeforeDispatch {
             target_id: None,
             reason,
         };
+        let mut deadlines = std::collections::HashMap::new();
         let mut report = Vec::new();
         for ((platform, _), members) in groups(targets) {
             let evaluated_at = chrono::Utc::now();
@@ -95,6 +102,9 @@ impl ContainerRuntimeRouter {
                         ),
                     });
                 }
+                if let Some(deadline) = decision.grant_deadline_ms {
+                    deadlines.insert(target.id, deadline);
+                }
                 let findings = decision.findings;
                 for finding in &findings {
                     tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
@@ -127,7 +137,7 @@ impl ContainerRuntimeRouter {
             .map_err(before_dispatch)?;
         }
         report.retain(|entry| !entry.violations.is_empty());
-        Ok(report)
+        Ok((report, deadlines))
     }
 }
 impl Runtime<'_> {

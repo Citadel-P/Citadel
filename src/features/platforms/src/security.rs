@@ -306,6 +306,7 @@ pub struct WorkloadFinding {
     pub resource_type: citadel_primitives::ResourceType,
     pub name: String,
     pub revision: i64,
+    pub mixed_revisions: bool,
     pub evaluated_at: chrono::DateTime<chrono::Utc>,
     pub reasons: Vec<String>,
 }
@@ -414,6 +415,19 @@ pub struct WorkloadAdmission {
 pub struct StackStorageContinuity {
     pub stack_id: uuid::Uuid,
     pub container_ids: Vec<String>,
+    #[serde(default)]
+    pub service_mounts: Vec<SwarmVolumeMount>,
+}
+
+/// An attachment observed on a running task of an acknowledged Stack release.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SwarmVolumeMount {
+    pub service: String,
+    pub service_id: String,
+    pub node_id: String,
+    pub volume: String,
+    pub destination: String,
+    pub writable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

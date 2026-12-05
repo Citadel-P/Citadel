@@ -219,7 +219,7 @@ impl SwarmServiceRuntimeRouter {
         revision: i64,
         started: chrono::DateTime<chrono::Utc>,
         mode: citadel_platforms::security::PolicyMode,
-        result: &Result<citadel_docker::swarm::protections::AdmissionReport, String>,
+        result: Result<&citadel_docker::swarm::protections::AdmissionReport, &String>,
     ) -> Result<(), SwarmServiceError> {
         if let Ok(report) = result {
             let messages: Vec<_> = report
@@ -252,10 +252,7 @@ impl SwarmServiceRuntimeRouter {
             .await
             .map_err(storage)?;
         }
-        result
-            .as_ref()
-            .map(|_| ())
-            .map_err(|reason| SwarmServiceError::Validation(reason.clone()))
+        Ok(())
     }
 
     async fn mutate_local(
@@ -283,10 +280,18 @@ impl SwarmServiceRuntimeRouter {
         );
         let started = chrono::Utc::now();
         let (revision, admission) = self.admission(claim).await?;
+        citadel_docker::swarm::protections::authorize_objects(&spec, &admission)
+            .map_err(|reason| SwarmServiceError::RuntimeRejected(reason.into()))?;
         let result = tokio::select! { biased; () = cancellation.cancelled() => return Err(SwarmServiceError::Cancelled),
         result = citadel_docker::swarm::protections::admit_target(&mut spec, &admission, &self.docker) => result };
-        self.record_admission(claim, revision, started, admission.policy.mode, &result)
-            .await?;
+        self.record_admission(
+            claim,
+            revision,
+            started,
+            admission.policy.mode,
+            result.as_ref(),
+        )
+        .await?;
         let report = result.map_err(SwarmServiceError::Validation)?;
         let mut findings = report.notices.clone();
         let violations = report.violations;
@@ -338,41 +343,8 @@ impl SwarmServiceRuntimeRouter {
         let image = claim.spec.image.source_reference().ok_or_else(|| {
             SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
         })?;
-        let current = if let Some(id) = &claim.docker_service_id {
-            let service = self
-                .inspect_service(claim.platform_id, id, cancellation)
-                .await?;
-            Some(json!({"TaskTemplate":{"ForceUpdate":service.force_update}}))
-        } else {
-            None
-        };
-        let mut target_spec = docker_spec(
-            &claim.spec,
-            &claim.docker_name,
-            claim.id,
-            claim.operation_id,
-            image,
-            i64::from(force_increment),
-            current.as_ref(),
-        );
         let started = chrono::Utc::now();
         let (revision, admission) = self.admission(claim).await?;
-        // Hash the same normalized spec that the owning manager will receive.
-        if let Err(reason) = citadel_docker::swarm::protections::admit(
-            &mut target_spec,
-            &admission,
-            self.docker.endpoint(),
-        ) {
-            self.record_admission(
-                claim,
-                revision,
-                started,
-                admission.policy.mode,
-                &Err(reason),
-            )
-            .await?;
-        }
-        let target_hash = self.record_target(claim, &target_spec).await?;
         let mut labels = std::collections::HashMap::from([
             (MANAGED_LABEL.to_owned(), "true".to_owned()),
             (SERVICE_LABEL.to_owned(), claim.id.to_string()),
@@ -381,69 +353,84 @@ impl SwarmServiceRuntimeRouter {
         labels.extend(claim.spec.labels.clone());
         let spec = proto_spec(&claim.spec, image, force_increment);
         let workload_admission_json = serde_json::to_string(&admission).map_err(storage)?;
-        let response = if let Some(service_id) = &claim.docker_service_id {
-            agent
-                .update_managed_swarm_service(
-                    UpdateManagedSwarmServiceRequest {
-                        workload_admission_json,
-                        operation_id: claim.operation_id.to_string(),
-                        service_id: service_id.clone(),
-                        version_index: claim
-                            .docker_version_index
-                            .and_then(|value| u64::try_from(value).ok())
-                            .unwrap_or_default(),
-                        spec: Some(spec),
-                        labels,
-                        registry_auth: String::new(),
-                    },
-                    cancellation,
-                )
-                .await
-        } else {
-            agent
-                .create_managed_swarm_service(
-                    CreateManagedSwarmServiceRequest {
-                        workload_admission_json,
-                        operation_id: claim.operation_id.to_string(),
-                        docker_name: claim.docker_name.clone(),
-                        spec: Some(spec),
-                        labels,
-                        registry_auth: String::new(),
-                    },
-                    cancellation,
-                )
-                .await
-        }
-        .map_err(agent_runtime)?;
-        let result = match response.admission_accepted {
-            Some(true) => Ok(citadel_docker::swarm::protections::AdmissionReport {
-                violations: response.admission_findings,
-                notices: response.admission_notices,
-            }),
-            Some(false) => Err(response
-                .admission_findings
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| "The manager rejected the workload.".into())),
-            None => {
-                return Err(SwarmServiceError::Runtime(
-                    "The Agent did not report its admission decision.".into(),
-                ));
+        let dispatch = |prepared| async {
+            if let Some(service_id) = &claim.docker_service_id {
+                agent
+                    .update_managed_swarm_service(
+                        UpdateManagedSwarmServiceRequest {
+                            workload_admission_json: workload_admission_json.clone(),
+                            prepared,
+                            operation_id: claim.operation_id.to_string(),
+                            service_id: service_id.clone(),
+                            version_index: claim
+                                .docker_version_index
+                                .and_then(|value| u64::try_from(value).ok())
+                                .unwrap_or_default(),
+                            spec: Some(spec.clone()),
+                            labels: labels.clone(),
+                            registry_auth: String::new(),
+                        },
+                        cancellation,
+                    )
+                    .await
+            } else {
+                agent
+                    .create_managed_swarm_service(
+                        CreateManagedSwarmServiceRequest {
+                            workload_admission_json: workload_admission_json.clone(),
+                            prepared,
+                            operation_id: claim.operation_id.to_string(),
+                            docker_name: claim.docker_name.clone(),
+                            spec: Some(spec.clone()),
+                            labels: labels.clone(),
+                            registry_auth: String::new(),
+                        },
+                        cancellation,
+                    )
+                    .await
             }
+            .map_err(agent_runtime)
         };
-        let saved = self
-            .record_admission(claim, revision, started, admission.policy.mode, &result)
-            .await;
-        let report = result.map_err(SwarmServiceError::Validation)?;
+        // A failed prepare cannot have submitted a Docker mutation.
+        let checked = dispatch(None)
+            .await
+            .map_err(|error| SwarmServiceError::RuntimeRejected(error.to_string()))?;
+        if let Some(reason) = checked.policy_denial {
+            self.record_admission(
+                claim,
+                revision,
+                started,
+                admission.policy.mode,
+                Err(&reason),
+            )
+            .await?;
+            return Err(SwarmServiceError::Validation(reason));
+        }
+        let prepared = checked.prepared.ok_or_else(|| {
+            SwarmServiceError::RuntimeRejected(
+                "The Agent did not report its admission decision.".into(),
+            )
+        })?;
+        let report = citadel_docker::swarm::protections::AdmissionReport {
+            violations: prepared.findings.clone(),
+            notices: prepared.notices.clone(),
+        };
+        self.record_admission(claim, revision, started, admission.policy.mode, Ok(&report))
+            .await?;
+        let target_hash = prepared.target_hash.clone();
+        crate::persistence::postgres::swarm_services::runtime_observation::record_target(
+            &self.pool,
+            claim,
+            &target_hash,
+            prepared.force_update,
+        )
+        .await?;
+        let response = dispatch(Some(prepared)).await?;
+        if let Some(reason) = response.policy_denial {
+            return Err(SwarmServiceError::RuntimeRejected(reason));
+        }
         let mut warnings = report.notices.clone();
         warnings.extend(report.violations.iter().cloned());
-        if let Err(error) = saved {
-            tracing::warn!(service_id=%claim.id,%error,"Could not persist manager admission evidence");
-            warnings.push(
-                "The manager applied the Service, but its policy assessment could not be saved."
-                    .into(),
-            );
-        }
         warnings.extend(response.warnings);
         let observed = agent
             .inspect_managed_swarm_service(&response.service_id, cancellation)

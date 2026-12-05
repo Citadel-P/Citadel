@@ -13,5 +13,4 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0011", name: "dashboards", file: "0011_dashboards.sql", sql: include_str!("0011_dashboards.sql"), transactional: true },
     EmbeddedMigration { id: "0012", name: "default_ui_radius", file: "0012_default_ui_radius.sql", sql: include_str!("0012_default_ui_radius.sql"), transactional: true },
     EmbeddedMigration { id: "0013", name: "platform_security", file: "0013_platform_security.sql", sql: include_str!("0013_platform_security.sql"), transactional: true },
-    EmbeddedMigration { id: "0014", name: "container_policy_findings", file: "0014_container_policy_findings.sql", sql: include_str!("0014_container_policy_findings.sql"), transactional: true },
 ];

@@ -93,6 +93,7 @@ export const ResourceTabs = <T extends RequiredFormFields>({
               className={resourceTabTriggerClassName}>
               {tab.Icon && <tab.Icon aria-hidden="true" />}
               {tab.label}
+              {tab.Count && <tab.Count resource={resource} />}
             </TabsTrigger>
           ))}
         </TabsList>

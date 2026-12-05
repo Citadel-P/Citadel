@@ -183,6 +183,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Start",
         ))
@@ -357,6 +358,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Pause",
         ))
@@ -367,6 +369,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ContainerIds {
                 ids: vec![id.clone()],
+                ..Default::default()
             },
             "/citadel.containers.v1.ContainerService/Unpause",
         ))

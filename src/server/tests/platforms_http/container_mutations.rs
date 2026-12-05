@@ -1282,6 +1282,7 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
                         CheckAdmissionResponse {
                             decisions: vec![ContainerAdmissionDecision {
                                 id: target.id.clone(),
+                                grant_deadline_ms: Some(i64::MAX),
                                 ..Default::default()
                             }],
                         }
@@ -1309,12 +1310,17 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
                                 (Some(false), Some(true), Some(false))
                             );
                         } else {
-                            assert_eq!(
-                                ContainerIds::decode(command.payload.as_slice())
-                                    .unwrap()
-                                    .ids,
-                                ["container-1"]
-                            );
+                            let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
+                            assert_eq!(request.ids, ["container-1"]);
+                            let expected = if matches!(route, "start" | "restart" | "unpause") {
+                                std::collections::HashMap::from([(
+                                    "container-1".to_owned(),
+                                    i64::MAX,
+                                )])
+                            } else {
+                                Default::default()
+                            };
+                            assert_eq!(request.grant_deadlines_ms, expected);
                         }
                         session.complete(command_id, true);
                     } else if step == 1 {

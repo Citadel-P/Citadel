@@ -11,8 +11,8 @@ service SwarmService {
   rpc UpdateNode (UpdateSwarmNodeRequest) returns (google.protobuf.Empty);
   rpc ListServices (ListSwarmServicesRequest) returns (ListSwarmServicesResponse);
   rpc InspectService (InspectSwarmServiceRequest) returns (SwarmServiceMessage);
-  rpc CreateServiceWithAdmission (CreateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
-  rpc UpdateServiceWithAdmission (UpdateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
+  rpc PrepareOrCreateService (CreateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
+  rpc PrepareOrUpdateService (UpdateManagedSwarmServiceRequest) returns (SwarmServiceMutationResponse);
   rpc RestartService (RestartSwarmServiceRequest) returns (google.protobuf.Empty);
   rpc DeleteService (DeleteManagedSwarmServiceRequest) returns (google.protobuf.Empty);
   rpc GetServiceLogs (SwarmLogsRequest) returns (SwarmLogsResponse);
@@ -185,6 +185,7 @@ message CreateManagedSwarmServiceRequest {
   map<string, string> labels = 4;
   string registryAuth = 5;
   string workloadAdmissionJson = 6;
+  PreparedSwarmAdmission prepared = 7;
 }
 
 message UpdateManagedSwarmServiceRequest {
@@ -195,16 +196,23 @@ message UpdateManagedSwarmServiceRequest {
   map<string, string> labels = 5;
   string registryAuth = 6;
   string workloadAdmissionJson = 7;
+  PreparedSwarmAdmission prepared = 8;
 }
 
 message DeleteManagedSwarmServiceRequest { string operationId = 1; string serviceId = 2; }
 message RestartSwarmServiceRequest { string serviceId = 1; }
+message PreparedSwarmAdmission {
+  string targetHash = 1;
+  optional int64 forceUpdate = 2;
+  repeated string findings = 3;
+  repeated string notices = 4;
+}
 message SwarmServiceMutationResponse {
   string serviceId = 1;
   repeated string warnings = 2;
-  optional bool admissionAccepted = 3;
-  repeated string admissionFindings = 4;
-  repeated string admissionNotices = 5;
+  reserved 3, 4, 5;
+  PreparedSwarmAdmission prepared = 6;
+  optional string policyDenial = 7;
 }
 message SwarmResourceCreateResponse { string resourceId = 1; }
 

@@ -291,6 +291,7 @@ impl StackRuntime for CompletingStackRuntime {
                 .map(|c| c.docker_container_id)
                 .collect();
             Ok(citadel_stacks::AppliedStackContainers {
+                service_mounts: vec![],
                 applied: observed.clone(),
                 observed,
             })
@@ -340,6 +341,7 @@ impl StackRuntime for CompletingStackRuntime {
         _platform_id: Uuid,
         _stack_id: Uuid,
         _actor: Uuid,
+        _operation: Uuid,
         _drifts: &'a [citadel_stacks::StackDrift],
         policy: &'a citadel_stacks::StackDriftPolicy,
         _cancellation: &'a CancellationToken,

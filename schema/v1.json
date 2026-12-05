@@ -17626,6 +17626,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "mixedRevisions": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -17652,6 +17655,7 @@
           "resourceType",
           "name",
           "revision",
+          "mixedRevisions",
           "evaluatedAt",
           "reasons"
         ],

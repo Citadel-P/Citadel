@@ -173,6 +173,12 @@ pub trait StackRepository: Send + Sync {
         message: &'a str,
         unknown: bool,
     ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn expire_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
     fn stale_apply_claims(
         &self,
         started_before: i64,
@@ -208,12 +214,18 @@ pub trait StackRepository: Send + Sync {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
-        evaluated_operation: Option<Uuid>,
+        outcome: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn release_state<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
         rejection: Option<crate::StackStateRejection<'a>>,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn settle_repair<'a>(
+        &'a self,
+        stack: Uuid,
+        operation: Uuid,
+        outcome: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn stale_state_claims(
         &self,

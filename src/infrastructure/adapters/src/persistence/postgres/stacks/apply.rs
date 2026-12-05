@@ -71,7 +71,8 @@ impl PostgresStackRepository {
                 }
                 webhooks::claim(&mut tx, job_id, id, current_release, &spec).await?;
             }
-            let mut platform_id: Uuid = row.try_get("platformid").map_err(storage)?;
+            let current_platform: Uuid = row.try_get("platformid").map_err(storage)?;
+            let mut platform_id = current_platform;
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
             let status = row
@@ -177,6 +178,14 @@ impl PostgresStackRepository {
                 }
                 options.service_names.sort_unstable();
                 options.service_names.dedup();
+            }
+            // Rollback can change the platform without passing through the Stack edit path.
+            if platform_id != current_platform {
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]' WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
             }
             let now = Utc::now().timestamp();
             sqlx::query("UPDATE stacks SET applyfindings='{}',healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,rowversion=rowversion+1 WHERE id=$1")
@@ -295,12 +304,13 @@ impl PostgresStackRepository {
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=$4 WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts) WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(claim.spec.to_storage_value()?)
                 .bind(claim.platform_id)
-                .bind(container_ids.map(|c| c.applied.as_slice()).unwrap_or_default())
+                .bind(container_ids.map(|c| c.applied.as_slice()))
+                .bind(container_ids.map(|c| sqlx::types::Json(&c.service_mounts)))
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -403,10 +413,11 @@ impl PostgresStackRepository {
         actor: ActorId,
         claim: &'a StackOperationClaim,
         message: &'a str,
-        unknown: bool,
+        status: StackReleaseStatus,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
-            let status = if unknown { "Applying" } else { "Failed" };
+            let unknown = status == StackReleaseStatus::Applying;
+            let status = status.as_str();
             let control = if unknown { "Processing" } else { "Idle" };
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let row = sqlx::query("SELECT s.description,s.stacksource,s.driftpolicy,s.applyfindings,r.version FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Processing' FOR NO KEY UPDATE OF s")

@@ -47,6 +47,27 @@ fn unreadable() -> StackError {
     )
 }
 
+/// Docker list responses and Agent summaries describe the same attachment using different key casing.
+pub fn swarm_volume_mount(
+    service: &str,
+    service_id: Option<&String>,
+    node_id: Option<&String>,
+    mount: &serde_json::Value,
+) -> Option<citadel_platforms::security::SwarmVolumeMount> {
+    let field = |docker: &str, agent: &str| mount.get(docker).or_else(|| mount.get(agent));
+    if field("Type", "type")?.as_str()? != "volume" {
+        return None;
+    }
+    Some(citadel_platforms::security::SwarmVolumeMount {
+        service: service.to_owned(),
+        service_id: service_id.filter(|id| !id.is_empty())?.clone(),
+        node_id: node_id.filter(|id| !id.is_empty())?.clone(),
+        volume: field("Name", "name")?.as_str()?.to_owned(),
+        destination: field("Destination", "destination")?.as_str()?.to_owned(),
+        writable: field("RW", "rw")?.as_bool()?,
+    })
+}
+
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
@@ -110,7 +131,7 @@ pub(super) async fn check_rendered(
     let mut referenced = BTreeMap::new();
     let mut previous_mounts = Vec::new();
     if let Some(previous) = &runtime.admission.stack_storage
-        && !previous.container_ids.is_empty()
+        && (!previous.container_ids.is_empty() || !previous.service_mounts.is_empty())
     {
         let mut stateful_services = project
             .services
@@ -155,9 +176,12 @@ pub(super) async fn check_rendered(
                 result = runtime.client.list_containers_filtered(!swarm, Some(&filters)) => result.map_err(|_| StackError::Validation("Could not verify the Stack's existing volume attachments.".into()))?,
             };
             let trusted: std::collections::BTreeSet<_> = previous.container_ids.iter().collect();
+            let verified_mounts: std::collections::BTreeSet<_> =
+                previous.service_mounts.iter().collect();
             let prefix = format!("{}_", runtime.project_name);
             for c in containers {
-                if !trusted.contains(&c.id)
+                if (swarm && c.state != "running")
+                    || (!swarm && !trusted.contains(&c.id))
                     || c.labels.get(namespace) != Some(&runtime.project_name)
                     || c.labels.get("com.citadel.stack-id") != Some(&stack_id)
                 {
@@ -188,6 +212,18 @@ pub(super) async fn check_rendered(
                         m["Destination"].as_str(),
                         m["RW"].as_bool(),
                     ) {
+                        if swarm
+                            && !trusted.contains(&c.id)
+                            && !swarm_volume_mount(
+                                service,
+                                c.labels.get("com.docker.swarm.service.id"),
+                                c.labels.get("com.docker.swarm.node.id"),
+                                m,
+                            )
+                            .is_some_and(|mount| verified_mounts.contains(&mount))
+                        {
+                            continue;
+                        }
                         previous_mounts.push((
                             service.to_owned(),
                             name.to_owned(),
@@ -571,6 +607,42 @@ pub fn exposes_socket(source: &str, endpoint: &DockerEndpoint) -> Result<bool, S
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn swarm_volume_evidence_identifies_the_attachment_across_task_replacement() {
+        let service = "service-1".to_string();
+        let node = "node-1".to_string();
+        let docker = json!({"Type":"volume","Name":"project_data","Destination":"/data","RW":true});
+        let agent = json!({"type":"volume","name":"project_data","destination":"/data","rw":true});
+        let identity = |mount: &serde_json::Value| {
+            swarm_volume_mount("worker", Some(&service), Some(&node), mount)
+        };
+        let verified = identity(&docker).unwrap();
+        assert_eq!(identity(&agent), Some(verified.clone()));
+        for (field, value) in [
+            ("rw", json!(false)),
+            ("name", json!("other")),
+            ("destination", json!("/other")),
+            ("rw", json!(null)),
+        ] {
+            let mut changed = agent.clone();
+            changed[field] = value;
+            assert_ne!(identity(&changed).as_ref(), Some(&verified));
+        }
+        let other = "other".to_string();
+        let empty = String::new();
+        assert!(swarm_volume_mount("worker", Some(&service), Some(&empty), &agent).is_none());
+        for (s, n) in [
+            (Some(&service), Some(&other)),
+            (Some(&other), Some(&node)),
+            (Some(&service), None),
+        ] {
+            assert_ne!(
+                swarm_volume_mount("worker", s, n, &agent).as_ref(),
+                Some(&verified)
+            );
+        }
+    }
 
     #[test]
     fn checks_external_objects_attached_to_the_selected_service() {

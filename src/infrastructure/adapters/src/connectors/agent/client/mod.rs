@@ -185,10 +185,8 @@ const LIST_SWARM_TASKS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListTasks"
 const LIST_SWARM_CONFIGS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListConfigs";
 const LIST_SWARM_SECRETS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListSecrets";
 const INSPECT_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/InspectService";
-const CREATE_SWARM_SERVICE_METHOD: &str =
-    "/citadel.swarm.v1.SwarmService/CreateServiceWithAdmission";
-const UPDATE_SWARM_SERVICE_METHOD: &str =
-    "/citadel.swarm.v1.SwarmService/UpdateServiceWithAdmission";
+const CREATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/PrepareOrCreateService";
+const UPDATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/PrepareOrUpdateService";
 const DELETE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/DeleteService";
 const STREAM_PLATFORM_STATS_METHOD: &str =
     "/citadel.platforms.v1.PlatformService/StreamPlatformStats";
@@ -1041,6 +1039,16 @@ impl AgentClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
+        self.change_containers_state_before(ids, action, Default::default(), cancellation)
+            .await
+    }
+    pub async fn change_containers_state_before(
+        &self,
+        ids: &[String],
+        action: AgentContainerAction,
+        grant_deadlines_ms: std::collections::HashMap<String, i64>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
         if ids.is_empty()
             || ids.len() > 1_000
             || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
@@ -1069,9 +1077,14 @@ impl AgentClient {
         let timeout = self
             .operation_timeout
             .saturating_add(Duration::from_secs(grace_seconds * ids.len() as u64));
-        let request =
-            self.signer
-                .sign(ContainerIds { ids: ids.to_vec() }, method, Some(timeout))?;
+        let request = self.signer.sign(
+            ContainerIds {
+                ids: ids.to_vec(),
+                grant_deadlines_ms,
+            },
+            method,
+            Some(timeout),
+        )?;
         let mut client = self.container_client();
         tokio::select! {
             biased;
@@ -1406,7 +1419,7 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.create_service_with_admission(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.prepare_or_create_service(request)) => {
                 result.map_err(|_| timeout_error("creating a Swarm Service through the Agent"))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
@@ -1428,7 +1441,7 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.update_service_with_admission(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.prepare_or_update_service(request)) => {
                 result.map_err(|_| timeout_error("updating a Swarm Service through the Agent"))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
@@ -2644,7 +2657,7 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
     };
     RuntimeContainerSummary {
         health: value.health_observation.map(citadel_docker::container_health_wire::from_wire),
-        mounts: value.mounts_observed.then(|| serde_json::json!(value.mounts.iter().map(|m| serde_json::json!({"type":m.r#type,"name":m.name,"source":m.source,"destination":m.destination})).collect::<Vec<_>>())),
+        mounts: value.mounts_observed.then(|| serde_json::json!(value.mounts.iter().map(|m| serde_json::json!({"type":m.r#type,"name":m.name,"source":m.source,"destination":m.destination,"rw":m.r_w})).collect::<Vec<_>>())),
         id: value.id,
         name: value.name.trim_start_matches('/').to_owned(),
         image: value.image,

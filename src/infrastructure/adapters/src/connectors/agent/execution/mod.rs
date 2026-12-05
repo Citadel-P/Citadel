@@ -427,7 +427,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceCreateWithAdmission,
+                    EdgeCommandKind::SwarmServicePrepareOrCreate,
                     request,
                     cancellation,
                 )
@@ -453,7 +453,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceUpdateWithAdmission,
+                    EdgeCommandKind::SwarmServicePrepareOrUpdate,
                     request,
                     cancellation,
                 )
@@ -723,10 +723,20 @@ impl AgentExecutionClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
+        self.change_containers_state_before(ids, action, Default::default(), cancellation)
+            .await
+    }
+    pub async fn change_containers_state_before(
+        &self,
+        ids: &[String],
+        action: AgentContainerAction,
+        grant_deadlines_ms: std::collections::HashMap<String, i64>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
         match self {
             Self::Direct(client) => {
                 client
-                    .change_containers_state(ids, action, cancellation)
+                    .change_containers_state_before(ids, action, grant_deadlines_ms, cancellation)
                     .await
             }
             Self::Edge(session) => {
@@ -740,7 +750,10 @@ impl AgentExecutionClient {
                 unary(
                     session,
                     kind,
-                    ContainerIds { ids: ids.to_vec() },
+                    ContainerIds {
+                        ids: ids.to_vec(),
+                        grant_deadlines_ms,
+                    },
                     cancellation,
                 )
                 .await

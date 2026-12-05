@@ -249,7 +249,25 @@ impl StackRepository for PostgresStackRepository {
         message: &'a str,
         unknown: bool,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.fail_apply_impl(actor, claim, message, unknown)
+        self.fail_apply_impl(
+            actor,
+            claim,
+            message,
+            if unknown {
+                StackReleaseStatus::Applying
+            } else {
+                StackReleaseStatus::Failed
+            },
+        )
+    }
+
+    fn expire_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        self.fail_apply_impl(actor, claim, message, StackReleaseStatus::Unknown)
     }
 
     fn stale_apply_claims(
@@ -305,9 +323,9 @@ impl StackRepository for PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
-        evaluated_operation: Option<Uuid>,
+        outcome: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.complete_state_impl(actor, claim, status, container_ids, evaluated_operation)
+        self.complete_state_impl(actor, claim, status, container_ids, outcome)
     }
 
     fn release_state<'a>(
@@ -316,6 +334,26 @@ impl StackRepository for PostgresStackRepository {
         rejection: Option<citadel_stacks::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         self.release_state_impl(claims, rejection)
+    }
+
+    fn settle_repair<'a>(
+        &'a self,
+        stack: Uuid,
+        operation: Uuid,
+        outcome: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            crate::persistence::postgres::activities::store::record_policy_outcome(
+                &mut tx,
+                &[stack],
+                operation,
+                outcome,
+            )
+            .await
+            .map_err(storage)?;
+            tx.commit().await.map_err(storage)
+        })
     }
 
     fn stale_state_claims(

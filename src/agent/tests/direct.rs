@@ -607,6 +607,7 @@ async fn request_deadline_interrupts_docker_and_releases_the_call() {
         &host.id,
         ContainerIds {
             ids: vec!["slow".into()],
+            ..Default::default()
         },
         "/citadel.containers.v1.ContainerService/Start",
         [41; 16],
@@ -674,7 +675,7 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         replicas: Some(0),
         ..Default::default()
     };
-    let r = CreateManagedSwarmServiceRequest {
+    let mut r = CreateManagedSwarmServiceRequest {
         workload_admission_json: serde_json::to_string(
             &citadel_platforms::security::WorkloadAdmission::default(),
         )
@@ -684,11 +685,23 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         registry_auth: "fixture-auth".into(),
         ..Default::default()
     };
+    r.prepared = client
+        .prepare_or_create_service(signed(
+            &host.id,
+            r.clone(),
+            "/citadel.swarm.v1.SwarmService/PrepareOrCreateService",
+            [71; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .prepared;
+    assert!(r.prepared.is_some());
     let created = client
-        .create_service_with_admission(signed(
+        .prepare_or_create_service(signed(
             &host.id,
             r,
-            "/citadel.swarm.v1.SwarmService/CreateServiceWithAdmission",
+            "/citadel.swarm.v1.SwarmService/PrepareOrCreateService",
             [61; 16],
         ))
         .await
@@ -696,7 +709,7 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         .into_inner();
     assert_eq!(created.service_id, "service");
     assert_eq!(created.warnings, vec!["fixture warning"]);
-    let r = UpdateManagedSwarmServiceRequest {
+    let mut r = UpdateManagedSwarmServiceRequest {
         workload_admission_json: serde_json::to_string(
             &citadel_platforms::security::WorkloadAdmission::default(),
         )
@@ -707,11 +720,23 @@ async fn swarm_mutations_forward_registry_auth_and_preserve_unknown_live_fields(
         registry_auth: "fixture-auth".into(),
         ..Default::default()
     };
+    r.prepared = client
+        .prepare_or_update_service(signed(
+            &host.id,
+            r.clone(),
+            "/citadel.swarm.v1.SwarmService/PrepareOrUpdateService",
+            [72; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .prepared;
+    assert!(r.prepared.is_some());
     client
-        .update_service_with_admission(signed(
+        .prepare_or_update_service(signed(
             &host.id,
             r,
-            "/citadel.swarm.v1.SwarmService/UpdateServiceWithAdmission",
+            "/citadel.swarm.v1.SwarmService/PrepareOrUpdateService",
             [62; 16],
         ))
         .await
@@ -776,6 +801,7 @@ async fn container_batch_attempts_each_id_and_reports_partial_failure() {
     let mut client = container_service_client::ContainerServiceClient::new(host.channel().await);
     let request = ContainerIds {
         ids: vec!["missing".into(), "created-container".into()],
+        ..Default::default()
     };
     let error = client
         .start(signed(

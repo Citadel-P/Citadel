@@ -85,7 +85,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .await
         .unwrap();
     assert_eq!(remaining, ["worker finding"]);
-    assert_eq!(requests.0, [request]);
+    assert_eq!(requests.0.as_slice(), std::slice::from_ref(&request));
     assert!(!complete);
     sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
         .bind(platform)
@@ -131,8 +131,21 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
             .findings(platform, citadel_primitives::ActorId::new(actor), true)
             .await
             .unwrap();
+        let Json(requests) = sqlx::query_scalar::<_, Json<Vec<HostRequest>>>(
+            "SELECT hostrequests FROM workloadassessments WHERE stackid=$1",
+        )
+        .bind(stack)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if offset == 2 {
+            assert_eq!(requests.as_slice(), std::slice::from_ref(&request));
+        } else {
+            assert!(requests.is_empty());
+        }
         match offset {
             2 => {
+                assert!(report.items[0].mixed_revisions);
                 assert_eq!(report.items[0].revision, 0);
                 assert_eq!(
                     report.items[0].reasons,
@@ -140,6 +153,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
                 );
             }
             3 => {
+                assert!(!report.items[0].mixed_revisions);
                 assert_eq!(report.items[0].revision, 1);
                 assert_eq!(report.items[0].reasons, ["new api finding"]);
             }

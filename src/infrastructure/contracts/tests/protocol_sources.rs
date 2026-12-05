@@ -21,7 +21,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "50bef11019c05f14f257b17b4b4a9f42eb1b0c62e05f15c6043675536ccf6e35",
+            "6a74cd27a3c604bd740323cb885f9db2b4c21fb297240bea32cf4583bb7e3a61",
         ),
         (
             "shared_models.proto",
@@ -36,7 +36,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "2843750677cbae550c1121c00f788300ed05f9771e81119b9c20e2ab7599664f",
+            "bd7ecd14dabfa2b3ff0cb0ebbe6aa1d7e9ace5d6a307636eddc800b538d63e97",
         ),
         (
             "deployment_service.proto",
@@ -66,7 +66,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "5f602d8fe66225180fdffdaecb0e62b4803371ebfde36de03123711f1f680ecb",
+            "b526f51dc0d4085c7c64c49b8dfb28d5ed7de54ef2141c3aa1d0965a59cf1617",
         ),
     ];
     for (name, source, expected) in sources {
@@ -99,6 +99,12 @@ fn missing_platform_security_observations_do_not_imply_successful_checks() {
     assert!(container.admission_findings.is_empty());
     assert_eq!(EdgeCommandKind::PlatformRefreshHostUpdates as i32, 123);
     assert!(EdgeCommandKind::try_from(80).is_err());
+    for retired in [126, 127] {
+        assert!(EdgeCommandKind::try_from(retired).is_err());
+    }
+    assert_eq!(EdgeCommandKind::ContainerStart as i32, 14);
+    assert_eq!(EdgeCommandKind::ContainerUnpause as i32, 17);
+    assert_eq!(EdgeCommandKind::ContainerRestart as i32, 18);
     assert_eq!(EdgeCommandKind::DeploymentApplyWithAdmission as i32, 129);
     assert_eq!(EdgeCommandKind::DeploymentVerifyAdmission as i32, 130);
 }

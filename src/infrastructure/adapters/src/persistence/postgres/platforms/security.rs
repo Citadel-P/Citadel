@@ -129,7 +129,7 @@ pub(crate) async fn record_workload_check(
         ARRAY(SELECT reason FROM unnest(EXCLUDED.findings || ARRAY(SELECT old_reason FROM unnest(workloadassessments.findings) AS old_reason
                CROSS JOIN LATERAL (SELECT workloadassessments.findingservices->old_reason AS scope) meta
                WHERE (COALESCE(scope->>'service',scope->>0)=ANY($8)) IS NOT TRUE)) WITH ORDINALITY AS r(reason,pos)
-              GROUP BY reason ORDER BY min(pos) LIMIT 64) END,hostrequests=CASE WHEN EXCLUDED.complete OR workloadassessments.policyrevision<>EXCLUDED.policyrevision
+              GROUP BY reason ORDER BY min(pos) LIMIT 64) END,hostrequests=CASE WHEN EXCLUDED.complete
         OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.hostrequests ELSE
         EXCLUDED.hostrequests || COALESCE((SELECT jsonb_agg(req ORDER BY pos)
           FROM jsonb_array_elements(workloadassessments.hostrequests) WITH ORDINALITY AS old(req,pos)
@@ -280,6 +280,7 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
                     },
                     name: row.try_get("name").map_err(storage)?,
                     revision: row.try_get("policyrevision").map_err(storage)?,
+                    mixed_revisions: row.try_get("mixed_revisions").map_err(storage)?,
                     evaluated_at: row.try_get("evaluatedat").map_err(storage)?,
                     reasons: row.try_get("findings").map_err(storage)?,
                 });

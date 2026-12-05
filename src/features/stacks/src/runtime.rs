@@ -66,6 +66,7 @@ pub trait StackRuntime: Send + Sync {
         platform_id: Uuid,
         stack_id: Uuid,
         actor: uuid::Uuid,
+        operation: Uuid,
         drifts: &'a [StackDrift],
         policy: &'a crate::StackDriftPolicy,
         cancellation: &'a CancellationToken,

@@ -4,7 +4,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
 import { LimitExceptions } from './limit-exceptions';
-import { PlatformSecurityTab, PlatformProtectionSummary } from './platform-security';
+import { PlatformSecurityCount, PlatformSecurityTab, PlatformProtectionSummary } from './platform-security';
 
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
 
@@ -73,7 +73,6 @@ it('displays every protection and keeps edits in a discardable draft', async () 
   await user.click(screen.getByRole('radio', { name: 'Strict' }));
   expect(screen.getByRole('switch', { name: 'Require a non-root user' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Require a read-only root filesystem' })).toBeChecked();
-  expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '1');
   expect(await screen.findByText('Awaiting a full check against the current policy for 2 workloads.')).toBeVisible();
 });
 
@@ -163,4 +162,45 @@ it('lists active workloads and manages the selected workload inside a dialog', a
   expect(await dialog.findByText('No exceptions for this workload.')).toBeVisible();
   await user.click(dialog.getByRole('button', { name: 'Done' }));
   expect(await screen.findByText('No workloads have active exceptions.')).toBeVisible();
+});
+
+it('counts workloads with policy findings for the Security tab', async () => {
+  const finding = { resourceType: 'Deployment', name: 'web', revision: 1, evaluatedAt: '2026-01-01T00:00:00Z' };
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security/findings', () =>
+      HttpResponse.json({
+        items: [
+          { ...finding, resourceId: 'a', reasons: ['Privileged mode is enabled.'] },
+          { ...finding, resourceId: 'b', reasons: ['Privileged mode is enabled.'] },
+        ],
+        unevaluated: 0,
+        truncated: false,
+      }),
+    ),
+  );
+  renderCitadel(<PlatformSecurityCount resource={{ id: 'docker-1' } as PlatformView} />);
+  expect(await screen.findByText('2')).toHaveTextContent('2 workloads with policy findings');
+});
+
+it('labels findings retained from different policy revisions', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.get(security + '/findings', () =>
+      HttpResponse.json({
+        items: [{
+          resourceId: 'stack', resourceType: 'Stack', name: 'API and worker', revision: 0,
+          mixedRevisions: true, evaluatedAt: '2026-12-01T10:00:00Z', reasons: ['API finding', 'Worker finding'],
+        }],
+        unevaluated: 1,
+      }),
+    ),
+  );
+  renderCitadel(<PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />);
+  expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
+  expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
+  expect(screen.queryByText('Checked at revision 0')).toBeNull();
 });

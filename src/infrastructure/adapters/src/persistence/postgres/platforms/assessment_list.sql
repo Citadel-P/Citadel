@@ -22,7 +22,7 @@
 ))
 ), runtime_findings AS (
     SELECT COALESCE(f.deploymentid,f.stackid) AS id, CASE WHEN f.stackid IS NULL THEN 1 ELSE 2 END AS kind,
-           min(f.policyrevision) AS policyrevision, max(f.evaluatedat) AS evaluatedat, array_agg(DISTINCT message ORDER BY message) AS findings
+           min(f.policyrevision) AS oldest, max(f.policyrevision) AS newest, max(f.evaluatedat) AS evaluatedat, array_agg(DISTINCT message ORDER BY message) AS findings
     FROM containerpolicyfindings f
     JOIN containers c ON c.id=f.containerid AND c.platformid=f.platformid AND c.dockercontainerid=f.dockercontainerid
         AND c.deploymentid IS NOT DISTINCT FROM f.deploymentid AND c.stackid IS NOT DISTINCT FROM f.stackid
@@ -31,11 +31,16 @@
     WHERE f.platformid=$2 GROUP BY 1,2
 ), current_findings AS (
     SELECT v.id,v.name,v.kind,
-           LEAST(CASE WHEN cardinality(v.findings)>0 THEN v.policyrevision END,r.policyrevision,
-                 (SELECT min((v.findingservices->reason->>'revision')::bigint) FROM unnest(v.findings) AS reason)) AS policyrevision,
+           LEAST(w.oldest,r.oldest) AS policyrevision,
+           LEAST(w.oldest,r.oldest) <> GREATEST(w.newest,r.newest) AS mixed_revisions,
            GREATEST(CASE WHEN cardinality(v.findings)>0 THEN v.evaluatedat END,r.evaluatedat) AS evaluatedat,v.complete,
            ARRAY(SELECT DISTINCT reason FROM unnest(v.findings || r.findings) AS reason ORDER BY reason LIMIT 64) AS findings
     FROM visible v LEFT JOIN runtime_findings r ON r.kind=v.kind AND r.id=v.id
+    CROSS JOIN LATERAL (
+        SELECT min(revision) AS oldest, max(revision) AS newest
+        FROM (SELECT COALESCE((v.findingservices->reason->>'revision')::bigint,v.policyrevision) AS revision
+              FROM unnest(v.findings) AS reason) scoped
+    ) w
 )
 SELECT counts.unevaluated, findings.*
 FROM (SELECT count(*) FILTER (WHERE complete IS NOT TRUE OR policyrevision IS DISTINCT FROM (SELECT policyrevision FROM platforms WHERE id=$2)) AS unevaluated FROM visible) counts

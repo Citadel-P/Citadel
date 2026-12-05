@@ -158,6 +158,7 @@ pub struct StackStateRejection<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackStateClaim {
+    pub operation_id: Option<Uuid>,
     pub stack_id: Uuid,
     pub release_id: Uuid,
     pub platform_id: Uuid,
@@ -225,6 +226,7 @@ pub struct StackRuntimeContainer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedStackContainers {
+    pub service_mounts: Vec<citadel_platforms::security::SwarmVolumeMount>,
     pub observed: Vec<String>,
     pub applied: Vec<String>,
 }

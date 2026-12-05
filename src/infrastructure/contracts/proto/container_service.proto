@@ -86,6 +86,7 @@ message StreamLogsMessage {
 
 message ContainerIds {
     repeated string ids = 1;
+    map<string, int64> grant_deadlines_ms = 2;
 }
 
 message ContainersActionReply {

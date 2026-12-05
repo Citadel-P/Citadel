@@ -48,6 +48,7 @@ pub struct PlatformFinding {
     pub(crate) resource_type: String,
     pub(crate) name: String,
     pub(crate) revision: i64,
+    pub(crate) mixed_revisions: bool,
     pub(crate) evaluated_at: chrono::DateTime<chrono::Utc>,
     pub(crate) reasons: Vec<String>,
 }
@@ -85,6 +86,7 @@ impl From<WorkloadFinding> for PlatformFinding {
             resource_type: format!("{:?}", row.resource_type),
             name: row.name,
             revision: row.revision,
+            mixed_revisions: row.mixed_revisions,
             evaluated_at: row.evaluated_at,
             reasons: row.reasons,
         }

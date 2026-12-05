@@ -80,7 +80,10 @@ impl StackService {
             .claim_state(actor, administrator, &ids, action)
             .await?;
         let cancellation = self.shutdown.child_token();
-        let operation_id = Uuid::now_v7();
+        let operation_id = claims
+            .first()
+            .and_then(|claim| claim.operation_id)
+            .ok_or_else(|| StackError::Conflict("The Stack operation claim is missing.".into()))?;
         let mut members = Vec::with_capacity(claims.len());
         for claim in &claims {
             let result = tokio::time::timeout(
@@ -129,7 +132,7 @@ impl StackService {
                             claim,
                             state_action_status(action),
                             &container_ids,
-                            (!members[index].findings.is_empty()).then_some(operation_id),
+                            "Command completed",
                         )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateChanged");

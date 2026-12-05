@@ -7,8 +7,8 @@ pub(crate) async fn storage_continuity(
     pool: &PgPool,
     claim: &citadel_stacks::StackOperationClaim,
 ) -> Result<citadel_platforms::security::StackStorageContinuity, StackError> {
-    let container_ids = sqlx::query_scalar(
-        "SELECT s.lastappliedcontainers FROM stacks s
+    let (container_ids, sqlx::types::Json(service_mounts)) = sqlx::query_as(
+        "SELECT s.lastappliedcontainers,s.appliedservicemounts FROM stacks s
          JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.stackid=s.id
          WHERE s.id=$1 AND r.id=$2 AND r.platformid=$3 AND s.rowversion=$4
            AND s.controlstate='Processing' AND r.status='Applying'",
@@ -24,6 +24,7 @@ pub(crate) async fn storage_continuity(
     Ok(citadel_platforms::security::StackStorageContinuity {
         stack_id: claim.stack_id,
         container_ids,
+        service_mounts,
     })
 }
 

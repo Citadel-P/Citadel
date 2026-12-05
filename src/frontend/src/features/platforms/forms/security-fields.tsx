@@ -1,20 +1,23 @@
 import { useId, type ReactNode } from 'react';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 
 export function SecurityRuleRow({
   label,
   description,
+  className,
   children,
 }: {
   label: string;
   description?: string;
+  className?: string;
   children: (id: string, descriptionId?: string) => ReactNode;
 }) {
   const id = useId();
   return (
-    <div className="flex min-h-10 items-center justify-between gap-3 py-1.5">
+    <div className={cn('flex min-h-10 items-center justify-between gap-3 py-1.5', className)}>
       <div className="min-w-0">
-        <label htmlFor={id} className="text-sm">
+        <label htmlFor={id} className="text-sm font-medium">
           {label}
         </label>
         {description && (
