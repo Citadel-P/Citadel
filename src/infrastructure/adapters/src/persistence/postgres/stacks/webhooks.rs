@@ -54,14 +54,14 @@ impl PostgresStackRepository {
         else {
             return Err(StackError::NotFound);
         };
-        // A delivery without a revision may refer to a newer branch head. Only unstarted
-        // work can cover it; a retry or executing job may have already resolved its source.
+        // A delivery without a revision may refer to a newer branch head. It always
+        // replaces queued work, so a branch check already in progress can settle only
+        // the row it observed and never a later receipt.
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(
             SELECT 1 FROM stackwebhookdeployqueue
             WHERE stackid=$1 AND expectedspecfingerprint=$2 AND status IN ('Queued','Processing')
-              AND lower(dispatchedcommitsha) IS NOT DISTINCT FROM lower($3)
-              AND ($3::text IS NOT NULL OR (status='Queued' AND attempts=0)))",
+              AND $3::text IS NOT NULL AND lower(dispatchedcommitsha)=lower($3))",
         )
         .bind(expected.id)
         .bind(&fingerprint)
@@ -184,15 +184,29 @@ pub(super) async fn settle_redundant(
     head: &str,
 ) -> Result<bool, StackError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    // Enqueue and the Apply claim lock the Stack before its queue rows; keep that order.
+    let locked = sqlx::query(
+        "SELECT s.id FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+         WHERE s.id=(SELECT stackid FROM stackwebhookdeployqueue WHERE id=$1)
+         FOR NO KEY UPDATE OF s,r",
+    )
+    .bind(job)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(storage)?;
+    if locked.is_none() {
+        return Ok(false);
+    }
     let Some(row) = sqlx::query(
         "SELECT q.expectedspecfingerprint,s.healthappliedspec,s.healthappliedplatformid,r.platformid
          FROM stackwebhookdeployqueue q
          JOIN stacks s ON s.id=q.stackid
          JOIN stackreleases r ON r.id=s.currentstackreleaseid
-         WHERE q.id=$1 AND q.status='Queued' AND q.attempts=0 AND q.dispatchedcommitsha IS NULL
+         WHERE q.id=$1 AND q.status='Queued' AND q.dispatchedcommitsha IS NULL
+           AND q.resolvedcommitsha IS NULL
            AND q.expectedstackreleaseid=s.currentstackreleaseid AND s.controlstate='Idle'
            AND lower(s.lastappliedgitcommitsha)=lower($2)
-         FOR UPDATE OF q FOR NO KEY UPDATE OF s",
+         FOR UPDATE OF q",
     )
     .bind(job)
     .bind(head)
@@ -229,12 +243,36 @@ pub(super) async fn settle_redundant(
     Ok(true)
 }
 
+pub(super) async fn defer(pool: &PgPool, job: Uuid, error: &str) -> Result<(), StackError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    sqlx::query(
+        "UPDATE stackwebhookdeployqueue
+         SET attempts=attempts+1,lasterror=$2,
+             availableat=now()+make_interval(secs => 5 * power(2,attempts)::integer)
+         WHERE id=$1 AND status='Queued' AND dispatchedcommitsha IS NULL AND resolvedcommitsha IS NULL",
+    )
+    .bind(job)
+    .bind(error)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage)?;
+    sqlx::query(
+        "DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status='Queued' AND attempts>=3",
+    )
+    .bind(job)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage)?;
+    tx.commit().await.map_err(storage)?;
+    Ok(())
+}
+
 pub(super) fn ready(
     pool: &PgPool,
     limit: i64,
 ) -> BoxFuture<'_, Result<Vec<StackWebhookJob>, StackError>> {
     Box::pin(async move {
-        sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.attempts=0 AND q.dispatchedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid WHERE q.status='Queued' AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
+        sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.dispatchedcommitsha IS NULL AND q.resolvedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid WHERE q.status='Queued' AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
             .bind(limit.clamp(1,100)).fetch_all(pool).await.map_err(storage)?.into_iter()
             .map(|row| {
                 let unresolved: bool = row.try_get("unresolved").map_err(storage)?;

@@ -52,7 +52,7 @@ Workload Activities retain past operation details. **Platform → Security → P
 
 ## Workload resource exceptions
 
-CPU and memory restrictions start off. To enable them, turn on **Restrict resource limits** and enter at least one maximum. A maximum must be at least 0.01 CPU or 6 MiB. On standalone Docker, it cannot exceed the host's CPU count or memory. Each configured maximum applies per container or Swarm replica. For example, with a 2 GiB ceiling, a workload with a 512 MiB hard limit can run. A workload with only a memory reservation still needs a hard limit. If a limit exceeds the effective ceiling, the finding shows both values. If Citadel cannot verify limit support on the target, check the daemon and, for Swarm, the service’s placement.
+CPU and memory restrictions start off. To enable them, turn on **Restrict resource limits** and enter at least one maximum. A new or changed maximum must be at least 0.01 CPU or 6 MiB. On standalone Docker, it cannot exceed the host's CPU count or memory. A saved maximum that is now out of range, for example after the host shrank, stays as it is, so you can still change the mode or other protections. Each configured maximum applies per container or Swarm replica. For example, with a 2 GiB ceiling, a workload with a 512 MiB hard limit can run. A workload with only a memory reservation still needs a hard limit. If a limit exceeds the effective ceiling, the finding shows both values. If Citadel cannot verify limit support on the target, check the daemon and, for Swarm, the service’s placement.
 
 To allow a higher limit for one workload:
 

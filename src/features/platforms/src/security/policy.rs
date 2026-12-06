@@ -60,6 +60,52 @@ impl Default for WorkloadPolicy {
     }
 }
 
+/// Docker's smallest container CPU and memory limits.
+pub const MIN_NANO_CPUS: i64 = 10_000_000;
+pub const MIN_MEMORY_BYTES: i64 = 6 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostCapacity {
+    pub nano_cpus: Option<i64>,
+    pub memory_bytes: Option<i64>,
+}
+
+impl WorkloadPolicy {
+    pub fn validate_ceilings(
+        &self,
+        previous: &Self,
+        capacity: HostCapacity,
+    ) -> Result<(), &'static str> {
+        if !self.restrict_limits {
+            return Ok(());
+        }
+        let saved = |value: Option<i64>| value.filter(|_| previous.restrict_limits);
+        if let Some(cpu) = self
+            .max_nano_cpus
+            .filter(|cpu| Some(*cpu) != saved(previous.max_nano_cpus))
+        {
+            if cpu < MIN_NANO_CPUS {
+                return Err("The CPU ceiling must be at least 0.01 cores.");
+            }
+            if capacity.nano_cpus.is_some_and(|host| cpu > host) {
+                return Err("The CPU ceiling cannot exceed the host's CPU count.");
+            }
+        }
+        if let Some(memory) = self
+            .max_memory_bytes
+            .filter(|memory| Some(*memory) != saved(previous.max_memory_bytes))
+        {
+            if memory < MIN_MEMORY_BYTES {
+                return Err("The memory ceiling must be at least 6 MiB.");
+            }
+            if capacity.memory_bytes.is_some_and(|host| memory > host) {
+                return Err("The memory ceiling cannot exceed the host's memory.");
+            }
+        }
+        Ok(())
+    }
+}
+
 pub const LIMIT_EXCEPTION_NOTICE: &str = "An approved workload exception was used.";
 pub const NO_NEW_PRIVILEGES_NOTICE: &str =
     "Security options: no-new-privileges would be applied in Enforced mode.";
@@ -284,6 +330,54 @@ mod tests {
         );
         policy.mode = PolicyMode::Disabled;
         assert!(policy.limit_violations(None, None, &support).is_empty());
+    }
+
+    #[test]
+    fn written_ceilings_respect_docker_minimums_and_standalone_capacity() {
+        let mib = 1024 * 1024;
+        let host = HostCapacity {
+            nano_cpus: Some(2_000_000_000),
+            memory_bytes: Some(8192 * mib),
+        };
+        let saved = WorkloadPolicy::default();
+        let with = |cpu: Option<i64>, memory: Option<i64>| WorkloadPolicy {
+            restrict_limits: true,
+            max_nano_cpus: cpu,
+            max_memory_bytes: memory,
+            ..Default::default()
+        };
+        for invalid in [
+            with(Some(MIN_NANO_CPUS - 1), None),
+            with(None, Some(MIN_MEMORY_BYTES - 1)),
+            with(Some(2_000_000_001), None),
+            with(None, Some(8192 * mib + 1)),
+        ] {
+            assert!(invalid.validate_ceilings(&saved, host).is_err());
+        }
+        for valid in [
+            with(Some(MIN_NANO_CPUS), Some(MIN_MEMORY_BYTES)),
+            with(Some(2_000_000_000), Some(8192 * mib)),
+        ] {
+            assert!(valid.validate_ceilings(&saved, host).is_ok());
+        }
+        assert!(
+            with(Some(3_000_000_000), None)
+                .validate_ceilings(&saved, HostCapacity::default())
+                .is_ok()
+        );
+
+        let out_of_range = with(None, Some(mib));
+        let disabled = WorkloadPolicy {
+            mode: PolicyMode::Disabled,
+            ..out_of_range.clone()
+        };
+        assert!(disabled.validate_ceilings(&out_of_range, host).is_ok());
+        let unrestricted = WorkloadPolicy {
+            restrict_limits: false,
+            ..out_of_range.clone()
+        };
+        assert!(unrestricted.validate_ceilings(&out_of_range, host).is_ok());
+        assert!(out_of_range.validate_ceilings(&unrestricted, host).is_err());
     }
 }
 

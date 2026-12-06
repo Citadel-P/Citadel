@@ -197,8 +197,53 @@ it("limits resource ceilings to Docker's minimums and the standalone host's capa
   await user.type(memory, '20000');
   expect(memory).toHaveAccessibleDescription("Use 16384 MiB or less, this host's capacity.");
   await user.clear(memory);
-  await user.type(memory, '512');
+  await user.type(memory, '5');
+  expect(memory).toHaveAccessibleDescription('Use at least 6 MiB.');
+  for (const [value, ceiling] of [
+    ['12', '16384'],
+    ['0.01', '6'],
+  ]) {
+    await user.clear(cpu);
+    await user.type(cpu, value);
+    await user.clear(memory);
+    await user.type(memory, ceiling);
+    expect(cpu).not.toHaveAttribute('aria-invalid');
+    expect(memory).not.toHaveAttribute('aria-invalid');
+    expect(save).toBeEnabled();
+  }
+});
+
+it('keeps a saved out-of-range ceiling editable so the policy can be disabled', async () => {
+  const platform = { id: 'docker-1', status: 'Online', cpuCount: 2, memTotal: 8 * 1024 ** 3 } as PlatformView;
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  const policy = { mode: 'Enforced', restrictLimits: true, protections: [], maxMemoryBytes: 1024 ** 2 };
+  const saved = vi.fn();
+  server.use(
+    http.get(security, () => HttpResponse.json({ revision: 1, canManage: true, policy })),
+    http.put(security, async ({ request }) => {
+      const body = (await request.json()) as { policy: typeof policy; revision: number };
+      saved(body);
+      return HttpResponse.json({ revision: 2, canManage: true, policy: body.policy });
+    }),
+    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const memory = await screen.findByLabelText('Maximum memory (MiB)');
+  expect(memory).not.toHaveAttribute('aria-invalid');
+  await user.click(screen.getByRole('combobox', { name: 'Policy mode' }));
+  await user.click(screen.getByRole('option', { name: /^Disabled/ }));
+  const save = screen.getByRole('button', { name: 'Save protections' });
   expect(save).toBeEnabled();
+  await user.click(save);
+  await vi.waitFor(() =>
+    expect(saved).toHaveBeenCalledWith({ revision: 1, policy: { ...policy, mode: 'Disabled' } }),
+  );
+  await user.clear(memory);
+  await user.type(memory, '2');
+  expect(memory).toHaveAccessibleDescription('Use at least 6 MiB.');
+  expect(save).toBeDisabled();
 });
 
 it('shows stale package data for a disconnected Swarm node', async () => {

@@ -419,7 +419,7 @@ function Protections({
   const selectedMode = modeOptions.find((option) => option.value === policy.mode);
   const locked = !settings.canManage || isPending;
   const limitErrors: Partial<ReturnType<typeof limitCeilingErrors>> = policy.restrictLimits
-    ? limitCeilingErrors(policy, capacity)
+    ? limitCeilingErrors(policy, settings.policy, capacity)
     : {};
   const invalid = Object.values(limitErrors).some(Boolean);
   return (
@@ -617,12 +617,22 @@ const samePolicy = (a: PlatformWorkloadPolicy, b: PlatformWorkloadPolicy) =>
 const minimumNanoCpus = 10_000_000;
 const minimumMemoryBytes = 6 * 1048576;
 
-/** Docker's smallest container limits, and the host's capacity on standalone Docker. */
-function limitCeilingErrors(policy: PlatformWorkloadPolicy, capacity?: { cpuCores: number; memoryBytes: number }) {
-  const cpu = policy.maxNanoCpus;
-  const memory = policy.maxMemoryBytes;
+/**
+ * Docker's smallest container limits, and the host's capacity on standalone Docker.
+ * Saved ceilings are not rechecked, so a policy saved before a host shrank stays editable.
+ */
+function limitCeilingErrors(
+  policy: PlatformWorkloadPolicy,
+  saved: PlatformWorkloadPolicy,
+  capacity?: { cpuCores: number; memoryBytes: number },
+) {
+  const changed = (value: number | null | undefined, previous: number | null | undefined) =>
+    value != null && (!saved.restrictLimits || value !== previous) ? value : null;
+  const cpu = changed(policy.maxNanoCpus, saved.maxNanoCpus);
+  const memory = changed(policy.maxMemoryBytes, saved.maxMemoryBytes);
   return {
-    missing: cpu == null && memory == null ? 'Set a CPU or memory ceiling to save.' : undefined,
+    missing:
+      policy.maxNanoCpus == null && policy.maxMemoryBytes == null ? 'Set a CPU or memory ceiling to save.' : undefined,
     cpu:
       cpu == null
         ? undefined

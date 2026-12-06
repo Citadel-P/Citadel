@@ -73,27 +73,53 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
         .collect()
 }
 
-/// One `apply_merge` pass can copy a chained `<<` from a merged fragment onto the target.
-/// Repeat until no merge keys remain; leftovers would make membership fields uncertain.
-fn resolve_merges(doc: &mut Value) -> Option<()> {
-    for _ in 0..16 {
-        doc.apply_merge().ok()?;
-        if !has_merge_key(doc) {
-            return Some(());
-        }
-    }
-    None
+/// Resolve YAML merge keys the way Compose does: every merge source is resolved
+/// before it is merged, the node's own keys win, and earlier sources in a merge
+/// sequence win over later ones. An unsupported merge value leaves membership unknown.
+fn resolve_merges(value: &mut Value) -> Option<()> {
+    resolve_merges_at(value, 0)
 }
 
-fn has_merge_key(value: &Value) -> bool {
-    match value {
-        Value::Mapping(map) => map
-            .iter()
-            .any(|(key, value)| key.as_str() == Some("<<") || has_merge_key(value)),
-        Value::Sequence(items) => items.iter().any(has_merge_key),
-        Value::Tagged(tagged) => has_merge_key(&tagged.value),
-        _ => false,
+fn resolve_merges_at(value: &mut Value, depth: usize) -> Option<()> {
+    if depth > 64 {
+        return None;
     }
+    match value {
+        Value::Mapping(map) => {
+            for (_, child) in map.iter_mut() {
+                resolve_merges_at(child, depth + 1)?;
+            }
+            let Some(sources) = map.remove("<<") else {
+                return Some(());
+            };
+            let sources = match sources {
+                Value::Mapping(source) => vec![source],
+                Value::Sequence(items) => items
+                    .into_iter()
+                    .map(|item| match item {
+                        Value::Mapping(source) => Some(source),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+                _ => return None,
+            };
+            for source in sources {
+                for (key, value) in source {
+                    if !map.contains_key(&key) {
+                        map.insert(key, value);
+                    }
+                }
+            }
+        }
+        Value::Sequence(items) => {
+            for item in items {
+                resolve_merges_at(item, depth + 1)?;
+            }
+        }
+        Value::Tagged(tagged) => resolve_merges_at(&mut tagged.value, depth + 1)?,
+        _ => {}
+    }
+    Some(())
 }
 
 pub fn assess(
@@ -328,6 +354,37 @@ mod tests {
             compose_requirements(Some(&overridden)).map(|r| r[0].replicas),
             Some(2)
         );
+    }
+
+    #[test]
+    fn merge_sequences_resolve_each_source_before_precedence() {
+        let assess_one = |order: &str| {
+            let applied = spec(&format!(
+                "x-base: &base {{replicas: 3}}\nx-first: &first {{<<: *base}}\nx-second: &second {{replicas: 1}}\nservices:\n  api:\n    image: nginx\n    deploy: {{<<: [{order}]}}\n"
+            ));
+            assess(
+                vec![observed_member("api", HealthStatus::Healthy)],
+                Some(&applied),
+                None,
+                crate::StackReleaseStatus::Healthy,
+                true,
+                false,
+                1_000,
+            )
+        };
+        let first = assess_one("*first, *second");
+        assert_eq!(first.expected, Some(3));
+        assert_eq!(first.missing, Some(2));
+        assert!(!first.coverage_complete);
+        let second = assess_one("*second, *first");
+        assert_eq!(second.expected, Some(1));
+        assert_eq!(second.missing, Some(0));
+        for invalid in ["<<: replicas", "<<: [*base, replicas]"] {
+            let applied = spec(&format!(
+                "x-base: &base {{replicas: 3}}\nservices:\n  api:\n    image: nginx\n    deploy: {{{invalid}}}\n"
+            ));
+            assert!(compose_requirements(Some(&applied)).is_none(), "{invalid}");
+        }
     }
 
     #[test]

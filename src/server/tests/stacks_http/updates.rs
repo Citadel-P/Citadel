@@ -238,11 +238,34 @@ async fn verify_single_flight(stacks: &StackService, actor: ActorId, id: Uuid, s
         .unwrap();
 }
 
-pub(super) struct GitSource(pub(super) Mutex<String>);
+pub(super) struct GitSource {
+    pub(super) head: Mutex<String>,
+    /// Branch synchronizations, each of which runs the repository's On Pull hook.
+    pub(super) syncs: std::sync::atomic::AtomicUsize,
+    pub(super) lookup_failures: std::sync::atomic::AtomicUsize,
+    pub(super) materialized: Mutex<Vec<Option<String>>>,
+    pub(super) pause_after_lookup: std::sync::atomic::AtomicBool,
+    pub(super) looked_up: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
+}
 
 impl Default for GitSource {
     fn default() -> Self {
-        Self(Mutex::new("c".repeat(40)))
+        Self {
+            head: Mutex::new("c".repeat(40)),
+            syncs: Default::default(),
+            lookup_failures: Default::default(),
+            materialized: Mutex::default(),
+            pause_after_lookup: Default::default(),
+            looked_up: Default::default(),
+            resume: Default::default(),
+        }
+    }
+}
+
+impl GitSource {
+    pub(super) fn set_head(&self, head: &str) {
+        *self.head.lock().unwrap() = head.into();
     }
 }
 impl citadel_stacks::StackSourceMaterializerPort for GitSource {
@@ -268,6 +291,14 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 };
                 assert_eq!(commit_sha.as_deref(), Some("c".repeat(40).as_str()));
             }
+            let pinned = match &claim.spec {
+                citadel_stacks::StackSpec::Git { commit_sha, .. } => commit_sha.clone(),
+                _ => None,
+            };
+            self.materialized.lock().unwrap().push(pinned.clone());
+            if pinned.is_none() {
+                self.syncs.fetch_add(1, Ordering::SeqCst);
+            }
             Ok(StackApplySource {
                 files: vec![citadel_stacks::StackSourceFile {
                     relative_path: "compose.yml".into(),
@@ -277,7 +308,9 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 env_file_paths: vec![],
                 working_directory: ".".into(),
                 labels_override_path: None,
-                resolved_commit_sha: Some(self.0.lock().unwrap().clone()),
+                resolved_commit_sha: Some(
+                    pinned.unwrap_or_else(|| self.head.lock().unwrap().clone()),
+                ),
             })
         })
     }
@@ -288,7 +321,24 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
         _: &'a str,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
-        Box::pin(async move { Ok(Some(self.0.lock().unwrap().clone())) })
+        Box::pin(async move {
+            self.syncs.fetch_add(1, Ordering::SeqCst);
+            if self
+                .lookup_failures
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+            {
+                return Err(StackError::Runtime("Git remote is unavailable.".into()));
+            }
+            let head = self.head.lock().unwrap().clone();
+            if self.pause_after_lookup.swap(false, Ordering::SeqCst) {
+                self.looked_up.notify_one();
+                self.resume.notified().await;
+            }
+            Ok(Some(head))
+        })
     }
 }
 

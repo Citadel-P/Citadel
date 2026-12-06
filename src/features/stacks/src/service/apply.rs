@@ -142,7 +142,7 @@ impl StackService {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn start_apply_versioned(
+    pub(crate) async fn start_apply_versioned(
         &self,
         actor: ActorId,
         administrator: bool,
@@ -150,7 +150,7 @@ impl StackService {
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
-        image_update_commit: Option<String>,
+        source_commit: Option<String>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
         let permit = self.operations.clone().try_acquire_owned().map_err(|_| {
             StackError::Conflict("Too many Stack operations are already running.".to_owned())
@@ -188,7 +188,7 @@ impl StackService {
                     administrator,
                     claim,
                     webhook_job_id,
-                    image_update_commit,
+                    source_commit,
                     cancellation,
                     timeout,
                     sender,
@@ -359,7 +359,7 @@ pub(super) async fn execute_apply(
     administrator: bool,
     mut claim: StackOperationClaim,
     webhook_job_id: Option<Uuid>,
-    image_update_commit: Option<String>,
+    source_commit: Option<String>,
     cancellation: CancellationToken,
     timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
@@ -395,7 +395,7 @@ pub(super) async fn execute_apply(
             // Pin only the materialization request. Keep the user's branch-following
             // specification intact when the release is persisted.
             let mut source_claim = claim.clone();
-            if let Some(commit) = image_update_commit
+            if let Some(commit) = source_commit
                 && let StackSpec::Git { commit_sha, .. } = &mut source_claim.spec
             {
                 *commit_sha = Some(commit);

@@ -89,6 +89,14 @@ impl StackRepository for PostgresStackRepository {
         self.discard_webhook_impl(id)
     }
 
+    fn defer_webhook<'a>(
+        &'a self,
+        job: Uuid,
+        error: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(webhooks::defer(&self.pool, job, error))
+    }
+
     fn settle_redundant_webhook<'a>(
         &'a self,
         job: Uuid,

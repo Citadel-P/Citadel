@@ -1,7 +1,7 @@
 use super::*;
 use citadel_activities::{ActivityEvent, ActivityEventInfo};
 use citadel_platforms::security::{
-    PlatformSecurityRepository, PolicyError, StoredPolicy, WorkloadPolicy,
+    HostCapacity, PlatformSecurityRepository, PolicyError, StoredPolicy, WorkloadPolicy,
 };
 use citadel_primitives::{PermissionLevel, ResourceType};
 use sqlx::types::Json;
@@ -334,12 +334,15 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
         Box::pin(async move {
             policy.validate().map_err(PolicyError::Invalid)?;
             let mut tx = self.0.begin().await.map_err(storage)?;
-            let before = sqlx::query("SELECT name,workloadpolicy,policyrevision,policychangedat,policychangedby FROM platforms WHERE id=$1 FOR UPDATE")
+            let before = sqlx::query("SELECT name,workloadpolicy,policyrevision,policychangedat,policychangedby,cpucount,memtotal,platformdescriptor FROM platforms WHERE id=$1 FOR UPDATE")
                 .bind(platform).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(PolicyError::NotFound)?;
             let previous = policy_from(&before)?;
             if previous.revision != revision {
                 return Err(PolicyError::Conflict);
             }
+            policy
+                .validate_ceilings(&previous.policy, standalone_capacity(&before)?)
+                .map_err(PolicyError::Invalid)?;
             if previous.policy == policy {
                 return Ok(previous);
             }
@@ -365,4 +368,25 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
             Ok(after)
         })
     }
+}
+
+fn standalone_capacity(row: &sqlx::postgres::PgRow) -> Result<HostCapacity, PolicyError> {
+    let descriptor: serde_json::Value = row.try_get("platformdescriptor").map_err(storage)?;
+    let kind = descriptor
+        .get("$type")
+        .or_else(|| descriptor.get("type"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Docker");
+    if crate::persistence::postgres::platforms::classification::platform_kind(kind)
+        .map_err(storage)?
+        != citadel_platforms::PlatformKind::Docker
+    {
+        return Ok(HostCapacity::default());
+    }
+    let cpus = i64::from(row.try_get::<i32, _>("cpucount").map_err(storage)?);
+    let memory: i64 = row.try_get("memtotal").map_err(storage)?;
+    Ok(HostCapacity {
+        nano_cpus: (cpus > 0).then(|| cpus * 1_000_000_000),
+        memory_bytes: (memory > 0).then_some(memory),
+    })
 }

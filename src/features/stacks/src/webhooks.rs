@@ -22,11 +22,20 @@ pub enum StackWebhookOutcome {
     AlreadyApplied,
 }
 
+enum WebhookRevision {
+    /// Redundant, or deferred after a failed lookup.
+    Settled,
+    Pinned(String),
+    /// The materializer cannot resolve a head separately and resolves it during Apply.
+    Unpinned,
+}
+
 #[derive(Debug, Clone)]
 pub struct StackWebhookJob {
     pub id: Uuid,
     pub stack_id: Uuid,
-    /// Repository and branch of an unstarted delivery that named no commit.
+    /// Repository and branch of a delivery that names no commit and has not yet
+    /// checked out a revision.
     pub unresolved_branch: Option<(Uuid, String)>,
 }
 
@@ -147,22 +156,32 @@ impl StackService {
         }
     }
 
-    /// A delivery without a commit may follow an Apply that already installed the
-    /// branch head. Settle it before claiming so the operator's chosen state is kept.
-    /// An unresolved head falls through to the normal claimed Apply.
-    async fn redundant_webhook(&self, job: &StackWebhookJob) -> Result<bool, StackError> {
+    /// Resolve a commit-less delivery's branch once, before any Stack claim. An
+    /// unchanged head settles the job without touching the operator's chosen state;
+    /// otherwise the Apply materializes exactly this revision without a second sync.
+    async fn resolve_webhook(&self, job: &StackWebhookJob) -> Result<WebhookRevision, StackError> {
         let (Some((repository, branch)), Some(materializer)) =
             (&job.unresolved_branch, &self.source_materializer)
         else {
-            return Ok(false);
+            return Ok(WebhookRevision::Unpinned);
         };
-        let Ok(Some(head)) = materializer
+        match materializer
             .branch_head(*repository, branch, &self.shutdown)
             .await
-        else {
-            return Ok(false);
-        };
-        self.store.settle_redundant_webhook(job.id, &head).await
+        {
+            Ok(Some(head)) => Ok(
+                if self.store.settle_redundant_webhook(job.id, &head).await? {
+                    WebhookRevision::Settled
+                } else {
+                    WebhookRevision::Pinned(head)
+                },
+            ),
+            Ok(None) => Ok(WebhookRevision::Unpinned),
+            Err(error) => {
+                self.store.defer_webhook(job.id, &error.to_string()).await?;
+                Ok(WebhookRevision::Settled)
+            }
+        }
     }
 
     pub async fn queue_webhook(
@@ -190,17 +209,30 @@ impl StackService {
                 processed += 1;
                 continue;
             }
-            if self.redundant_webhook(&job).await? {
-                processed += 1;
-                continue;
+            let revision = match self.resolve_webhook(&job).await? {
+                WebhookRevision::Settled => {
+                    processed += 1;
+                    continue;
+                }
+                WebhookRevision::Pinned(head) => Some(head),
+                WebhookRevision::Unpinned => None,
+            };
+            if self.shutdown.is_cancelled() {
+                break;
             }
+            let actor = ActorId::new(Uuid::from_u128(1));
             match self
-                .start_apply(
-                    ActorId::new(Uuid::from_u128(1)),
+                .start_apply_versioned(
+                    actor,
                     true,
                     job.stack_id,
                     None,
                     Some(job.id),
+                    crate::StackApplyOptions {
+                        caller: Some(actor.into()),
+                        ..Default::default()
+                    },
+                    revision,
                 )
                 .await
             {

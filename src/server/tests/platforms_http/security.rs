@@ -159,6 +159,66 @@ async fn workload_reader_sees_only_inherited_policy_for_its_actual_platform() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn policy_ceilings_respect_minimums_and_standalone_capacity() {
+    let fixture = fixture().await;
+    let mib: i64 = 1 << 20;
+    sqlx::query("UPDATE platforms SET cpucount=2,memtotal=$2,platformdescriptor='{\"$type\":\"Docker\"}' WHERE id=$1")
+        .bind(fixture.platform_id).bind(8192 * mib).execute(&fixture.pool).await.unwrap();
+    let uri = format!("/api/v1/platforms/{}/security", fixture.platform_id);
+    let admin = fixture.administrator.clone();
+    let current = json_body(send(&fixture, &uri, Some(admin.clone())).await).await;
+    let put = |revision: &Value, cpu: Option<i64>, memory: Option<i64>, mode: &str| {
+        let mut policy = current["policy"].clone();
+        policy["mode"] = json!(mode);
+        policy["restrictLimits"] = json!(true);
+        policy["maxNanoCpus"] = json!(cpu);
+        policy["maxMemoryBytes"] = json!(memory);
+        send_json(
+            &fixture,
+            Method::PUT,
+            &uri,
+            admin.clone(),
+            json!({"revision":revision,"policy":policy}),
+        )
+    };
+    let revision = current["revision"].clone();
+    for (cpu, memory) in [
+        (Some(1_000_000), None),
+        (None, Some(mib)),
+        (Some(3_000_000_000), None),
+        (None, Some(9216 * mib)),
+    ] {
+        assert_eq!(
+            put(&revision, cpu, memory, "Enforced").await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let boundary = put(&revision, Some(2_000_000_000), Some(8192 * mib), "Enforced").await;
+    assert_eq!(boundary.status(), StatusCode::OK);
+    let boundary = json_body(boundary).await;
+    assert_eq!(boundary["policy"]["maxNanoCpus"], 2_000_000_000_i64);
+    let minimum = put(
+        &boundary["revision"],
+        Some(10_000_000),
+        Some(6 * mib),
+        "Enforced",
+    )
+    .await;
+    assert_eq!(minimum.status(), StatusCode::OK);
+
+    // A ceiling saved before these bounds, or above a host that later shrank, must not
+    // block disabling the policy.
+    sqlx::query("UPDATE platforms SET workloadpolicy=workloadpolicy || jsonb_build_object('maxMemoryBytes',$2::bigint) WHERE id=$1")
+        .bind(fixture.platform_id).bind(mib).execute(&fixture.pool).await.unwrap();
+    let saved = json_body(send(&fixture, &uri, Some(admin.clone())).await).await;
+    assert_eq!(saved["policy"]["maxMemoryBytes"], mib);
+    let disabled = put(&saved["revision"], Some(10_000_000), Some(mib), "Disabled").await;
+    assert_eq!(disabled.status(), StatusCode::OK);
+    assert_eq!(json_body(disabled).await["policy"]["mode"], "Disabled");
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
     let fixture = fixture().await;
     let admin = fixture.administrator.clone();
@@ -171,7 +231,7 @@ async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
     let mut policy =
         json_body(send(&fixture, &policy_url, Some(admin.clone())).await).await["policy"].clone();
     policy["restrictLimits"] = json!(true);
-    policy["maxMemoryBytes"] = json!(1024);
+    policy["maxMemoryBytes"] = json!(64 << 20);
     assert_eq!(
         send_json(
             &fixture,
@@ -184,7 +244,7 @@ async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
         .status(),
         StatusCode::OK
     );
-    let grant = json!({"revision":1,"metric":"Memory","maximum":2048,"scope":"AuthorizedWorkloadExecutions","reason":"Import window"});
+    let grant = json!({"revision":1,"metric":"Memory","maximum":128 << 20,"scope":"AuthorizedWorkloadExecutions","reason":"Import window"});
     let reader = ActorPrincipal {
         roles: vec![],
         actor_id: ActorId::new(fixture.actor_id),
@@ -216,8 +276,8 @@ async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
         StatusCode::CONFLICT
     );
     let data = json_body(send(&fixture, &inherited, Some(admin.clone())).await).await;
-    assert_eq!(data["policy"]["maxMemoryBytes"], 1024);
-    assert_eq!(data["exceptions"][0]["maximum"], 2048);
+    assert_eq!(data["policy"]["maxMemoryBytes"], 64 << 20);
+    assert_eq!(data["exceptions"][0]["maximum"], 128 << 20);
     let id = data["exceptions"][0]["id"].as_str().unwrap();
     let url = format!("{exceptions}/{id}?revision=2");
     assert_eq!(
