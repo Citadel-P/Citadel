@@ -319,7 +319,7 @@ If the payload omits changed paths, Citadel compares the branch head with the la
 
 Webhook activities record queued work, rejected requests, and configuration skips. Routine checks with no new commit or relevant changes, filtered branches, and unsupported events stay out of activity history; their reason remains in the webhook response. Recorded activity details include the request id, provider event, delivery id, branch, commit, repository identity, and skip reason when one exists.
 
-Citadel ignores a delayed notification for the commit from the last successful full Apply, even if the Stack has since stopped. It can retry a confirmed Apply failure up to two times, with a delay between attempts. A successful full Apply of the same commit and configuration clears its pending retry. For Generic or CI webhooks that omit a commit SHA, Citadel matches the revision it checked out for the failed attempt. If recovery cannot confirm an interrupted Apply, it closes the webhook job. Check the workload and its Activity before retrying.
+Citadel ignores a delayed notification for the commit from the last successful full Apply, even if the Stack has since stopped. It can retry a confirmed Apply failure up to two times, with a delay between attempts. A successful full Apply of the same commit and configuration clears its pending retry. For Generic or CI webhooks that omit a commit SHA, Citadel matches the revision it checked out for the failed attempt. A later delivery without a SHA queues a fresh branch check. Multiple deliveries before that check starts share one check. If recovery cannot confirm an interrupted Apply, it closes the webhook job. Check the workload and its Activity before retrying.
 
 ### Forgejo and Gitea
 

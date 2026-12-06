@@ -62,9 +62,9 @@
 }
 .dashboard-measure-value {
   color: var(--foreground);
-  font-size: clamp(1rem, 2.2cqw, 1.25rem);
+  font-size: var(--text-md);
   line-height: 1.22;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
 }
 .dashboard-measure-icon {
   display: inline-grid;

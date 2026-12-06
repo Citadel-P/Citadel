@@ -284,7 +284,10 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
           });
         }
         if (!platform.policyRevision) return;
-        const previous = queryClient.getQueryData<{data?: {revision?: number}}>(['getPlatformSecurity', { id: platform.id }]);
+        const previous = queryClient.getQueryData<{ data?: { revision?: number } }>([
+          'getPlatformSecurity',
+          { id: platform.id },
+        ]);
         if (previous?.data?.revision !== undefined && previous.data.revision < platform.policyRevision) {
           void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id: platform.id }] });
         }

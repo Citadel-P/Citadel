@@ -54,8 +54,21 @@ impl PostgresStackRepository {
         else {
             return Err(StackError::NotFound);
         };
-        let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedspecfingerprint=$2 AND lower(dispatchedcommitsha) IS NOT DISTINCT FROM lower($3) AND status IN ('Queued','Processing'))")
-            .bind(expected.id).bind(&fingerprint).bind(commit).fetch_one(&mut *tx).await.map_err(storage)?;
+        // A delivery without a revision may refer to a newer branch head. Only unstarted
+        // work can cover it; a retry or executing job may have already resolved its source.
+        let duplicate: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+            SELECT 1 FROM stackwebhookdeployqueue
+            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND status IN ('Queued','Processing')
+              AND lower(dispatchedcommitsha) IS NOT DISTINCT FROM lower($3)
+              AND ($3::text IS NOT NULL OR (status='Queued' AND attempts=0)))",
+        )
+        .bind(expected.id)
+        .bind(&fingerprint)
+        .bind(commit)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?;
         if !duplicate {
             // Coalesce pending pushes for this Stack; never replace an executing claim.
             sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND status='Queued'")

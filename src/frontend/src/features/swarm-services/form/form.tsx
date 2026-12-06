@@ -782,14 +782,22 @@ export const SwarmServiceForm = ({
                 description: 'Choose how much CPU and memory to allocate to each task.',
                 render: (value, set) => (
                   <ResourceProfileSelector
-                    limits={{ cpuCores: value?.limitNanoCpus == null ? null : value.limitNanoCpus / NANO_CPUS_PER_CPU,
-                      memoryMiB: value?.limitMemoryBytes == null ? null : value.limitMemoryBytes / BYTES_PER_MEBIBYTE }}
-                    onLimitsChange={({ cpuCores, memoryMiB }) => set((prev) => ({
-                      spec: { ...prev.spec!, resources: { ...prev.spec?.resources,
-                        limitNanoCpus: cpuCores == null ? null : Math.round(cpuCores * NANO_CPUS_PER_CPU),
-                        limitMemoryBytes: memoryMiB == null ? null : Math.round(memoryMiB * BYTES_PER_MEBIBYTE),
-                      } },
-                    }))}
+                    limits={{
+                      cpuCores: value?.limitNanoCpus == null ? null : value.limitNanoCpus / NANO_CPUS_PER_CPU,
+                      memoryMiB: value?.limitMemoryBytes == null ? null : value.limitMemoryBytes / BYTES_PER_MEBIBYTE,
+                    }}
+                    onLimitsChange={({ cpuCores, memoryMiB }) =>
+                      set((prev) => ({
+                        spec: {
+                          ...prev.spec!,
+                          resources: {
+                            ...prev.spec?.resources,
+                            limitNanoCpus: cpuCores == null ? null : Math.round(cpuCores * NANO_CPUS_PER_CPU),
+                            limitMemoryBytes: memoryMiB == null ? null : Math.round(memoryMiB * BYTES_PER_MEBIBYTE),
+                          },
+                        },
+                      }))
+                    }
                     value={getSwarmResourceProfile(value)}
                     disabled={disabled}
                     onChange={(profile) =>
@@ -910,7 +918,8 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.readOnlyRoot'>({
                 key: 'spec.readOnlyRoot',
                 label: 'Read-only root filesystem',
-                description: 'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
+                description:
+                  'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
                 render: (value, set) => (
                   <FieldSwitch
                     id="swarm-service-read-only-root"
@@ -1362,7 +1371,11 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
-      <PlatformProtectionSummary platformId={currentPlatformId} kind="SwarmService" resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined} />
+      <PlatformProtectionSummary
+        platformId={currentPlatformId}
+        kind="SwarmService"
+        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+      />
       <FormShell
         schema={schema}
         original={original}

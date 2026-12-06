@@ -12,7 +12,12 @@ function showAfterProgress(id: string) {
     toast.loading('Start in progress', { id, description: 'nginx' });
   });
   act(() => {
-    showPolicyFindingsToast('warning', 'Deployment started with 1 policy violation.', <li>Use a private cgroup.</li>, id);
+    showPolicyFindingsToast(
+      'warning',
+      'Deployment started with 1 policy violation.',
+      <li>Use a private cgroup.</li>,
+      id,
+    );
   });
 }
 

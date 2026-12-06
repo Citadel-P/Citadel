@@ -11,7 +11,8 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
     if text.len() > 2 * 1024 * 1024 {
         return None;
     }
-    let doc: Value = serde_yaml_ng::from_str(text).ok()?;
+    let mut doc: Value = serde_yaml_ng::from_str(text).ok()?;
+    doc.apply_merge().ok()?;
     if doc.get("include").is_some() {
         return None;
     }
@@ -51,7 +52,7 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
                 .is_none_or(|p| p.is_empty())
         })
         .map(|(name, service)| {
-            if service.get("extends").is_some() || service.get("<<").is_some() {
+            if service.get("extends").is_some() {
                 return None;
             }
             let name = name.as_str()?;
@@ -217,6 +218,64 @@ mod tests {
                 .all(|r| r.replicas == 1 && !r.completed_job)
         );
     }
+    fn observed_member(service: &str, probe: HealthStatus) -> HealthMember {
+        HealthMember {
+            stop_requested_at: None,
+            status: HealthStatus::Unknown,
+            container_id: None,
+            docker_container_id: Some("counter-1".into()),
+            task_id: None,
+            platform_id: uuid::Uuid::nil(),
+            node_id: None,
+            name: "counter-1".into(),
+            service: service.into(),
+            state: "Running".into(),
+            available: true,
+            completed_job: false,
+            observation: Some(ContainerHealthObservation {
+                configuration: CheckConfiguration::Enabled,
+                result: Some(probe),
+                observed_at: 1_000,
+                last_check_at: None,
+                failing_streak: None,
+                exit_code: None,
+                oom_killed: None,
+                restart_count: None,
+                started_at: None,
+                finished_at: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn merged_replicas_determine_standalone_health_coverage() {
+        for (capacity, expected, missing) in [
+            ("{replicas: 3}", Some(3), Some(2)),
+            ("{replicas: '${REPLICAS:-3}'}", None, None),
+            ("invalid-merge", None, None),
+        ] {
+            let applied = spec(&format!(
+                "x-capacity: &capacity {capacity}\nservices:\n  api:\n    image: '${{IMAGE:-nginx}}'\n    deploy:\n      <<: *capacity\n"
+            ));
+            assert_eq!(
+                compose_requirements(Some(&applied)).map(|r| r[0].replicas),
+                expected
+            );
+            let health = assess(
+                vec![observed_member("api", HealthStatus::Healthy)],
+                Some(&applied),
+                None,
+                crate::StackReleaseStatus::Healthy,
+                true,
+                false,
+                1_000,
+            );
+            assert_eq!(health.expected, expected);
+            assert_eq!(health.missing, missing);
+            assert!(!health.coverage_complete);
+        }
+    }
+
     #[test]
     fn successful_apply_does_not_override_observed_container_health() {
         let applied = spec("services: {counter: {image: 'python:3.13-alpine'}}");
@@ -225,32 +284,7 @@ mod tests {
             (HealthStatus::Unhealthy, WorkloadHealthStatus::Unhealthy),
             (HealthStatus::Healthy, WorkloadHealthStatus::Healthy),
         ] {
-            let member = HealthMember {
-                stop_requested_at: None,
-                status: HealthStatus::Unknown,
-                container_id: None,
-                docker_container_id: Some("counter-1".into()),
-                task_id: None,
-                platform_id: uuid::Uuid::nil(),
-                node_id: None,
-                name: "counter-1".into(),
-                service: "counter".into(),
-                state: "Running".into(),
-                available: true,
-                completed_job: false,
-                observation: Some(ContainerHealthObservation {
-                    configuration: CheckConfiguration::Enabled,
-                    result: Some(probe),
-                    observed_at: 1_000,
-                    last_check_at: None,
-                    failing_streak: None,
-                    exit_code: None,
-                    oom_killed: None,
-                    restart_count: None,
-                    started_at: None,
-                    finished_at: None,
-                }),
-            };
+            let member = observed_member("counter", probe);
             let health = assess(
                 vec![member],
                 Some(&applied),

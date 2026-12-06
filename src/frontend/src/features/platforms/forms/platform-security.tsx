@@ -103,7 +103,7 @@ const protectionGroups = [
 const modeDescription: Record<PlatformPolicyMode, string> = {
   Enforced: 'Blocks operations that violate a protection.',
   Evaluate: 'Reports configurable rule violations during workload operations.',
-  Disabled: 'Skips configurable rules. Engine sockets and protected Citadel storage stay restricted.',
+  Disabled: 'Skips configurable rules and resource limits.',
 };
 
 const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
@@ -111,22 +111,19 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
     value: PlatformPolicyMode.Evaluate,
     label: 'Evaluate',
     icon: ShieldHalf,
-    description:
-      'Checks the workload, records any policy violations, and lets the operation proceed. Use this to see what Enforced would block.',
+    description: 'Records violations and lets operations proceed.',
   },
   {
     value: PlatformPolicyMode.Enforced,
     label: 'Enforced',
     icon: ShieldCheck,
-    description:
-      'Checks the workload and blocks the operation if it violates a rule. A valid exception can allow a specific workload to exceed a limit.',
+    description: 'Blocks operations that violate a rule.',
   },
   {
     value: PlatformPolicyMode.Disabled,
     label: 'Disabled',
     icon: ShieldOff,
-    description:
-      'Skips the configurable policy checks. Ordinary permissions and built-in safeguards, such as protection for the Docker socket and Citadel’s own storage, still apply.',
+    description: 'Skips configurable rules. Built-in safeguards still apply.',
   },
 ];
 
@@ -156,13 +153,14 @@ function useWorkloadProtections(platformId: string | null | undefined, kind: Wor
 function ProtectionDetails({
   policy,
   activeGrants,
-  platformLink,
 }: {
   policy: PlatformWorkloadPolicy;
   activeGrants: ReturnType<typeof useWorkloadProtections>['activeGrants'];
-  platformLink?: string;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
+  if (policy.mode === PlatformPolicyMode.Disabled) {
+    return <p className="text-sm">Access to engine sockets and protected Citadel storage remains restricted.</p>;
+  }
   const limits = policy.restrictLimits
     ? [
         policy.maxNanoCpus && { Icon: Cpu, label: 'CPU', value: `${policy.maxNanoCpus / 1e9} cores` },
@@ -242,11 +240,6 @@ function ProtectionDetails({
           </ul>
         </section>
       )}
-      {platformLink && (
-        <Link className="table-link inline-flex text-xs font-medium text-foreground" to={platformLink}>
-          View Platform protections
-        </Link>
-      )}
     </div>
   );
 }
@@ -303,12 +296,13 @@ export function PlatformProtectionSummary({
             Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
           </summary>
           {policy && (
-            <div className="mt-3">
-              <ProtectionDetails
-                policy={policy}
-                activeGrants={activeGrants}
-                platformLink={'/platforms/edit/' + platformId + '#security'}
-              />
+            <div className="mt-3 space-y-4">
+              <ProtectionDetails policy={policy} activeGrants={activeGrants} />
+              <Link
+                className="table-link inline-flex text-xs font-medium text-foreground"
+                to={'/platforms/edit/' + platformId + '#security'}>
+                View Platform protections
+              </Link>
             </div>
           )}
         </details>
@@ -359,8 +353,11 @@ export function WorkloadProtectionsIndicator({
         <div className="space-y-4">
           <div className="space-y-1">
             <p className="text-sm font-medium" role="status">
-              {protectionCount(policy.protections.length)}
-              {activeGrants.length > 0 &&
+              {policy.mode === PlatformPolicyMode.Disabled
+                ? 'Built-in safeguards only'
+                : protectionCount(policy.protections.length)}
+              {policy.mode !== PlatformPolicyMode.Disabled &&
+                activeGrants.length > 0 &&
                 ` · ${activeGrants.length} approved ${activeGrants.length === 1 ? 'exception' : 'exceptions'}`}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">{modeDescription[policy.mode]}</p>
@@ -646,9 +643,11 @@ function FindingReason({ reason }: { reason: string }) {
 function PolicyFindings({
   query,
   revision,
+  mode,
 }: {
   query: ReturnType<typeof useRead<'getPlatformFindings'>>;
   revision?: number;
+  mode?: PlatformPolicyMode;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
@@ -663,6 +662,7 @@ function PolicyFindings({
           <span className="text-xs text-muted-foreground">
             {count}
             {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
+            {mode && ` · ${mode}`}
             {revision != null && ` · Policy revision ${revision}`}
           </span>
         )
@@ -777,7 +777,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <PolicyFindings query={findings} revision={query.data?.data?.revision} />
+          <PolicyFindings query={findings} revision={query.data?.data?.revision} mode={query.data?.data?.policy.mode} />
           {query.isLoading ? (
             <Loader />
           ) : query.data?.data ? (

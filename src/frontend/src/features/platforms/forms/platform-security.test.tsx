@@ -90,6 +90,35 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
   expect(section('Approved exceptions')[0]).toHaveTextContent('Service web');
 });
 
+it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections in %s mode', async (mode) => {
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security/workloads/Deployment/:resourceId', () =>
+      HttpResponse.json({
+        policy: {
+          mode,
+          restrictLimits: true,
+          protections: [PlatformProtection.Privileged],
+          maxMemoryBytes: 64 * 1048576,
+        },
+        exceptions: [],
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<WorkloadProtectionsIndicator platformId="p" kind="Deployment" resourceId="d" />);
+  await user.hover(await screen.findByRole('button', { name: `Platform protections: ${mode}` }));
+  const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
+  if (mode === 'Disabled') {
+    expect(card.getByRole('status')).toHaveTextContent('Built-in safeguards only');
+    expect(card.getByText(/engine sockets and protected Citadel storage/)).toBeVisible();
+    expect(card.queryByText('Block privileged execution')).toBeNull();
+    expect(card.queryByText('64 MiB per container')).toBeNull();
+  } else {
+    expect(card.getByText('Reports configurable rule violations during workload operations.')).toBeVisible();
+    expect(card.getByText('Block privileged execution')).toBeVisible();
+    expect(card.getByText('64 MiB per container')).toBeVisible();
+  }
+});
+
 it('displays every protection and keeps edits in a discardable draft', async () => {
   const platform = { id: 'docker-1', status: 'Online' } as PlatformView;
   const security = 'http://localhost/api/v1/platforms/:id/security';
@@ -269,6 +298,7 @@ it('labels findings retained from different policy revisions', async () => {
   expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
   expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
   expect(screen.queryByText('Checked at revision 0')).toBeNull();
+  expect(await screen.findByText('1 workload · Evaluate · Policy revision 1')).toBeVisible();
   const workload = screen.getByRole('link', { name: 'API and worker' });
   expect(workload).toHaveAttribute('href', '/stacks/edit/stack');
   expect(workload).toHaveClass('table-link');

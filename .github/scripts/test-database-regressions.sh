@@ -107,7 +107,7 @@ for selection in \
   'activities_http recent_activity_filters_before_limit_for_a_seeded_viewer' \
   'swarm_services_http managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle' \
   'swarm_service_persistence authoritative_swarm_observation_completes_or_fails_operations_once' \
-  'stacks_http task_ownership::sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack' \
+  'stacks_http task_ownership::sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack task_ownership::fresh_sha_less_webhook_survives_an_in_flight_apply' \
   'stack_webhooks stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply' \
   'resources_http metadata_endpoints_enforce_authorization_and_persist_complete_lifecycles' \
   'execution_resources_http resource_endpoints_authorize_validate_and_persist_lifecycles' \

@@ -238,7 +238,13 @@ async fn verify_single_flight(stacks: &StackService, actor: ActorId, id: Uuid, s
         .unwrap();
 }
 
-pub(super) struct GitSource;
+pub(super) struct GitSource(pub(super) Mutex<String>);
+
+impl Default for GitSource {
+    fn default() -> Self {
+        Self(Mutex::new("c".repeat(40)))
+    }
+}
 impl citadel_stacks::StackSourceMaterializerPort for GitSource {
     fn materialize<'a>(
         &'a self,
@@ -271,7 +277,7 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 env_file_paths: vec![],
                 working_directory: ".".into(),
                 labels_override_path: None,
-                resolved_commit_sha: Some("c".repeat(40)),
+                resolved_commit_sha: Some(self.0.lock().unwrap().clone()),
             })
         })
     }
@@ -317,7 +323,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         CancellationToken::new(),
     )
     .with_update_scanner(scanner.clone())
-    .with_source_materializer(Arc::new(GitSource))
+    .with_source_materializer(Arc::new(GitSource::default()))
     .with_entitlements(entitlements.clone())
     .with_alerts(alerts.clone());
     for (behavior, failed, kind) in [

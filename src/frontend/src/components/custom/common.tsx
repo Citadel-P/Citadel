@@ -914,7 +914,10 @@ export const TargetCell = ({
     [ActivityResourceType.Script]: { Icon: FileBraces, path: `/scripts/edit/${resourceId}` },
     [ActivityResourceType.Build]: { Icon: Hammer, path: `/builds/edit/${resourceId}` },
     [ActivityResourceType.BuildAgentPool]: { Icon: ServerPlus, path: `/build-pools/edit/${resourceId}` },
-    [ActivityResourceType.BackupPolicy]: { Icon: CitadelIcons.BackupPolicy, path: `/backup-policies/edit/${resourceId}` },
+    [ActivityResourceType.BackupPolicy]: {
+      Icon: CitadelIcons.BackupPolicy,
+      path: `/backup-policies/edit/${resourceId}`,
+    },
     [ActivityResourceType.User]: { Icon: User, path: `/access/users/edit/${resourceId}` },
     [ActivityResourceType.Team]: { Icon: Users, path: `/access/teams/edit/${resourceId}` },
     [ActivityResourceType.Updates]: { Icon: Server, path: '/updates' },

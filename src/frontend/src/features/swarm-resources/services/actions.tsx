@@ -22,8 +22,10 @@ export const isImportableStackService = (service: SwarmServiceListView) =>
 
 const isManagedService = (service: SwarmServiceListView) => !!service.managedServiceId;
 const isExternalService = (service: SwarmServiceListView) =>
-  !service.managedServiceId && !service.stackId &&
-  (service.ownership === SwarmServiceOwnership.Unmanaged || service.ownership === SwarmServiceOwnership.DockerStackExternal);
+  !service.managedServiceId &&
+  !service.stackId &&
+  (service.ownership === SwarmServiceOwnership.Unmanaged ||
+    service.ownership === SwarmServiceOwnership.DockerStackExternal);
 const isIdleManagedService = (service: SwarmServiceListView) =>
   isManagedService(service) && service.managedControlState !== ResourceControlState.Processing;
 const asSelection = (resources: SwarmServiceListView | SwarmServiceListView[]) =>

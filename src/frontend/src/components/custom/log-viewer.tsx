@@ -551,8 +551,11 @@ export const LogViewer = memo(
     const hasActions = enableSearch || enableTimestamps || availableContainers.length > 0 || allowWrap || !!onClear;
 
     return (
-      <div data-slot="log-viewer" className="relative h-full overflow-hidden rounded-md border text-xs">
-        <div ref={scrollRef} onScroll={handleScroll} className={cn('max-h-150 overflow-auto', className)}>
+      <div data-slot="log-viewer" className="grid h-full min-w-0 overflow-hidden rounded-md border text-xs">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className={cn('col-start-1 row-start-1 min-h-0 min-w-0 max-h-150 overflow-auto', className)}>
           <div className={cn('pl-4', hasActions ? 'pr-14' : 'pr-4', !wrapLines && 'w-max min-w-full')}>
             {renderedLogs.length > 0 ? (
               <>
@@ -576,7 +579,11 @@ export const LogViewer = memo(
             )}
           </div>
         </div>
-        <div className={cn('absolute top-0 right-1 flex flex-col gap-2 p-2', !hasActions && 'hidden')}>
+        <div
+          className={cn(
+            'relative col-start-1 row-start-1 mr-1 flex flex-col gap-2 self-start justify-self-end p-2',
+            !hasActions && 'hidden',
+          )}>
           {enableTimestamps && (
             <QuickAction
               label="Timestamps"

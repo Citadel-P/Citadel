@@ -2208,7 +2208,11 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
-      <PlatformProtectionSummary platformId={currentPlatformId} kind="Stack" resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined} />
+      <PlatformProtectionSummary
+        platformId={currentPlatformId}
+        kind="Stack"
+        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+      />
       <FormShell
         mode={mode}
         schema={schema}
