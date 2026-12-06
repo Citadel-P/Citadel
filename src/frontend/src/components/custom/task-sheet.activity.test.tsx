@@ -106,19 +106,71 @@ describe('TaskSheet activity details', () => {
     expect(screen.getByTestId('diff-modified')).toHaveTextContent(JSON.stringify(configuration));
   });
 
-  it.each(['Deployment', 'Stack'] as const)('shows the action and reason for a rejected %s operation', (resourceType) => {
-    const eventType = `${resourceType}OperationRejected`;
-    const reason = 'This container shares its cgroup namespace with the host (CgroupnsMode).';
+  it.each(['Deployment', 'Stack'] as const)(
+    'shows the action and reason for a rejected %s operation',
+    (resourceType) => {
+      const eventType = `${resourceType}OperationRejected`;
+      const reason = 'This container shares its cgroup namespace with the host (CgroupnsMode).';
+      mocks.activity = {
+        ...mocks.activity,
+        resourceType,
+        eventType,
+        status: 'Failure',
+        info: { $type: eventType, action: 'Start', reason },
+      } as ActivityView;
+      renderCitadel(<TaskSheet type="Activity" />);
+      expect(screen.getByText('Requested command:').parentElement).toHaveTextContent('Requested command: Start');
+      expect(screen.getByText(reason).closest('.bg-status-danger-subtle')).not.toBeNull();
+      expect(screen.queryByTitle('Click to expand')).toBeNull();
+    },
+  );
+
+  it('shows the requested command and failure for a failed Swarm Service operation', () => {
+    const reason = 'Blocked by platform protections. The Service mounts the Docker socket.';
     mocks.activity = {
       ...mocks.activity,
-      resourceType,
-      eventType,
+      resourceType: 'SwarmService',
+      eventType: 'SwarmServiceOperationFailed',
       status: 'Failure',
-      info: { $type: eventType, action: 'Start', reason },
+      info: {
+        $type: 'SwarmServiceOperationFailed',
+        kind: 'ForceUpdate',
+        operationId: '98e6956e-fce7-4565-9541-e8c61366ec94',
+        reason,
+        warnings: ['Set a memory ceiling.'],
+        notices: ['An approved workload exception was used.'],
+      },
     } as ActivityView;
     renderCitadel(<TaskSheet type="Activity" />);
-    expect(screen.getByText('Start')).toBeVisible();
-    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.getByText('Requested command:').parentElement).toHaveTextContent('Requested command: Force Update');
+    expect(screen.getByText(reason).closest('.bg-status-danger-subtle')).not.toBeNull();
+    expect(screen.getByText('Set a memory ceiling.').closest('.bg-status-warning-subtle')).not.toBeNull();
+    expect(
+      screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+    ).not.toBeNull();
+  });
+
+  it('shows Swarm Service completion warnings and notices with their own severity', () => {
+    const warning = 'Service runs without a memory limit.';
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'SwarmService',
+      eventType: 'SwarmServiceScaled',
+      status: 'Success',
+      info: {
+        $type: 'SwarmServiceScaled',
+        operationId: '98e6956e-fce7-4565-9541-e8c61366ec94',
+        replicas: 3,
+        warnings: [warning],
+        notices: ['An approved workload exception was used.'],
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Replicas:').parentElement).toHaveTextContent('Replicas: 3');
+    expect(screen.getByText(warning).closest('.bg-status-warning-subtle')).not.toBeNull();
+    expect(
+      screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+    ).not.toBeNull();
   });
 
   it.each([
@@ -140,8 +192,11 @@ describe('TaskSheet activity details', () => {
       },
     } as ActivityView;
     renderCitadel(<TaskSheet type="Activity" />);
-    expect(screen.getByText('Command completed')).toBeVisible();
-    for (const remedy of findings) expect(screen.getByText(remedy)).toBeVisible();
+    expect(screen.getByText('Requested command:').parentElement).toHaveTextContent('Requested command: Restart');
+    expect(screen.getByText('Outcome:').parentElement).toHaveTextContent('Outcome: Command completed');
+    for (const remedy of findings) {
+      expect(screen.getByText(remedy).closest('.bg-status-warning-subtle')).not.toBeNull();
+    }
   });
 
   it('compares the recorded platform protections before and after a mode change', () => {
@@ -308,6 +363,50 @@ describe('Stack activity container IDs', () => {
     expect(screen.getByText('docker-web')).toBeVisible();
     expect(screen.getByText('docker-worker')).toBeVisible();
   });
+});
+
+describe('Stack activity admission messages', () => {
+  it('shows the requested command and the observation when recovery cannot confirm completion', () => {
+    const reason = 'Recovery observed Healthy. Command completion was not confirmed.';
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackOperationUnconfirmed',
+      status: 'Warning',
+      info: { $type: 'StackOperationUnconfirmed', action: 'Restart', reason },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Restart')).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
+  it.each(['StackApplied', 'StackRollback'] as const)(
+    'shows %s findings as warnings and notices as information',
+    (type) => {
+      const result = {
+        containerIds: null,
+        message: 'Stack deployment completed.',
+        warnings: ['web — Set a memory ceiling.'],
+        notices: ['An approved workload exception was used.'],
+      };
+      mocks.activity = {
+        ...mocks.activity,
+        resourceType: 'Stack',
+        eventType: type,
+        status: 'Warning',
+        info:
+          type === 'StackApplied'
+            ? { $type: type, stack: null, result }
+            : { $type: type, oldStack: null, newStack: null, result },
+      } as ActivityView;
+      renderCitadel(<TaskSheet type="Activity" />);
+      expect(screen.getByText('web — Set a memory ceiling.').closest('.bg-status-warning-subtle')).not.toBeNull();
+      expect(
+        screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+      ).not.toBeNull();
+      expect(screen.queryByText('Stack deployment completed.')).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('Failed stack activity context', () => {

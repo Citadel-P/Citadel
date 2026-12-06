@@ -277,7 +277,7 @@ pub(crate) async fn reconcile(
                         &kind,
                         operation_id,
                         spec.replicas,
-                        crate::persistence::postgres::swarm_services::operation_warnings(&row)?,
+                        crate::persistence::postgres::swarm_services::admission_messages(&row)?,
                     ),
                     ActivityStatus::Success,
                 ));
@@ -289,9 +289,8 @@ pub(crate) async fn reconcile(
                     ActivityEventInfo::swarm_service_operation_failed(
                         operation_id,
                         kind.clone(),
-                        crate::persistence::postgres::swarm_services::failure_with_warnings(
-                            &row, &message,
-                        )?,
+                        message.clone(),
+                        crate::persistence::postgres::swarm_services::admission_messages(&row)?,
                     ),
                     ActivityStatus::Failure,
                 ));

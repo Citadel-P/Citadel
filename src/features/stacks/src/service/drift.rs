@@ -314,7 +314,8 @@ pub(super) fn stable_runtime_status(snapshot: &StackRuntimeSnapshot) -> Option<S
         return Some(StackReleaseStatus::Paused);
     }
     if snapshot.containers.iter().all(|container| {
-        container.state.eq_ignore_ascii_case("exited")
+        container.state.eq_ignore_ascii_case("created")
+            || container.state.eq_ignore_ascii_case("exited")
             || container.state.eq_ignore_ascii_case("offline")
             || container.state.eq_ignore_ascii_case("stopped")
     }) {
@@ -333,9 +334,11 @@ pub(super) fn stable_runtime_status(snapshot: &StackRuntimeSnapshot) -> Option<S
         .containers
         .iter()
         .all(|container| {
-            ["running", "paused", "exited", "offline", "stopped"]
-                .iter()
-                .any(|state| container.state.eq_ignore_ascii_case(state))
+            [
+                "running", "paused", "created", "exited", "offline", "stopped",
+            ]
+            .iter()
+            .any(|state| container.state.eq_ignore_ascii_case(state))
         })
         .then_some(StackReleaseStatus::Degraded)
 }

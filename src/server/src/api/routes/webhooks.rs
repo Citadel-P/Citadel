@@ -988,7 +988,12 @@ async fn receive_stack_webhook(
         return Ok(WebhookDispatch::noop("Stack update notification queued."));
     }
     match stacks.queue_webhook(&stack, commit.as_deref()).await {
-        Ok(()) => Ok(WebhookDispatch::queued(branch, commit.as_deref())),
+        Ok(citadel_stacks::StackWebhookOutcome::AlreadyApplied) => {
+            Ok(WebhookDispatch::noop("No new commit"))
+        }
+        Ok(citadel_stacks::StackWebhookOutcome::Queued) => {
+            Ok(WebhookDispatch::queued(branch, commit.as_deref()))
+        }
         Err(StackError::LicenseRequired(_)) => Ok(WebhookDispatch::noop(
             "Automated operations require an active license entitlement.",
         )),

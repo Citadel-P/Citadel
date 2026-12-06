@@ -296,8 +296,7 @@ impl StackService {
                             &claim,
                             status,
                             &container_ids,
-                            &outcome,
-                            (status == StackReleaseStatus::Degraded).then_some(outcome.as_str()),
+                            crate::StackStateOutcome::Unconfirmed(&outcome),
                         )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateReconciled");

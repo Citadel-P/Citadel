@@ -273,7 +273,7 @@ async fn verify_failed_completion(
         settled.control_state,
         citadel_primitives::ResourceControlState::Idle
     );
-    let logged: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Reason' LIKE '%Degraded%')")
+    let logged: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationUnconfirmed' AND status='Warning' AND info::jsonb->>'Reason' LIKE '%Degraded%')")
         .bind(id).fetch_one(pool).await.unwrap();
     assert!(logged);
     assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 0);
@@ -293,6 +293,22 @@ async fn verify_failed_completion(
         .bind(id).fetch_one(pool).await.unwrap();
     assert!(audit);
     assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 1);
+    runtime.runtime_state.store(2, Ordering::Relaxed);
+    let result = service
+        .change_state(actor, true, &[id], citadel_stacks::StackAction::Restart)
+        .await;
+    assert!(matches!(result, Err(StackError::PartialState(_))));
+    assert_eq!(
+        repository
+            .get_authorized(actor, true, id)
+            .await
+            .unwrap()
+            .status,
+        StackReleaseStatus::Healthy
+    );
+    let rejected: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Action'='Restart' AND info::jsonb->>'Reason' LIKE '%1 of 2 commands completed%')")
+        .bind(id).fetch_one(pool).await.unwrap();
+    assert!(rejected);
 }
 
 #[tokio::test]

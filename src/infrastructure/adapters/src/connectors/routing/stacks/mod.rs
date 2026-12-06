@@ -786,7 +786,11 @@ impl StackRuntime for StackRuntimeRouter {
                         cancellation,
                     )
                     .await
-                    .map_err(agent_error)?;
+                    .map_err(|error| match error.kind {
+                        citadel_platforms::RuntimeErrorKind::Conflict => StackError::RuntimeRejected(error.message),
+                        citadel_platforms::RuntimeErrorKind::InvalidRequest => StackError::PartialState(error.message),
+                        _ => agent_error(error),
+                    })?;
             }
             Ok(ids.to_vec())
         }

@@ -220,6 +220,21 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
             )
         );
     }
+    let findings: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+        "SELECT deploymentid,findings FROM containerpolicyfindings WHERE deploymentid=ANY($1)",
+    )
+    .bind(&[deployment, skipped][..])
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].0, deployment);
+    assert!(
+        findings[0]
+            .1
+            .iter()
+            .any(|message| message.contains("CgroupnsMode"))
+    );
     let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
          WHERE resourceid=ANY($1) AND eventtype='DeploymentOperationRejected'",

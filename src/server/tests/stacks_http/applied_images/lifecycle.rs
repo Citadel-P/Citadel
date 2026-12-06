@@ -290,13 +290,13 @@ async fn running_project_does_not_confirm_an_interrupted_apply() {
         0,
         "settled recovery is not replayed"
     );
-    let recovered: Vec<(String, String)> = sqlx::query_as(
-        "SELECT status,info::jsonb->'Result'->>'Message' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied'"
+    let recovered: Vec<(String, String, serde_json::Value)> = sqlx::query_as(
+        "SELECT status,info::jsonb->'Result'->>'Message',info::jsonb->'Result'->'Warnings' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied'"
     ).bind(f.id).fetch_all(&f.pool).await.unwrap();
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].0, "Failure");
     assert!(recovered[0].1.contains("could not be confirmed"));
-    assert!(recovered[0].1.contains(reason));
+    assert_eq!(recovered[0].2, serde_json::json!([reason]));
     let members: Vec<String> =
         sqlx::query_scalar("SELECT lastappliedcontainers FROM stacks WHERE id=$1")
             .bind(f.id)

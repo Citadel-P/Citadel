@@ -235,6 +235,35 @@ describe('Stack subheader', () => {
     expect(screen.queryByText('Docker rejected the stack update')).not.toBeInTheDocument();
   });
 
+  it('keeps policy findings in the last-operation warning', () => {
+    const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    renderCitadel(
+      <SubHeader
+        resource={{
+          ...stack(PlatformType.DockerSwarm),
+          status: StackReleaseStatus.Healthy,
+          latestActivityView: {
+            ...failedApply,
+            status: ActivityStatus.Warning,
+            info: {
+              $type: 'StackApplied',
+              stack: null,
+              result: {
+                message: 'Stack deployment completed.',
+                warnings: ['web — Set a memory ceiling.'],
+                notices: ['An approved workload exception was used.'],
+              },
+            },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('Last operation warning')).toBeVisible();
+    const detail = screen.getByText(/Stack deployment completed\./);
+    expect(detail).toHaveTextContent('web — Set a memory ceiling.');
+    expect(detail).not.toHaveTextContent('An approved workload exception was used.');
+  });
+
   it.each(['StackDegraded', 'StackDriftDetected'] as const)('clears a %s warning when runtime recovers', (type) => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
     const resource = {

@@ -92,7 +92,39 @@ impl ContainerRuntimeRouter {
                 .await
                 .map_err(before_dispatch)?;
             for (target, decision) in members.into_iter().zip(decisions) {
+                if let Some(deadline) = decision.grant_deadline_ms {
+                    deadlines.insert(target.id, deadline);
+                }
+                let findings = decision.findings;
+                for finding in &findings {
+                    tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
+                }
+                let mut check = ContainerPolicyFindings {
+                    workload_id: None,
+                    workload_name: None,
+                    docker_id: target.docker_id.clone(),
+                    container_id: target.id,
+                    platform_id: platform,
+                    policy_revision: stored.revision,
+                    evaluated_at,
+                    service: None,
+                    violations: findings,
+                };
                 if let Some(message) = decision.denial {
+                    if enabled
+                        && !decision.authorization_denied
+                        && !check.violations.is_empty()
+                        && let Some(operation) = operation_id
+                    {
+                        crate::persistence::postgres::platforms::containers::admission::record(
+                            &self.pool,
+                            operation,
+                            action,
+                            std::slice::from_mut(&mut check),
+                        )
+                        .await
+                        .map_err(before_dispatch)?;
+                    }
                     return Err(ContainerBatchError::BeforeDispatch {
                         target_id: Some(target.id),
                         reason: RuntimeCapabilityError::new(
@@ -106,25 +138,8 @@ impl ContainerRuntimeRouter {
                         ),
                     });
                 }
-                if let Some(deadline) = decision.grant_deadline_ms {
-                    deadlines.insert(target.id, deadline);
-                }
-                let findings = decision.findings;
-                for finding in &findings {
-                    tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
-                }
                 if enabled {
-                    report.push(ContainerPolicyFindings {
-                        workload_id: None,
-                        workload_name: None,
-                        docker_id: target.docker_id.clone(),
-                        container_id: target.id,
-                        platform_id: platform,
-                        policy_revision: stored.revision,
-                        evaluated_at,
-                        service: None,
-                        violations: findings,
-                    });
+                    report.push(check);
                 }
             }
         }

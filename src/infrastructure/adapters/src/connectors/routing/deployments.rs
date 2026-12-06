@@ -503,7 +503,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 && policy.protections.contains(&Protection::NoNewPrivileges)
             {
                 messages.push(DeploymentAdmissionMessage::Advisory(
-                    "Security options: no-new-privileges would be applied in Enforced mode.".into(),
+                    citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into(),
                 ));
             }
             if policy.mode == PolicyMode::Enforced {

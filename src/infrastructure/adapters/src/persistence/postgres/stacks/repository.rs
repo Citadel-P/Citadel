@@ -65,7 +65,7 @@ impl StackRepository for PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
         self.enqueue_webhook_impl(expected, commit)
     }
 
@@ -329,10 +329,9 @@ impl StackRepository for PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
-        outcome: &'a str,
-        failure: Option<&'a str>,
+        outcome: citadel_stacks::StackStateOutcome<'a>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.complete_state_impl(actor, claim, status, container_ids, outcome, failure)
+        self.complete_state_impl(actor, claim, status, container_ids, outcome)
     }
 
     fn release_state<'a>(

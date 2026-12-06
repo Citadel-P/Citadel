@@ -475,7 +475,9 @@ impl SwarmServiceRuntimeRouter {
                 .await
             {
                 Ok(()) | Err(citadel_platforms::security::PolicyError::Conflict) => {}
-                Err(error) => return Err(SwarmServiceError::Runtime(error.to_string())),
+                Err(error) => {
+                    tracing::warn!(platform_id=%claim.platform_id, service_id=%claim.id, %error, "Could not record post-dispatch Swarm Service assessment");
+                }
             }
         }
         if let Some(reason) = response.policy_denial {

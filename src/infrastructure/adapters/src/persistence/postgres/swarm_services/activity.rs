@@ -8,14 +8,19 @@ pub(crate) fn operation_warnings(row: &PgRow) -> Result<Vec<String>, SwarmServic
         .unwrap_or_default())
 }
 
-pub(crate) fn failure_with_warnings(
+pub(crate) fn admission_messages(
     row: &PgRow,
-    reason: &str,
-) -> Result<String, SwarmServiceError> {
-    Ok(std::iter::once(reason.to_owned())
-        .chain(operation_warnings(row)?)
-        .collect::<Vec<_>>()
-        .join("\n"))
+) -> Result<citadel_activities::AdmissionMessages, SwarmServiceError> {
+    Ok(split_admission_messages(operation_warnings(row)?))
+}
+
+pub(crate) fn split_admission_messages(
+    messages: Vec<String>,
+) -> citadel_activities::AdmissionMessages {
+    let (notices, warnings) = messages
+        .into_iter()
+        .partition(|message| citadel_platforms::security::is_admission_notice(message));
+    citadel_activities::AdmissionMessages { warnings, notices }
 }
 
 pub(super) fn service_creation_activity(

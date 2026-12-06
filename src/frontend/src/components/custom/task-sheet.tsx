@@ -361,11 +361,95 @@ type ActivityInfoRendererMap = {
   [K in PublicActivityEventInfo['$type']]?: (info: InfoOf<K>, activity: ActivityView) => React.ReactNode;
 };
 
+function InlineDetail({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      <span className="font-medium text-foreground">{label}:</span> {value}
+    </p>
+  );
+}
+
+function RequestedCommand({ command }: { command: string }) {
+  return <InlineDetail label="Requested command" value={formatActivityEvent(command)} />;
+}
+
+function MessageAlerts({
+  type,
+  title,
+  messages = [],
+}: {
+  type: 'warning' | 'info';
+  title: string;
+  messages?: string[];
+}) {
+  if (messages.length === 0) return null;
+  return (
+    <div className="flex flex-col">
+      {messages.map((message, index) => (
+        <AlertMessage key={`${message}-${index}`} type={type} title={title} className="my-1" defaultExpanded>
+          <span className="whitespace-pre-wrap break-words">{message}</span>
+        </AlertMessage>
+      ))}
+    </div>
+  );
+}
+
+function StackResultAlerts({
+  result,
+  activity,
+}: {
+  result: InfoOf<'StackApplied' | 'StackRollback'>['result'];
+  activity: ActivityView;
+}) {
+  const failed = activity.status === ActivityStatus.Failure;
+  const showSummary =
+    result.message && (failed || (activity.status === ActivityStatus.Warning && !result.warnings?.length));
+  return (
+    <div className="flex flex-col">
+      {showSummary && (
+        <AlertMessage type={failed ? 'error' : 'warning'} className="my-1" defaultExpanded>
+          <span className="whitespace-pre-wrap break-words">{result.message}</span>
+        </AlertMessage>
+      )}
+      <MessageAlerts type="warning" title="Policy finding" messages={result.warnings} />
+      <MessageAlerts type="info" title="Notice" messages={result.notices} />
+    </div>
+  );
+}
+
 function renderPolicyEvaluation(info: InfoOf<'DeploymentPolicyEvaluated' | 'StackPolicyEvaluated'>) {
   return (
-    <div className="flex flex-col gap-4">
-      {info.outcome && <KeyValueBlock label={info.action} value={info.outcome} />}
-      <KeyValueBlock label="Policy findings" value={info.findings} />
+    <div className="flex flex-col gap-3">
+      <RequestedCommand command={info.action} />
+      {info.outcome && <InlineDetail label="Outcome" value={info.outcome} />}
+      <MessageAlerts type="warning" title="Policy finding" messages={info.findings} />
+    </div>
+  );
+}
+
+function renderOperationRejected(
+  info: InfoOf<'DeploymentOperationRejected' | 'StackOperationRejected'>,
+  activity: ActivityView,
+) {
+  return (
+    <div className="flex flex-col gap-3">
+      <RequestedCommand command={info.action} />
+      <ActivityAlertZone info={info} activity={activity} expanded title="Rejected" />
+    </div>
+  );
+}
+
+function renderSwarmServiceCompleted(
+  info: InfoOf<'SwarmServiceApplied' | 'SwarmServiceScaled' | 'SwarmServiceForceUpdated'>,
+) {
+  return (
+    <div className="flex flex-col gap-3">
+      {info.$type === 'SwarmServiceScaled' && <InlineDetail label="Replicas" value={info.replicas} />}
+      <MessageAlerts type="warning" title="Warning" messages={info.warnings} />
+      <MessageAlerts type="info" title="Notice" messages={info.notices} />
+      {info.$type !== 'SwarmServiceScaled' && info.warnings.length === 0 && !info.notices?.length && (
+        <p className="text-sm text-muted-foreground">Completed without warnings.</p>
+      )}
     </div>
   );
 }
@@ -476,13 +560,13 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       {activity.status === ActivityStatus.Success && (
         <KeyValueBlock label="Container ID" value={info.result.containerIds ?? []} />
       )}
-      <ActivityAlertZone info={info} activity={activity} />
+      <ActivityAlertZone info={info} activity={activity} expanded />
     </div>
   ),
 
   DeploymentPolicyEvaluated: renderPolicyEvaluation,
   StackPolicyEvaluated: renderPolicyEvaluation,
-  DeploymentOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
+  DeploymentOperationRejected: renderOperationRejected,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
   DeploymentRenamed: (info) => (
@@ -613,7 +697,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
         {activity.status === ActivityStatus.Success && containerIds.length > 0 && (
           <KeyValueBlock label={label} value={containerIds} />
         )}
-        <ActivityAlertZone info={info} activity={activity} />
+        <StackResultAlerts result={info.result} activity={activity} />
       </div>
     );
   },
@@ -641,11 +725,12 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
         {activity.status === ActivityStatus.Success && containerIds.length > 0 && (
           <KeyValueBlock label={label} value={containerIds} />
         )}
-        <ActivityAlertZone info={info} activity={activity} />
+        <StackResultAlerts result={info.result} activity={activity} />
       </div>
     );
   },
-  StackOperationRejected: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
+  StackOperationRejected: renderOperationRejected,
+  StackOperationUnconfirmed: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   StackDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftDetected: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
   StackDriftResolved: (info) => <KeyValueBlock label="Resolved drift fingerprint" value={info.previousFingerprint} />,
@@ -863,19 +948,30 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   GitRepoCloned: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
       <SpecViewer spec={info.gitRepo} resourceId={activity.resourceId} title="Cloned configuration" />
-      <ActivityAlertZone info={info} activity={activity} />
+      <ActivityAlertZone info={info} activity={activity} expanded />
     </div>
   ),
 
   GitRepoPulled: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
       <SpecViewer spec={info.gitRepo} resourceId={activity.resourceId} title="Pulled configuration" />
-      <ActivityAlertZone info={info} activity={activity} />
+      <ActivityAlertZone info={info} activity={activity} expanded />
     </div>
   ),
   GitRepoWebhookReceived: (info) => <WebhookActivityDetails info={info} />,
 
   SwarmServiceWebhookReceived: (info) => <WebhookActivityDetails info={info} />,
+  SwarmServiceApplied: renderSwarmServiceCompleted,
+  SwarmServiceScaled: renderSwarmServiceCompleted,
+  SwarmServiceForceUpdated: renderSwarmServiceCompleted,
+  SwarmServiceOperationFailed: (info, activity) => (
+    <div className="flex flex-col gap-3">
+      <RequestedCommand command={info.kind} />
+      <ActivityAlertZone info={info} activity={activity} expanded title="Failed" />
+      <MessageAlerts type="warning" title="Warning" messages={info.warnings} />
+      <MessageAlerts type="info" title="Notice" messages={info.notices} />
+    </div>
+  ),
 
   OidcProviderCreated: (info, activity) => (
     <SpecViewer spec={info.provider} resourceId={activity.resourceId} title="Initial configuration" />
@@ -950,6 +1046,7 @@ export function ActivityAlertZone({
   title,
   date,
   action,
+  expanded,
 }: {
   info:
     | InfoOf<'GitRepoPulled'>
@@ -957,6 +1054,7 @@ export function ActivityAlertZone({
     | InfoOf<'DeploymentApplied'>
     | InfoOf<'DeploymentOperationRejected'>
     | InfoOf<'StackOperationRejected'>
+    | InfoOf<'SwarmServiceOperationFailed'>
     | InfoOf<'StackApplied'>
     | InfoOf<'StackRollback'>
     | null
@@ -965,6 +1063,7 @@ export function ActivityAlertZone({
   title?: string;
   date?: any;
   action?: ReactNode;
+  expanded?: boolean;
 }) {
   if (!activity || !info) return null;
   if (!(activity.status === ActivityStatus.Failure || activity.status === ActivityStatus.Warning)) return null;
@@ -973,10 +1072,17 @@ export function ActivityAlertZone({
       title={title}
       date={date}
       action={action}
+      defaultExpanded={expanded}
       type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'}>
-      <span className="whitespace-pre-wrap break-words">{'reason' in info ? info.reason : info.result?.message}</span>
+      <span className="whitespace-pre-wrap break-words">{activityAlertText(info)}</span>
     </AlertMessage>
   );
+}
+
+function activityAlertText(info: NonNullable<Parameters<typeof ActivityAlertZone>[0]['info']>) {
+  if ('reason' in info) return info.reason;
+  const warnings = info.$type === 'StackApplied' || info.$type === 'StackRollback' ? (info.result.warnings ?? []) : [];
+  return [info.result?.message, ...warnings].filter(Boolean).join('\n');
 }
 
 function KeyValueBlock({ label, value }: { label: string; value: string | string[] | null | undefined }) {

@@ -661,6 +661,12 @@ pub enum ActivityEventInfoSchema {
         revision: i64,
         findings: Vec<String>,
     },
+    StackOperationUnconfirmed {
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
     StackOperationRejected {
         #[serde(rename = "Action")]
         action: String,
@@ -826,6 +832,8 @@ pub enum ActivityEventInfoSchema {
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(default, rename = "Notices")]
+        notices: Vec<String>,
     },
 
     SwarmServiceScaled {
@@ -835,6 +843,8 @@ pub enum ActivityEventInfoSchema {
         replicas: i32,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(default, rename = "Notices")]
+        notices: Vec<String>,
     },
 
     SwarmServiceForceUpdated {
@@ -842,6 +852,8 @@ pub enum ActivityEventInfoSchema {
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(default, rename = "Notices")]
+        notices: Vec<String>,
     },
 
     SwarmServiceOperationFailed {
@@ -851,6 +863,10 @@ pub enum ActivityEventInfoSchema {
         kind: String,
         #[serde(rename = "Reason")]
         reason: String,
+        #[serde(default, rename = "Warnings")]
+        warnings: Vec<String>,
+        #[serde(default, rename = "Notices")]
+        notices: Vec<String>,
     },
 
     PlatformConnected {
@@ -1684,6 +1700,9 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 revision,
                 findings,
             },
+            citadel_activities::ActivityEventInfo::StackOperationUnconfirmed { action, reason } => {
+                Self::StackOperationUnconfirmed { action, reason }
+            }
             citadel_activities::ActivityEventInfo::StackOperationRejected { action, reason } => {
                 Self::StackOperationRejected { action, reason }
             }
@@ -1783,34 +1802,44 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::SwarmServiceApplied {
                 operation_id,
                 warnings,
+                notices,
             } => Self::SwarmServiceApplied {
                 operation_id,
                 warnings,
+                notices,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceScaled {
                 operation_id,
                 replicas,
                 warnings,
+                notices,
             } => Self::SwarmServiceScaled {
                 operation_id,
                 replicas,
                 warnings,
+                notices,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceForceUpdated {
                 operation_id,
                 warnings,
+                notices,
             } => Self::SwarmServiceForceUpdated {
                 operation_id,
                 warnings,
+                notices,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceOperationFailed {
                 operation_id,
                 kind,
                 reason,
+                warnings,
+                notices,
             } => Self::SwarmServiceOperationFailed {
                 operation_id,
                 kind,
                 reason,
+                warnings,
+                notices,
             },
             citadel_activities::ActivityEventInfo::PlatformConnected {
                 platform,
@@ -2219,6 +2248,7 @@ enum_schema!(
         StackApplied,
         StackRollback,
         StackPolicyEvaluated,
+        StackOperationUnconfirmed,
         StackOperationRejected,
         StackDegraded,
         StackDriftDetected,
@@ -2845,6 +2875,10 @@ schema_model! {
         pub message: Option<String>,
         #[serde(rename = "ResourceBindings")]
         pub resource_bindings: Option<Value>,
+        #[serde(default, rename = "Warnings")]
+        pub warnings: Vec<String>,
+        #[serde(default, rename = "Notices")]
+        pub notices: Vec<String>,
     }
 }
 

@@ -51,11 +51,31 @@ impl Runtime {
                 .map(|(id, e)| format!("{}: {}", id, e.message()))
                 .collect::<Vec<_>>()
                 .join(" | ");
-            return Err(Status::failed_precondition(format!(
-                "Failed ({}/{}): {details}",
-                failures.len(),
-                count
-            )));
+            let message = format!("Failed ({}/{}): {details}", failures.len(), count);
+            // A lost Docker response leaves that member's outcome unknown, even
+            // when a sibling returned a definitive refusal.
+            if failures.iter().any(|(_, error)| {
+                !matches!(
+                    error.code(),
+                    tonic::Code::Aborted
+                        | tonic::Code::InvalidArgument
+                        | tonic::Code::FailedPrecondition
+                        | tonic::Code::NotFound
+                        | tonic::Code::PermissionDenied
+                )
+            }) {
+                return Err(runtime_error(
+                    citadel_platforms::RuntimeCapabilityError::new(
+                        citadel_platforms::RuntimeErrorKind::Unavailable,
+                        message,
+                        false,
+                    ),
+                ));
+            }
+            if failures.len() == count {
+                return Err(Status::aborted(message));
+            }
+            return Err(Status::failed_precondition(message));
         }
         Ok(Response::new(()))
     }

@@ -189,7 +189,7 @@ impl PostgresSwarmServiceRepository {
                     &operation_kind,
                     claim.operation_id,
                     operation_spec.replicas,
-                    warnings,
+                    split_admission_messages(warnings),
                 ),
                 ActivityStatus::Success,
             )
@@ -231,7 +231,6 @@ impl PostgresSwarmServiceRepository {
                 ));
             }
             if !outcome_unknown {
-                let reason = failure_with_warnings(&row, message)?;
                 insert_swarm_activity(
                     &mut tx,
                     claim.id,
@@ -241,7 +240,8 @@ impl PostgresSwarmServiceRepository {
                     ActivityEventInfo::swarm_service_operation_failed(
                         claim.operation_id,
                         row.try_get("operationkind").map_err(storage)?,
-                        reason,
+                        message.to_owned(),
+                        admission_messages(&row)?,
                     ),
                     ActivityStatus::Failure,
                 )

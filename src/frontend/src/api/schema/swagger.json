@@ -112,6 +112,7 @@
           "StackApplied",
           "StackRollback",
           "StackPolicyEvaluated",
+          "StackOperationUnconfirmed",
           "StackOperationRejected",
           "StackDegraded",
           "StackDriftDetected",
@@ -20531,6 +20532,28 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "StackOperationUnconfirmed"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "reason",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "StackOperationRejected"
                 ],
                 "type": "string"
@@ -21026,6 +21049,12 @@
                 ],
                 "type": "string"
               },
+              "notices": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "operationId": {
                 "format": "uuid",
                 "type": "string"
@@ -21051,6 +21080,12 @@
                   "SwarmServiceScaled"
                 ],
                 "type": "string"
+              },
+              "notices": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "operationId": {
                 "format": "uuid",
@@ -21083,6 +21118,12 @@
                 ],
                 "type": "string"
               },
+              "notices": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "operationId": {
                 "format": "uuid",
                 "type": "string"
@@ -21112,12 +21153,24 @@
               "kind": {
                 "type": "string"
               },
+              "notices": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "operationId": {
                 "format": "uuid",
                 "type": "string"
               },
               "reason": {
                 "type": "string"
+              },
+              "warnings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -27507,7 +27560,19 @@
               "null"
             ]
           },
-          "resourceBindings": {}
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resourceBindings": {},
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
         },
         "type": "object"
       },

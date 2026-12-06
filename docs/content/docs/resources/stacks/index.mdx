@@ -69,6 +69,8 @@ changes already accepted by the daemon or stop the deployed application containe
 Closing the browser does not cancel a claimed Stack operation; check its operation
 history before retrying.
 
+If a Start, Stop, Pause, Resume, or Restart is interrupted, check **Activities**. A **Stack operation unconfirmed** warning shows the runtime state observed during recovery. For example, containers can still be healthy even when Citadel cannot confirm a Restart completed.
+
 The **Logs** tab follows replacement containers during redeployment. A container
 being removed ends only that container's stream; logs from other members continue,
 and the replacement appears after inventory updates. Permission or connection

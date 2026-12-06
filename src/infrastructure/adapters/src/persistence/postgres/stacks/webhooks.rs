@@ -6,7 +6,7 @@ impl PostgresStackRepository {
         &self,
         expected: &citadel_stacks::Stack,
         commit: Option<&str>,
-    ) -> Result<(), StackError> {
+    ) -> Result<citadel_stacks::StackWebhookOutcome, StackError> {
         if commit.is_some_and(|sha| {
             !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
         }) {
@@ -43,7 +43,8 @@ impl PostgresStackRepository {
                 .zip(applied_commit.as_deref())
                 .is_some_and(|(commit, applied)| commit.eq_ignore_ascii_case(applied))
         {
-            return tx.commit().await.map_err(storage);
+            tx.commit().await.map_err(storage)?;
+            return Ok(citadel_stacks::StackWebhookOutcome::AlreadyApplied);
         }
         let StackSpec::Git {
             git_repo_id,
@@ -71,7 +72,8 @@ impl PostgresStackRepository {
                 .await
                 .map_err(storage)?;
         }
-        tx.commit().await.map_err(storage)
+        tx.commit().await.map_err(storage)?;
+        Ok(citadel_stacks::StackWebhookOutcome::Queued)
     }
 }
 

@@ -134,8 +134,7 @@ impl StackService {
                             claim,
                             state_action_status(action),
                             &container_ids,
-                            "Command completed",
-                            None,
+                            crate::StackStateOutcome::Completed,
                         )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateChanged");
@@ -152,23 +151,30 @@ impl StackService {
                         ),
                     )
                     .await;
-                    let mut settled = false;
-                    if let Ok(Ok(snapshot)) = observed
-                        && let Some(status) = stable_runtime_status(&snapshot)
-                    {
-                        let outcome =
-                            format!("{reason} Observed {} after the command.", status.as_str());
-                        self.store
-                            .complete_state(actor, claim, status, &[], &outcome, Some(&outcome))
-                            .await?;
-                        self.notifier.changed(claim.stack_id, "stateReconciled");
-                        settled = true;
-                    }
+                    let status = observed
+                        .ok()
+                        .and_then(Result::ok)
+                        .and_then(|snapshot| stable_runtime_status(&snapshot))
+                        .unwrap_or(StackReleaseStatus::Unknown);
+                    let outcome = format!(
+                        "{reason} Workload status after the command: {}.",
+                        status.as_str()
+                    );
+                    self.store
+                        .complete_state(
+                            actor,
+                            claim,
+                            status,
+                            &[],
+                            crate::StackStateOutcome::Failed(&outcome),
+                        )
+                        .await?;
+                    self.notifier.changed(claim.stack_id, "stateReconciled");
                     return Err(batch_state_error(
                         StackError::PartialState(reason),
                         &claims,
                         index,
-                        !settled,
+                        false,
                     ));
                 }
                 Ok(Err(error)) => {

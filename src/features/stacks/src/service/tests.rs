@@ -326,6 +326,14 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
         Some(StackReleaseStatus::Degraded)
     );
     assert_eq!(
+        stable_runtime_status(&snapshot(&[("running", None), ("Created", None)])),
+        Some(StackReleaseStatus::Degraded)
+    );
+    assert_eq!(
+        stable_runtime_status(&snapshot(&[("running", None), ("restarting", None)])),
+        None
+    );
+    assert_eq!(
         stable_runtime_status(&snapshot(&[("running", Some("unhealthy"))])),
         Some(StackReleaseStatus::Degraded)
     );

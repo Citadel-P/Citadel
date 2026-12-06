@@ -710,7 +710,7 @@ pub enum StackError {
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]
     RuntimeRejected(String),
-    #[error("Stack state command was only partially completed: {0}")]
+    #[error("Stack state command did not complete for every container: {0}")]
     PartialState(String),
     #[error("Stack persistence failed: {0}")]
     Storage(String),
@@ -786,13 +786,14 @@ pub(crate) fn normalize_description(value: &mut Option<String>) -> Result<(), St
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StackAction {
-    Start,
-    Stop,
-    Pause,
-    Resume,
-    Restart,
+citadel_primitives::status_enum! {
+    pub enum StackAction {
+        Start,
+        Stop,
+        Pause,
+        Resume,
+        Restart,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

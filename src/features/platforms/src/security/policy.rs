@@ -61,6 +61,14 @@ impl Default for WorkloadPolicy {
 }
 
 pub const LIMIT_EXCEPTION_NOTICE: &str = "An approved workload exception was used.";
+pub const NO_NEW_PRIVILEGES_NOTICE: &str =
+    "Security options: no-new-privileges would be applied in Enforced mode.";
+
+/// Admission notices are informational; every other admission message is a warning.
+#[must_use]
+pub fn is_admission_notice(message: &str) -> bool {
+    message == LIMIT_EXCEPTION_NOTICE || message == NO_NEW_PRIVILEGES_NOTICE
+}
 
 /// Explain a failed isolation check without including the network name or daemon error.
 pub fn network_isolation_finding(driver: Option<&str>) -> Option<&'static str> {

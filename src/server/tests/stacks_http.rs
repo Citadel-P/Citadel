@@ -331,7 +331,7 @@ impl StackRuntime for CompletingStackRuntime {
                         .into(),
                         health: None,
                     }],
-                    3 => [("web", "Running"), ("db", "Exited")]
+                    3 => [("web", "Running"), ("db", "Created")]
                         .into_iter()
                         .map(|(name, state)| citadel_stacks::StackRuntimeContainer {
                             docker_container_id: format!("docker-{name}"),

@@ -47,7 +47,7 @@ pub fn service(pool: sqlx::PgPool) -> (Arc<StackService>, Arc<Entitlement>) {
     .with_entitlements(entitlement.clone());
     (Arc::new(service), entitlement)
 }
-async fn send(app: &Router, id: Uuid, secret: &str, payload: Value) -> StatusCode {
+async fn send(app: &Router, id: Uuid, secret: &str, payload: Value) -> axum::response::Response {
     app.clone()
         .oneshot(
             Request::builder()
@@ -60,7 +60,6 @@ async fn send(app: &Router, id: Uuid, secret: &str, payload: Value) -> StatusCod
         )
         .await
         .unwrap()
-        .status()
 }
 pub async fn verify(
     app: &Router,
@@ -95,12 +94,14 @@ pub async fn verify(
         .unwrap()
     };
     assert_eq!(
-        send(app, stack.id, "wrong", payload.clone()).await,
+        send(app, stack.id, "wrong", payload.clone()).await.status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(count().await, 0);
     assert_eq!(
-        send(app, stack.id, "disposable-stack-hook", payload.clone()).await,
+        send(app, stack.id, "disposable-stack-hook", payload.clone())
+            .await
+            .status(),
         StatusCode::ACCEPTED
     );
     assert_eq!(
@@ -113,7 +114,9 @@ pub async fn verify(
         let mut unrelated = payload.clone();
         unrelated[field] = json!("unrelated");
         assert_eq!(
-            send(app, stack.id, "disposable-stack-hook", unrelated).await,
+            send(app, stack.id, "disposable-stack-hook", unrelated)
+                .await
+                .status(),
             StatusCode::ACCEPTED
         );
         assert_eq!(count().await, 0);
@@ -121,7 +124,9 @@ pub async fn verify(
     let mut malformed = payload.clone();
     malformed["commitSha"] = json!("--upload-pack=bad");
     assert_eq!(
-        send(app, stack.id, "disposable-stack-hook", malformed).await,
+        send(app, stack.id, "disposable-stack-hook", malformed)
+            .await
+            .status(),
         StatusCode::BAD_REQUEST
     );
     // A prepared source can survive a failed Apply. A push without changed paths
@@ -139,7 +144,9 @@ pub async fn verify(
     let mut unrelated = payload.clone();
     unrelated["changedPaths"] = json!(["docs/readme.md"]);
     assert_eq!(
-        send(app, stack.id, "disposable-stack-hook", unrelated).await,
+        send(app, stack.id, "disposable-stack-hook", unrelated)
+            .await
+            .status(),
         StatusCode::ACCEPTED
     );
     assert_eq!(
@@ -149,7 +156,9 @@ pub async fn verify(
     );
     for _ in 0..2 {
         assert_eq!(
-            send(app, stack.id, "disposable-stack-hook", payload.clone()).await,
+            send(app, stack.id, "disposable-stack-hook", payload.clone())
+                .await
+                .status(),
             StatusCode::ACCEPTED
         );
     }
@@ -158,6 +167,21 @@ pub async fn verify(
         1,
         "accepted deliveries are durably coalesced"
     );
+    let already_applied = send(
+        app,
+        stack.id,
+        "disposable-stack-hook",
+        json!({
+            "branch":"main", "commitSha":"b".repeat(40),
+            "repository":"https://example.test/team/repository.git","changedPaths":["compose.yml"]
+        }),
+    )
+    .await;
+    assert_eq!(already_applied.status(), StatusCode::ACCEPTED);
+    let response = response_json(already_applied).await;
+    assert_eq!(response["status"], "noop");
+    assert_eq!(response["reason"], "No new commit");
+    assert_eq!(count().await, 1, "the newer queued push is preserved");
     let severities: Vec<String> = sqlx::query_scalar("SELECT status FROM activityevents WHERE resourceid=$1 AND eventtype='StackWebhookReceived' ORDER BY id")
         .bind(stack.id).fetch_all(pool).await.unwrap();
     assert_eq!(

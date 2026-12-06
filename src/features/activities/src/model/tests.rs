@@ -184,7 +184,10 @@ fn swarm_service_activity_uses_the_existing_dotnet_payload_shape() {
             "Scale",
             operation_id,
             Some(3),
-            vec!["warning".to_owned()],
+            crate::AdmissionMessages {
+                warnings: vec!["warning".to_owned()],
+                notices: vec!["notice".to_owned()],
+            },
         ),
         ActivityStatus::Success,
         Utc::now(),
@@ -199,6 +202,7 @@ fn swarm_service_activity_uses_the_existing_dotnet_payload_shape() {
     assert_eq!(json["OperationId"], operation_id.to_string());
     assert_eq!(json["Replicas"], 3);
     assert_eq!(json["Warnings"], serde_json::json!(["warning"]));
+    assert_eq!(json["Notices"], serde_json::json!(["notice"]));
 }
 
 #[test]

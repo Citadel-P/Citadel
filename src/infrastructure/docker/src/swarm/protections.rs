@@ -164,9 +164,7 @@ pub fn admit(
         if policy.mode == PolicyMode::Enforced {
             container["Privileges"]["NoNewPrivileges"] = json!(true);
         } else {
-            notices.push(
-                "Security options: no-new-privileges would be applied in Enforced mode.".into(),
-            );
+            notices.push(citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into());
         }
     }
     Ok(AdmissionReport {

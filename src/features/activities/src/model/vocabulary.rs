@@ -141,6 +141,7 @@ database_string_enum! {
         StackApplied,
         StackRollback,
         StackPolicyEvaluated,
+        StackOperationUnconfirmed,
         StackOperationRejected,
         StackDegraded,
         StackDriftDetected,
@@ -307,6 +308,7 @@ impl ActivityEventType {
             | Self::StackApplied
             | Self::StackRollback
             | Self::StackPolicyEvaluated
+            | Self::StackOperationUnconfirmed
             | Self::StackOperationRejected
             | Self::StackDegraded
             | Self::StackDriftDetected

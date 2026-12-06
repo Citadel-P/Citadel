@@ -3,7 +3,7 @@ pub mod model;
 pub use model::{
     ActivityChangedField, ActivityChangedFieldName, ActivityEvent, ActivityEventInfo,
     ActivityEventType, ActivityInvariantError, ActivityResourceType, ActivitySourceResource,
-    ActivityStatus, AlertRuleActivitySnapshot, BackupPolicyActivitySnapshot,
+    ActivityStatus, AdmissionMessages, AlertRuleActivitySnapshot, BackupPolicyActivitySnapshot,
     BuildAgentPoolActivitySnapshot, BuildProjectActivitySnapshot, BuildSecretActivitySnapshot,
     DeploymentActivitySnapshot, DeploymentResultActivitySnapshot, GitRepositoryActivitySnapshot,
     GitRepositorySyncActivitySnapshot, IdentityResourceAccessSnapshot, LicenseActivitySnapshot,

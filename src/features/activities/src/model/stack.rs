@@ -23,4 +23,27 @@ pub struct StackResultActivitySnapshot {
     pub message: Option<String>,
     #[serde(rename = "ResourceBindings")]
     pub resource_bindings: Option<Value>,
+    #[serde(rename = "Warnings")]
+    pub warnings: Vec<String>,
+    #[serde(rename = "Notices")]
+    pub notices: Vec<String>,
+}
+
+impl StackResultActivitySnapshot {
+    #[must_use]
+    pub fn new(
+        container_ids: Option<Vec<String>>,
+        message: Option<String>,
+        resource_bindings: Option<Value>,
+        messages: AdmissionMessages,
+    ) -> Self {
+        let AdmissionMessages { warnings, notices } = messages;
+        Self {
+            container_ids,
+            message,
+            resource_bindings,
+            warnings,
+            notices,
+        }
+    }
 }

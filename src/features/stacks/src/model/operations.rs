@@ -167,6 +167,8 @@ pub struct StackStateClaim {
     pub platform_type: citadel_platforms::PlatformKind,
     pub previous_status: StackReleaseStatus,
     pub actor_id: Uuid,
+    /// Absent only for a recovered claim recorded before the action was persisted.
+    pub action: Option<super::StackAction>,
 }
 
 #[derive(Default)]

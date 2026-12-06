@@ -47,7 +47,8 @@ use authorization::*;
 mod activity;
 use activity::service_creation_activity;
 pub(crate) use activity::{
-    activity_snapshot, failure_with_warnings, insert_swarm_activity, operation_warnings,
+    activity_snapshot, admission_messages, insert_swarm_activity, operation_warnings,
+    split_admission_messages,
 };
 
 pub mod bindings;

@@ -10,6 +10,7 @@ import { DetailSection } from '@/components/custom/resource-detail';
 import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  ActivityResourceType,
   PlatformPolicyMode,
   PlatformProtection,
   type PlatformSecurityView,
@@ -25,6 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import { DescribedSelect, type DescribedOption } from '@/components/custom/described-select';
 import Loader from '@/components/ui/loader';
 import { Timestamp } from '@/components/custom/timestamp';
+import { TargetCell } from '@/components/custom/common';
 import { cn } from '@/lib/utils';
 
 const rules: Record<PlatformProtection, string> = {
@@ -205,7 +207,9 @@ export function PlatformProtectionSummary({
               </p>
             ))}
             {!resourceId && (
-              <Link className="text-primary underline" to={'/platforms/edit/' + platformId + '#security'}>
+              <Link
+                className="table-link font-medium text-foreground"
+                to={'/platforms/edit/' + platformId + '#security'}>
                 View Platform protections
               </Link>
             )}
@@ -435,9 +439,6 @@ function FindingReason({ reason }: { reason: string }) {
   );
 }
 
-const workloadRoute = (type: string) =>
-  type === 'Deployment' ? 'deployments' : type === 'Stack' ? 'stacks' : 'swarm-services';
-
 function PolicyFindings({
   query,
   revision,
@@ -485,11 +486,11 @@ function PolicyFindings({
           {findings.items.map((row) => (
             <li key={row.resourceType + row.resourceId} className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  className="font-medium text-primary hover:underline"
-                  to={'/' + workloadRoute(row.resourceType) + '/edit/' + row.resourceId}>
-                  {row.name}
-                </Link>
+                <TargetCell
+                  resourceType={row.resourceType as ActivityResourceType}
+                  resourceId={row.resourceId}
+                  resourceName={row.name}
+                />
                 <StateBadge
                   value={`${row.reasons.length} ${row.reasons.length === 1 ? 'violation' : 'violations'}`}
                   tone="warning"
@@ -507,8 +508,8 @@ function PolicyFindings({
                   />
                 )}
                 <span className="ml-auto text-xs text-muted-foreground">
-                  {row.mixedRevisions && 'Latest check '}
-                  <Timestamp value={row.evaluatedAt} formatDateTime={formatDateTime} />
+                  {row.mixedRevisions && 'Latest check: '}
+                  <Timestamp className='text-xs' value={row.evaluatedAt} formatDateTime={formatDateTime} />
                 </span>
               </div>
               <ul className="space-y-1.5">
@@ -604,7 +605,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                   )}
                 </p>
                 <a
-                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                  className="table-link inline-flex items-center gap-1 font-medium text-foreground"
                   href="https://docs.citadelplane.com/resources/platforms/security/"
                   target="_blank"
                   rel="noreferrer">

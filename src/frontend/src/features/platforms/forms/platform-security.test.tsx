@@ -203,4 +203,11 @@ it('labels findings retained from different policy revisions', async () => {
   expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
   expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
   expect(screen.queryByText('Checked at revision 0')).toBeNull();
+  const workload = screen.getByRole('link', { name: 'API and worker' });
+  expect(workload).toHaveAttribute('href', '/stacks/edit/stack');
+  expect(workload).toHaveClass('table-link');
+  expect(workload).not.toHaveClass('text-primary');
+  expect(workload.parentElement?.querySelector('svg.lucide-layers')).not.toBeNull();
+  const guide = screen.getByRole('link', { name: /Platform security guide/ });
+  expect(guide).not.toHaveClass('text-primary');
 });

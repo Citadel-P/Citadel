@@ -23,6 +23,12 @@ pub enum StackCheckWork {
     PendingGit(GitCheckInputs, i64),
 }
 
+pub enum StackStateOutcome<'a> {
+    Completed,
+    Failed(&'a str),
+    Unconfirmed(&'a str),
+}
+
 pub trait StackRepository: Send + Sync {
     fn update_check_candidates(
         &self,
@@ -73,7 +79,7 @@ pub trait StackRepository: Send + Sync {
         &'a self,
         expected: &'a crate::Stack,
         commit: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), StackError>>;
+    ) -> BoxFuture<'a, Result<StackWebhookOutcome, StackError>>;
     fn ready_webhooks(
         &self,
         limit: i64,
@@ -214,8 +220,7 @@ pub trait StackRepository: Send + Sync {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
-        outcome: &'a str,
-        failure: Option<&'a str>,
+        outcome: StackStateOutcome<'a>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn release_state<'a>(
         &'a self,

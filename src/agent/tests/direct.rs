@@ -921,6 +921,7 @@ async fn container_batch_attempts_each_id_and_reports_partial_failure() {
         ))
         .await
         .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
     assert!(error.message().contains("Failed (1/2)"));
     let calls = host.state.requests.lock().unwrap();
     assert!(

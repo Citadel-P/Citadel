@@ -340,6 +340,12 @@ impl PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
+                if let Some(commit) = applied_git_commit {
+                    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$3 AND lower(dispatchedcommitsha)=lower($4) AND status='Queued' AND attempts>0")
+                        .bind(claim.stack_id).bind(claim.release_id)
+                        .bind(citadel_stacks::stack_webhook_fingerprint(&claim.spec)?).bind(commit)
+                        .execute(&mut *tx).await.map_err(storage)?;
+                }
             }
             if !claim.service_names.is_empty()
                 && result.status == StackReleaseStatus::Healthy
@@ -374,43 +380,43 @@ impl PostgresStackRepository {
             } else {
                 "deployment"
             };
-            let mut message = format!("Stack {action} completed.");
             let mut findings: std::collections::BTreeSet<_> = row
                 .try_get::<Vec<String>, _>("applyfindings")
                 .map_err(storage)?
                 .into_iter()
                 .collect();
             findings.extend(result.policy_findings().into_keys());
-            for reason in &findings {
-                message.push('\n');
-                message.push_str(reason);
-            }
-            if result.messages.iter().any(|m| {
-                m.event_type == citadel_stacks::StackApplyEventType::SystemMessage
-                    && m.message.as_deref()
-                        == Some(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE)
+            let mut notices = Vec::new();
+            for notice in result.messages.iter().filter_map(|m| {
+                (m.event_type == citadel_stacks::StackApplyEventType::SystemMessage)
+                    .then_some(m.message.as_deref())
+                    .flatten()
+                    .filter(|text| citadel_platforms::security::is_admission_notice(text))
             }) {
-                message.push(' ');
-                message.push_str(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE);
+                if !notices.iter().any(|known| known == notice) {
+                    notices.push(notice.to_owned());
+                }
             }
+            let has_findings = !findings.is_empty();
+            let result = StackResultActivitySnapshot::new(
+                container_ids.map(|ids| ids.observed.clone()),
+                Some(format!("Stack {action} completed.")),
+                serde_json::to_value(bindings).ok(),
+                AdmissionMessages {
+                    warnings: findings.into_iter().collect(),
+                    notices,
+                },
+            );
             let info = if claim.operation == "Rollback" {
                 ActivityEventInfo::StackRollback {
                     old_stack: None,
                     new_stack: Some(snapshot),
-                    result: StackResultActivitySnapshot {
-                        container_ids: container_ids.map(|ids| ids.observed.clone()),
-                        message: Some(message),
-                        resource_bindings: serde_json::to_value(bindings).ok(),
-                    },
+                    result,
                 }
             } else {
                 ActivityEventInfo::StackApplied {
                     stack: Some(snapshot),
-                    result: StackResultActivitySnapshot {
-                        container_ids: container_ids.map(|ids| ids.observed.clone()),
-                        message: Some(message),
-                        resource_bindings: serde_json::to_value(bindings).ok(),
-                    },
+                    result,
                 }
             };
             insert_stack_activity(
@@ -420,10 +426,10 @@ impl PostgresStackRepository {
                 claim.platform_id,
                 actor,
                 info,
-                if findings.is_empty() {
-                    ActivityStatus::Success
-                } else {
+                if has_findings {
                     ActivityStatus::Warning
+                } else {
+                    ActivityStatus::Success
                 },
             )
             .await?;
@@ -476,20 +482,19 @@ impl PostgresStackRepository {
                 let recorded = row
                     .try_get::<Vec<String>, _>("applyfindings")
                     .map_err(storage)?;
-                let details = std::iter::once(message)
-                    .chain(
-                        recorded
-                            .iter()
-                            .map(String::as_str)
-                            .filter(|finding| !message.lines().any(|line| line == *finding)),
-                    )
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let result = StackResultActivitySnapshot {
-                    container_ids: None,
-                    message: Some(details),
-                    resource_bindings: None,
-                };
+                let warnings = recorded
+                    .into_iter()
+                    .filter(|finding| !message.lines().any(|line| line == finding))
+                    .collect();
+                let result = StackResultActivitySnapshot::new(
+                    None,
+                    Some(message.to_owned()),
+                    None,
+                    AdmissionMessages {
+                        warnings,
+                        notices: Vec::new(),
+                    },
+                );
                 let info = if claim.operation == "Rollback" {
                     ActivityEventInfo::StackRollback {
                         old_stack: None,

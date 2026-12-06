@@ -16,6 +16,12 @@ pub trait StackEntitlements: Send + Sync {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackWebhookOutcome {
+    Queued,
+    AlreadyApplied,
+}
+
 #[derive(Debug, Clone)]
 pub struct StackWebhookJob {
     pub id: Uuid,
@@ -143,7 +149,7 @@ impl StackService {
         &self,
         expected: &crate::Stack,
         commit: Option<&str>,
-    ) -> Result<(), StackError> {
+    ) -> Result<StackWebhookOutcome, StackError> {
         if !self.automated_operations_enabled().await? {
             return Err(StackError::LicenseRequired("AutomatedOperations"));
         }

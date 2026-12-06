@@ -37,7 +37,7 @@ impl PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
         Box::pin(self.enqueue_stack_webhook(expected, commit))
     }
 }

@@ -219,16 +219,25 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
                 .unwrap()
                 .remove(0);
             store
-                .complete_state(actor, &state, status, &[], "Command completed", None)
+                .complete_state(
+                    actor,
+                    &state,
+                    status,
+                    &[],
+                    citadel_stacks::StackStateOutcome::Completed,
+                )
                 .await
                 .unwrap();
         }
         let current = store.get_authorized(actor, true, stack.id).await.unwrap();
         assert_eq!(current.status, status);
-        store
-            .enqueue_webhook(&current, Some(&commit))
-            .await
-            .unwrap();
+        assert_eq!(
+            store
+                .enqueue_webhook(&current, Some(&commit))
+                .await
+                .unwrap(),
+            StackWebhookOutcome::AlreadyApplied,
+        );
         assert!(store.ready_webhooks(10).await.unwrap().is_empty());
     }
     // A later failure can record a new source on the same release. It must not
@@ -296,9 +305,64 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .await
         .unwrap();
     let rollback = store.ready_webhooks(10).await.unwrap().remove(0);
-    store
+    let webhook = store
         .claim_apply(actor, true, stack.id, None, Some(rollback.id))
         .await
         .unwrap();
+    store
+        .fail_apply(actor, &webhook, "rollout failed", false)
+        .await
+        .unwrap();
+    let manual = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &manual,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            Some(&source),
+            None,
+        )
+        .await
+        .unwrap();
+    let stopped = store
+        .claim_state(actor, true, &[stack.id], StackAction::Stop)
+        .await
+        .unwrap()
+        .remove(0);
+    store
+        .complete_state(
+            actor,
+            &stopped,
+            StackReleaseStatus::Stopped,
+            &[],
+            StackStateOutcome::Completed,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM stackwebhookdeployqueue WHERE id=$1)"
+        )
+        .bind(rollback.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "the successful manual Apply must retire the matching retry"
+    );
+    assert_eq!(
+        store
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .status,
+        StackReleaseStatus::Stopped
+    );
     pool.close().await;
 }

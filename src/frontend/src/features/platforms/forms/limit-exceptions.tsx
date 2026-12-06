@@ -305,7 +305,7 @@ function WorkloadExceptions({
             {current.requests?.some((r) => r.metric === metric) && (
               <p className="mt-1 text-xs text-muted-foreground">
                 <Link
-                  className="text-primary underline"
+                  className="table-link font-medium text-foreground"
                   to={`/${kind === LookupResourceType.Stack ? 'stacks' : 'deployments'}/edit/${resourceId}#config`}
                   target="_blank"
                   rel="noopener noreferrer">

@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
 use uuid::Uuid;
+mod admission;
+pub use admission::AdmissionMessages;
 mod alert;
 pub use alert::AlertRuleActivitySnapshot;
 mod scripts;

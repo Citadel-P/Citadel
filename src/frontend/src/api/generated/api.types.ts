@@ -1269,6 +1269,7 @@ export enum ActivityEventType {
   StackApplied = "StackApplied",
   StackRollback = "StackRollback",
   StackPolicyEvaluated = "StackPolicyEvaluated",
+  StackOperationUnconfirmed = "StackOperationUnconfirmed",
   StackOperationRejected = "StackOperationRejected",
   StackDegraded = "StackDegraded",
   StackDriftDetected = "StackDriftDetected",
@@ -6700,6 +6701,11 @@ export type PublicActivityEventInfo =
       revision: number;
     }
   | {
+      $type: "StackOperationUnconfirmed";
+      action: string;
+      reason: string;
+    }
+  | {
       $type: "StackOperationRejected";
       action: string;
       reason: string;
@@ -6804,12 +6810,14 @@ export type PublicActivityEventInfo =
     }
   | {
       $type: "SwarmServiceApplied";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       warnings: string[];
     }
   | {
       $type: "SwarmServiceScaled";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       /** @format int32 */
@@ -6818,6 +6826,7 @@ export type PublicActivityEventInfo =
     }
   | {
       $type: "SwarmServiceForceUpdated";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       warnings: string[];
@@ -6825,9 +6834,11 @@ export type PublicActivityEventInfo =
   | {
       $type: "SwarmServiceOperationFailed";
       kind: string;
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       reason: string;
+      warnings?: string[];
     }
   | {
       $type: "PlatformConnected";
@@ -8462,7 +8473,9 @@ export interface StackReleasesView {
 export interface StackResultActivitySnapshot {
   containerIds?: string[] | null;
   message?: string | null;
+  notices?: string[];
   resourceBindings?: any;
+  warnings?: string[];
 }
 
 export interface StackServiceHistory {

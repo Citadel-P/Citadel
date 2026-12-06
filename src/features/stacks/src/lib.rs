@@ -57,7 +57,9 @@ pub use service::{
     StackUpdateScanner, calculate_drift, import_runtime_fingerprint,
 };
 
-pub use repository::{GitCheckInputs, StackCheckCandidate, StackCheckWork, StackRepository};
+pub use repository::{
+    GitCheckInputs, StackCheckCandidate, StackCheckWork, StackRepository, StackStateOutcome,
+};
 
 pub use runtime::{
     StackBindingResolverPort, StackBuildImageResolverPort, StackRuntime,
@@ -71,8 +73,8 @@ pub use updates::{
 };
 
 pub use webhooks::{
-    StackEntitlements, StackWebhookJob, can_queue_stack_webhook, stack_git_path_matches,
-    stack_webhook_fingerprint,
+    StackEntitlements, StackWebhookJob, StackWebhookOutcome, can_queue_stack_webhook,
+    stack_git_path_matches, stack_webhook_fingerprint,
 };
 
 use model::*;
