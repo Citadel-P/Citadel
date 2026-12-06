@@ -407,7 +407,7 @@ export const ByteUsage = ({ used, limit }: { used: number | null | undefined; li
 );
 
 export const PageTitle = ({ children }: { children: ReactNode }) => (
-  <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight wrap-anywhere">{children}</h1>
+  <h1 className="min-w-0 max-w-full text-xl font-semibold tracking-tight wrap-anywhere">{children}</h1>
 );
 
 export const ResourceHeaderTagsEditor = ({

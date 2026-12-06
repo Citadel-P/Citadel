@@ -107,6 +107,7 @@ for selection in \
   'activities_http recent_activity_filters_before_limit_for_a_seeded_viewer' \
   'swarm_services_http managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle' \
   'swarm_service_persistence authoritative_swarm_observation_completes_or_fails_operations_once' \
+  'stacks_http task_ownership::sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack' \
   'stack_webhooks stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply' \
   'resources_http metadata_endpoints_enforce_authorization_and_persist_complete_lifecycles' \
   'execution_resources_http resource_endpoints_authorize_validate_and_persist_lifecycles' \
@@ -125,7 +126,7 @@ for selection in \
     export CITADEL_EXECUTION_DATABASE_URL="postgres://citadel_test:citadel_test@127.0.0.1:$port/citadel_$target"
     case "$target" in
       resources_http) export CITADEL_METADATA_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
-      swarm_services_http|swarm_service_persistence) export CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
+      stacks_http|swarm_services_http|swarm_service_persistence) export CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
     esac
     if [[ "$target" == swarm_services_http ]]; then
       docker exec "$container" psql -h 127.0.0.1 -U citadel_test -d "citadel_$target" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_stat_statements'

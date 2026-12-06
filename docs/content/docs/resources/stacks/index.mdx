@@ -39,6 +39,8 @@ jobs are handled separately from failures.
 Existing Standalone Stacks without a retained definition need a successful full Apply to
 establish expected membership. A failed, interrupted, or service-scoped Apply can
 leave mixed membership, so expected coverage remains unknown until a full Apply succeeds.
+Variables in `replicas`, `scale`, `profiles` or `depends_on` conditions also leave
+expected coverage unknown. Variables in other values, such as ports or images, do not.
 
 If Core restarts during a Compose Apply and cannot confirm completion, the Activity
 reports the interruption. Check the running services and any post-deploy commands
@@ -166,7 +168,7 @@ blocked. See [Copy a workload with data](/resources/backups#copy-a-workload-with
 
 ## Backup coverage
 
-The backup shield at the far right of the main tab bar is available from every
+The backup icon (a database) at the far right of the main tab bar is available from every
 tab. Hover, focus, or click it to see coverage for each resolved Docker volume
 and bind mount, including the most recent successful backup when available.
 Use **Configure backup** to open the central policy form with the Stack or an
@@ -184,7 +186,7 @@ Host data requires Platform write access for both configuration and execution. T
 container writable layers remain excluded.
 
 Use the **Backup** filter to find resources by coverage status. Open the **Backup**
-shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
+icon for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.
 

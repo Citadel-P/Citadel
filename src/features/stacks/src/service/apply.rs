@@ -187,6 +187,7 @@ impl StackService {
                     actor,
                     administrator,
                     claim,
+                    webhook_job_id,
                     image_update_commit,
                     cancellation,
                     timeout,
@@ -357,6 +358,7 @@ pub(super) async fn execute_apply(
     actor: ActorId,
     administrator: bool,
     mut claim: StackOperationClaim,
+    webhook_job_id: Option<Uuid>,
     image_update_commit: Option<String>,
     cancellation: CancellationToken,
     timeout: Duration,
@@ -413,6 +415,11 @@ pub(super) async fn execute_apply(
             }
         }
     };
+    if let (Some(job), Some(commit)) = (webhook_job_id, source.resolved_commit_sha.as_deref())
+        && let Err(error) = store.record_webhook_revision(job, &claim, commit).await
+    {
+        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+    }
     let compose_files = match source.compose_contents() {
         Ok(files) => files,
         Err(error) => {

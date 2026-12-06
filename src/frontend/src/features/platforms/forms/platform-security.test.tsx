@@ -4,7 +4,12 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
 import { LimitExceptions } from './limit-exceptions';
-import { PlatformSecurityCount, PlatformSecurityTab, PlatformProtectionSummary } from './platform-security';
+import {
+  PlatformSecurityCount,
+  PlatformSecurityTab,
+  PlatformProtectionSummary,
+  WorkloadProtectionsIndicator,
+} from './platform-security';
 
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
 
@@ -33,12 +38,56 @@ it('shows only effective allowances to a workload reader and checks the edited l
       limits={{ cpuCores: 0, memoryMiB }}
     />
   );
-  const { rerender } = renderCitadel(summary(128));
-  expect(await screen.findByText('Platform protections · Enforced')).toBeInTheDocument();
+  const { rerender } = renderCitadel(summary(256));
+  expect(await screen.findByText('Memory limit: choose a finite value of 128 MiB or less.')).toBeInTheDocument();
+  expect(screen.queryByText(/^Platform protections/)).toBeNull();
+  rerender(summary(128));
   expect(screen.queryByText(/choose a finite value/i)).toBeNull();
-  rerender(summary(256));
-  expect(screen.getByText('Memory limit: choose a finite value of 128 MiB or less.')).toBeInTheDocument();
   expect(platformRead).not.toHaveBeenCalled();
+});
+
+it('shows the Platform protections inline before a workload exists on the Platform', async () => {
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security', () =>
+      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+  );
+  renderCitadel(<PlatformProtectionSummary kind="Stack" platformId="docker-1" />);
+  expect(await screen.findByText('Platform protections · Evaluate')).toBeInTheDocument();
+});
+
+it("summarizes a saved workload's Platform protections in its tab actions", async () => {
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security/workloads/SwarmService/:resourceId', () =>
+      HttpResponse.json({
+        policy: {
+          mode: 'Enforced',
+          restrictLimits: true,
+          maxMemoryBytes: 512 * 1048576,
+          protections: [PlatformProtection.Privileged, PlatformProtection.HostStorage],
+        },
+        exceptions: [{ id: 'grant', metric: 'Memory', maximum: 1024 * 1048576, service: 'web' }],
+      }),
+    ),
+  );
+  const { user } = renderCitadel(
+    <WorkloadProtectionsIndicator platformId="docker-1" kind="SwarmService" resourceId="service-1" />,
+  );
+  const trigger = await screen.findByRole('button', { name: 'Platform protections: Enforced' });
+  expect(trigger.querySelector('svg.lucide-shield-check')).not.toBeNull();
+  expect(trigger).toHaveClass('text-muted-foreground');
+  expect(trigger).not.toHaveClass('text-status-success');
+  await user.hover(trigger);
+  const card = await screen.findByRole('dialog', { name: 'Platform protections' });
+  expect(within(card).getByText('Enforced')).toHaveClass('text-status-success');
+  expect(within(card).getByRole('status')).toHaveTextContent('2 protections active · 1 approved exception');
+  expect(within(card).getByText('Blocks operations that violate a protection.')).toBeVisible();
+  const section = (name: string) => within(within(card).getByRole('region', { name })).getAllByRole('listitem');
+  expect(section('Host access')).toHaveLength(1);
+  expect(section('Container privileges')[0]).toHaveTextContent('Block privileged execution');
+  expect(section('Resource limits')[0]).toHaveTextContent('Memory512 MiB per container');
+  expect(section('Approved exceptions')[0]).toHaveTextContent('Memory up to 1024 MiB');
+  expect(section('Approved exceptions')[0]).toHaveTextContent('Service web');
 });
 
 it('displays every protection and keeps edits in a discardable draft', async () => {
@@ -57,7 +106,15 @@ it('displays every protection and keeps edits in a discardable draft', async () 
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
   const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
-  const toggle = await screen.findByRole('switch', { name: 'Block privileged execution' });
+  const hostAccess = await screen.findByRole('button', { name: /^Host access/ });
+  const privileges = screen.getByRole('button', { name: /^Container privileges/ });
+  expect(hostAccess).toHaveTextContent('1 of 5 on');
+  expect(privileges).toHaveTextContent('1 of 6 on');
+  expect(hostAccess).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('switch', { name: 'Block privileged execution' })).toBeNull();
+  await user.click(hostAccess);
+  await user.click(privileges);
+  const toggle = screen.getByRole('switch', { name: 'Block privileged execution' });
   expect(screen.getByText('Always on')).toBeVisible();
   expect(screen.queryByRole('switch', { name: 'Block engine-control mounts' })).toBeNull();
   const groups = ['Host access', 'Container privileges'].map((name) => screen.getByRole('group', { name }));
@@ -191,15 +248,24 @@ it('labels findings retained from different policy revisions', async () => {
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
     http.get(security + '/findings', () =>
       HttpResponse.json({
-        items: [{
-          resourceId: 'stack', resourceType: 'Stack', name: 'API and worker', revision: 0,
-          mixedRevisions: true, evaluatedAt: '2026-12-01T10:00:00Z', reasons: ['API finding', 'Worker finding'],
-        }],
+        items: [
+          {
+            resourceId: 'stack',
+            resourceType: 'Stack',
+            name: 'API and worker',
+            revision: 0,
+            mixedRevisions: true,
+            evaluatedAt: '2026-12-01T10:00:00Z',
+            reasons: ['API finding', 'Worker finding'],
+          },
+        ],
         unevaluated: 1,
       }),
     ),
   );
-  renderCitadel(<PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />);
+  renderCitadel(
+    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
+  );
   expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
   expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
   expect(screen.queryByText('Checked at revision 0')).toBeNull();

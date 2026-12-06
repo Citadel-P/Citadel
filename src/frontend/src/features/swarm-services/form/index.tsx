@@ -4,6 +4,7 @@ import { WorkloadHealthCard } from '@/features/workload-health/card';
 import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
+import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { StateBadge } from '@/components/custom/state-badge';
 import { useMemo, useState } from 'react';
 import {
@@ -104,6 +105,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
           source={{ $type: 'SwarmService', swarmServiceId: resource.id }}
           coverage={resource.backupCoverage}
         />
+        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="SwarmService" resourceId={resource.id} />
       </div>
     ),
     Tabs: [
@@ -369,7 +371,6 @@ const ServiceRuntime = ({ resource }: { resource: ManagedSwarmServiceView }) => 
                 onClear={() => setLogsClearedAt(logsQuery.dataUpdatedAt)}
                 containerFilters={tasks.map(getTaskName)}
                 enableContainerFilter
-                className="pb-[20vh]"
               />
             )}
             {activeView === 'terminal' && (

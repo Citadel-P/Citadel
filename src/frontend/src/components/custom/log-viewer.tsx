@@ -548,13 +548,12 @@ export const LogViewer = memo(
       }
     }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, wrapLines, showTimestamps]);
 
+    const hasActions = enableSearch || enableTimestamps || availableContainers.length > 0 || allowWrap || !!onClear;
+
     return (
-      <div data-slot="log-viewer" className="flex h-full items-start overflow-hidden rounded-md border text-xs">
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className={cn('max-h-150 min-w-0 flex-1 overflow-auto', className)}>
-          <div className={cn('px-4', !wrapLines && 'w-max min-w-full')}>
+      <div data-slot="log-viewer" className="relative h-full overflow-hidden rounded-md border text-xs">
+        <div ref={scrollRef} onScroll={handleScroll} className={cn('max-h-150 overflow-auto', className)}>
+          <div className={cn('pl-4', hasActions ? 'pr-14' : 'pr-4', !wrapLines && 'w-max min-w-full')}>
             {renderedLogs.length > 0 ? (
               <>
                 <div style={{ height: rows[0]?.start ?? 0 }} aria-hidden />
@@ -577,11 +576,7 @@ export const LogViewer = memo(
             )}
           </div>
         </div>
-        <div
-          className={cn(
-            'flex shrink-0 flex-col gap-2 p-2',
-            !enableSearch && !enableTimestamps && !availableContainers.length && !allowWrap && !onClear && 'hidden',
-          )}>
+        <div className={cn('absolute top-0 right-1 flex flex-col gap-2 p-2', !hasActions && 'hidden')}>
           {enableTimestamps && (
             <QuickAction
               label="Timestamps"

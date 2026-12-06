@@ -111,19 +111,23 @@ impl ContainerRuntimeRouter {
                     violations: findings,
                 };
                 if let Some(message) = decision.denial {
+                    // Storage errors are logged by record(). Keep the known denial and target
+                    // for Activity, unless the assessment lost its claim or revision fence.
                     if enabled
                         && !decision.authorization_denied
                         && !check.violations.is_empty()
                         && let Some(operation) = operation_id
+                        && let Err(error) =
+                            crate::persistence::postgres::platforms::containers::admission::record(
+                                &self.pool,
+                                operation,
+                                action,
+                                std::slice::from_mut(&mut check),
+                            )
+                            .await
+                        && error.kind != RuntimeErrorKind::Unavailable
                     {
-                        crate::persistence::postgres::platforms::containers::admission::record(
-                            &self.pool,
-                            operation,
-                            action,
-                            std::slice::from_mut(&mut check),
-                        )
-                        .await
-                        .map_err(before_dispatch)?;
+                        return Err(before_dispatch(error));
                     }
                     return Err(ContainerBatchError::BeforeDispatch {
                         target_id: Some(target.id),

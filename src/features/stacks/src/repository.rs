@@ -80,6 +80,12 @@ pub trait StackRepository: Send + Sync {
         expected: &'a crate::Stack,
         commit: Option<&'a str>,
     ) -> BoxFuture<'a, Result<StackWebhookOutcome, StackError>>;
+    fn record_webhook_revision<'a>(
+        &'a self,
+        job: Uuid,
+        claim: &'a StackOperationClaim,
+        commit: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
     fn ready_webhooks(
         &self,
         limit: i64,

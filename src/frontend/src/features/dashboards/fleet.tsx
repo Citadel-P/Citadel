@@ -332,12 +332,12 @@ function FleetSummary({ data, measures, tags }: { data: DashboardFleetPage; meas
     const content = (
       <>
         <span className="dashboard-measure-icon" data-measure={m}>
-          <Icon className="size-5 shrink-0" />
+          <Icon className="size-4 shrink-0" />
         </span>
         <span className="dashboard-measure-reading">
           <span className="dashboard-measure-label">{label}</span>
           <span className="dashboard-measure-figures">
-            <strong className="dashboard-measure-value tabular-nums">
+            <strong className="dashboard-measure-value font-medium tabular-nums">
               {m === 'Platforms'
                 ? online.toLocaleString() + ' / ' + totalPlatforms.toLocaleString()
                 : m === 'Alerts'
@@ -373,7 +373,7 @@ function FleetSummary({ data, measures, tags }: { data: DashboardFleetPage; meas
                   <Drill key={k} title={kindLabel(k)} query={{ read: 'Members', kinds: k, tags }}>
                     <Icon aria-hidden="true" className="text-muted-foreground" />
                     {kindLabel(k)}
-                    <strong className="ms-auto tabular-nums">
+                    <strong className="ms-auto font-medium tabular-nums">
                       {sum(workloads.filter((g) => g.kind === k)).toLocaleString()}
                     </strong>
                     <ChevronRight />
@@ -443,7 +443,7 @@ function ResourceStateDonut({
         ))}
       </div>
       <div className="flex max-w-[63%] flex-col items-center text-center">
-        <strong className="text-lg font-semibold leading-none tabular-nums">{total.toLocaleString()}</strong>
+        <strong className="text-lg font-medium leading-none tabular-nums">{total.toLocaleString()}</strong>
         <span className="mt-1 text-3xs leading-tight text-muted-foreground">{label}</span>
       </div>
     </div>
@@ -532,7 +532,7 @@ export function FleetTile({
               title={g.state + ' · ' + kindLabel(kind)}
               query={{ ...query, read: 'Members', state: g.state }}>
               <StateIndicator decorative kind={statusKind} value={g.state} />
-              {g.state} <strong className="ms-auto tabular-nums">{g.count.toLocaleString()}</strong>{' '}
+              {g.state} <strong className="ms-auto font-medium tabular-nums">{g.count.toLocaleString()}</strong>{' '}
               <span className="dashboard-state-share">
                 {new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(
                   g.count / total,

@@ -2,7 +2,7 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { BackupCoverageStatus } from '@/api/generated/api.types';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { CircleHelp, ShieldCheck, ShieldOff, ShieldAlert, ShieldX } from 'lucide-react';
+import { CircleHelp, DatabaseBackup, DatabaseCheck, DatabaseX } from 'lucide-react';
 import { Coverage, backupConfigurationIssue } from './coverage';
 
 export function CoverageIndicator({
@@ -24,28 +24,28 @@ export function CoverageIndicator({
     ? { Icon: CircleHelp, label: 'Loading', description: 'Loading backup coverage.', color: 'text-muted-foreground' }
     : state === BackupCoverageStatus.Protected
       ? {
-          Icon: ShieldCheck,
+          Icon: DatabaseCheck,
           label: 'Protected',
           description: `This ${kind} has an enabled schedule and a successful available backup.`,
           color: 'text-status-success-foreground',
         }
       : state === BackupCoverageStatus.Unprotected
         ? {
-            Icon: ShieldOff,
+            Icon: DatabaseX,
             label: 'Unprotected',
             description: `No backup policy covers this ${kind}. Coverage reflects policies you can access.`,
             color: 'text-status-warning-foreground',
           }
         : state === BackupCoverageStatus.Failed
           ? {
-              Icon: ShieldX,
+              Icon: DatabaseX,
               label: 'Failed',
               description: `A backup of this ${kind} failed. Review the policy runs.`,
               color: 'text-destructive',
             }
           : state === BackupCoverageStatus.Warning
             ? {
-                Icon: ShieldAlert,
+                Icon: DatabaseBackup,
                 label: backupConfigurationIssue(coverage.policies) ?? 'Needs attention',
                 description: backupConfigurationIssue(coverage.policies)
                   ? `${backupConfigurationIssue(coverage.policies)}. Configure an enabled schedule for ongoing protection.`

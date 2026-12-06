@@ -4,10 +4,11 @@ use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 
 /// Only an immutable applied Web Editor definition can establish Compose membership.
-/// Git source text/interpolation that was not retained must remain unknown on reads.
+/// Git source text that was not retained must remain unknown on reads. Compose interpolates
+/// scalar values only, so variables elsewhere (ports, images) cannot change membership.
 pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthRequirement>> {
     let text = applied?.compose_file()?;
-    if text.contains("${") || text.len() > 2 * 1024 * 1024 {
+    if text.len() > 2 * 1024 * 1024 {
         return None;
     }
     let doc: Value = serde_yaml_ng::from_str(text).ok()?;
@@ -22,11 +23,20 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
     }
     let mut jobs = BTreeSet::new();
     for service in services.values() {
+        if service
+            .get("profiles")
+            .and_then(Value::as_sequence)
+            .is_some_and(|p| p.iter().any(|p| p.as_str().is_none_or(|p| p.contains('$'))))
+        {
+            return None;
+        }
         if let Some(dependencies) = service.get("depends_on").and_then(Value::as_mapping) {
             for (name, condition) in dependencies {
-                if condition.get("condition").and_then(Value::as_str)
-                    == Some("service_completed_successfully")
-                {
+                let condition = condition.get("condition").and_then(Value::as_str);
+                if condition.is_some_and(|c| c.contains('$')) {
+                    return None;
+                }
+                if condition == Some("service_completed_successfully") {
                     jobs.insert(name.as_str()?.to_owned());
                 }
             }
@@ -181,10 +191,31 @@ mod tests {
     #[test]
     fn unresolved_or_unretained_topology_stays_unknown() {
         assert!(compose_requirements(None).is_none());
-        assert!(
-            compose_requirements(Some(&spec("services: {api: {image: '${IMAGE}'}}"))).is_none()
-        );
         assert!(compose_requirements(Some(&spec("services: {api: {extends: base}}"))).is_none());
+        for membership in [
+            "services: {api: {image: api, deploy: {replicas: '${REPLICAS}'}}}",
+            "services: {api: {image: api, scale: '${SCALE:-2}'}}",
+            "services: {api: {image: api, profiles: ['${PROFILE}']}}",
+            "services: {api: {image: api, depends_on: {db: {condition: '${CONDITION}'}}}, db: {image: db}}",
+        ] {
+            assert!(
+                compose_requirements(Some(&spec(membership))).is_none(),
+                "{membership}"
+            );
+        }
+    }
+    #[test]
+    fn interpolated_values_outside_membership_keep_known_topology() {
+        let applied = spec(
+            "services:\n  api:\n    image: '${IMAGE:-api}'\n    ports: ['127.0.0.1:${PORT:-8000}:8000']\n    depends_on: {db: {condition: service_healthy}}\n  db: {image: db}\n",
+        );
+        let requirements = compose_requirements(Some(&applied)).unwrap();
+        assert_eq!(requirements.len(), 2);
+        assert!(
+            requirements
+                .iter()
+                .all(|r| r.replicas == 1 && !r.completed_job)
+        );
     }
     #[test]
     fn successful_apply_does_not_override_observed_container_health() {

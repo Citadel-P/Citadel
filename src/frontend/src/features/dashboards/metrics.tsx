@@ -151,7 +151,7 @@ function Chart({
     <div ref={frame} className="flex min-h-40 min-w-0 flex-1 flex-col md:min-h-0">
       {measured && latest && (
         <div className="dashboard-reading mb-1 flex flex-wrap items-baseline gap-x-3">
-          <span style={{ color: chartPalette[color] }} className="text-3xl font-semibold tracking-tight tabular-nums">
+          <span style={{ color: chartPalette[color] }} className="text-2xl font-medium tracking-tight tabular-nums">
             {keys
               .map((k) => {
                 const v = latest[k as keyof Sample];

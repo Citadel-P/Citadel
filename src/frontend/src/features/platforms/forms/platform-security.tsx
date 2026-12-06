@@ -2,8 +2,21 @@ import { useExpiryClock } from './use-expiry-clock';
 import { LimitExceptions, exceptionLimit } from './limit-exceptions';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useState } from 'react';
-import { BookOpen, ClipboardList, CornerDownRight, ScanSearch, Server, ShieldCheck, ShieldOff } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import {
+  BadgeCheck,
+  BookOpen,
+  ChevronDown,
+  ClipboardList,
+  CornerDownRight,
+  Cpu,
+  MemoryStick,
+  ShieldHalf,
+  Server,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
+} from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { DetailSection } from '@/components/custom/resource-detail';
@@ -11,6 +24,7 @@ import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityResourceType,
+  ExceptionMetric,
   PlatformPolicyMode,
   PlatformProtection,
   type PlatformSecurityView,
@@ -27,7 +41,9 @@ import { DescribedSelect, type DescribedOption } from '@/components/custom/descr
 import Loader from '@/components/ui/loader';
 import { Timestamp } from '@/components/custom/timestamp';
 import { TargetCell } from '@/components/custom/common';
+import { StatusPopover, type StatusAppearance } from '@/components/custom/status-popover';
 import { cn } from '@/lib/utils';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 const rules: Record<PlatformProtection, string> = {
   Privileged: 'Block privileged execution',
@@ -94,7 +110,7 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
   {
     value: PlatformPolicyMode.Evaluate,
     label: 'Evaluate',
-    icon: ScanSearch,
+    icon: ShieldHalf,
     description:
       'Checks the workload, records any policy violations, and lets the operation proceed. Use this to see what Enforced would block.',
   },
@@ -119,6 +135,130 @@ type WorkloadKind = 'Deployment' | 'Stack' | 'SwarmService';
 const awaitingCheck = (count: number) =>
   `Awaiting a full check against the current policy for ${count} ${count === 1 ? 'workload' : 'workloads'}.`;
 
+function useWorkloadProtections(platformId: string | null | undefined, kind: WorkloadKind, resourceId?: string) {
+  const id = platformId ?? '';
+  const platform = useRead('getPlatformSecurity', { id }, { enabled: !!id && !resourceId });
+  const workload = useRead(
+    'getWorkloadProtections',
+    { id, kind, resourceId: resourceId ?? '' },
+    { enabled: !!id && !!resourceId },
+  );
+  const isLoading = resourceId ? workload.isLoading : platform.isLoading;
+  const policy = resourceId ? workload.data?.data?.policy : platform.data?.data?.policy;
+  const grants = workload.data?.data?.exceptions ?? [];
+  const now = useExpiryClock(grants.map((grant) => Date.parse(grant.expiresAt ?? '')));
+  const activeGrants = grants.filter(
+    (grant) => !grant.revokedAt && (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
+  );
+  return { policy, activeGrants, isLoading };
+}
+
+function ProtectionDetails({
+  policy,
+  activeGrants,
+  platformLink,
+}: {
+  policy: PlatformWorkloadPolicy;
+  activeGrants: ReturnType<typeof useWorkloadProtections>['activeGrants'];
+  platformLink?: string;
+}) {
+  const formatDateTime = useProfileDateTimeFormatter();
+  const limits = policy.restrictLimits
+    ? [
+        policy.maxNanoCpus && { Icon: Cpu, label: 'CPU', value: `${policy.maxNanoCpus / 1e9} cores` },
+        policy.maxMemoryBytes && {
+          Icon: MemoryStick,
+          label: 'Memory',
+          value: `${policy.maxMemoryBytes / 1048576} MiB`,
+        },
+      ].filter((limit) => !!limit)
+    : [];
+  return (
+    <div className="space-y-4">
+      {protectionGroups.map((group) => {
+        const active = group.rules.filter((rule) => policy.protections.includes(rule));
+        if (!active.length) return null;
+        return (
+          <section key={group.title} aria-label={group.title}>
+            <h3 className={groupHeadingClassName}>{group.title}</h3>
+            <ul className={cardListClassName}>
+              {active.map((rule) => (
+                <li key={rule} className={cardRowClassName}>
+                  <ShieldCheck className={cardIconClassName} aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-sm">{rules[rule]}</p>
+                    {ruleDescriptions[rule] && (
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{ruleDescriptions[rule]}</p>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {limits.length > 0 && (
+        <section aria-label="Resource limits">
+          <h3 className={groupHeadingClassName}>Resource limits</h3>
+          <ul className={cardListClassName}>
+            {limits.map(({ Icon, label, value }) => (
+              <li key={label} className={cn(cardRowClassName, 'items-center')}>
+                <Icon className={cn(cardIconClassName, 'mt-0')} aria-hidden="true" />
+                <span className="min-w-0 flex-1 text-sm">{label}</span>
+                <span className="text-xs text-muted-foreground">{value} per container</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {activeGrants.length > 0 && (
+        <section aria-label="Approved exceptions">
+          <h3 className={groupHeadingClassName}>Approved exceptions</h3>
+          <ul className={cardListClassName}>
+            {activeGrants.map((grant) => (
+              <li key={grant.id} className={cardRowClassName}>
+                <BadgeCheck className={cardIconClassName} aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm">
+                    {grant.access ??
+                      `${grant.metric === ExceptionMetric.Cpu ? 'CPU' : 'Memory'} up to ${exceptionLimit(grant)}`}
+                  </p>
+                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                    {grant.service && <span>Service {grant.service}</span>}
+                    <span>
+                      {grant.expiresAt ? (
+                        <>
+                          Expires{' '}
+                          <Timestamp value={grant.expiresAt} formatDateTime={formatDateTime} className="text-inherit" />
+                        </>
+                      ) : (
+                        'No expiry'
+                      )}
+                    </span>
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {platformLink && (
+        <Link className="table-link inline-flex text-xs font-medium text-foreground" to={platformLink}>
+          View Platform protections
+        </Link>
+      )}
+    </div>
+  );
+}
+
+const cardListClassName = 'divide-y rounded-lg border px-3';
+const cardRowClassName = 'flex items-start gap-2 py-2.5';
+const cardIconClassName = 'mt-0.5 size-3.5 shrink-0 text-muted-foreground';
+
+/**
+ * Inline protections for a workload form. With a saved workload on its current Platform the
+ * details live in the workload's tab actions, so only draft limit violations are shown here.
+ */
 export function PlatformProtectionSummary({
   platformId,
   kind,
@@ -130,23 +270,8 @@ export function PlatformProtectionSummary({
   resourceId?: string;
   limits?: { cpuCores: number; memoryMiB: number };
 }) {
-  const formatDateTime = useProfileDateTimeFormatter();
-  const id = platformId ?? '';
-  const platform = useRead('getPlatformSecurity', { id }, { enabled: !!id && !resourceId });
-  const workload = useRead(
-    'getWorkloadProtections',
-    { id, kind, resourceId: resourceId ?? '' },
-    { enabled: !!id && !!resourceId },
-  );
-  const isLoading = resourceId ? workload.isLoading : platform.isLoading;
-
-  const policy = resourceId ? workload.data?.data?.policy : platform.data?.data?.policy;
-  const grants = workload.data?.data?.exceptions ?? [];
-  const now = useExpiryClock(grants.map((grant) => Date.parse(grant.expiresAt ?? '')));
+  const { policy, activeGrants, isLoading } = useWorkloadProtections(platformId, kind, resourceId);
   if (!platformId) return null;
-  const activeGrants = grants.filter(
-    (grant) => !grant.revokedAt && (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
-  );
   const violations: string[] = [];
   if (limits && policy?.restrictLimits && policy.mode !== 'Disabled') {
     for (const [metric, base, scale, unit, value] of [
@@ -172,57 +297,91 @@ export function PlatformProtectionSummary({
           ))}
         </AlertMessage>
       )}
-      <details className="rounded-md border px-4 py-3 text-sm">
-        <summary className="cursor-pointer">
-          Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
-        </summary>
-        {policy && (
-          <div className="mt-3 space-y-2">
-            <ul className="list-disc space-y-1 ps-5">
-              {policy.protections.map((rule) => (
-                <li key={rule}>{rules[rule]}</li>
-              ))}
-            </ul>
-            {policy.restrictLimits && (
-              <p>
-                {[
-                  policy.maxNanoCpus && policy.maxNanoCpus / 1e9 + ' CPU cores',
-                  policy.maxMemoryBytes && policy.maxMemoryBytes / 1048576 + ' MiB',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}{' '}
-                Platform default per container
-              </p>
-            )}
-            {activeGrants.map((grant) => (
-              <p key={grant.id}>
-                Approved · {exceptionLimit(grant)}
-                {grant.service && ' for ' + grant.service}
-                {grant.expiresAt && (
-                  <>
-                    {' '}
-                    · Expires <Timestamp value={grant.expiresAt} formatDateTime={formatDateTime} />
-                  </>
-                )}
-              </p>
-            ))}
-            {!resourceId && (
-              <Link
-                className="table-link font-medium text-foreground"
-                to={'/platforms/edit/' + platformId + '#security'}>
-                View Platform protections
-              </Link>
-            )}
-          </div>
-        )}
-      </details>
+      {!resourceId && (
+        <details className="rounded-md border px-4 py-3 text-sm">
+          <summary className="cursor-pointer">
+            Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
+          </summary>
+          {policy && (
+            <div className="mt-3">
+              <ProtectionDetails
+                policy={policy}
+                activeGrants={activeGrants}
+                platformLink={'/platforms/edit/' + platformId + '#security'}
+              />
+            </div>
+          )}
+        </details>
+      )}
     </>
   );
 }
 
+const modeAppearance: Record<PlatformPolicyMode, StatusAppearance> = {
+  Enforced: {
+    Icon: ShieldCheck,
+    className: 'text-muted-foreground',
+    cardClassName: 'text-status-success',
+    label: 'Enforced',
+  },
+  Evaluate: {
+    Icon: ShieldHalf,
+    className: 'text-muted-foreground',
+    cardClassName: 'text-status-warning',
+    label: 'Evaluate',
+  },
+  Disabled: { Icon: ShieldOff, className: 'text-muted-foreground', label: 'Disabled' },
+};
+
+/** Platform protections that apply to a saved workload, shown with its other tab diagnostics. */
+export function WorkloadProtectionsIndicator({
+  platformId,
+  kind,
+  resourceId,
+}: {
+  platformId?: string | null;
+  kind: WorkloadKind;
+  resourceId: string;
+}) {
+  const { policy, activeGrants, isLoading } = useWorkloadProtections(platformId, kind, resourceId);
+  if (!platformId) return null;
+  const appearance = policy
+    ? modeAppearance[policy.mode]
+    : { Icon: Shield, className: 'text-muted-foreground', label: isLoading ? 'Loading' : 'Unavailable' };
+  return (
+    <StatusPopover
+      title="Platform protections"
+      ariaLabel={`Platform protections: ${appearance.label}`}
+      appearance={appearance}
+      compact={false}
+      showLabel={!!policy}>
+      {policy ? (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <p className="text-sm font-medium" role="status">
+              {protectionCount(policy.protections.length)}
+              {activeGrants.length > 0 &&
+                ` · ${activeGrants.length} approved ${activeGrants.length === 1 ? 'exception' : 'exceptions'}`}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{modeDescription[policy.mode]}</p>
+          </div>
+          <ProtectionDetails policy={policy} activeGrants={activeGrants} />
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {isLoading ? 'Loading Platform protections…' : 'Platform protections are unavailable.'}
+        </p>
+      )}
+    </StatusPopover>
+  );
+}
+
+const protectionCount = (count: number) =>
+  count ? `${count} ${count === 1 ? 'protection' : 'protections'} active` : 'No protections active';
+
 const groupHeadingClassName = 'mb-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground';
 const ruleListClassName = 'divide-y overflow-hidden rounded-md border';
-const ruleRowClassName = 'px-3 py-2.5';
+const ruleRowClassName = 'px-3 py-2';
 
 function Protections({
   platformId,
@@ -324,17 +483,25 @@ function Protections({
           )}
         </div>
       }>
-      <fieldset disabled={locked} className="min-w-0 space-y-5">
+      <div className="min-w-0 space-y-5">
         <p id="platform-security-mode-description" className="sr-only">
           {selectedMode?.description ?? modeDescription[policy.mode]}
         </p>
-        <p className="text-xs text-muted-foreground">
-          The Strict baseline also requires a non-root user and a read-only root filesystem.
-        </p>
-        {protectionGroups.map((group) => (
-          <fieldset key={group.title} className="min-w-0">
-            <legend className={groupHeadingClassName}>{group.title}</legend>
-            <div className={ruleListClassName}>
+        {baseline === 'strict' && (
+          <p className="text-xs text-muted-foreground">
+            The Strict baseline also requires a non-root user and a read-only root filesystem.
+          </p>
+        )}
+        <div className="space-y-2">
+          {protectionGroups.map((group) => (
+            <ProtectionGroup
+              key={group.title}
+              title={group.title}
+              enabled={
+                group.rules.filter((rule) => rule === lockedProtection || policy.protections.includes(rule)).length
+              }
+              total={group.rules.length}
+              disabled={locked}>
               {group.rules.map((rule) => (
                 <SecurityRuleRow
                   key={rule}
@@ -362,9 +529,9 @@ function Protections({
                   }
                 </SecurityRuleRow>
               ))}
-            </div>
-          </fieldset>
-        ))}
+            </ProtectionGroup>
+          ))}
+        </div>
         {swarm &&
           policy.mode === PlatformPolicyMode.Enforced &&
           policy.protections.includes(PlatformProtection.NoNewPrivileges) && (
@@ -373,7 +540,7 @@ function Protections({
               this setting.
             </AlertMessage>
           )}
-        <fieldset className="min-w-0">
+        <fieldset disabled={locked} className="min-w-0">
           <legend className={groupHeadingClassName}>Resource governance</legend>
           <div className={ruleListClassName}>
             <SecurityRuleRow
@@ -406,7 +573,7 @@ function Protections({
             )}
           </div>
         </fieldset>
-      </fieldset>
+      </div>
       {draft && draft.revision !== settings.revision && (
         <AlertMessage type="warning" title="The Platform policy changed">
           Discard your draft to review the latest settings.
@@ -418,6 +585,43 @@ function Protections({
         </AlertMessage>
       )}
     </DetailSection>
+  );
+}
+
+function ProtectionGroup({
+  title,
+  enabled,
+  total,
+  disabled,
+  children,
+}: {
+  title: string;
+  enabled: number;
+  total: number;
+  disabled: boolean;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <Collapsible role="group" aria-labelledby={titleId} className={ruleListClassName}>
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        <span id={titleId} className="min-w-0 flex-1">
+          {title}
+        </span>{' '}
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {enabled} of {total} on
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <fieldset disabled={disabled} className="min-w-0 divide-y">
+          {children}
+        </fieldset>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -482,39 +686,38 @@ function PolicyFindings({
           </div>
         </div>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y">
           {findings.items.map((row) => (
-            <li key={row.resourceType + row.resourceId} className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
+            <li key={row.resourceType + row.resourceId} className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <TargetCell
                   resourceType={row.resourceType as ActivityResourceType}
                   resourceId={row.resourceId}
                   resourceName={row.name}
                 />
-                <StateBadge
-                  value={`${row.reasons.length} ${row.reasons.length === 1 ? 'violation' : 'violations'}`}
-                  tone="warning"
-                  className="font-normal"
-                />
+                <span className="text-xs text-status-warning-foreground">
+                  {row.reasons.length} {row.reasons.length === 1 ? 'violation' : 'violations'}
+                </span>
                 {(row.mixedRevisions || (revision != null && revision !== row.revision)) && (
-                  <StateBadge
-                    value={
-                      row.mixedRevisions
+                  <>
+                    <span aria-hidden="true" className="text-xs text-muted-foreground">
+                      ·
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {row.mixedRevisions
                         ? 'Checked across multiple policy revisions'
-                        : `Checked at revision ${row.revision}`
-                    }
-                    tone="neutral"
-                    className="font-normal"
-                  />
+                        : `Checked at revision ${row.revision}`}
+                    </span>
+                  </>
                 )}
                 <span className="ml-auto text-xs text-muted-foreground">
                   {row.mixedRevisions && 'Latest check: '}
-                  <Timestamp className='text-xs' value={row.evaluatedAt} formatDateTime={formatDateTime} />
+                  <Timestamp className="text-xs" value={row.evaluatedAt} formatDateTime={formatDateTime} />
                 </span>
               </div>
               <ul className="space-y-1.5">
                 {row.reasons.map((reason) => (
-                  <li key={reason} className="flex items-start gap-2 text-xs leading-relaxed">
+                  <li key={reason} className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                     <CornerDownRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0">
                       <FindingReason reason={reason} />
@@ -550,7 +753,8 @@ export function PlatformSecurityCount({ resource }: { resource: PlatformView }) 
   );
 }
 
-const supportTone = (value?: boolean | null) => (value == null ? 'unknown' : value ? 'success' : 'warning');
+const supportTone = (value?: boolean | null) =>
+  value == null ? 'text-muted-foreground' : value ? 'text-status-success-foreground' : 'text-status-warning-foreground';
 const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : value ? 'Supported' : 'Unsupported');
 
 export function PlatformSecurityTab({ platform, canCheck }: { platform: PlatformView; canCheck: boolean }) {
@@ -621,19 +825,9 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                 'Engine version': platform.serverVersion,
                 'Kernel version': info?.kernelVersion,
                 Cgroups: [info?.cgroupVersion, info?.cgroupDriver].filter(Boolean).join(' · ') || 'Unknown',
-                'CPU quota': (
-                  <StateBadge
-                    value={supportLabel(info?.cpuCfsQuota)}
-                    tone={supportTone(info?.cpuCfsQuota)}
-                    className="font-normal"
-                  />
-                ),
+                'CPU quota': <span className={supportTone(info?.cpuCfsQuota)}>{supportLabel(info?.cpuCfsQuota)}</span>,
                 'Memory limit': (
-                  <StateBadge
-                    value={supportLabel(info?.memoryLimit)}
-                    tone={supportTone(info?.memoryLimit)}
-                    className="font-normal"
-                  />
+                  <span className={supportTone(info?.memoryLimit)}>{supportLabel(info?.memoryLimit)}</span>
                 ),
                 'Security options': info?.securityOptions?.join(', ') ?? 'Unknown',
                 'Authorization plugins': info?.authorizationPlugins?.join(', ') ?? 'Unknown',

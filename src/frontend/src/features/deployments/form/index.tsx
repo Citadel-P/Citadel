@@ -6,6 +6,7 @@ import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/work
 import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
+import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import {
@@ -113,6 +114,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           source={{ $type: 'Deployment', deploymentId: resource.id }}
           coverage={resource.backupCoverage}
         />
+        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="Deployment" resourceId={resource.id} />
       </div>
     ),
     Tabs: [

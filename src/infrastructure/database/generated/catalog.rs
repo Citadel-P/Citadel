@@ -15,4 +15,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0013", name: "platform_security", file: "0013_platform_security.sql", sql: include_str!("0013_platform_security.sql"), transactional: true },
     EmbeddedMigration { id: "0014", name: "stack_applied_git_commit", file: "0014_stack_applied_git_commit.sql", sql: include_str!("0014_stack_applied_git_commit.sql"), transactional: true },
     EmbeddedMigration { id: "0015", name: "stack_state_action", file: "0015_stack_state_action.sql", sql: include_str!("0015_stack_state_action.sql"), transactional: true },
+    EmbeddedMigration { id: "0016", name: "stack_webhook_revision", file: "0016_stack_webhook_revision.sql", sql: include_str!("0016_stack_webhook_revision.sql"), transactional: true },
 ];

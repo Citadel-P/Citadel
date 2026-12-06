@@ -17,7 +17,7 @@ export function SecurityRuleRow({
   return (
     <div className={cn('flex min-h-10 items-center justify-between gap-3 py-1.5', className)}>
       <div className="min-w-0">
-        <label htmlFor={id} className="text-sm font-medium">
+        <label htmlFor={id} className="text-sm">
           {label}
         </label>
         {description && (

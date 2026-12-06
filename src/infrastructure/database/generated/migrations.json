@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 15,
+  "schemaVersion": 16,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "4676941308b9d9fc235517c53914891934240f78b7f8aaf705940e4aef5da65a"
+    "sha256": "4671026e5e5d2614591d83e03adba7d6bbdb93de013fc1473374cac6a3ad5c6f"
   },
   "migrations": [
     {
@@ -122,6 +122,14 @@
       "name": "stack_state_action",
       "file": "0015_stack_state_action.sql",
       "sha256": "23ea136b6b2a3d29b7f02126a2687c66a4d3e100f3215555b9ee78d6ad609a56",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0016",
+      "name": "stack_webhook_revision",
+      "file": "0016_stack_webhook_revision.sql",
+      "sha256": "02901c3552105ae75a38034d99a303da75f5bfee97a2341f381eef9b241b0606",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

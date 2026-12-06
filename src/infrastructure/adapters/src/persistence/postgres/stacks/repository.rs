@@ -69,6 +69,15 @@ impl StackRepository for PostgresStackRepository {
         self.enqueue_webhook_impl(expected, commit)
     }
 
+    fn record_webhook_revision<'a>(
+        &'a self,
+        job: Uuid,
+        claim: &'a StackOperationClaim,
+        commit: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(webhooks::record_revision(&self.pool, job, claim, commit))
+    }
+
     fn ready_webhooks(
         &self,
         limit: i64,

@@ -98,7 +98,7 @@ export const ResourceTabs = <T extends RequiredFormFields>({
           ))}
         </TabsList>
         <TabActionsSlot className={actions ? undefined : 'pr-2'} />
-        {actions && <div className="ml-auto flex shrink-0 items-center py-1 sm:border-l sm:pl-3">{actions}</div>}
+        {actions && <div className="ml-auto flex shrink-0 items-center py-1">{actions}</div>}
       </div>
 
       {enabledTabs.map((tab) => (

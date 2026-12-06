@@ -107,8 +107,40 @@ pub(super) async fn claim(
     {
         return Err(StackError::NotFound);
     }
-    sqlx::query("UPDATE stackwebhookdeployqueue SET status='Processing',startedat=now(),attempts=attempts+1 WHERE id=$1")
+    sqlx::query("UPDATE stackwebhookdeployqueue SET status='Processing',startedat=now(),attempts=attempts+1,resolvedcommitsha=NULL WHERE id=$1")
         .bind(id).execute(&mut **tx).await.map_err(storage)?;
+    Ok(())
+}
+
+pub(super) async fn record_revision(
+    pool: &PgPool,
+    job: Uuid,
+    claim: &StackOperationClaim,
+    commit: &str,
+) -> Result<(), StackError> {
+    let written = sqlx::query(
+        "WITH owner AS (
+            SELECT id,currentstackreleaseid FROM stacks
+            WHERE id=$1 AND currentstackreleaseid=$2 AND rowversion=$3 AND controlstate='Processing'
+            FOR SHARE
+         )
+         UPDATE stackwebhookdeployqueue q SET resolvedcommitsha=$5 FROM owner s
+         WHERE q.id=$4 AND q.stackid=s.id AND q.expectedstackreleaseid=s.currentstackreleaseid
+           AND q.status='Processing'",
+    )
+    .bind(claim.stack_id)
+    .bind(claim.release_id)
+    .bind(claim.row_version)
+    .bind(job)
+    .bind(commit)
+    .execute(pool)
+    .await
+    .map_err(storage)?;
+    if written.rows_affected() != 1 {
+        return Err(StackError::Conflict(
+            "The webhook Apply was superseded.".into(),
+        ));
+    }
     Ok(())
 }
 

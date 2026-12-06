@@ -22,7 +22,8 @@ export function showPolicyFindingsToast(
   findings: ReactNode,
   toastId?: string,
 ) {
-  const options = { duration: Infinity, closeButton: true };
+  // Open details keep the toast until the user closes or collapses it.
+  const options = (expanded: boolean) => ({ duration: expanded ? Infinity : 10_000, closeButton: true });
   // Updating the description lets Sonner remeasure the toast and its stack.
   const description = (expanded: boolean): ReactElement => {
     const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -33,7 +34,7 @@ export function showPolicyFindingsToast(
           size="xs"
           className="h-auto px-0 has-[>svg]:px-0"
           aria-expanded={expanded}
-          onClick={() => toast[kind](title, { ...options, id, description: description(!expanded) })}>
+          onClick={() => toast[kind](title, { ...options(!expanded), id, description: description(!expanded) })}>
           <Chevron aria-hidden="true" />
           {expanded ? 'Hide details' : 'View details'}
         </Button>
@@ -45,7 +46,7 @@ export function showPolicyFindingsToast(
       </>
     );
   };
-  const id = toast[kind](title, { ...options, id: toastId, description: description(false) });
+  const id = toast[kind](title, { ...options(false), id: toastId, description: description(false) });
 }
 
 export function showPolicyActionFeedback(operation: string, result: unknown, resources: unknown, id: string) {

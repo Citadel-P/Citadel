@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import {
   BackupCoverageStatus as Status,
   BackupCoverageReason,
@@ -21,15 +21,15 @@ const coverage: ResourceBackupSummaryView = {
 };
 
 it.each([
-  [[Status.Protected], 'All volumes protected', Status.Protected],
-  [[Status.Protected, Status.Unprotected], 'Partially protected', Status.Warning],
-  [[Status.Unprotected], 'Volumes unprotected', Status.Unprotected],
-  [[Status.Warning, Status.Protected], 'Needs attention', Status.Warning],
-  [[Status.Warning, Status.Failed], 'Backup failed', Status.Failed],
-  [[Status.Protected, null], 'Coverage unavailable', null],
-  [[Status.NotApplicable], 'No eligible volumes', Status.NotApplicable],
-  [[], 'No eligible volumes', Status.NotApplicable],
-] as const)('summarizes %j as %s', (statuses, label, aggregate) => {
+  [[Status.Protected], 'All volumes protected', Status.Protected, 'text-status-success'],
+  [[Status.Protected, Status.Unprotected], 'Partially protected', Status.Warning, 'text-status-warning'],
+  [[Status.Unprotected], 'Volumes unprotected', Status.Unprotected, 'text-muted-foreground'],
+  [[Status.Warning, Status.Protected], 'Needs attention', Status.Warning, 'text-status-warning'],
+  [[Status.Warning, Status.Failed], 'Backup failed', Status.Failed, 'text-status-danger'],
+  [[Status.Protected, null], 'Coverage unavailable', null, 'text-muted-foreground'],
+  [[Status.NotApplicable], 'No eligible volumes', Status.NotApplicable, 'text-muted-foreground'],
+  [[], 'No eligible volumes', Status.NotApplicable, 'text-muted-foreground'],
+] as const)('summarizes %j as %s', (statuses, label, aggregate, tone) => {
   renderCitadel(
     <ResourceBackupIndicator
       source={source}
@@ -41,6 +41,7 @@ it.each([
     />,
   );
   expect(screen.getByRole('button', { name: `Backups: ${label}` })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: `Backups: ${label}` })).toHaveClass(tone);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
@@ -57,6 +58,16 @@ it('tells a failed backup from one needing attention by shape as well as color',
     return shape;
   };
   expect(shapeFor(Status.Failed)).not.toBe(shapeFor(Status.Warning));
+});
+
+it('keeps an unprotected trigger neutral but flags the unprotected volume inside the card', async () => {
+  const { user } = renderCitadel(<ResourceBackupIndicator source={source} coverage={coverage} />);
+  const trigger = screen.getByRole('button', { name: 'Backups: Volumes unprotected' });
+  expect(trigger).toHaveClass('text-muted-foreground');
+  await user.hover(trigger);
+  const card = await screen.findByRole('dialog', { name: 'Backups' });
+  expect(within(card).getByRole('button', { name: 'data: Unprotected' })).toHaveClass('text-status-warning-foreground');
+  expect(within(card).getByText('Volumes unprotected')).toHaveClass('text-status-warning');
 });
 
 it('opens on hover without stealing focus and allows moving into the card', async () => {

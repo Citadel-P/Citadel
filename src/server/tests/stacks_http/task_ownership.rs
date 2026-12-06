@@ -311,9 +311,14 @@ async fn verify_failed_completion(
     assert!(rejected);
 }
 
-#[tokio::test]
-#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
-async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
+async fn webhook_worker_fixture() -> (
+    sqlx::PgPool,
+    Arc<PostgresStackRepository>,
+    Arc<CompletingStackRuntime>,
+    StackService,
+    ActorId,
+    Uuid,
+) {
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();
     let pool = PgPoolOptions::new()
@@ -336,29 +341,102 @@ async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
         Arc::new(NoopStackChangeNotifier),
         shutdown,
     )
-    .with_entitlements(Arc::new(super::drift::Entitlements(true)));
+    .with_source_materializer(Arc::new(super::updates::GitSource))
+    .with_entitlements(Arc::new(super::updates::Entitlements::enabled()));
+    (pool, repository, runtime, service, actor, git)
+}
+
+async fn create_webhook_stack(
+    pool: &sqlx::PgPool,
+    repository: &PostgresStackRepository,
+    actor: ActorId,
+    git: Uuid,
+    kind: &str,
+) -> citadel_stacks::Stack {
+    let platform = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',0,0,0,$2,0,$3,'Online',0)")
+        .bind(platform).bind(platform.to_string()).bind(json!({"$type":kind}))
+        .execute(pool).await.unwrap();
+    repository.create(actor, true, &citadel_stacks::CreateStack {
+        name: format!("webhook-{}", Uuid::now_v7()),
+        platform_id: platform,
+        description: None,
+        stack_source: citadel_stacks::StackSource::Git,
+        spec: serde_json::from_value(json!({
+            "$type":"Git","gitRepoId":git,"branch":"main","composePaths":["compose.yml"],
+            "updateBehavior":"StackAutoDeploy",
+            "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"disposable-stack-webhook-secret"}
+        })).unwrap(),
+        drift_policy: None, tag_ids: vec![], duplicate_source: None,
+    }).await.unwrap().resource
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    service.queue_webhook(&stack, None).await.unwrap();
+    runtime.apply_failure.store(2, Ordering::Relaxed);
+    assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    let revision: String = sqlx::query_scalar(
+        "SELECT resolvedcommitsha FROM stackwebhookdeployqueue WHERE stackid=$1 AND status='Queued' AND attempts=1",
+    ).bind(stack.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(revision, "c".repeat(40));
+
+    runtime.apply_failure.store(0, Ordering::Relaxed);
+    let mut progress = service
+        .apply(
+            actor,
+            true,
+            citadel_stacks::ApplyStack {
+                id: stack.id,
+                recreate: None,
+            },
+        )
+        .await
+        .unwrap();
+    while progress.recv().await.is_some() {}
+    assert_eq!(
+        repository
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .status,
+        StackReleaseStatus::Healthy
+    );
+    service
+        .change_state(actor, true, &[stack.id], citadel_stacks::StackAction::Stop)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE stackid=$1")
+        .bind(stack.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(service.process_webhooks().await.unwrap(), 0);
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        repository
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .status,
+        StackReleaseStatus::Stopped
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let commit = "a".repeat(40);
     for (kind, expected) in [
         ("Docker", StackReleaseStatus::Failed),
         ("DockerSwarm", StackReleaseStatus::Unknown),
     ] {
-        let platform = Uuid::now_v7();
-        sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',0,0,0,$2,0,$3,'Online',0)")
-            .bind(platform).bind(platform.to_string()).bind(json!({"$type":kind}))
-            .execute(&pool).await.unwrap();
         for dispatched in [None, Some(commit.as_str())] {
-            let stack = repository.create(actor, true, &citadel_stacks::CreateStack {
-                name: format!("webhook-{}", Uuid::now_v7()),
-                platform_id: platform,
-                description: None,
-                stack_source: citadel_stacks::StackSource::Git,
-                spec: serde_json::from_value(json!({
-                    "$type":"Git","gitRepoId":git,"branch":"main","composePaths":["compose.yml"],
-                    "updateBehavior":"StackAutoDeploy",
-                    "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"disposable-stack-webhook-secret"}
-                })).unwrap(),
-                drift_policy: None, tag_ids: vec![], duplicate_source: None,
-            }).await.unwrap();
+            let stack = create_webhook_stack(&pool, &repository, actor, git, kind).await;
             repository
                 .enqueue_webhook(&stack, dispatched)
                 .await

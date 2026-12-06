@@ -305,10 +305,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let scanner = Arc::new(Scanner::new(pool.clone()));
     let changes = Arc::new(GitChanges::default());
-    let entitlements = Arc::new(Entitlements {
-        automatic: true.into(),
-        guardrails: true.into(),
-    });
+    let entitlements = Arc::new(Entitlements::enabled());
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
             citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
@@ -520,10 +517,19 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         .unwrap();
 }
 
-struct Entitlements {
+pub(super) struct Entitlements {
     automatic: std::sync::atomic::AtomicBool,
     guardrails: std::sync::atomic::AtomicBool,
 }
+impl Entitlements {
+    pub(super) fn enabled() -> Self {
+        Self {
+            automatic: true.into(),
+            guardrails: true.into(),
+        }
+    }
+}
+
 impl citadel_stacks::StackEntitlements for Entitlements {
     fn automated_operations(&self) -> BoxFuture<'_, Result<bool, StackError>> {
         Box::pin(async { Ok(self.automatic.load(Ordering::Relaxed)) })
@@ -538,10 +544,7 @@ pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm
         .bind(id).bind("00000000-0000-0000-0000-000000000100").execute(pool).await.unwrap();
     let runtime = Arc::new(CompletingStackRuntime::default());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
-    let entitlements = Arc::new(Entitlements {
-        automatic: std::sync::atomic::AtomicBool::new(true),
-        guardrails: std::sync::atomic::AtomicBool::new(true),
-    });
+    let entitlements = Arc::new(Entitlements::enabled());
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
             citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),

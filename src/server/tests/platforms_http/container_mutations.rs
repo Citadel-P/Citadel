@@ -187,7 +187,17 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
         .bind(skipped).bind(f.platform_id).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
     sqlx::query("INSERT INTO containers(id,deploymentid,platformid,created,updated,dockercontainerid,dockerimageid,name,ports,state) VALUES($1,$2,$3,0,0,'allowed-start','image','allowed','[]','Exited')")
         .bind(Uuid::now_v7()).bind(skipped).bind(f.platform_id).execute(&f.pool).await.unwrap();
-    for _ in 0..2 {
+    for fail_findings_write in [false, true] {
+        if fail_findings_write {
+            // Constrain only this test's deployment; allow its existing findings row.
+            sqlx::query(
+                "ALTER TABLE containerpolicyfindings ADD CONSTRAINT fixture_reject_container_findings
+                 CHECK (dockercontainerid <> 'rejected-start') NOT VALID",
+            )
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        }
         let response = send_json(
             &f,
             Method::POST,
@@ -220,6 +230,12 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
             )
         );
     }
+    sqlx::query(
+        "ALTER TABLE containerpolicyfindings DROP CONSTRAINT fixture_reject_container_findings",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
     let findings: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT deploymentid,findings FROM containerpolicyfindings WHERE deploymentid=ANY($1)",
     )
