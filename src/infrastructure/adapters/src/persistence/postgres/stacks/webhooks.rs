@@ -178,13 +178,75 @@ pub(super) async fn settle(
     Ok(())
 }
 
+pub(super) async fn settle_redundant(
+    pool: &PgPool,
+    job: Uuid,
+    head: &str,
+) -> Result<bool, StackError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let Some(row) = sqlx::query(
+        "SELECT q.expectedspecfingerprint,s.healthappliedspec,s.healthappliedplatformid,r.platformid
+         FROM stackwebhookdeployqueue q
+         JOIN stacks s ON s.id=q.stackid
+         JOIN stackreleases r ON r.id=s.currentstackreleaseid
+         WHERE q.id=$1 AND q.status='Queued' AND q.attempts=0 AND q.dispatchedcommitsha IS NULL
+           AND q.expectedstackreleaseid=s.currentstackreleaseid AND s.controlstate='Idle'
+           AND lower(s.lastappliedgitcommitsha)=lower($2)
+         FOR UPDATE OF q FOR NO KEY UPDATE OF s",
+    )
+    .bind(job)
+    .bind(head)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(storage)?
+    else {
+        return Ok(false);
+    };
+    // The applied commit is recorded with the configuration of that successful full Apply.
+    let applied: Option<serde_json::Value> = row.try_get("healthappliedspec").map_err(storage)?;
+    let same_configuration = match applied {
+        Some(applied) => {
+            stack_webhook_fingerprint(&StackSpec::from_storage_value(applied)?)?
+                == row
+                    .try_get::<String, _>("expectedspecfingerprint")
+                    .map_err(storage)?
+                && row
+                    .try_get::<Option<Uuid>, _>("healthappliedplatformid")
+                    .map_err(storage)?
+                    == Some(row.try_get::<Uuid, _>("platformid").map_err(storage)?)
+        }
+        None => false,
+    };
+    if !same_configuration {
+        return Ok(false);
+    }
+    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE id=$1")
+        .bind(job)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    tx.commit().await.map_err(storage)?;
+    Ok(true)
+}
+
 pub(super) fn ready(
     pool: &PgPool,
     limit: i64,
 ) -> BoxFuture<'_, Result<Vec<StackWebhookJob>, StackError>> {
     Box::pin(async move {
-        sqlx::query("SELECT q.id,q.stackid FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid WHERE q.status='Queued' AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
+        sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.attempts=0 AND q.dispatchedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid WHERE q.status='Queued' AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
             .bind(limit.clamp(1,100)).fetch_all(pool).await.map_err(storage)?.into_iter()
-            .map(|row|Ok(StackWebhookJob{id:row.try_get("id").map_err(storage)?,stack_id:row.try_get("stackid").map_err(storage)?})).collect()
+            .map(|row| {
+                let unresolved: bool = row.try_get("unresolved").map_err(storage)?;
+                Ok(StackWebhookJob {
+                    id: row.try_get("id").map_err(storage)?,
+                    stack_id: row.try_get("stackid").map_err(storage)?,
+                    unresolved_branch: if unresolved {
+                        Some((row.try_get("gitrepositoryid").map_err(storage)?, row.try_get("branch").map_err(storage)?))
+                    } else {
+                        None
+                    },
+                })
+            }).collect()
     })
 }

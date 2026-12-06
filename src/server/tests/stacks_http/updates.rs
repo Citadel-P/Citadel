@@ -281,6 +281,15 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
             })
         })
     }
+
+    fn branch_head<'a>(
+        &'a self,
+        _: Uuid,
+        _: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
+        Box::pin(async move { Ok(Some(self.0.lock().unwrap().clone())) })
+    }
 }
 
 #[derive(Default)]

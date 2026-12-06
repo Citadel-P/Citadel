@@ -379,15 +379,18 @@ const protectionCount = (count: number) =>
 const groupHeadingClassName = 'mb-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground';
 const ruleListClassName = 'divide-y overflow-hidden rounded-md border';
 const ruleRowClassName = 'px-3 py-2';
+const limitInputClassName = 'text-xs text-muted-foreground [&_input]:text-foreground';
 
 function Protections({
   platformId,
   settings,
   swarm,
+  capacity,
 }: {
   platformId: string;
   settings: PlatformSecurityView;
   swarm: boolean;
+  capacity?: { cpuCores: number; memoryBytes: number };
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const client = useQueryClient();
@@ -399,8 +402,13 @@ function Protections({
     },
   });
   const policy = draft?.policy ?? settings.policy;
-  const change = (patch: Partial<PlatformWorkloadPolicy>) =>
-    setDraft({ policy: { ...policy, ...patch }, revision: draft?.revision ?? settings.revision });
+  const change = (patch: Partial<PlatformWorkloadPolicy>) => {
+    const next = { ...policy, ...patch };
+    const revision = draft?.revision ?? settings.revision;
+    setDraft(
+      revision === settings.revision && samePolicy(next, settings.policy) ? undefined : { policy: next, revision },
+    );
+  };
   const strict = configurableRules.filter((rule) => !swarm || rule !== PlatformProtection.NoNewPrivileges);
   const standard = strict.filter(
     (rule) => rule !== PlatformProtection.NonRoot && rule !== PlatformProtection.ReadOnlyRoot,
@@ -410,6 +418,10 @@ function Protections({
   const baseline = matches(standard) ? 'standard' : matches(strict) ? 'strict' : '';
   const selectedMode = modeOptions.find((option) => option.value === policy.mode);
   const locked = !settings.canManage || isPending;
+  const limitErrors: Partial<ReturnType<typeof limitCeilingErrors>> = policy.restrictLimits
+    ? limitCeilingErrors(policy, capacity)
+    : {};
+  const invalid = Object.values(limitErrors).some(Boolean);
   return (
     <DetailSection
       title="Workload protections"
@@ -472,7 +484,7 @@ function Protections({
                 </Button>
               )}
               <Button
-                disabled={!draft || isPending || draft.revision !== settings.revision}
+                disabled={!draft || isPending || invalid || draft.revision !== settings.revision}
                 onClick={() => draft && mutate({ id: platformId, data: draft })}>
                 Save protections
               </Button>
@@ -538,11 +550,11 @@ function Protections({
             </AlertMessage>
           )}
         <fieldset disabled={locked} className="min-w-0">
-          <legend className={groupHeadingClassName}>Resource governance</legend>
+          <legend className="sr-only">Resource governance</legend>
           <div className={ruleListClassName}>
             <SecurityRuleRow
               label="Restrict resource limits"
-              description="Set per-container CPU or memory ceilings. Approved exceptions can raise them for specific workloads."
+              description="Per-container CPU and memory ceilings. Approved exceptions can raise them."
               className={ruleRowClassName}>
               {(id, descriptionId) => (
                 <Switch
@@ -555,17 +567,26 @@ function Protections({
               )}
             </SecurityRuleRow>
             {policy.restrictLimits && (
-              <div className="flex flex-wrap gap-4 px-3 py-3">
+              <div className="grid gap-3 bg-muted/20 px-3 py-3 sm:grid-cols-2">
                 <ResourceLimitInput
                   metric="Cpu"
+                  className={limitInputClassName}
+                  max={capacity?.cpuCores}
+                  error={limitErrors.cpu}
                   value={policy.maxNanoCpus}
                   onChange={(maxNanoCpus) => change({ maxNanoCpus })}
                 />
                 <ResourceLimitInput
                   metric="Memory"
+                  className={limitInputClassName}
+                  max={capacity && Math.floor(capacity.memoryBytes / 1048576)}
+                  error={limitErrors.memory}
                   value={policy.maxMemoryBytes}
                   onChange={(maxMemoryBytes) => change({ maxMemoryBytes })}
                 />
+                {limitErrors.missing && (
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{limitErrors.missing}</p>
+                )}
               </div>
             )}
           </div>
@@ -583,6 +604,42 @@ function Protections({
       )}
     </DetailSection>
   );
+}
+
+const samePolicy = (a: PlatformWorkloadPolicy, b: PlatformWorkloadPolicy) =>
+  a.mode === b.mode &&
+  a.restrictLimits === b.restrictLimits &&
+  (a.maxNanoCpus ?? null) === (b.maxNanoCpus ?? null) &&
+  (a.maxMemoryBytes ?? null) === (b.maxMemoryBytes ?? null) &&
+  a.protections.length === b.protections.length &&
+  a.protections.every((rule) => b.protections.includes(rule));
+
+const minimumNanoCpus = 10_000_000;
+const minimumMemoryBytes = 6 * 1048576;
+
+/** Docker's smallest container limits, and the host's capacity on standalone Docker. */
+function limitCeilingErrors(policy: PlatformWorkloadPolicy, capacity?: { cpuCores: number; memoryBytes: number }) {
+  const cpu = policy.maxNanoCpus;
+  const memory = policy.maxMemoryBytes;
+  return {
+    missing: cpu == null && memory == null ? 'Set a CPU or memory ceiling to save.' : undefined,
+    cpu:
+      cpu == null
+        ? undefined
+        : cpu < minimumNanoCpus
+          ? 'Use at least 0.01 cores.'
+          : capacity?.cpuCores && cpu > capacity.cpuCores * 1e9
+            ? `Use ${capacity.cpuCores} cores or less, this host's capacity.`
+            : undefined,
+    memory:
+      memory == null
+        ? undefined
+        : memory < minimumMemoryBytes
+          ? 'Use at least 6 MiB.'
+          : capacity?.memoryBytes && memory > capacity.memoryBytes
+            ? `Use ${Math.floor(capacity.memoryBytes / 1048576)} MiB or less, this host's capacity.`
+            : undefined,
+  };
 }
 
 function ProtectionGroup({
@@ -663,7 +720,6 @@ function PolicyFindings({
             {count}
             {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
             {mode && ` · ${mode}`}
-            {revision != null && ` · Policy revision ${revision}`}
           </span>
         )
       }>
@@ -688,44 +744,64 @@ function PolicyFindings({
       ) : (
         <ul className="divide-y">
           {findings.items.map((row) => (
-            <li key={row.resourceType + row.resourceId} className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <TargetCell
-                  resourceType={row.resourceType as ActivityResourceType}
-                  resourceId={row.resourceId}
-                  resourceName={row.name}
-                />
-                <span className="text-xs text-status-warning-foreground">
-                  {row.reasons.length} {row.reasons.length === 1 ? 'violation' : 'violations'}
-                </span>
-                {(row.mixedRevisions || (revision != null && revision !== row.revision)) && (
-                  <>
-                    <span aria-hidden="true" className="text-xs text-muted-foreground">
-                      ·
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {row.mixedRevisions
-                        ? 'Checked across multiple policy revisions'
-                        : `Checked at revision ${row.revision}`}
-                    </span>
-                  </>
-                )}
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {row.mixedRevisions && 'Latest check: '}
-                  <Timestamp className="text-xs" value={row.evaluatedAt} formatDateTime={formatDateTime} />
-                </span>
-              </div>
-              <ul className="space-y-1.5">
-                {row.reasons.map((reason) => (
-                  <li key={reason} className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-                    <CornerDownRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0">
-                      <FindingReason reason={reason} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
+            <Collapsible asChild key={row.resourceType + row.resourceId}>
+              <li className="space-y-1.5 py-2.5 text-sm first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <TargetCell
+                    resourceType={row.resourceType as ActivityResourceType}
+                    resourceId={row.resourceId}
+                    resourceName={row.name}
+                  />
+                  <span className="text-xs text-status-warning-foreground">
+                    {row.reasons.length} {row.reasons.length === 1 ? 'violation' : 'violations'}
+                  </span>
+                  {(row.mixedRevisions || (revision != null && revision !== row.revision)) && (
+                    <>
+                      <span aria-hidden="true" className="text-xs text-muted-foreground">
+                        ·
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {row.mixedRevisions
+                          ? 'Checked across multiple policy revisions'
+                          : `Checked at revision ${row.revision}`}
+                      </span>
+                    </>
+                  )}
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {row.mixedRevisions && 'Latest check: '}
+                    <Timestamp className="text-xs" value={row.evaluatedAt} formatDateTime={formatDateTime} />
+                  </span>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="group text-muted-foreground"
+                      aria-label={`Violations for ${row.name}`}>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="size-4 transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                </div>
+                <CollapsibleContent asChild>
+                  <ul className="space-y-1.5">
+                    {row.reasons.map((reason) => (
+                      <li key={reason} className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                        <CornerDownRight
+                          aria-hidden="true"
+                          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0">
+                          <FindingReason reason={reason} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              </li>
+            </Collapsible>
           ))}
         </ul>
       )}
@@ -782,7 +858,17 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
             <Loader />
           ) : query.data?.data ? (
             <>
-              <Protections key={platform.id} platformId={platform.id} settings={query.data.data} swarm={swarm} />
+              <Protections
+                key={platform.id}
+                platformId={platform.id}
+                settings={query.data.data}
+                swarm={swarm}
+                capacity={
+                  swarm || !platform.cpuCount || !platform.memTotal
+                    ? undefined
+                    : { cpuCores: platform.cpuCount, memoryBytes: platform.memTotal }
+                }
+              />
               {query.data.data.canManage && (
                 <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />
               )}

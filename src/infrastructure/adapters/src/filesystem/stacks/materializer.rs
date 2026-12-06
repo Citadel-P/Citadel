@@ -68,6 +68,26 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
         })
     }
 
+    fn branch_head<'a>(
+        &'a self,
+        repository: uuid::Uuid,
+        branch: &'a str,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
+        Box::pin(async move {
+            self.git
+                .synchronize_commit(
+                    citadel_primitives::ActorId::new(uuid::Uuid::from_u128(1)),
+                    repository,
+                    branch,
+                    cancellation,
+                )
+                .await
+                .map(Some)
+                .map_err(|error| StackError::Validation(error.to_string()))
+        })
+    }
+
     fn materialize<'a>(
         &'a self,
         claim: &'a StackOperationClaim,

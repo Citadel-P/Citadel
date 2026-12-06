@@ -91,6 +91,15 @@ pub trait StackRepository: Send + Sync {
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<crate::StackWebhookJob>, StackError>>;
     fn discard_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>>;
+    /// Delete an unstarted commit-less job when `head` is the last successful full
+    /// Apply of the same configuration. Returns whether the job was settled.
+    fn settle_redundant_webhook<'a>(
+        &'a self,
+        _job: Uuid,
+        _head: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StackError>> {
+        Box::pin(async { Ok(false) })
+    }
     fn record_drift<'a>(
         &'a self,
         expected: &'a crate::StackDriftContext,

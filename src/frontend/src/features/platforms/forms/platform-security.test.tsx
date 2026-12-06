@@ -153,6 +153,11 @@ it('displays every protection and keeps edits in a discardable draft', async () 
   await user.click(toggle);
   expect(toggle).not.toBeChecked();
   expect(screen.getByRole('button', { name: 'Save protections' })).toBeEnabled();
+  await user.click(toggle);
+  expect(toggle).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
+  await user.click(toggle);
   await user.click(screen.getByRole('button', { name: 'Discard changes' }));
   expect(toggle).toBeChecked();
   expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
@@ -160,6 +165,40 @@ it('displays every protection and keeps edits in a discardable draft', async () 
   expect(screen.getByRole('switch', { name: 'Require a non-root user' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Require a read-only root filesystem' })).toBeChecked();
   expect(await screen.findByText('Awaiting a full check against the current policy for 2 workloads.')).toBeVisible();
+});
+
+it("limits resource ceilings to Docker's minimums and the standalone host's capacity", async () => {
+  const platform = { id: 'docker-1', status: 'Online', cpuCount: 12, memTotal: 16 * 1024 ** 3 } as PlatformView;
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Enforced', protections: [] } }),
+    ),
+    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  await user.click(await screen.findByRole('switch', { name: 'Restrict resource limits' }));
+  const save = screen.getByRole('button', { name: 'Save protections' });
+  expect(screen.getByText('Set a CPU or memory ceiling to save.')).toBeVisible();
+  expect(save).toBeDisabled();
+  const cpu = screen.getByLabelText('Maximum CPU (cores)');
+  await user.type(cpu, '20');
+  expect(cpu).toHaveAccessibleDescription("Use 12 cores or less, this host's capacity.");
+  expect(save).toBeDisabled();
+  await user.clear(cpu);
+  await user.type(cpu, '0.001');
+  expect(cpu).toHaveAccessibleDescription('Use at least 0.01 cores.');
+  await user.clear(cpu);
+  await user.type(cpu, '4');
+  expect(cpu).not.toHaveAttribute('aria-invalid');
+  const memory = screen.getByLabelText('Maximum memory (MiB)');
+  await user.type(memory, '20000');
+  expect(memory).toHaveAccessibleDescription("Use 16384 MiB or less, this host's capacity.");
+  await user.clear(memory);
+  await user.type(memory, '512');
+  expect(save).toBeEnabled();
 });
 
 it('shows stale package data for a disconnected Swarm node', async () => {
@@ -292,13 +331,22 @@ it('labels findings retained from different policy revisions', async () => {
       }),
     ),
   );
-  renderCitadel(
+  const { user } = renderCitadel(
     <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
   );
   expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
+  expect(screen.getByText('2 violations')).toBeVisible();
+  expect(screen.queryByText('API finding')).toBeNull();
+  const details = screen.getByRole('button', { name: 'Violations for API and worker' });
+  await user.click(details);
+  expect(details).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('API finding')).toBeVisible();
+  expect(screen.getByText('Worker finding')).toBeVisible();
+  await user.click(details);
+  expect(screen.queryByText('API finding')).toBeNull();
   expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
   expect(screen.queryByText('Checked at revision 0')).toBeNull();
-  expect(await screen.findByText('1 workload · Evaluate · Policy revision 1')).toBeVisible();
+  expect(await screen.findByText('1 workload · Evaluate')).toBeVisible();
   const workload = screen.getByRole('link', { name: 'API and worker' });
   expect(workload).toHaveAttribute('href', '/stacks/edit/stack');
   expect(workload).toHaveClass('table-link');

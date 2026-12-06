@@ -86,7 +86,7 @@ pub struct StackService {
     update_checks: update_gate::UpdateCheckGate,
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
-    source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
+    pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
     bindings: Arc<dyn StackBindingResolverPort>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,

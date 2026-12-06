@@ -26,6 +26,8 @@ pub enum StackWebhookOutcome {
 pub struct StackWebhookJob {
     pub id: Uuid,
     pub stack_id: Uuid,
+    /// Repository and branch of an unstarted delivery that named no commit.
+    pub unresolved_branch: Option<(Uuid, String)>,
 }
 
 /// Ignore Apply's generated Build provenance, but fence every user-configured field.
@@ -145,6 +147,24 @@ impl StackService {
         }
     }
 
+    /// A delivery without a commit may follow an Apply that already installed the
+    /// branch head. Settle it before claiming so the operator's chosen state is kept.
+    /// An unresolved head falls through to the normal claimed Apply.
+    async fn redundant_webhook(&self, job: &StackWebhookJob) -> Result<bool, StackError> {
+        let (Some((repository, branch)), Some(materializer)) =
+            (&job.unresolved_branch, &self.source_materializer)
+        else {
+            return Ok(false);
+        };
+        let Ok(Some(head)) = materializer
+            .branch_head(*repository, branch, &self.shutdown)
+            .await
+        else {
+            return Ok(false);
+        };
+        self.store.settle_redundant_webhook(job.id, &head).await
+    }
+
     pub async fn queue_webhook(
         &self,
         expected: &crate::Stack,
@@ -167,6 +187,10 @@ impl StackService {
             }
             if !self.automated_operations_enabled().await? {
                 self.store.discard_webhook(job.id).await?;
+                processed += 1;
+                continue;
+            }
+            if self.redundant_webhook(&job).await? {
                 processed += 1;
                 continue;
             }

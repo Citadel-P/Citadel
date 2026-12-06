@@ -36,24 +36,42 @@ export function ResourceLimitInput({
   value,
   onChange,
   required,
+  className,
+  max,
+  error,
 }: {
   metric: 'Cpu' | 'Memory';
   value: number | null | undefined;
   onChange: (value: number | null) => void;
   required?: boolean;
+  className?: string;
+  /** Upper bound in the input's unit (cores or MiB). */
+  max?: number;
+  error?: string;
 }) {
+  const id = useId();
   const scale = metric === 'Cpu' ? 1e9 : 1048576;
   return (
-    <label className="grid gap-1 text-sm">
-      {metric === 'Cpu' ? 'Maximum CPU (cores)' : 'Maximum memory (MiB)'}
+    <div className={cn('grid content-start gap-1 text-sm', className)}>
+      <label htmlFor={id}>{metric === 'Cpu' ? 'Maximum CPU (cores)' : 'Maximum memory (MiB)'}</label>
       <Input
+        id={id}
         type="number"
         min="0"
+        max={max}
         step="any"
         required={required}
+        placeholder={required ? undefined : 'No limit'}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? id + '-error' : undefined}
         value={value == null ? '' : value / scale}
         onChange={(event) => onChange(event.target.value ? Math.round(Number(event.target.value) * scale) : null)}
       />
-    </label>
+      {error && (
+        <p id={id + '-error'} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

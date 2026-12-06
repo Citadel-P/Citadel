@@ -499,6 +499,56 @@ async fn fresh_sha_less_webhook_survives_an_in_flight_apply() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn sha_less_follow_up_for_an_unchanged_branch_keeps_a_stopped_stack() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    *branch.0.lock().unwrap() = "a".repeat(40);
+    let before = runtime.apply_calls.lock().unwrap().len();
+    service.queue_webhook(&stack, None).await.unwrap();
+    runtime.hold_apply.store(1, Ordering::Relaxed);
+    let apply = async {
+        assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    };
+    let deliver = async {
+        while runtime.hold_apply.load(Ordering::Relaxed) != 0 {
+            tokio::task::yield_now().await;
+        }
+        service.queue_webhook(&stack, None).await.unwrap();
+        runtime.release_apply.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(apply, deliver);
+    })
+    .await
+    .unwrap();
+    let status = || async {
+        repository
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .status
+    };
+    assert_eq!(status().await, StackReleaseStatus::Healthy);
+    service
+        .change_state(actor, true, &[stack.id], citadel_stacks::StackAction::Stop)
+        .await
+        .unwrap();
+    assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
+    let pending: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM stackwebhookdeployqueue WHERE stackid=$1")
+            .bind(stack.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pending, 0);
+    assert_eq!(status().await, StackReleaseStatus::Stopped);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
     let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let commit = "a".repeat(40);

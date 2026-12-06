@@ -89,6 +89,14 @@ impl StackRepository for PostgresStackRepository {
         self.discard_webhook_impl(id)
     }
 
+    fn settle_redundant_webhook<'a>(
+        &'a self,
+        job: Uuid,
+        head: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StackError>> {
+        Box::pin(webhooks::settle_redundant(&self.pool, job, head))
+    }
+
     fn record_drift<'a>(
         &'a self,
         expected: &'a citadel_stacks::StackDriftContext,

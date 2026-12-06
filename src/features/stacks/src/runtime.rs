@@ -100,6 +100,16 @@ pub trait StackSourceMaterializerPort: Send + Sync {
         claim: &'a StackOperationClaim,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<crate::StackApplySource, StackError>>;
+
+    /// Resolve an unpinned branch head without a Stack claim; `None` when unsupported.
+    fn branch_head<'a>(
+        &'a self,
+        _repository: Uuid,
+        _branch: &'a str,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 pub trait StackBindingResolverPort: Send + Sync {

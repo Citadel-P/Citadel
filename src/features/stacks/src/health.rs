@@ -12,7 +12,7 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
         return None;
     }
     let mut doc: Value = serde_yaml_ng::from_str(text).ok()?;
-    doc.apply_merge().ok()?;
+    resolve_merges(&mut doc)?;
     if doc.get("include").is_some() {
         return None;
     }
@@ -71,6 +71,29 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
             })
         })
         .collect()
+}
+
+/// One `apply_merge` pass can copy a chained `<<` from a merged fragment onto the target.
+/// Repeat until no merge keys remain; leftovers would make membership fields uncertain.
+fn resolve_merges(doc: &mut Value) -> Option<()> {
+    for _ in 0..16 {
+        doc.apply_merge().ok()?;
+        if !has_merge_key(doc) {
+            return Some(());
+        }
+    }
+    None
+}
+
+fn has_merge_key(value: &Value) -> bool {
+    match value {
+        Value::Mapping(map) => map
+            .iter()
+            .any(|(key, value)| key.as_str() == Some("<<") || has_merge_key(value)),
+        Value::Sequence(items) => items.iter().any(has_merge_key),
+        Value::Tagged(tagged) => has_merge_key(&tagged.value),
+        _ => false,
+    }
 }
 
 pub fn assess(
@@ -274,6 +297,37 @@ mod tests {
             assert_eq!(health.missing, missing);
             assert!(!health.coverage_complete);
         }
+    }
+
+    #[test]
+    fn chained_merge_fragments_resolve_replicas() {
+        let applied = spec(
+            "x-size: &size\n  deploy: {replicas: 3}\nx-app: &app\n  <<: *size\n  image: nginx\nservices:\n  api:\n    <<: *app\n    image: nginx\n",
+        );
+        assert_eq!(
+            compose_requirements(Some(&applied)).map(|r| r[0].replicas),
+            Some(3)
+        );
+        let health = assess(
+            vec![observed_member("api", HealthStatus::Healthy)],
+            Some(&applied),
+            None,
+            crate::StackReleaseStatus::Healthy,
+            true,
+            false,
+            1_000,
+        );
+        assert_eq!(health.expected, Some(3));
+        assert_eq!(health.missing, Some(2));
+        assert!(!health.coverage_complete);
+
+        let overridden = spec(
+            "x-size: &size\n  deploy: {replicas: 3}\nx-app: &app\n  <<: *size\n  deploy: {replicas: 2}\nservices:\n  api:\n    <<: *app\n    image: nginx\n",
+        );
+        assert_eq!(
+            compose_requirements(Some(&overridden)).map(|r| r[0].replicas),
+            Some(2)
+        );
     }
 
     #[test]
