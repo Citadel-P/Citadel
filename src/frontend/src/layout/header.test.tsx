@@ -22,8 +22,11 @@ vi.mock('@/lib/monaco', () => ({
   MonacoDiff: () => null,
 }));
 
+const sidebar = vi.hoisted(() => ({ isMobile: false }));
+
 vi.mock('@/components/ui/sidebar', () => ({
   SidebarTrigger: () => <button aria-label="Toggle sidebar" />,
+  useSidebar: () => ({ isMobile: sidebar.isMobile }),
 }));
 
 vi.mock('@/features/search/global-search', () => ({
@@ -114,46 +117,51 @@ describe('AlertBell', () => {
 });
 
 describe('Header', () => {
-  it('places live connection status between the breadcrumb and search controls', () => {
-    server.use(http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})));
+  it.each([false, true])(
+    'places live connection status between the breadcrumb and search controls (mobile: %s)',
+    (isMobile) => {
+      sidebar.isMobile = isMobile;
+      server.use(http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})));
 
-    renderCitadel(
-      <Provider>
-        <AppContext.Provider
-          value={{
-            isLoading: false,
-            currentPlatform: undefined,
-            platforms: undefined,
-            applicationInfo: undefined,
-            unresolvedAlertCount: 0,
-            liveAlertEvents: {},
-            receivedAlertEventIds: [],
-          }}>
-          <LayoutContext.Provider
+      renderCitadel(
+        <Provider>
+          <AppContext.Provider
             value={{
-              sidebarMinimized: false,
-              mobileMenuVisible: false,
-              toggleSidebar: vi.fn(),
-              setSidebarOpen: vi.fn(),
-              toggleMobileMenu: vi.fn(),
+              isLoading: false,
+              currentPlatform: undefined,
+              platforms: undefined,
+              applicationInfo: undefined,
+              unresolvedAlertCount: 0,
+              liveAlertEvents: {},
+              receivedAlertEventIds: [],
             }}>
-            <AppearanceProvider>
-              <Header />
-            </AppearanceProvider>
-          </LayoutContext.Provider>
-        </AppContext.Provider>
-      </Provider>,
-    );
+            <LayoutContext.Provider
+              value={{
+                sidebarMinimized: false,
+                mobileMenuVisible: false,
+                toggleSidebar: vi.fn(),
+                setSidebarOpen: vi.fn(),
+                toggleMobileMenu: vi.fn(),
+              }}>
+              <AppearanceProvider>
+                <Header />
+              </AppearanceProvider>
+            </LayoutContext.Provider>
+          </AppContext.Provider>
+        </Provider>,
+      );
 
-    const search = screen.getByTestId('global-search');
-    const indicator = screen.getByTestId('live-connection-indicator');
-    const breadcrumb = screen.getByTestId('breadcrumb');
-    const header = screen.getByRole('banner');
+      const search = screen.getByTestId('global-search');
+      const indicator = screen.getByTestId('live-connection-indicator');
+      const breadcrumb = screen.getByTestId('breadcrumb');
+      const header = screen.getByRole('banner');
 
-    expect(breadcrumb.parentElement?.nextElementSibling).toContainElement(indicator);
-    expect(indicator.parentElement?.nextElementSibling).toContainElement(search);
-    expect(header).toHaveClass('border-sidebar-border', 'bg-sidebar');
-  });
+      expect(breadcrumb.parentElement?.nextElementSibling).toContainElement(indicator);
+      expect(indicator.parentElement?.nextElementSibling).toContainElement(search);
+      expect(header).toHaveClass('border-sidebar-border', 'bg-sidebar');
+      expect(!!screen.queryByRole('button', { name: 'Toggle sidebar' })).toBe(isMobile);
+    },
+  );
 });
 
 function AlertTestRoot({ showBell = false }: { showBell?: boolean }) {

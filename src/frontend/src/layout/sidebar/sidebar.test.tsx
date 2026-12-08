@@ -64,6 +64,16 @@ describe('Sidebar license link', () => {
     expect(screen.queryByRole('link', { name: 'Team' })).not.toBeInTheDocument();
   });
 
+  it('collapses from the sidebar header and expands from the logo', async () => {
+    const { user } = renderSidebar();
+
+    expect(screen.getByRole('link', { name: 'Citadel home' })).toHaveAttribute('href', '/');
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(screen.queryByRole('link', { name: 'Citadel home' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  });
+
   it('shows the license link to administrators', () => {
     mocks.isAdministrator = true;
 

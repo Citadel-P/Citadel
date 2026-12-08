@@ -1,10 +1,12 @@
-import { Info } from 'lucide-react';
+import { Info, PanelLeft } from 'lucide-react';
 import LogoIcon from '@/assets/logo.svg?react';
 import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
 import { Link } from 'react-router';
 import { useRead } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { quietIconButtonClass } from '../quiet-icon-button';
 import { useAppContext } from '@/lib/context/app-context';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import {
@@ -18,7 +20,7 @@ import {
 } from '@/components/ui/sidebar';
 
 export const Sidebar = () => {
-  const { state, isMobile } = useSidebar();
+  const { state, isMobile, toggleSidebar } = useSidebar();
   const sidebarMinimized = state === 'collapsed' && !isMobile;
   const { applicationInfo } = useAppContext();
   const { data: profileResponse } = useRead('getCurrentProfile');
@@ -30,15 +32,44 @@ export const Sidebar = () => {
   return (
     <SidebarRoot collapsible="icon">
       <SidebarHeader className="h-16 justify-center border-b border-sidebar-border">
-        <Link
-          to="/"
-          aria-label="Citadel home"
-          className="flex h-10 cursor-pointer items-center gap-2.5 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring/50">
-          <span className="flex size-8 shrink-0 items-center justify-center">
-            <LogoIcon className="size-8" />
-          </span>
-          <b className="truncate text-sm font-semibold text-foreground group-data-[collapsible=icon]:hidden">Citadel</b>
-        </Link>
+        {sidebarMinimized ? (
+          <button
+            type="button"
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            onClick={toggleSidebar}
+            className="group/expand relative flex size-8 items-center justify-center rounded-md outline-hidden transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 dark:hover:bg-foreground/[0.06]">
+            <LogoIcon
+              className="size-8 transition-opacity group-hover/expand:opacity-0 group-focus-visible/expand:opacity-0"
+              aria-hidden="true"
+            />
+            <PanelLeft
+              className="absolute size-4 stroke-[1.5] text-foreground opacity-0 transition-opacity group-hover/expand:opacity-100 group-focus-visible/expand:opacity-100"
+              aria-hidden="true"
+            />
+          </button>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              to="/"
+              aria-label="Citadel home"
+              className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring/50">
+              <span className="flex size-8 shrink-0 items-center justify-center">
+                <LogoIcon className="size-8" />
+              </span>
+              <b className="truncate text-sm font-semibold text-foreground">Citadel</b>
+            </Link>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={isMobile ? 'Close sidebar' : 'Collapse sidebar'}
+              title={isMobile ? 'Close sidebar' : 'Collapse sidebar'}
+              onClick={toggleSidebar}
+              className={cn('shrink-0', quietIconButtonClass)}>
+              <PanelLeft className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
       </SidebarHeader>
 
       <SidebarContent className="sidebar-scroll-area">

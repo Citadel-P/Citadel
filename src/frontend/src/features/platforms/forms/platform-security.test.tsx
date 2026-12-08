@@ -237,9 +237,7 @@ it('keeps a saved out-of-range ceiling editable so the policy can be disabled', 
   const save = screen.getByRole('button', { name: 'Save protections' });
   expect(save).toBeEnabled();
   await user.click(save);
-  await vi.waitFor(() =>
-    expect(saved).toHaveBeenCalledWith({ revision: 1, policy: { ...policy, mode: 'Disabled' } }),
-  );
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ revision: 1, policy: { ...policy, mode: 'Disabled' } }));
   await user.clear(memory);
   await user.type(memory, '2');
   expect(memory).toHaveAccessibleDescription('Use at least 6 MiB.');

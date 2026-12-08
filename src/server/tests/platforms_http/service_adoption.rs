@@ -450,7 +450,7 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
             progress.as_array().unwrap().last().unwrap()["message"]
                 .as_str()
                 .unwrap()
-                .contains("non-zero UID"),
+                .contains("non-zero task UID"),
             "{action}: {progress}"
         );
         let saved = json_body(send(&f, &path, Some(admin.clone())).await).await;
@@ -471,7 +471,12 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
         assert_eq!(*actor_id, admin.actor_id.value());
         assert_eq!(status, "Failure");
         assert_eq!(info["Kind"], saved["currentOperation"]["kind"]);
-        assert!(info["Reason"].as_str().unwrap().contains("non-zero UID"));
+        assert!(
+            info["Reason"]
+                .as_str()
+                .unwrap()
+                .contains("non-zero task UID")
+        );
         assert!(runtime.lock().await.mutations.is_empty());
     }
     f.docker_server.abort();

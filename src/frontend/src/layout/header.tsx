@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
-import { SidebarTrigger } from '@/components/ui/sidebar';
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 import { useAuthContext } from '@/features/auth/auth-context';
 import { getInitials } from '@/features/profile/utils';
 import { useRead } from '@/lib/hooks';
@@ -28,14 +28,20 @@ import type { DateTimeFormatter } from '@/lib/date-time';
 import { cn, formatActivityEvent } from '@/lib/utils';
 import { LiveConnectionIndicator } from './live-connection-indicator';
 import { ThemeToggle } from './theme-toggle';
+import { quietIconButtonClass } from './quiet-icon-button';
 import { resourceColor } from '@/components/custom/category-colors';
 import { statusIndicatorClass, statusTextClass } from '@/components/custom/status-tone';
 
 export function Header() {
+  const { isMobile } = useSidebar();
   return (
-    <header className="flex h-(--layout-header-height) shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar px-4 shadow-none transition-[width,height]">
-      <SidebarTrigger />
-      <Separator orientation="vertical" className="mr-2 h-4" />
+    <header className="flex h-(--layout-header-height) shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar px-(--content-padding-x) shadow-none transition-[width,height]">
+      {isMobile && (
+        <>
+          <SidebarTrigger className={quietIconButtonClass} />
+          <Separator orientation="vertical" className="mr-2 h-4" />
+        </>
+      )}
       <div className="flex min-w-0 flex-1 items-center">
         <BreadcrumbTrail compact className="min-w-0" />
       </div>
@@ -45,7 +51,7 @@ export function Header() {
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
         <GlobalSearch />
         <AlertBell />
-        <ThemeToggle />
+        <ThemeToggle className={quietIconButtonClass} />
         <HeaderAccountMenu />
       </div>
     </header>
@@ -111,7 +117,11 @@ export function AlertBell() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Open alert notifications" className="relative">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Open alert notifications"
+          className={cn('relative', quietIconButtonClass)}>
           <Bell className="size-4" />
           {unresolvedAlertCount > 0 ? (
             <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-destructive px-1 text-3xs font-semibold leading-4 text-destructive-foreground">

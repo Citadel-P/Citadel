@@ -42,7 +42,7 @@ async fn policy_reads_and_writes_preserve_authorization_and_revision() {
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("pre-deploy command")
+            .contains("A workload operation is in progress")
     );
     sqlx::query("UPDATE stacks SET controlstate='Idle' WHERE id=$1")
         .bind(stack)
