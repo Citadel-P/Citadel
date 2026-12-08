@@ -34,6 +34,25 @@ describe('request failure feedback', () => {
     expect(canShowCachedResource({ status: 503 })).toBe(true);
   });
 
+  it('explains runtime permission denials and keeps the fallback for other 403 responses', async () => {
+    const type = 'https://citadel.dev/problems/forbidden';
+    const detail = 'Host bind mounts require an administrator to start this container.';
+    const denied = await responseError(new Response(JSON.stringify({ type, detail }), { status: 403 }));
+    expect(denied.message).toBe(detail);
+    const notice = vi.spyOn(toast, 'error');
+    notifyRequestError(denied);
+    expect(notice).toHaveBeenCalledWith('Request failed', { description: detail });
+    for (const problem of [
+      { type: 'forbidden', detail: 'Ordinary authorization failure' },
+      { type, detail: '  ' },
+      {},
+    ]) {
+      expect(requestErrorMessage({ status: 403, error: problem })).toBe(
+        'You do not have permission to access this resource.',
+      );
+    }
+  });
+
   it('deduplicates the same rejection but reports a later failed attempt', () => {
     vi.useFakeTimers();
     try {

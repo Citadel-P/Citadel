@@ -81,8 +81,12 @@ pub(super) fn evaluate(
         .as_object()
         .into_iter()
         .flatten()
-        .any(|(name, _)| {
-            networks[name]["name"] == "host" || networks[name]["driver"] == "host" || name == "host"
+        .any(|(key, _)| {
+            let definition = &networks[key];
+            let name = definition["name"]
+                .as_str()
+                .or_else(|| (definition["external"] == true).then_some(key.as_str()));
+            name == Some("host") || definition["driver"] == "host"
         });
     let mut requests = Vec::new();
     let mut used_host_exception = false;
@@ -145,7 +149,10 @@ pub(super) fn evaluate(
             "userns_mode",
             "userns_mode: remove the shared user namespace setting",
         ),
-        ("cgroup", "cgroup: use a private cgroup namespace"),
+        (
+            "cgroup",
+            "cgroup: this service shares its cgroup namespace. Set cgroup to private",
+        ),
         (
             "network_mode",
             "network_mode: remove the shared network mode and use an isolated Docker network",
@@ -248,7 +255,7 @@ pub(super) fn evaluate(
         if orchestration == super::StackOrchestrationMode::DockerSwarm {
             "security_opt: Docker stack deploy cannot enforce no-new-privileges for a Swarm Stack. Use a native Swarm Service if this protection is required"
         } else {
-            "security_opt: set no-new-privileges to true"
+            "security_opt: this service lacks no-new-privileges. Add \"no-new-privileges:true\" to its security_opt list"
         },
     );
     check(
@@ -269,7 +276,7 @@ pub(super) fn evaluate(
     check(
         Protection::ReadOnlyRoot,
         service["read_only"] != true,
-        "read_only: set read_only to true and use writable mounts for data",
+        "read_only: the root filesystem is writable. Set read_only to true and mount writable storage where the service writes data",
     );
     check(
         Protection::NonRoot,
@@ -277,7 +284,7 @@ pub(super) fn evaluate(
             .as_str()
             .filter(|s| !s.is_empty())
             .map_or(image_non_root, numeric_non_root),
-        "user: set the service user to a numeric, non-zero UID",
+        "user: Citadel could not verify a non-root user. Set user to the numeric UID your service runs as. The UID must be greater than zero",
     );
     let sysctls = &service["sysctls"];
     let unsafe_sysctl = if let Some(keys) = sysctls.as_object() {
@@ -425,6 +432,50 @@ mod tests {
     use super::*;
     use crate::stacks::StackOrchestrationMode::{DockerCompose, DockerSwarm};
     use serde_json::json;
+
+    #[test]
+    fn host_network_checks_use_the_docker_network_name_or_driver() {
+        let admission = WorkloadAdmission::default();
+        for (key, definition, shares_host) in [
+            ("host", json!({"driver": "bridge"}), false),
+            (
+                "host",
+                json!({"name": "project_host", "driver": "bridge"}),
+                false,
+            ),
+            (
+                "host",
+                json!({"external": true, "name": "shared_bridge"}),
+                false,
+            ),
+            ("outside", json!({"external": true, "name": "host"}), true),
+            ("host", json!({"external": true}), true),
+            ("outside", json!({"driver": "host"}), true),
+        ] {
+            let service = json!({
+                "networks": {(key): {}},
+                "sysctls": {"net.ipv4.ip_unprivileged_port_start": "0"},
+                "security_opt": ["no-new-privileges"]
+            });
+            let findings = evaluate(
+                "web",
+                &service,
+                &Value::Null,
+                &json!({(key): definition}),
+                &admission,
+                DockerCompose,
+                false,
+            )
+            .findings;
+            for field in ["networks:", "sysctls:"] {
+                assert_eq!(
+                    findings.iter().any(|finding| finding.starts_with(field)),
+                    shares_host,
+                    "{field} on {key} with {definition}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn compose_findings_name_the_fields_without_disclosing_their_values() {

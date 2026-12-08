@@ -180,7 +180,7 @@ export const syncAction: ActionConfig<StackView, any> = {
           const kind = message.kind === 'success' ? 'warning' : message.kind;
           showPolicyFindingsToast(
             kind,
-            `${message.title} · ${findings.length} policy violation${findings.length === 1 ? '' : 's'}`,
+            `${message.title} · ${findings.length} policy finding${findings.length === 1 ? '' : 's'}`,
             findings.map((item) => <li key={item}>{item}</li>),
           );
         } else {

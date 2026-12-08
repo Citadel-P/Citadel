@@ -204,7 +204,7 @@ impl DockerClient {
             (
                 "NetworkMode",
                 "network",
-                "Choose an isolated Docker network.",
+                "Recreate the container on an isolated Docker network.",
             ),
             (
                 "PidMode",
@@ -304,17 +304,17 @@ impl DockerClient {
             (
                 Protection::NoNewPrivileges,
                 !opts.clone().any(nnp),
-                "Enable no-new-privileges on the replacement container (--security-opt=no-new-privileges).",
+                "This container lacks no-new-privileges. Recreate it with --security-opt=no-new-privileges.",
             ),
             (
                 Protection::NonRoot,
                 !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
-                "Set the container user to a numeric, non-zero UID.",
+                "Citadel could not verify a non-root user for this container. Recreate it with the numeric user ID your application runs as. The ID must be greater than zero.",
             ),
             (
                 Protection::ReadOnlyRoot,
                 h["ReadonlyRootfs"] != true,
-                "Recreate the container with a read-only root filesystem (--read-only).",
+                "The root filesystem is writable. Recreate the container with --read-only and mount writable storage where the application writes data.",
             ),
             (
                 Protection::UnsafeSysctls,

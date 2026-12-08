@@ -25,7 +25,7 @@ vi.mock('@/components/custom/log-viewer', () => ({
   ),
 }));
 
-const accepted = 'Scale accepted with 1 policy violation. Rollout in progress.';
+const accepted = 'Scale accepted with 1 policy finding. Rollout in progress.';
 const failed = 'Service rollout failed.';
 const violation = 'Set the memory ceiling on the service.';
 

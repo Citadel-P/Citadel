@@ -14,7 +14,7 @@ function showAfterProgress(id: string) {
   act(() => {
     showPolicyFindingsToast(
       'warning',
-      'Deployment started with 1 policy violation.',
+      'Deployment started with 1 policy finding.',
       <li>Use a private cgroup.</li>,
       id,
     );
@@ -25,9 +25,9 @@ it('closes a policy findings toast from its close button', async () => {
   const user = userEvent.setup();
   render(<Toaster />);
   showAfterProgress('action-close');
-  expect(await screen.findByText('Deployment started with 1 policy violation.')).toBeVisible();
+  expect(await screen.findByText('Deployment started with 1 policy finding.')).toBeVisible();
   await user.click(screen.getByRole('button', { name: /close toast/i }));
-  await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy violation.')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy finding.')).toBeNull());
 });
 
 it('dismisses a collapsed policy findings toast on its own but keeps it while details are open', async () => {
@@ -40,12 +40,12 @@ it('dismisses a collapsed policy findings toast on its own but keeps it while de
     expect(screen.getByText('Use a private cgroup.')).toBeVisible();
     await user.unhover(screen.getByText('Use a private cgroup.'));
     act(() => vi.advanceTimersByTime(30_000));
-    expect(screen.getByText('Deployment started with 1 policy violation.')).toBeVisible();
+    expect(screen.getByText('Deployment started with 1 policy finding.')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Hide details' }));
-    await user.unhover(screen.getByText('Deployment started with 1 policy violation.'));
+    await user.unhover(screen.getByText('Deployment started with 1 policy finding.'));
     act(() => vi.advanceTimersByTime(11_000));
-    await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy violation.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy finding.')).toBeNull());
   } finally {
     vi.useRealTimers();
   }

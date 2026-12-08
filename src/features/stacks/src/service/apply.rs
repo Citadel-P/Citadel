@@ -675,8 +675,8 @@ pub(super) async fn execute_apply(
                 };
                 match findings.len() {
                     0 => format!("{action} successfully."),
-                    1 => format!("{action} with 1 policy violation."),
-                    n => format!("{action} with {n} policy violations."),
+                    1 => format!("{action} with 1 policy finding."),
+                    n => format!("{action} with {n} policy findings."),
                 }
             } else {
                 std::iter::once(apply_failure_message(&result))

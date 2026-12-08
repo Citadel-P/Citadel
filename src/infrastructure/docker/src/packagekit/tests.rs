@@ -5,6 +5,35 @@ use std::sync::{
 };
 use zbus::object_server::SignalEmitter;
 
+#[tokio::test(start_paused = true)]
+async fn accepted_manual_checks_coalesce_and_survive_the_cooldown() {
+    let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
+    *client.packages.snapshot.write().await = Some(HostUpdates::default());
+    let last = Instant::now();
+    assert!(client.request_host_update_check().await);
+    assert!(client.request_host_update_check().await);
+
+    // An event-only check can interrupt the wait. The accepted request is still due
+    // at the original deadline, without another click.
+    let second = Duration::from_secs(1);
+    assert!(
+        timeout(
+            MANUAL_COOLDOWN - second,
+            client.packages.manual_refresh_due(Some(last)),
+        )
+        .await
+        .is_err()
+    );
+    timeout(2 * second, client.packages.manual_refresh_due(Some(last)))
+        .await
+        .expect("one manual refresh after cooldown");
+    assert!(
+        timeout(second, client.packages.manual_refresh_due(None))
+            .await
+            .is_err()
+    );
+}
+
 struct Manager;
 
 #[zbus::interface(name = "org.freedesktop.PackageKit")]

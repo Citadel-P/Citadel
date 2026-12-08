@@ -345,38 +345,42 @@ pub(super) async fn check_rendered(
         }
     }
     let mut admission = runtime.admission.clone();
-    if admission.policy.restrict_limits
+    let daemon_info = if admission.policy.restrict_limits
         && admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
     {
-        let docker = &runtime.client;
-        let support = async {
-            let info = docker.info().await.ok()?;
-            if mode == StackOrchestrationMode::DockerSwarm {
-                let mut placements = std::collections::BTreeSet::new();
-                for name in &names {
-                    let constraints =
-                        &document["services"][name]["deploy"]["placement"]["constraints"];
-                    if placements.insert(constraints.to_string()) {
-                        docker
-                            .verify_manager_placement(constraints, &info)
-                            .await
-                            .ok()?;
-                    }
-                }
-            }
-            Some(info.security)
-        };
-        admission.support = tokio::select! {
+        tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(StackError::Cancelled),
-            result = support => result.unwrap_or_default(),
-        };
-    }
+            result = runtime.client.info() => result.ok(),
+        }
+    } else {
+        None
+    };
+    admission.support = daemon_info
+        .as_ref()
+        .map(|info| info.security.clone())
+        .unwrap_or_default();
+    let mut manager_is_only_node = None;
     let mut assessment = super::protections::Assessment::default();
     let findings = &mut assessment.findings;
     let mut external_networks = std::collections::BTreeMap::<_, Vec<String>>::new();
     for name in names {
         let service = &document["services"][&name];
+        if mode == StackOrchestrationMode::DockerSwarm
+            && let Some(info) = &daemon_info
+        {
+            let constraints = &service["deploy"]["placement"]["constraints"];
+            let verified = tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return Err(StackError::Cancelled),
+                result = runtime.client.verify_manager_placement(constraints, info, &mut manager_is_only_node) => result.is_ok(),
+            };
+            admission.support = if verified {
+                info.security.clone()
+            } else {
+                Default::default()
+            };
+        }
         if !runtime.admission.storage.use_swarm_objects && uses_external_object(service, &document)
         {
             return Err(StackError::Validation(format!(

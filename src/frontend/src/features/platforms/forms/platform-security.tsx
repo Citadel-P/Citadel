@@ -32,6 +32,7 @@ import {
   type PlatformWorkloadPolicy,
 } from '@/api/generated/api.types';
 import { useRead, useMutate } from '@/lib/hooks';
+import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -102,7 +103,7 @@ const protectionGroups = [
 
 const modeDescription: Record<PlatformPolicyMode, string> = {
   Enforced: 'Blocks operations that violate a protection.',
-  Evaluate: 'Reports configurable rule violations during workload operations.',
+  Evaluate: 'Warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation.',
   Disabled: 'Skips configurable rules and resource limits.',
 };
 
@@ -111,7 +112,7 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
     value: PlatformPolicyMode.Evaluate,
     label: 'Evaluate',
     icon: ShieldHalf,
-    description: 'Records violations and lets operations proceed.',
+    description: modeDescription.Evaluate,
   },
   {
     value: PlatformPolicyMode.Enforced,
@@ -129,8 +130,10 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
 
 type WorkloadKind = 'Deployment' | 'Stack' | 'SwarmService';
 
-const awaitingCheck = (count: number) =>
-  `Awaiting a full check against the current policy for ${count} ${count === 1 ? 'workload' : 'workloads'}.`;
+const incompleteChecks = (count: number, mode?: PlatformPolicyMode) =>
+  mode === PlatformPolicyMode.Disabled
+    ? 'Configurable checks are disabled. Previously recorded findings can still appear here.'
+    : `${count} ${count === 1 ? 'workload has' : 'workloads have'} no complete check under the current policy. Citadel records findings during actions such as apply or start.`;
 
 function useWorkloadProtections(platformId: string | null | undefined, kind: WorkloadKind, resourceId?: string) {
   const id = platformId ?? '';
@@ -140,14 +143,14 @@ function useWorkloadProtections(platformId: string | null | undefined, kind: Wor
     { id, kind, resourceId: resourceId ?? '' },
     { enabled: !!id && !!resourceId },
   );
-  const isLoading = resourceId ? workload.isLoading : platform.isLoading;
-  const policy = resourceId ? workload.data?.data?.policy : platform.data?.data?.policy;
-  const grants = workload.data?.data?.exceptions ?? [];
+  const read = resourceId ? workload : platform;
+  const policy = canShowCachedResource(read.error) ? read.data?.data?.policy : undefined;
+  const grants = resourceId && policy ? (workload.data?.data?.exceptions ?? []) : [];
   const now = useExpiryClock(grants.map((grant) => Date.parse(grant.expiresAt ?? '')));
   const activeGrants = grants.filter(
     (grant) => !grant.revokedAt && (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
   );
-  return { policy, activeGrants, isLoading };
+  return { policy, activeGrants, isLoading: read.isLoading, error: read.error };
 }
 
 function ProtectionDetails({
@@ -263,7 +266,7 @@ export function PlatformProtectionSummary({
   resourceId?: string;
   limits?: { cpuCores: number; memoryMiB: number };
 }) {
-  const { policy, activeGrants, isLoading } = useWorkloadProtections(platformId, kind, resourceId);
+  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
   if (!platformId) return null;
   const violations: string[] = [];
   if (limits && policy?.restrictLimits && policy.mode !== 'Disabled') {
@@ -295,6 +298,7 @@ export function PlatformProtectionSummary({
           <summary className="cursor-pointer">
             Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
           </summary>
+          {!policy && error && <p className="mt-2">{requestErrorMessage(error)}</p>}
           {policy && (
             <div className="mt-3 space-y-4">
               <ProtectionDetails policy={policy} activeGrants={activeGrants} />
@@ -337,7 +341,7 @@ export function WorkloadProtectionsIndicator({
   kind: WorkloadKind;
   resourceId: string;
 }) {
-  const { policy, activeGrants, isLoading } = useWorkloadProtections(platformId, kind, resourceId);
+  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
   if (!platformId) return null;
   const appearance = policy
     ? modeAppearance[policy.mode]
@@ -366,7 +370,11 @@ export function WorkloadProtectionsIndicator({
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          {isLoading ? 'Loading Platform protections…' : 'Platform protections are unavailable.'}
+          {isLoading
+            ? 'Loading Platform protections…'
+            : error
+              ? requestErrorMessage(error)
+              : 'Platform protections are unavailable.'}
         </p>
       )}
     </StatusPopover>
@@ -599,7 +607,7 @@ function Protections({
       )}
       {error && (
         <AlertMessage type="error" title="Could not save protections">
-          {error.message}
+          {requestErrorMessage(error)}
         </AlertMessage>
       )}
     </DetailSection>
@@ -729,7 +737,7 @@ function PolicyFindings({
           <span className="text-xs text-muted-foreground">
             {count}
             {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
-            {mode && ` · ${mode}`}
+            {mode && ` · Current mode is ${mode}`}
           </span>
         )
       }>
@@ -737,7 +745,7 @@ function PolicyFindings({
         <Loader />
       ) : !findings ? (
         <AlertMessage title="Policy findings unavailable" type="error">
-          {query.error?.message}
+          {query.error && requestErrorMessage(query.error)}
         </AlertMessage>
       ) : count === 0 ? (
         <div className="flex items-start gap-2.5 rounded-md bg-muted/40 p-3">
@@ -746,8 +754,8 @@ function PolicyFindings({
             <p className="text-sm">No recorded findings</p>
             <p className="text-xs text-muted-foreground">
               {findings.unevaluated
-                ? awaitingCheck(findings.unevaluated)
-                : 'Based on the latest checks for workloads you can view.'}
+                ? incompleteChecks(findings.unevaluated, mode)
+                : 'These results come from checks run during operations on workloads you can view.'}
             </p>
           </div>
         </div>
@@ -763,7 +771,8 @@ function PolicyFindings({
                     resourceName={row.name}
                   />
                   <span className="text-xs text-status-warning-foreground">
-                    {row.reasons.length} {row.reasons.length === 1 ? 'violation' : 'violations'}
+                    {row.reasons.length} {row.reasons.length === 1 ? 'finding' : 'findings'}
+                    {row.reasons.length === 64 && ' shown (reporting limit)'}
                   </span>
                   {(row.mixedRevisions || (revision != null && revision !== row.revision)) && (
                     <>
@@ -772,13 +781,13 @@ function PolicyFindings({
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {row.mixedRevisions
-                          ? 'Checked across multiple policy revisions'
-                          : `Checked at revision ${row.revision}`}
+                          ? 'Some findings come from earlier policy revisions'
+                          : `Checked under policy revision ${row.revision}. Current revision is ${revision}.`}
                       </span>
                     </>
                   )}
                   <span className="ml-auto text-xs text-muted-foreground">
-                    {row.mixedRevisions && 'Latest check: '}
+                    Latest check{' '}
                     <Timestamp className="text-xs" value={row.evaluatedAt} formatDateTime={formatDateTime} />
                   </span>
                   <CollapsibleTrigger asChild>
@@ -787,7 +796,7 @@ function PolicyFindings({
                       variant="ghost"
                       size="icon-xs"
                       className="group text-muted-foreground"
-                      aria-label={`Violations for ${row.name}`}>
+                      aria-label={`Policy findings for ${row.name}`}>
                       <ChevronDown
                         aria-hidden="true"
                         className="size-4 transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
@@ -816,7 +825,7 @@ function PolicyFindings({
         </ul>
       )}
       {!!findings?.unevaluated && count > 0 && (
-        <p className="text-xs text-muted-foreground">{awaitingCheck(findings.unevaluated)}</p>
+        <p className="text-xs text-muted-foreground">{incompleteChecks(findings.unevaluated, mode)}</p>
       )}
       {findings?.truncated && (
         <p className="text-xs text-muted-foreground">Showing the latest 50 affected workloads.</p>
@@ -826,8 +835,8 @@ function PolicyFindings({
 }
 
 export function PlatformSecurityCount({ resource }: { resource: PlatformView }) {
-  const { data } = useRead('getPlatformFindings', { id: resource.id });
-  const findings = data?.data;
+  const query = useRead('getPlatformFindings', { id: resource.id });
+  const findings = query.isError ? undefined : query.data?.data;
   const count = findings?.items.length;
   if (!count) return null;
   return (
@@ -846,6 +855,7 @@ const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : va
 export function PlatformSecurityTab({ platform, canCheck }: { platform: PlatformView; canCheck: boolean }) {
   const query = useRead('getPlatformSecurity', { id: platform.id });
   const findings = useRead('getPlatformFindings', { id: platform.id });
+  const settings = canShowCachedResource(query.error) ? query.data?.data : undefined;
   const hostUpdates = useHostUpdates(platform);
   const formatDateTime = useProfileDateTimeFormatter();
   const descriptor = platform.platformDescriptor;
@@ -863,15 +873,15 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <PolicyFindings query={findings} revision={query.data?.data?.revision} mode={query.data?.data?.policy.mode} />
+          <PolicyFindings query={findings} revision={settings?.revision} mode={settings?.policy.mode} />
           {query.isLoading ? (
             <Loader />
-          ) : query.data?.data ? (
+          ) : settings ? (
             <>
               <Protections
                 key={platform.id}
                 platformId={platform.id}
-                settings={query.data.data}
+                settings={settings}
                 swarm={swarm}
                 capacity={
                   swarm || !platform.cpuCount || !platform.memTotal
@@ -879,13 +889,11 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                     : { cpuCores: platform.cpuCount, memoryBytes: platform.memTotal }
                 }
               />
-              {query.data.data.canManage && (
-                <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />
-              )}
+              {settings.canManage && <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />}
             </>
           ) : (
             <AlertMessage title="Platform protections unavailable" type="error">
-              {query.error?.message}
+              {query.error && requestErrorMessage(query.error)}
             </AlertMessage>
           )}
         </div>

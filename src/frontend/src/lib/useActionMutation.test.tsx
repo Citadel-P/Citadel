@@ -77,7 +77,7 @@ it('replaces progress with one warning containing each remediation after a confi
   );
   await user.click(screen.getByRole('button', { name: 'Run' }));
   const toggle = await screen.findByRole('button', { name: 'View details' });
-  const title = 'Deployment started with 2 policy violations.';
+  const title = 'Deployment started with 2 policy findings.';
   const id = loading.mock.calls[0][1]?.id;
   expect(warning).toHaveBeenCalledOnce();
   expect(warning).toHaveBeenCalledWith(title, expect.objectContaining({ id }));

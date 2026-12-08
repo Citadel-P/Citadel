@@ -66,7 +66,7 @@ export function showPolicyActionFeedback(operation: string, result: unknown, res
     })),
   );
   if (!details.length) return false;
-  const findings = `${details.length} policy violation${details.length === 1 ? '' : 's'}`;
+  const findings = `${details.length} policy finding${details.length === 1 ? '' : 's'}`;
   const summary =
     count > 1
       ? `${count} ${resource}s ${verb}. ${affected.size} ${resource}${affected.size === 1 ? ' has' : 's have'} ${findings}.`
