@@ -342,6 +342,9 @@ fn read_conflict(message: &str) -> crate::AuthorizedReadError {
     crate::AuthorizedReadError::Conflict(message.into())
 }
 
+pub const ADOPT_BEFORE_RESTART: &str =
+    "Adopt this Service or import its Docker Stack before restarting it through Citadel.";
+
 pub async fn service_guard(
     reads: &crate::PlatformReadService,
     services: &dyn citadel_swarm_services::SwarmServiceRepository,

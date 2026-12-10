@@ -42,8 +42,24 @@ impl PostgresStackRepository {
                 },
             )
             .await?;
+            let platforms: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT p.id FROM platforms p WHERE p.id IN (
+                SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.stackid=s.id
+                WHERE s.id=$1 AND (r.id=s.currentstackreleaseid OR r.id=$2))
+                ORDER BY p.id FOR SHARE",
+            )
+            .bind(id)
+            .bind(rollback_release_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
             let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
+            if !platforms.contains(&row.try_get::<Uuid, _>("platformid").map_err(storage)?) {
+                return Err(StackError::Conflict(
+                    "The Stack Platform changed before Apply. Retry the operation.".into(),
+                ));
+            }
             ensure_idle(&row)?;
             if options
                 .expected_version
@@ -71,13 +87,18 @@ impl PostgresStackRepository {
                 }
                 let applied_commit: Option<String> =
                     row.try_get("lastappliedgitcommitsha").map_err(storage)?;
+                let applied_matches = webhooks::matches_applied(
+                    &row,
+                    &citadel_stacks::stack_webhook_fingerprint(&spec)?,
+                )?;
                 webhooks::claim(
                     &mut tx,
                     job_id,
                     id,
                     current_release,
                     &spec,
-                    applied_commit.as_deref(),
+                    applied_commit.as_deref().filter(|_| applied_matches),
+                    options.source_commit.as_deref(),
                 )
                 .await?;
             }
@@ -99,6 +120,11 @@ impl PostgresStackRepository {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
+                if !platforms.contains(&platform_id) {
+                    return Err(StackError::Conflict(
+                        "The rollback Platform changed before Apply. Retry the operation.".into(),
+                    ));
+                }
                 let mut restored =
                     StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
                 if restored.common().project_name.is_none() {

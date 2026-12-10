@@ -18,6 +18,92 @@ use uuid::Uuid;
 mod upgrade;
 
 #[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Compose"]
+async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starter() {
+    let starter =
+        include_str!("../../../frontend/src/features/stacks/form/standalone-starter.yaml");
+    for (flag, external) in [
+        (r#""false""#, false),
+        (r#""${EXTERNAL}""#, false),
+        (r#""${EXTERNAL}""#, true),
+    ] {
+        let f = Fixture::new("Docker").await;
+        let name = format!("{}-network", f.project_name);
+        if external {
+            f.docker
+                .create_network(&citadel_docker::client::projection::NetworkCreateRequest {
+                    name: name.clone(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+        }
+        let compose = format!(
+            "{}\n    command: [sh, -c, 'sleep 60']\n    networks: [app]\nnetworks:\n  app:\n    name: {name}\n    external: {flag}\n",
+            starter.replace("image: hello-world", &format!("image: {}", f.image))
+        );
+        let mut source = f.source();
+        source.files[1].content = create_ownership_labels_override(
+            std::slice::from_ref(&compose),
+            f.stack_id,
+            f.release_id,
+            false,
+        )
+        .unwrap()
+        .into_bytes();
+        source.files[0].content = compose.into_bytes();
+        let applied = f
+            .runtime
+            .apply(
+                &f.claim(),
+                &source,
+                &[format!("EXTERNAL={external}")],
+                &f.cancellation,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            applied.status,
+            citadel_stacks::StackReleaseStatus::Healthy,
+            "{:?}",
+            applied.messages
+        );
+        let network = f.docker.inspect_network(&name).await.unwrap();
+        assert_eq!(
+            network.labels.get("com.citadel.stack-id"),
+            (!external).then(|| f.stack_id.to_string()).as_ref()
+        );
+        f.runtime
+            .delete(
+                &StackDeletionClaim {
+                    stack_id: f.stack_id,
+                    platform_id: f.platform_id,
+                    platform_offline: false,
+                    project_name: f.project_name.clone(),
+                    platform_type: citadel_platforms::PlatformKind::Docker,
+                },
+                &f.cancellation,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            f.docker
+                .list_networks()
+                .await
+                .unwrap()
+                .iter()
+                .any(|n| n.name == name),
+            external
+        );
+        if external {
+            f.docker.delete_network(&network.id).await.unwrap();
+        }
+        f.dispose().await;
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL, CITADEL_RUNTIME_IMAGE, Docker CLI, Compose, and a Unix socket"]
 async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
     let fixture = Fixture::new("Docker").await;
@@ -714,13 +800,117 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
 }
 
 #[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and a Swarm manager"]
+async fn local_swarm_partial_first_apply_pins_project_until_delete() {
+    use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
+    use citadel_stacks::{StackError, StackRepository};
+
+    let fixture = Fixture::new("DockerSwarm").await;
+    sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,applyingreleaseid) VALUES($1,$2,$3,now(),$4)")
+        .bind(fixture.stack_id).bind(fixture.platform_id).bind(&fixture.project_name).bind(fixture.release_id)
+        .execute(&fixture.pool).await.unwrap();
+    // The manager creates the project network and accepts one service before
+    // refusing the second allocation of the same ingress port.
+    let port = 30_000 + fixture.stack_id.as_u128() % 20_000;
+    let service = format!(
+        "{{image: '{}', ports: ['{port}:80'], deploy: {{replicas: 0}}}}",
+        fixture.image
+    );
+    let collision = format!("services:\n  web: {service}\n  other: {service}\n");
+    let mut partial = fixture.source();
+    partial.files[1].content = create_ownership_labels_override(
+        std::slice::from_ref(&collision),
+        fixture.stack_id,
+        fixture.release_id,
+        true,
+    )
+    .unwrap()
+    .into_bytes();
+    partial.files[0].content = collision.into_bytes();
+    let failed = fixture
+        .runtime
+        .apply(&fixture.claim(), &partial, &[], &fixture.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        failed.status,
+        citadel_stacks::StackReleaseStatus::Failed,
+        "{:?}",
+        failed.messages
+    );
+    let retained: bool = sqlx::query_scalar("SELECT applyingreleaseid IS NULL FROM stackswarmnamespacereservations WHERE stackid=$1 AND namespace=$2")
+        .bind(fixture.stack_id).bind(&fixture.project_name).fetch_one(&fixture.pool).await.unwrap();
+    assert!(
+        retained,
+        "a partial first Swarm Apply must retain its live project"
+    );
+    let store = PostgresStackRepository::new(fixture.pool.clone());
+    let actor = citadel_primitives::ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);
+    store
+        .fail_apply(actor, &fixture.claim(), "fixture deploy failure", false)
+        .await
+        .unwrap();
+    let current = store
+        .get_authorized(actor, true, fixture.stack_id)
+        .await
+        .unwrap();
+    let mut renamed = fixture.spec();
+    renamed.common_mut().project_name = Some(format!("{}-changed", fixture.project_name));
+    let result = store
+        .update(
+            actor,
+            true,
+            fixture.stack_id,
+            current.row_version,
+            &citadel_stacks::UpdateStack {
+                name: None,
+                description: None,
+                platform_id: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(current.row_version),
+            },
+            &renamed,
+        )
+        .await;
+    assert!(matches!(result, Err(StackError::ProjectIdentityChanged)));
+    let label = fixture.stack_id.to_string();
+    let owned_services = || async {
+        fixture
+            .docker
+            .list_swarm_services()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.spec["Labels"]["com.citadel.stack-id"].as_str() == Some(label.as_str()))
+            .map(|s| s.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(owned_services().await.len(), 1);
+    let deleting = store
+        .claim_delete(actor, true, &[fixture.stack_id])
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(deleting.project_name, fixture.project_name);
+    fixture
+        .runtime
+        .delete(&deleting, &fixture.cancellation)
+        .await
+        .unwrap();
+    assert!(owned_services().await.is_empty());
+    fixture.dispose().await;
+}
+
+#[tokio::test]
 #[ignore = "requires the workload fixture and a Docker daemon already initialized as a Swarm manager"]
 async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
     let fixture = Fixture::new("DockerSwarm").await;
     let mut source = fixture.source();
-    source.files[0]
-        .content
-        .extend_from_slice(b"    volumes: [data:/data]\nvolumes: { data: {} }\n");
+    let starter = include_str!("../../../frontend/src/features/stacks/form/swarm-starter.yaml");
+    source.files[0].content = format!("{}\n    command: [sh, -c, 'sleep 60']\n    volumes: [data:/data]\nvolumes: {{ data: {{}} }}\n",
+        starter.replace("hello_world:", "web:").replace("image: hello-world", &format!("image: {}",fixture.image))).into_bytes();
     let applied = fixture
         .runtime
         .apply(&fixture.claim(), &source, &[], &fixture.cancellation, None)
@@ -778,6 +968,9 @@ async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
     // A failed deployment that rolled back to healthy tasks is still a failed
     // release. Exercise the runtime observation boundary with Docker's states.
     for state in ["rollback_completed", "rollback_paused"] {
+        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,applyingreleaseid) VALUES($1,$2,$3,now(),$4) ON CONFLICT(platformid,namespace) DO UPDATE SET applyingreleaseid=excluded.applyingreleaseid")
+            .bind(fixture.stack_id).bind(fixture.platform_id).bind(&fixture.project_name).bind(fixture.release_id)
+            .execute(&fixture.pool).await.unwrap();
         let updated = sqlx::query("UPDATE swarmserviceprojections SET updatestate=$3 WHERE platformid=$1 AND dockerstacknamespace=$2")
             .bind(fixture.platform_id)
             .bind(&fixture.project_name)
@@ -793,6 +986,12 @@ async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
             .unwrap()
             .unwrap();
         assert_eq!(observed.status, citadel_stacks::StackReleaseStatus::Failed);
+        let retained: bool = sqlx::query_scalar("SELECT applyingreleaseid IS NULL FROM stackswarmnamespacereservations WHERE stackid=$1 AND namespace=$2")
+            .bind(fixture.stack_id).bind(&fixture.project_name).fetch_one(&fixture.pool).await.unwrap();
+        assert!(
+            retained,
+            "failed Swarm recovery must keep its original namespace"
+        );
     }
 
     fixture

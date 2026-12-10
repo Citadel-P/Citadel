@@ -315,6 +315,32 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         "a delayed duplicate must preserve the newer retry"
     );
     store.discard_webhook(new_job.id).await.unwrap();
+    assert_eq!(
+        store
+            .enqueue_webhook(&current, Some(&commit), false)
+            .await
+            .unwrap(),
+        StackWebhookOutcome::Queued
+    );
+    let repair = store.ready_webhooks(10).await.unwrap().remove(0);
+    let admitted = store
+        .claim_apply(actor, true, stack.id, None, Some(repair.id))
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &admitted,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            Some(&source),
+            None,
+        )
+        .await
+        .unwrap();
     // A push back to A while another Apply is installing B is decided after B settles.
     let installing = store
         .claim_apply(actor, true, stack.id, None, None)

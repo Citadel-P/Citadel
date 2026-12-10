@@ -596,6 +596,41 @@ pub(super) async fn check_rendered(
     Ok(assessment)
 }
 
+// Only configured networks whose external flag needs interpolation reach this
+// render. Compose uses the same inputs and working directory as the final check.
+pub(super) async fn resolve_network_labels(
+    docker: &str,
+    args: Vec<String>,
+    directory: &Path,
+    environment: &[String],
+    cancellation: &CancellationToken,
+    ownership: &mut serde_json::Value,
+) -> Result<(), StackError> {
+    let output = render(docker, args, directory, environment, cancellation)
+        .await
+        .map_err(|e| match e {
+            ProcessError::Cancelled => StackError::Cancelled,
+            _ => unreadable(),
+        })?;
+    if !output.succeeded() || output.stdout_truncated {
+        return Err(unreadable());
+    }
+    let document: serde_json::Value =
+        serde_yaml_ng::from_slice(&output.stdout).map_err(|_| unreadable())?;
+    let conditional = ownership
+        .as_object_mut()
+        .and_then(|o| o.remove("x-citadel-conditional-networks"))
+        .ok_or_else(unreadable)?;
+    for (name, labels) in conditional.as_object().ok_or_else(unreadable)? {
+        if let Some(network) = document["networks"].get(name)
+            && network["external"] != true
+        {
+            ownership["networks"][name] = labels.clone();
+        }
+    }
+    Ok(())
+}
+
 async fn render(
     docker: &str,
     args: Vec<String>,

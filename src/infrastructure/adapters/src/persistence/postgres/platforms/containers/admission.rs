@@ -9,6 +9,28 @@ use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+pub(crate) async fn verify_revisions(
+    pool: &PgPool,
+    revisions: BTreeMap<Uuid, i64>,
+) -> Result<(), RuntimeCapabilityError> {
+    let (platforms, versions): (Vec<_>, Vec<_>) = revisions.into_iter().unzip();
+    let current: bool = sqlx::query_scalar("SELECT NOT EXISTS (
+        SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS expected(id, revision)
+        LEFT JOIN platforms p ON p.id=expected.id WHERE p.policyrevision IS DISTINCT FROM expected.revision)")
+        .bind(platforms).bind(versions).fetch_one(pool).await.map_err(|error| {
+            tracing::error!(%error, "Could not verify container admission revisions");
+            RuntimeCapabilityError::new(RuntimeErrorKind::Unavailable, "Could not verify the current Platform protections.", false)
+        })?;
+    if !current {
+        return Err(RuntimeCapabilityError::new(
+            RuntimeErrorKind::Conflict,
+            "Platform protections changed during container evaluation. Retry the operation.",
+            false,
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn record(
     pool: &PgPool,
     operation: Uuid,
@@ -35,6 +57,7 @@ pub(crate) async fn record(
     persist(tx, operation, action, checks, rows).await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_stack(
     pool: &PgPool,
     operation: Uuid,

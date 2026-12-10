@@ -117,10 +117,12 @@ vi.mock('@/components/custom/form-builder', async (importOriginal) => {
       schema,
       confirmSave,
       setUpdate,
+      update,
     }: {
       schema: any;
       confirmSave?: (payload: any) => Promise<boolean>;
       setUpdate: (value: any) => void;
+      update: { spec?: { composeFile?: string } };
     }) => {
       const platform = findField(schema, 'platformId');
       const driftControl = findField(schema, 'driftPolicy.mode')?.render(undefined, vi.fn());
@@ -129,6 +131,10 @@ vi.mock('@/components/custom/form-builder', async (importOriginal) => {
           <button onClick={() => setUpdate({ platformId: standalonePlatformId, stackSource: StackSource.WebEditor })}>
             Choose Standalone
           </button>
+          <button onClick={() => setUpdate({ platformId: swarmPlatformId, stackSource: StackSource.WebEditor })}>
+            Choose Swarm
+          </button>
+          <output data-testid="compose-source">{update.spec?.composeFile}</output>
           {platform?.render(swarmPlatformId, vi.fn())}
           {findField(schema, 'spec.composeFile')?.render(duplicateDraft.draft.spec.composeFile, vi.fn())}
           <span>{findField(schema, 'driftPolicy.mode') ? 'Drift shown' : 'Drift hidden'}</span>
@@ -174,6 +180,15 @@ describe('Swarm Stack form', () => {
     expect(options).toHaveAttribute('data-detect-license', '');
     expect(options).toHaveAttribute('data-auto-disabled', 'true');
     expect(options).toHaveAttribute('data-auto-license', 'Team');
+  });
+
+  it('includes the selected platform starter in a new Web Editor draft before validation', async () => {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+    await user.click(screen.getByRole('button', { name: 'Choose Standalone' }));
+    expect(screen.getByTestId('compose-source')).toHaveTextContent('cgroup: private');
+    await user.click(screen.getByRole('button', { name: 'Choose Swarm' }));
+    expect(screen.getByTestId('compose-source')).toHaveTextContent('no-new-privileges:true');
+    expect(screen.getByTestId('compose-source')).not.toHaveTextContent('cgroup:');
   });
 
   it('adapts Standalone-only settings and runs compatibility preflight before save', async () => {

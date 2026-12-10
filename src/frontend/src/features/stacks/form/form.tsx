@@ -1,3 +1,5 @@
+import standaloneStarter from './standalone-starter.yaml?raw';
+import swarmStarter from './swarm-starter.yaml?raw';
 import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useFormDraftKey } from '@/lib/form-drafts';
@@ -853,7 +855,6 @@ export const StackForm = ({
       ),
     [importedPlatformId, original],
   );
-  const formUpdate = useMemo(() => normalizeDisabledWebhook(update), [update]);
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const requiresImageRegistry =
     currentStackSource === StackSource.WebEditor &&
@@ -889,6 +890,19 @@ export const StackForm = ({
   const currentPlatformType =
     stackPlatforms.find((platform) => platform.id === currentPlatformId)?.type ?? lockedPlatformType;
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
+  const starter = isSwarmStack ? swarmStarter : standaloneStarter;
+  const formUpdate = useMemo(() => {
+    const draft = normalizeDisabledWebhook(update);
+    if (
+      mode === 'add' &&
+      currentStackSource === StackSource.WebEditor &&
+      draft.spec?.$type !== 'Git' &&
+      draft.spec?.composeFile == null
+    ) {
+      return { ...draft, spec: { ...draft.spec, $type: 'WebEditor' as const, composeFile: starter } };
+    }
+    return draft;
+  }, [update, mode, currentStackSource, starter]);
   const boundBuildServices = useMemo(
     () =>
       (
@@ -1554,15 +1568,10 @@ export const StackForm = ({
                           <MonacoEditor
                             language="yaml"
                             filename={isSwarmStack ? 'swarm-compose.yaml' : 'compose.yaml'}
-                            value={value ?? DEFAULT_STACK_FILE_CONTENTS}
+                            value={value ?? ''}
                             diagnostics={[
-                              ...getComposeVariableDiagnostics(
-                                value ?? DEFAULT_STACK_FILE_CONTENTS,
-                                effectiveConfigurationNames,
-                              ),
-                              ...(isSwarmStack
-                                ? getSwarmComposeDiagnostics(value ?? DEFAULT_STACK_FILE_CONTENTS, boundBuildServices)
-                                : []),
+                              ...getComposeVariableDiagnostics(value ?? '', effectiveConfigurationNames),
+                              ...(isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []),
                             ]}
                             completionItems={effectiveConfigurationNames}
                             completionItemDetail="Citadel variable or secret"
@@ -2271,23 +2280,3 @@ export const StackForm = ({
     </div>
   );
 };
-
-const DEFAULT_STACK_FILE_CONTENTS = `## Add your compose file here
-services:
-  hello_world:
-    image: hello-world
-    security_opt:
-      - no-new-privileges:true
-    # networks:
-    #   - default
-    # ports:
-    #   - 3000:3000
-    # volumes:
-    #   - data:/data
-
-# networks:
-#   default: {}
-
-# volumes:
-#   data:
-`;

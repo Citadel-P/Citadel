@@ -373,6 +373,43 @@ async fn create_webhook_stack(
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn initial_apply_locks_platform_before_stack() {
+    let (pool, repository, _, _, actor, git) = webhook_worker_fixture().await;
+    for kind in ["Docker", "DockerSwarm"] {
+        let stack = create_webhook_stack(&pool, &repository, actor, git, kind).await;
+        let mut editor = pool.begin().await.unwrap();
+        let editor_pid: i32 =
+            sqlx::query_scalar("SELECT pg_backend_pid() FROM platforms WHERE id=$1 FOR UPDATE")
+                .bind(stack.platform_id.unwrap())
+                .fetch_one(&mut *editor)
+                .await
+                .unwrap();
+        let id = stack.id;
+        let store = repository.clone();
+        let applying =
+            tokio::spawn(async move { store.claim_apply(actor, true, id, None, None).await });
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))")
+                    .bind(editor_pid).fetch_one(&pool).await.unwrap();
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("Apply must wait on the Platform");
+        // Exception edits can now finish their membership check before releasing the Platform.
+        sqlx::query("SELECT s.id FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR SHARE OF s,r NOWAIT")
+            .bind(id).fetch_one(&mut *editor).await.unwrap();
+        editor.commit().await.unwrap();
+        let claim = applying.await.unwrap().unwrap();
+        repository
+            .fail_apply(actor, &claim, "fixture complete", false)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack() {
     let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
@@ -545,6 +582,55 @@ async fn sha_less_follow_up_for_an_unchanged_branch_keeps_a_stopped_stack() {
             .unwrap();
     assert_eq!(pending, 0);
     assert_eq!(status().await, StackReleaseStatus::Stopped);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn repeated_branch_receipts_preserve_runtime_failure_budget() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    for change_head in [false, true] {
+        let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+        let (b, c) = ("b".repeat(40), "c".repeat(40));
+        branch.set_head(&b);
+        runtime.apply_failure.store(2, Ordering::SeqCst);
+        service.queue_webhook(&stack, None, false).await.unwrap();
+        for attempt in 1..=2 {
+            drain_webhooks(&service).await;
+            let pending = || {
+                sqlx::query_as::<_,(Uuid,i32,chrono::DateTime<chrono::Utc>,String)>("SELECT id,attempts,availableat,resolvedcommitsha FROM stackwebhookdeployqueue WHERE stackid=$1").bind(stack.id).fetch_one(&pool)
+            };
+            let before = pending().await.unwrap();
+            assert_eq!(before.1, attempt);
+            assert_eq!(before.3, b);
+            service.queue_webhook(&stack, None, false).await.unwrap();
+            assert_eq!(pending().await.unwrap(), before);
+            sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE id=$1")
+                .bind(before.0)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        if change_head {
+            branch.set_head(&c);
+        }
+        drain_webhooks(&service).await;
+        let remaining = queued_webhooks(&pool, stack.id).await;
+        if change_head {
+            assert_eq!(remaining, vec![(None, 1)]);
+            runtime.apply_failure.store(0, Ordering::SeqCst);
+            sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE stackid=$1")
+                .bind(stack.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            drain_webhooks(&service).await;
+            assert_eq!(installed_commit(&pool, stack.id).await, Some(c));
+        } else {
+            assert!(remaining.is_empty());
+        }
+    }
 }
 
 async fn installed_commit(pool: &sqlx::PgPool, stack: Uuid) -> Option<String> {
@@ -1200,11 +1286,16 @@ async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
                 .record_apply_source(&claim, &source)
                 .await
                 .unwrap();
+            let previous = runtime.observation_calls.load(Ordering::Relaxed);
             service
                 .reconcile_stale_operations(std::time::Duration::ZERO, 10)
                 .await
                 .unwrap();
 
+            assert_eq!(
+                runtime.observation_calls.load(Ordering::Relaxed),
+                previous + 1
+            );
             sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE id=$1")
                 .bind(job.id)
                 .execute(&pool)

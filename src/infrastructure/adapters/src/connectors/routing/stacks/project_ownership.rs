@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 impl StackRuntimeRouter {
     /// Keep the original target through failure settlement or interrupted Apply
     /// recovery. Delete still verifies every live object before removing it.
-    pub(super) async fn retain_compose_project(
+    pub(super) async fn retain_deployed_project(
         &self,
         claim: &StackOperationClaim,
         cancel: &CancellationToken,
@@ -22,7 +22,11 @@ impl StackRuntimeRouter {
             )
             .await
         {
-            Ok((containers, _, networks)) if containers.is_empty() && networks.is_empty() => Ok(()),
+            Ok((containers, services, networks))
+                if containers.is_empty() && services.is_empty() && networks.is_empty() =>
+            {
+                Ok(())
+            }
             // Mixed ownership makes the outcome ambiguous. Keep the namespace
             // reserved so editing the Stack cannot abandon any owned resources.
             Ok(_) | Err(StackError::Conflict(_)) => {

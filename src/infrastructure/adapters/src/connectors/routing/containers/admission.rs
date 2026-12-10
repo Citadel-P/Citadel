@@ -22,6 +22,7 @@ impl ContainerRuntimeRouter {
             target_id: None,
             reason,
         };
+        let mut revisions = std::collections::BTreeMap::new();
         let mut deadlines = std::collections::HashMap::new();
         let mut report = Vec::new();
         for ((platform, _), members) in groups(targets) {
@@ -36,6 +37,8 @@ impl ContainerRuntimeRouter {
                     )
                 })
                 .map_err(before_dispatch)?;
+            // Each node is inspected separately. Fence against the first revision seen for its Platform.
+            revisions.entry(platform).or_insert(stored.revision);
             let enabled = stored.policy.mode != citadel_platforms::security::PolicyMode::Disabled;
             let ids = members.iter().map(|member| member.id).collect::<Vec<_>>();
             let mut allowances =
@@ -159,6 +162,11 @@ impl ContainerRuntimeRouter {
             .await
             .map_err(before_dispatch)?;
         }
+        crate::persistence::postgres::platforms::containers::admission::verify_revisions(
+            &self.pool, revisions,
+        )
+        .await
+        .map_err(before_dispatch)?;
         report.retain(|entry| !entry.violations.is_empty());
         Ok((report, deadlines))
     }

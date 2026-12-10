@@ -87,6 +87,7 @@ struct CompletingStackRuntime {
     apply_failure: AtomicU8,
     hold_apply: AtomicU8,
     runtime_state: AtomicU8,
+    observation_calls: AtomicU8,
     reconcile_calls: AtomicU8,
     delete_calls: AtomicU8,
     reconcile_policies: Mutex<Vec<citadel_stacks::StackDriftPolicy>>,
@@ -186,6 +187,7 @@ impl StackRuntime for CompletingStackRuntime {
         _claim: &'a StackOperationClaim,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<StackRuntimeResult>, StackError>> {
+        self.observation_calls.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(Some(healthy())) })
     }
 

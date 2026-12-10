@@ -105,7 +105,6 @@ impl StackService {
                 caller: Some(caller),
                 ..Default::default()
             },
-            None,
         )
         .await
     }
@@ -122,6 +121,7 @@ impl StackService {
             administrator,
             id,
             crate::StackApplyOptions {
+                source_commit: None,
                 caller: None,
                 expected_version: Some(expected_version),
                 service_names: Vec::new(),
@@ -137,11 +137,10 @@ impl StackService {
         id: Uuid,
         options: crate::StackApplyOptions,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        self.start_apply_versioned(actor, administrator, id, None, None, options, None)
+        self.start_apply_versioned(actor, administrator, id, None, None, options)
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start_apply_versioned(
         &self,
         actor: ActorId,
@@ -150,7 +149,6 @@ impl StackService {
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
-        source_commit: Option<String>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
         let permit = self.reserve_apply_capacity()?;
         self.start_apply_with_permit(
@@ -160,7 +158,6 @@ impl StackService {
             rollback,
             webhook_job_id,
             options,
-            source_commit,
             permit,
         )
         .await
@@ -183,9 +180,9 @@ impl StackService {
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
-        source_commit: Option<String>,
         permit: tokio::sync::OwnedSemaphorePermit,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+        let source_commit = options.source_commit.clone();
         let claim = self
             .store
             .claim_apply_versioned(actor, administrator, id, rollback, webhook_job_id, options)
@@ -249,21 +246,6 @@ impl StackService {
             .await?;
         let mut count = 0;
         for (actor, claim) in claims {
-            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-                // Namespace/task counts cannot prove that every Service in this
-                // release was accepted. Release the expired claim as recoverable;
-                // the authoritative Swarm snapshot owns convergence and metadata checks.
-                self.store
-                    .expire_apply(
-                        actor,
-                        &claim,
-                        "Stack deployment was interrupted before its outcome could be confirmed.",
-                    )
-                    .await?;
-                self.notifier.changed(claim.stack_id, "reconciled");
-                count += 1;
-                continue;
-            }
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
                 self.runtime.observe(&claim, &self.shutdown.child_token()),
@@ -271,10 +253,11 @@ impl StackService {
             .await;
             match result {
                 Ok(Ok(Some(result)))
-                    if matches!(
-                        result.status,
-                        StackReleaseStatus::Failed | StackReleaseStatus::TimedOut
-                    ) =>
+                    if claim.platform_type != citadel_platforms::PlatformKind::DockerSwarm
+                        && matches!(
+                            result.status,
+                            StackReleaseStatus::Failed | StackReleaseStatus::TimedOut
+                        ) =>
                 {
                     let message = result
                         .messages
@@ -286,8 +269,8 @@ impl StackService {
                     count += 1;
                 }
                 Ok(Ok(_)) => {
-                    // Compose can reuse existing containers. Their health and release labels
-                    // cannot confirm completion of this command and its post-deploy steps.
+                    // Observation retains the live project. Reused containers and Swarm
+                    // task counts cannot prove that the interrupted Apply completed.
                     self.store
                         .expire_apply(actor, &claim, "Stack Apply was interrupted and completion could not be confirmed. Verify the workload before retrying.")
                         .await?;

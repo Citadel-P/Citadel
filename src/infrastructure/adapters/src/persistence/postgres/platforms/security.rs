@@ -156,6 +156,13 @@ pub(super) async fn host_review_definition<'e>(
     .transpose()
 }
 
+type WorkloadCheckEvidence<'a> = (
+    &'a [String],
+    &'a [citadel_platforms::security::HostRequest],
+    Option<&'a [String]>,
+    Option<&'a std::collections::BTreeMap<String, StackFindingScope>>,
+);
+
 pub(crate) async fn record_workload_check(
     pool: &PgPool,
     platform: Uuid,
@@ -163,12 +170,7 @@ pub(crate) async fn record_workload_check(
     id: Uuid,
     revision: i64,
     started: chrono::DateTime<chrono::Utc>,
-    evidence: (
-        &[String],
-        &[citadel_platforms::security::HostRequest],
-        Option<&[String]>,
-        Option<&std::collections::BTreeMap<String, StackFindingScope>>,
-    ),
+    evidence: WorkloadCheckEvidence<'_>,
 ) -> Result<(), PolicyError> {
     use citadel_primitives::ResourceType;
     // Column and table names come only from the fixed resource catalog.

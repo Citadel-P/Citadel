@@ -131,7 +131,7 @@ fn reply(state: &mut DockerState, method: &str, path: &str, body: Value) -> (u16
         "info" => {
             return (
                 200,
-                json!({"ID":"daemon-test","NCPU":1,"MemTotal":1048576,"OSType":"linux","Swarm":{"NodeID":"node-1","LocalNodeState":"active","ControlAvailable":true,"Nodes":1,"Managers":1,"Cluster":{"ID":state.cluster}}}),
+                json!({"ID":"daemon-test","NCPU":1,"MemTotal":1048576,"MemoryLimit":true,"OSType":"linux","Swarm":{"NodeID":"node-1","LocalNodeState":"active","ControlAvailable":true,"Nodes":1,"Managers":1,"Cluster":{"ID":state.cluster}}}),
             );
         }
         "containers/json" | "images/json" | "networks" => return (200, json!([])),
@@ -311,7 +311,7 @@ async fn manual_swarm_refresh_requires_access_and_preserves_inventory_on_failure
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services() {
+async fn native_swarm_mutations_persist_nodes_and_materials_and_require_adoption_to_restart() {
     let (f, runtime) = fixture_swarm().await;
     let mut older_snapshot = snapshot(f.platform_id);
     older_snapshot.info.swarm.as_mut().unwrap().node_id = "node-1".into();
@@ -488,6 +488,7 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
     .execute(&f.pool)
     .await
     .unwrap();
+    let before_restart = runtime.lock().await.mutations.len();
     assert_status(
         send_json(
             &f,
@@ -497,13 +498,10 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
             Value::Null,
         )
         .await,
-        StatusCode::NO_CONTENT,
+        StatusCode::CONFLICT,
     )
     .await;
-    assert_eq!(
-        runtime.lock().await.services["service-1"]["Spec"]["TaskTemplate"]["ForceUpdate"],
-        1
-    );
+    assert_eq!(runtime.lock().await.mutations.len(), before_restart);
     assert_status(
         send_json(
             &f,

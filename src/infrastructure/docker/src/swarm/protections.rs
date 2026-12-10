@@ -173,7 +173,27 @@ pub fn admit(
     })
 }
 
-/// Check the manager's negotiated API before sending fields older daemons discard.
+/// Verify the last covering grant is still valid for this immutable request.
+pub fn check_dispatch_grants(
+    spec: &Value,
+    admission: &WorkloadAdmission,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    let limits = &spec["TaskTemplate"]["Resources"]["Limits"];
+    if admission
+        .required_grant_deadline(
+            None,
+            limits["NanoCPUs"].as_i64(),
+            limits["MemoryBytes"].as_i64(),
+            &[],
+        )
+        .is_some_and(|end| end <= now)
+    {
+        return Err("The resource exception required by this Service expired before dispatch. Review the Platform limits and retry.".into());
+    }
+    Ok(())
+}
+
 pub async fn admit_target(
     spec: &mut Value,
     admission: &WorkloadAdmission,
@@ -185,6 +205,7 @@ pub async fn admit_target(
     let target = verify_target(spec, admission, docker)
         .await
         .map_err(AdmissionError::Policy)?;
+    check_dispatch_grants(spec, admission, chrono::Utc::now()).map_err(AdmissionError::Policy)?;
     findings.notices.extend(target.notices);
     for reason in target.violations {
         if !findings.violations.contains(&reason) {
@@ -378,6 +399,30 @@ async fn verify_storage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dispatch_requires_live_coverage_for_the_admitted_limits() {
+        use citadel_platforms::security::{ExceptionKind, LimitAllowance};
+        let now = chrono::Utc::now();
+        let later = now + chrono::Duration::minutes(1);
+        let mut admission = WorkloadAdmission::default();
+        admission.policy.restrict_limits = true;
+        admission.policy.max_nano_cpus = Some(1_000_000_000);
+        let grant = |end| LimitAllowance {
+            metric: ExceptionKind::Cpu,
+            maximum: Some(2_000_000_000),
+            service: None,
+            host_request: None,
+            expires_at: Some(end),
+        };
+        let request = |cpu: i64| serde_json::json!({"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":cpu}}}});
+        admission.allowances.push(grant(now));
+        assert!(check_dispatch_grants(&request(2_000_000_000), &admission, now).is_err());
+        assert!(check_dispatch_grants(&request(1_000_000_000), &admission, now).is_ok());
+        admission.allowances.push(grant(later));
+        assert!(check_dispatch_grants(&request(2_000_000_000), &admission, now).is_ok());
+        assert!(check_dispatch_grants(&request(2_000_000_000), &admission, later).is_err());
+    }
+
     #[test]
     fn process_isolation_reports_the_task_setting_without_blaming_networks() {
         let endpoint = DockerEndpoint::Unix("/unused.sock".into());

@@ -203,9 +203,9 @@ The command path is relative to the run directory. Keep commands idempotent; the
 
 ## Destroy Before Deploy
 
-The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks. Citadel labels the default network and other project-managed networks so you can retry a failed replacement or delete the Stack after its last container has gone. External networks remain under their existing owner.
+The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks. Citadel labels the default network and other project-managed networks so you can retry a failed replacement or delete the Stack after its last container has gone. When a network’s `external` setting uses an environment variable, the rendered value determines ownership. External networks remain under their existing owner.
 
-After a Stack has deployed or imported a Docker project, its project name and Platform are fixed. Use **Rename** to change the display name. To deploy under a different project identity, create a separate Stack. The same check applies to scoped Apply and rollback. An imported Stack can have a different display name from its Docker project. If the first Apply creates resources and then fails during startup or a post-deploy command, Delete still targets the verified Docker project.
+After a Stack has deployed or imported a Docker project, its project name and Platform are fixed. Use **Rename** to change the display name. To deploy under a different project identity, create a separate Stack. The same check applies to scoped Apply and rollback. An imported Stack can have a different display name from its Docker project. If the first Apply creates containers, Swarm services or networks and then fails during startup, convergence or a post-deploy command, Citadel keeps the original project identity for retry and Delete.
 
 On upgrade, Citadel can recover an older import's missing project name from a single committed reservation on the same Platform. A Git webhook queued against the old configuration may need a fresh delivery after repair. If the recorded names conflict, verify the original project in Docker Resources before editing the Stack.
 

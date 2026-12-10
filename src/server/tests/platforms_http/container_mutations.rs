@@ -394,6 +394,56 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
         );
         assert!(commands.try_recv().is_err());
     }
+    // The local group sorts first. Pause the Edge group after it has loaded its
+    // policy, then invalidate either decision before releasing the batch.
+    let first = Uuid::from_u128(42);
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///platform-http/admission-first.sock','Local',0,0,0,'admission-first',0,jsonb_build_object('$type','Docker'),'Online',0)")
+        .bind(first).execute(&f.pool).await.unwrap();
+    let local_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO containers(id,platformid,created,updated,dockercontainerid,dockerimageid,name,ports,state) VALUES($1,$2,0,0,'allowed-start','image','allowed-start','[]','Exited')")
+        .bind(local_id).bind(first).execute(&f.pool).await.unwrap();
+    targets.push(ContainerTarget {
+        id: local_id,
+        platform_id: first,
+        docker_id: "allowed-start".into(),
+        node_id: None,
+    });
+    for changed in [platform, first] {
+        sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Disabled'::text)),policyrevision=policyrevision+1 WHERE id=ANY($1)")
+            .bind(vec![first,platform]).execute(&f.pool).await.unwrap();
+        let (result, ()) = tokio::join!(
+            router.mutate_batch(actor, None, &targets, ContainerAction::Start, &cancel),
+            async {
+                let frame = tokio::time::timeout(StdDuration::from_secs(3), commands.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let id = Uuid::parse_str(&frame.command_id).unwrap();
+                let Some(core_envelope::Body::Command(check)) = frame.body else {
+                    panic!("expected container inspection")
+                };
+                assert_eq!(check.kind, EdgeCommandKind::ContainerCheckAdmission as i32);
+                let request = CheckAdmissionRequest::decode(check.payload.as_slice()).unwrap();
+                assert_eq!(request.targets.len(), 2);
+                sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Enforced'::text)),policyrevision=policyrevision+1 WHERE id=$1")
+                .bind(changed).execute(&f.pool).await.unwrap();
+                let decisions = request
+                    .targets
+                    .into_iter()
+                    .map(|t| ContainerAdmissionDecision {
+                        id: t.id,
+                        ..Default::default()
+                    })
+                    .collect();
+                session.output(id, CheckAdmissionResponse { decisions }.encode_to_vec());
+                session.complete(id, true);
+            }
+        );
+        assert!(
+            matches!(result,Err(ContainerBatchError::BeforeDispatch{reason,..}) if reason.message.contains("protections changed"))
+        );
+        assert!(commands.try_recv().is_err());
+    }
     f.docker_server.abort();
     f.pool.close().await;
     let _ = tokio::fs::remove_file(f.docker_socket).await;

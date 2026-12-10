@@ -1,0 +1,18 @@
+## Add your compose file here
+services:
+  hello_world:
+    image: hello-world
+    security_opt:
+      - no-new-privileges:true
+    # networks:
+    #   - default
+    # ports:
+    #   - 3000:3000
+    # volumes:
+    #   - data:/data
+
+# networks:
+#   default: {}
+
+# volumes:
+#   data:

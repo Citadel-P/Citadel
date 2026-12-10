@@ -329,7 +329,9 @@ function WorkloadExceptions({
                 <SecurityRuleRow
                   key={r.fingerprint}
                   label={[r.service, r.access].filter(Boolean).join(' · ')}
-                  description={[r.image, r.checkedCommit && `Checked Git commit ${r.checkedCommit}`].filter(Boolean).join(" · ")}>
+                  description={[r.image, r.checkedCommit && `Checked Git commit ${r.checkedCommit}`]
+                    .filter(Boolean)
+                    .join(' · ')}>
                   {(id, descriptionId) => (
                     <input
                       id={id}
@@ -344,7 +346,8 @@ function WorkloadExceptions({
               ))}
             {!current.requests?.some((r) => r.metric === metric) && (
               <p className="text-xs text-muted-foreground">
-                No eligible request. Use a digest-pinned image and explicit host access settings. For Compose approvals, enter those values directly in the definition.
+                No eligible request. Use a digest-pinned image and explicit host access settings. For Compose approvals,
+                enter those values directly in the definition.
               </p>
             )}
           </fieldset>

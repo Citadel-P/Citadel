@@ -62,6 +62,7 @@ pub trait StackRuntime: Send + Sync {
     > {
         Box::pin(async { Ok(None) })
     }
+    #[allow(clippy::too_many_arguments)] // The runtime boundary carries the claim and its admission evidence.
     fn reconcile<'a>(
         &'a self,
         platform_id: Uuid,

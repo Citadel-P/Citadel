@@ -444,9 +444,16 @@ pub fn create_ownership_labels_override(
                 reject_reserved_labels(definition, name)?;
             }
             // Compose cannot add labels to an externally managed network.
-            let owned = network_ownership.entry(name.to_owned()).or_insert(true);
+            let owned = network_ownership
+                .entry(name.to_owned())
+                .or_insert(Some(true));
             if let Some(external) = network.get("external") {
-                *owned = external.as_bool() == Some(false);
+                *owned = match external {
+                    Value::String(flag) if flag.eq_ignore_ascii_case("false") => Some(true),
+                    Value::String(flag) if flag.eq_ignore_ascii_case("true") => Some(false),
+                    Value::String(_) => None,
+                    value => Some(value.as_bool() == Some(false)),
+                };
             }
         }
         if include_swarm_service_labels && compose_version.is_none() {
@@ -519,15 +526,31 @@ pub fn create_ownership_labels_override(
     // Compose drops unused networks from its resolved model. It also synthesizes
     // "default" for an explicit service attachment without a top-level declaration.
     if !include_swarm_service_labels || explicit_service_networks.len() < service_count {
-        network_ownership.entry("default".into()).or_insert(true);
+        network_ownership
+            .entry("default".into())
+            .or_insert(Some(true));
     }
     let mut networks = Mapping::new();
-    for (name, _) in network_ownership.into_iter().filter(|(_, owned)| *owned) {
+    let mut conditional = Mapping::new();
+    for (name, owned) in network_ownership {
+        if owned == Some(false) {
+            continue;
+        }
         let ownership = serde_yaml_ng::to_value(
             serde_json::json!({"labels": {"com.citadel.stack-id": stack_id}}),
         )
         .map_err(|_| validation("Could not label the Stack network."))?;
-        networks.insert(Value::String(name), ownership);
+        if owned.is_some() {
+            networks.insert(Value::String(name), ownership);
+        } else {
+            conditional.insert(Value::String(name), ownership);
+        }
+    }
+    if !conditional.is_empty() {
+        root.insert(
+            Value::String("x-citadel-conditional-networks".into()),
+            Value::Mapping(conditional),
+        );
     }
     if !networks.is_empty() {
         root.insert(Value::String("networks".into()), Value::Mapping(networks));

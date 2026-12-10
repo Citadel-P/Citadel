@@ -29,6 +29,8 @@ If an operation is denied, check the setting named in the message. For a Stack, 
 
 Deployment, Stack, and Swarm Service pages show the protections that apply to the workload as an icon at the far right of the main tab bar, after the backup icon. The icon shape shows the policy mode and stays gray like the other tab icons. Hover, focus, or click it to open a card with the policy mode, the active protections grouped by host access and container privileges, resource limits, and approved exceptions for that workload. While you create a workload, or move one to another Platform, the form shows the target Platform's protections instead.
 
+To restart an externally managed Swarm Service through Citadel, adopt it first or import its Docker Stack. The managed operation evaluates the live Platform policy and the initiating user’s storage permissions.
+
 If a protection blocks a Deployment or Stack command, or a Swarm Service apply, scale, or task restart, open the workload’s **Activities** tab. The failed entry shows the requested command, who requested it, and the reason as an error. In a bulk request, the entry belongs to the workload that triggered the rejection.
 
 Some operations also require permission to use the underlying host resource:

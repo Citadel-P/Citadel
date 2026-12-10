@@ -28,6 +28,9 @@ use tonic::{metadata::MetadataValue, transport::Channel};
 struct DockerState {
     calls: AtomicUsize,
     fail_network_inspection: std::sync::atomic::AtomicBool,
+    hold_network: std::sync::atomic::AtomicBool,
+    inspecting: tokio::sync::Notify,
+    resume_inspect: tokio::sync::Notify,
     created: Mutex<Vec<serde_json::Value>>,
     requests: Mutex<Vec<(String, String, serde_json::Value)>>,
     registry_headers: Mutex<Vec<String>>,
@@ -117,10 +120,14 @@ async fn mock_docker(
         .lock()
         .unwrap()
         .push((method.clone(), uri.clone(), value.clone()));
+    if path == "/v1.49/networks/net" && state.hold_network.swap(false, Ordering::SeqCst) {
+        state.inspecting.notify_one();
+        state.resume_inspect.notified().await;
+    }
     let result=match path.as_str() {
         "/version"|"/v1.49/version" => json!({"Version":"28.0.0","ApiVersion":"1.49","MinAPIVersion":"1.41","Os":"linux","Arch":"amd64","Components":[{"Name":"BuildKit","Version":"v0.20.0"}]}),
         "/_ping"|"/v1.49/_ping"=>return "OK".into_response(),
-        "/v1.49/info" => json!({"ID":"admission-fixture"}),
+        "/v1.49/info" => json!({"ID":"admission-fixture","MemoryLimit":true,"Swarm":{"NodeID":"manager","ControlAvailable":true}}),
         "/v1.49/nodes" => json!([{"ID":"manager", "Description":{"Platform":{"OS":"linux"},"Engine":{"EngineVersion":"28.0.0"}}}]),
         "/v1.49/volumes/create" => {
             state.created.lock().unwrap().push(value.clone());
@@ -717,6 +724,147 @@ async fn swarm_storage_authorization_denial_is_separate_from_policy_findings() {
             .unwrap()
             .iter()
             .all(|(method, _, _)| method != "POST")
+    );
+}
+
+#[tokio::test]
+async fn unmanaged_swarm_service_restart_requires_adoption_before_docker_dispatch() {
+    use citadel_contracts::citadel::swarm::v1::*;
+    let host = Harness::start().await;
+    let mut client = swarm_service_client::SwarmServiceClient::new(host.channel().await);
+    let status = client
+        .restart_service(signed(
+            &host.id,
+            RestartSwarmServiceRequest {
+                service_id: "external".into(),
+            },
+            "/citadel.swarm.v1.SwarmService/RestartService",
+            [1; 16],
+        ))
+        .await
+        .unwrap_err();
+    assert!(status.message().contains("Adopt"));
+    assert!(
+        host.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(method, _, _)| method != "POST")
+    );
+}
+#[tokio::test]
+async fn managed_swarm_dispatch_rechecks_grant_expiry_after_network_inspection() {
+    use citadel_contracts::citadel::swarm::v1::*;
+    use citadel_platforms::security::{
+        ExceptionKind, LimitAllowance, Protection, WorkloadAdmission,
+    };
+    async fn dispatch(
+        host: &Harness,
+        update: bool,
+        admission: &WorkloadAdmission,
+        prepared: Option<PreparedSwarmAdmission>,
+        nonce: u8,
+    ) -> SwarmServiceMutationResponse {
+        let mut client = swarm_service_client::SwarmServiceClient::new(host.channel().await);
+        let spec = Some(SwarmServiceMutationSpecMessage {
+            image: "redis".into(),
+            scheduling_mode: "Replicated".into(),
+            replicas: Some(0),
+            network_ids: vec!["net".into()],
+            resources: Some(SwarmResourceSpecMessage {
+                limit_memory_bytes: Some(128 << 20),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let workload_admission_json = serde_json::to_string(admission).unwrap();
+        if update {
+            let request = UpdateManagedSwarmServiceRequest {
+                service_id: "service".into(),
+                version_index: 9007199254740993,
+                spec,
+                workload_admission_json,
+                prepared,
+                ..Default::default()
+            };
+            client
+                .prepare_or_update_service(signed(
+                    &host.id,
+                    request,
+                    "/citadel.swarm.v1.SwarmService/PrepareOrUpdateService",
+                    [nonce; 16],
+                ))
+                .await
+                .unwrap()
+                .into_inner()
+        } else {
+            let request = CreateManagedSwarmServiceRequest {
+                docker_name: "worker".into(),
+                spec,
+                workload_admission_json,
+                prepared,
+                ..Default::default()
+            };
+            client
+                .prepare_or_create_service(signed(
+                    &host.id,
+                    request,
+                    "/citadel.swarm.v1.SwarmService/PrepareOrCreateService",
+                    [nonce; 16],
+                ))
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    }
+    let host = Harness::start().await;
+    for (nonce, update) in [(81, false), (83, true)] {
+        let mut admission = WorkloadAdmission::default();
+        admission.policy.protections = [Protection::HostNamespaces].into_iter().collect();
+        admission.policy.restrict_limits = true;
+        admission.policy.max_memory_bytes = Some(64 << 20);
+        admission.allowances.push(LimitAllowance {
+            metric: ExceptionKind::Memory,
+            maximum: Some(128 << 20),
+            service: None,
+            host_request: None,
+            expires_at: None,
+        });
+        let proposal = dispatch(&host, update, &admission, None, nonce).await;
+        assert!(proposal.prepared.is_some(), "{proposal:?}");
+        let expiry = chrono::Utc::now() + chrono::Duration::seconds(1);
+        admission.allowances[0].expires_at = Some(expiry);
+        host.state.hold_network.store(true, Ordering::SeqCst);
+        let (response, ()) = tokio::join!(
+            dispatch(&host, update, &admission, proposal.prepared, nonce + 1),
+            async {
+                tokio::time::timeout(Duration::from_secs(8), host.state.inspecting.notified())
+                    .await
+                    .unwrap();
+                tokio::time::sleep(
+                    (expiry - chrono::Utc::now()).to_std().unwrap_or_default()
+                        + Duration::from_millis(1),
+                )
+                .await;
+                host.state.resume_inspect.notify_one();
+            }
+        );
+        assert!(
+            response
+                .policy_denial
+                .as_deref()
+                .is_some_and(|reason| reason.contains("expired")),
+            "{response:?}"
+        );
+    }
+    assert!(
+        host.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(method, path, _)| method != "POST" || !path.starts_with("/v1.49/services/"))
     );
 }
 

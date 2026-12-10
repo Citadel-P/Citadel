@@ -291,10 +291,10 @@ impl StackService {
                     Some(job.id),
                     crate::StackApplyOptions {
                         caller: Some(actor.into()),
+                        source_commit: revision,
                         expected_version: Some(expected_version),
                         ..Default::default()
                     },
-                    revision,
                     permit,
                 )
                 .await

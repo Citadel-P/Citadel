@@ -144,12 +144,12 @@ impl LocalStackApply {
                 .iter()
                 .map(|path| resolve_source_path(root, path))
                 .collect::<Result<Vec<_>, _>>()?;
-            let labels_override = source
+            let mut labels_override = source
                 .labels_override_path
                 .as_deref()
                 .map(|path| resolve_source_path(root, path))
                 .transpose()?;
-            let ownership = if let Some(path) = labels_override.as_ref() {
+            let mut ownership = if let Some(path) = labels_override.as_ref() {
                 source_access::input_paths(std::slice::from_ref(path), &working_directory, root)
                     .await?;
                 let bytes = environment::read_source(path, 12 * 1024 * 1024).await?;
@@ -211,6 +211,50 @@ impl LocalStackApply {
                 .cloned()
                 .collect::<Vec<_>>();
             source_access::check(&source_paths, &working_directory, root).await?;
+            if let Some(labels) = ownership.as_mut()
+                && labels.get("x-citadel-conditional-networks").is_some()
+            {
+                let staged;
+                let args = if swarm && !convert_compose_to_swarm {
+                    let mut files = Vec::new();
+                    for path in &compose_paths {
+                        files.push(environment::native_file(path).await?);
+                    }
+                    staged = files;
+                    let mut args = vec!["stack".into(), "config".into()];
+                    for file in &staged {
+                        args.extend(["-c".into(), file.path().display().to_string()]);
+                    }
+                    args
+                } else {
+                    compose_args(
+                        &compose_paths,
+                        None,
+                        &env_paths,
+                        &self.project_name,
+                        &["config", "--format", "json"],
+                    )
+                };
+                engine_access::resolve_network_labels(
+                    &self.docker,
+                    args,
+                    &working_directory,
+                    environment,
+                    cancellation,
+                    labels,
+                )
+                .await?;
+                let path = private.path().join("ownership.yaml");
+                tokio::fs::write(
+                    &path,
+                    serde_yaml_ng::to_string(labels).map_err(|_| {
+                        StackError::Validation("Invalid generated ownership labels.".into())
+                    })?,
+                )
+                .await
+                .map_err(runtime_io)?;
+                labels_override = Some(path);
+            }
             let mut compose_deadline = None;
             if !swarm || convert_compose_to_swarm {
                 let mut config = compose_args(
