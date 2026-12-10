@@ -103,7 +103,7 @@ Path rules:
 - `..` path traversal is rejected.
 - Compose paths and repo env file paths must point to files.
 - For a Compose `include`, an explicit `env_file` is relative to the including project. The default `.env` belongs to the included project. For a list of included files, the first file sets their project directory unless you set `project_directory`. Keep these inputs in the staged project.
-- Define each deployed service in the configured Compose paths. If an include introduces a service that Citadel cannot label, Apply reports its name before starting the project.
+- Define deployed services and Stack-managed networks in the configured Compose paths. If an include adds a service or managed network that Citadel cannot label, Apply identifies it before starting the project. Includes can reference external networks.
 - Watch paths may point to a file, a directory prefix, or a `path/**` subtree.
 - Empty watch paths are usually best unless the stack depends on shared files outside its compose directory.
 
