@@ -993,6 +993,7 @@ impl StackRuntime for StackRuntimeRouter {
                 ));
             }
             let orphaned_owner_id;
+            let mut service_ids = Vec::new();
             let mut ownership_fingerprint = String::new();
             let (service_names, container_ids, container_names, services) = if import_kind
                 == StackImportKind::SwarmStack
@@ -1006,6 +1007,7 @@ impl StackRuntime for StackRuntimeRouter {
                     .await?;
                 let mut owners = Vec::new();
                 for row in &rows {
+                    service_ids.push(row.docker_id.clone());
                     if row.stack_id.is_some()
                         || row.service_id.is_some()
                         || !matches!(row.ownership.as_str(), "DockerStackExternal" | "Unmanaged")
@@ -1078,7 +1080,8 @@ impl StackRuntime for StackRuntimeRouter {
                     hash.update([0]);
                 }
             }
-            for id in &container_ids {
+            service_ids.sort_unstable();
+            for id in service_ids.iter().chain(&container_ids) {
                 hash.update(id.as_bytes());
                 hash.update([0]);
             }
@@ -1092,6 +1095,7 @@ impl StackRuntime for StackRuntimeRouter {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
             Ok(StackImportClaim {
+                service_ids,
                 orphaned_owner_id,
                 platform_id,
                 platform_name,

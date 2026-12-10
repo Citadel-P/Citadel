@@ -31,6 +31,6 @@ if [ "${CITADEL_RUN_SWARM_LIFECYCLE:-false}" = "true" ]; then
     exit 1
   fi
   cargo test --locked -p citadel-adapters --test stack_runtime_local \
-    local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle \
+    local_swarm_ \
     -- --ignored --test-threads=1
 fi

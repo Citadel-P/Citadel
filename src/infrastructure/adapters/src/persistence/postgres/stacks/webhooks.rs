@@ -53,7 +53,7 @@ impl PostgresStackRepository {
         }
         // A reset and a late delivery of the installed SHA look identical here.
         // Check the branch again after the active lookup, even if another receipt coalesces.
-        let commit = if installed && checking { None } else { commit };
+        let compare_paths = compare_paths || (installed && checking);
         let StackSpec::Git {
             git_repo_id,
             branch,
@@ -67,12 +67,16 @@ impl PostgresStackRepository {
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(
             SELECT 1 FROM stackwebhookdeployqueue
-            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND status IN ('Queued','Checking','Processing')
-              AND $3::text IS NOT NULL AND lower(dispatchedcommitsha)=lower($3))",
+            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND $3::text IS NOT NULL AND (
+                (status='Queued' AND attempts=0 AND comparepaths=$4 AND lower(dispatchedcommitsha)=lower($3))
+                OR (status IN ('Queued','Processing') AND lower(COALESCE(resolvedcommitsha,
+                    CASE WHEN NOT comparepaths THEN dispatchedcommitsha END))=lower($3)
+                    AND NOT (status='Queued' AND attempts=0))))",
         )
         .bind(expected.id)
         .bind(&fingerprint)
         .bind(commit)
+        .bind(compare_paths)
         .fetch_one(&mut *tx)
         .await
         .map_err(storage)?;

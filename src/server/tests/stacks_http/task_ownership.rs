@@ -836,6 +836,35 @@ async fn explicit_branch_reset_survives_an_active_branch_lookup() {
     drain_webhooks(&service).await;
     assert_eq!(branch.syncs.load(Ordering::SeqCst), syncs + 1);
     assert_eq!(installed_commit(&pool, stack.id).await, Some(c));
+    let latest = repository
+        .get_authorized(actor, true, stack.id)
+        .await
+        .unwrap()
+        .resource;
+    let d = "d".repeat(40);
+    let before = runtime.apply_calls.lock().unwrap().len();
+    service
+        .queue_webhook(&latest, Some(&d), true)
+        .await
+        .unwrap();
+    branch.pause_after_lookup.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (processed, ()) = tokio::join!(service.process_webhooks(), async {
+            branch.looked_up.notified().await;
+            branch.set_head(&d);
+            service
+                .queue_webhook(&latest, Some(&d), true)
+                .await
+                .unwrap();
+            branch.resume.notify_one();
+        });
+        processed.unwrap();
+    })
+    .await
+    .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(d));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
 }
 
 #[tokio::test]

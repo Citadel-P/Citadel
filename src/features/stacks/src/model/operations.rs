@@ -242,6 +242,7 @@ pub struct StackImportClaim {
     pub project_name: String,
     pub import_kind: StackImportKind,
     pub runtime_fingerprint: String,
+    pub service_ids: Vec<String>,
     pub service_names: Vec<String>,
     pub container_ids: Vec<String>,
     pub container_names: Vec<String>,

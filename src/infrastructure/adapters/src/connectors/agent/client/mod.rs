@@ -2666,6 +2666,7 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
         value.image_id.clone()
     };
     RuntimeContainerSummary {
+        network_ids: value.network_ids,
         health: value.health_observation.map(citadel_docker::container_health_wire::from_wire),
         mounts: value.mounts_observed.then(|| serde_json::json!(value.mounts.iter().map(|m| serde_json::json!({"type":m.r#type,"name":m.name,"source":m.source,"destination":m.destination,"rw":m.r_w})).collect::<Vec<_>>())),
         id: value.id,

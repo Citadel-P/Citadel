@@ -80,7 +80,18 @@ impl TryFrom<wire::SystemInfo> for DockerInfo {
 impl TryFrom<wire::ContainerSummary> for ContainerSummary {
     type Error = DockerError;
     fn try_from(v: wire::ContainerSummary) -> Result<Self, Self::Error> {
+        let mut network_ids: Vec<_> = v
+            .network_settings
+            .and_then(|s| s.networks)
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, endpoint)| endpoint.network_id)
+            .filter(|id| !id.is_empty())
+            .collect();
+        network_ids.sort_unstable();
+        network_ids.dedup();
         Ok(Self {
+            network_ids,
             mounts: v
                 .mounts
                 .map(serde_json::to_value)

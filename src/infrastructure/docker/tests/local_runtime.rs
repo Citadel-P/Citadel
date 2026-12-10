@@ -1008,6 +1008,72 @@ async fn compose_literal_host_review_survives_sibling_schema_interpolation() {
 
 #[tokio::test]
 #[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
+async fn compose_bind_review_requires_a_literal_mode() {
+    let fixture =
+        Fixture::new(r#"case " $* " in *' config '*) exec docker "$@";; *) exit 0;; esac"#);
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    use axum::{Json, Router, routing::get};
+    use serde_json::json;
+    let host = fixture.0.join("host");
+    std::fs::create_dir_all(host.join("srv/example")).unwrap();
+    let socket = fixture.0.join("daemon.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let daemon = Router::new()
+        .route(
+            "/version",
+            get(|| async { Json(json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})) }),
+        )
+        .route(
+            "/v1.49/info",
+            get(|| async { Json(json!({"DockerRootDir":"/var/lib/docker"})) }),
+        )
+        .route("/v1.49/containers/json", get(|| async { Json(json!([])) }));
+    let server = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
+    runtime.client = citadel_docker::client::DockerClient::with_endpoint(
+        DockerEndpoint::Unix(socket),
+        Duration::from_secs(2),
+        &host,
+    )
+    .unwrap();
+    runtime.admission.review_key = Some(uuid::Uuid::now_v7());
+    runtime.admission.storage.use_host_binds = true;
+    let image = format!("example@sha256:{}", "a".repeat(64));
+    let env = vec!["BIND_MODE=false".into(), "PULL_POLICY=always".into()];
+    for sibling_policy in ["always", "${PULL_POLICY}"] {
+        for (mode, expected) in [
+            ("true", Some("read-only")),
+            ("\"true\"", Some("read-only")),
+            ("false", Some("read-write")),
+            ("\"false\"", Some("read-write")),
+            ("\"${BIND_MODE}\"", None),
+        ] {
+            let mut source = stack_source();
+            source.files[0].content = format!("services:\n  web:\n    image: {image}\n    volumes:\n      - type: bind\n        source: /srv/example\n        target: /data\n        read_only: {mode}\n  db:\n    image: example\n    pull_policy: {sibling_policy}\n").into_bytes();
+            let result = runtime
+                .apply(&source, &env, None, &CancellationToken::new(), None)
+                .await
+                .unwrap();
+            let access = result
+                .messages
+                .into_iter()
+                .filter_map(|m| m.host_request)
+                .map(|r| r.access)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                access,
+                expected
+                    .into_iter()
+                    .map(|m| format!("/srv/example → /data ({m})"))
+                    .collect::<Vec<_>>(),
+                "{sibling_policy}, {mode}"
+            );
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
 async fn compose_preflight_checks_interpolated_profile_service_in_an_override() {
     let fixture = Fixture::new(
         r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,

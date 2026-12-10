@@ -30,6 +30,7 @@ message ContainerMessage {
     bool mountsObserved = 21;
     // Missing on older Agents. Summary only; commands/output require Inspect.
     ContainerHealthObservation healthObservation = 22;
+    repeated string networkIds = 23;
 }
 
 message ContainerHealthObservation {

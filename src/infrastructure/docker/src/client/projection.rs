@@ -118,6 +118,8 @@ pub struct DockerClusterInfo {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ContainerSummary {
+    #[serde(default)]
+    pub network_ids: Vec<String>,
     #[serde(rename = "Mounts", default)]
     pub mounts: Option<Value>,
     #[serde(rename = "Id", default)]

@@ -710,6 +710,10 @@ pub enum StackError {
         "The Docker project is already owned by another Stack. Choose a different project name."
     )]
     ProjectInUse,
+    #[error(
+        "This Stack already owns a Docker project. Keep its project name and Platform, or create a separate Stack."
+    )]
+    ProjectIdentityChanged,
     #[error("Stack runtime is unavailable: {0}")]
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]

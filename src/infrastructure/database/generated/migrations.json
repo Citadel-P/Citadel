@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 17,
+  "schemaVersion": 18,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "c6db0ce85a36140078419896d25f24d8be4de602ecaf0de9f346a06e309b0839"
+    "sha256": "43e6a6a756f5cb40b3e777bd034508a9a3222aa6810a2542a6a2f0c52c79e548"
   },
   "migrations": [
     {
@@ -138,6 +138,14 @@
       "name": "stack_project_ownership",
       "file": "0017_stack_project_ownership.sql",
       "sha256": "7b96ef3e7ab6e623b68c50c852e3bdb8f49888506857eb33e994ac594367a57e",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0018",
+      "name": "stack_import_identities",
+      "file": "0018_stack_import_identities.sql",
+      "sha256": "a5320f66af3873438f3c0944f9c40a6bc4a6687f18d30db20aaa12c714c43260",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

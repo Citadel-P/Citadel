@@ -495,6 +495,7 @@ fn snapshot(platform_id: Uuid, include_task: bool) -> RuntimeInventorySnapshot {
             }),
         },
         containers: vec![RuntimeContainerSummary {
+            network_ids: vec![],
             health: None,
             mounts: None,
             id: "container-1".into(),

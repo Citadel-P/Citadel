@@ -305,7 +305,11 @@ impl StackService {
                     while output.recv().await.is_some() {}
                     processed += 1;
                 }
-                Err(StackError::NotFound | StackError::ProjectInUse) => {
+                Err(
+                    StackError::NotFound
+                    | StackError::ProjectInUse
+                    | StackError::ProjectIdentityChanged,
+                ) => {
                     self.store.discard_webhook(job.id).await?;
                     processed += 1;
                 }

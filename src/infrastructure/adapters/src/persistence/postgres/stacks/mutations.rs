@@ -179,6 +179,12 @@ impl PostgresStackRepository {
             validate_references(&mut tx, spec).await?;
             let old_name: String = row.try_get("name").map_err(storage)?;
             let next_name = input.name.as_deref().unwrap_or(&old_name);
+            let project = spec
+                .common()
+                .project_name
+                .clone()
+                .unwrap_or_else(|| normalize_project_name(next_name, id));
+            ensure_project_identity(&mut tx, id, new_platform, &project).await?;
             if !next_name.eq_ignore_ascii_case(&old_name) {
                 lock_name(&mut tx, next_name).await?;
                 ensure_name_available(&mut tx, next_name, Some(id)).await?;
@@ -466,9 +472,14 @@ impl PostgresStackRepository {
                 }
             } else {
                 use crate::connectors::containers::ownership::{Owner, owner};
-                let rows = sqlx::query("SELECT labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 FOR UPDATE")
+                let rows = sqlx::query("SELECT dockerserviceid,labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 ORDER BY dockerserviceid FOR UPDATE")
                     .bind(input.platform_id).bind(&claim.project_name).fetch_all(&mut *tx).await.map_err(storage)?;
-                if rows.len() != claim.service_names.len() {
+                let ids = rows
+                    .iter()
+                    .map(|row| row.try_get::<String, _>("dockerserviceid"))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(storage)?;
+                if ids != claim.service_ids || ids.len() != claim.service_names.len() {
                     return Err(StackError::Conflict(
                         "The Docker Stack changed while it was being imported.".into(),
                     ));
@@ -521,9 +532,9 @@ impl PostgresStackRepository {
                     ));
                 }
             }
-            sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,importedownerid,importedcontainers) VALUES($1,$2,$3,$4,$5,$6)")
+            sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,importedownerid,importedcontainers,importedservices) VALUES($1,$2,$3,$4,$5,$6,$7)")
                 .bind(id).bind(input.platform_id).bind(&claim.project_name).bind(now)
-                .bind(claim.orphaned_owner_id).bind(&claim.container_ids).execute(&mut *tx).await.map_err(database_error)?;
+                .bind(claim.orphaned_owner_id).bind(&claim.container_ids).bind(&claim.service_ids).execute(&mut *tx).await.map_err(database_error)?;
             let snapshot = stack_snapshot(
                 id,
                 &input.name,
@@ -803,5 +814,27 @@ pub(crate) async fn create_in_transaction(
         ActivityStatus::Information,
     )
     .await?;
+    Ok(())
+}
+
+pub(super) async fn ensure_project_identity(
+    tx: &mut Transaction<'_, Postgres>,
+    stack: Uuid,
+    platform: Uuid,
+    project: &str,
+) -> Result<(), StackError> {
+    let changed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM stackswarmnamespacereservations
+        WHERE stackid=$1 AND applyingreleaseid IS NULL AND (platformid,namespace)<>($2,$3))",
+    )
+    .bind(stack)
+    .bind(platform)
+    .bind(project)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if changed {
+        return Err(StackError::ProjectIdentityChanged);
+    }
     Ok(())
 }

@@ -251,7 +251,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 drift_policy: None,
                 row_version: Some(current.row_version),
             },
-            &spec("nginx:1.27-alpine", Some("stable-project")),
+            &spec("nginx:1.27-alpine", Some(&first_claim.project_name)),
         )
         .await
         .unwrap();
@@ -448,6 +448,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 detected_secret_values: Default::default(),
             },
             &StackImportClaim {
+                service_ids: Vec::new(),
                 orphaned_owner_id: None,
                 platform_id,
                 platform_name: format!("stack-platform-{suffix}"),
@@ -1132,7 +1133,7 @@ async fn failed_project_change_keeps_the_deployed_reservation() {
         .await
         .unwrap();
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
-    store
+    let result = store
         .update(
             actor,
             true,
@@ -1149,27 +1150,54 @@ async fn failed_project_change_keeps_the_deployed_reservation() {
             },
             &spec("nginx:alpine", Some("replacement")),
         )
+        .await;
+    assert!(matches!(
+        result,
+        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+    ));
+    // A definition saved before the guard must also be rejected at claim time.
+    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
+        .bind(current.current_stack_release_id)
+        .bind(
+            spec("nginx:alpine", Some("replacement"))
+                .to_storage_value()
+                .unwrap(),
+        )
+        .execute(&pool)
         .await
         .unwrap();
-    let failed = store
-        .claim_apply(actor, true, stack.id, None, None)
-        .await
-        .unwrap();
-    assert_eq!(failed.project_name, "replacement");
-    let held = sqlx::query_as::<_, (String, Option<Uuid>)>(
-        "SELECT namespace,applyingreleaseid FROM stackswarmnamespacereservations WHERE stackid=$1",
-    )
-    .bind(stack.id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(held.len(), 2);
-    assert!(held.contains(&(original.project_name.clone(), None)));
-    assert!(held.contains(&(failed.project_name.clone(), Some(failed.release_id))));
-    store
-        .fail_apply(actor, &failed, "fixture failure", false)
-        .await
-        .unwrap();
+    assert!(matches!(
+        store.claim_apply(actor, true, stack.id, None, None).await,
+        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+    ));
+    assert!(matches!(
+        store
+            .claim_apply_versioned(
+                actor,
+                true,
+                stack.id,
+                None,
+                None,
+                citadel_stacks::StackApplyOptions {
+                    service_names: vec!["web".into()],
+                    ..Default::default()
+                }
+            )
+            .await,
+        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+    ));
+    assert!(matches!(
+        store
+            .claim_apply(
+                actor,
+                true,
+                stack.id,
+                Some(current.current_stack_release_id),
+                None
+            )
+            .await,
+        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+    ));
     let remaining: Vec<String> = sqlx::query_scalar(
         "SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=$1",
     )

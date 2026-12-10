@@ -19,6 +19,19 @@ pub(super) struct PolicyEvaluation<'a> {
     pub literal_service: Option<&'a Value>,
 }
 
+fn literal_read_only(mount: &Value) -> Option<bool> {
+    match mount.get("read_only") {
+        None => Some(false),
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::String(value)) => match value.to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "y" => Some(true),
+            "false" | "no" | "off" | "n" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn evaluate(
     name: &str,
     service: &Value,
@@ -134,11 +147,11 @@ pub(super) fn evaluate(
                                     .as_str()
                                     .zip(mount["target"].as_str())
                                     .is_some_and(|(source, target)| {
-                                        citadel_platforms::security::bind_access(
-                                            source,
-                                            target,
-                                            mount["read_only"] == true,
-                                        ) == access
+                                        literal_read_only(mount).is_some_and(|read_only| {
+                                            citadel_platforms::security::bind_access(
+                                                source, target, read_only,
+                                            ) == access
+                                        })
                                     })
                         }),
                     _ => false,

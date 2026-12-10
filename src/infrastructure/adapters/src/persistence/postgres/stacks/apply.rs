@@ -187,6 +187,7 @@ impl PostgresStackRepository {
                     id,
                 )
             });
+            ensure_project_identity(&mut tx, id, platform_id, &project_name).await?;
             // Imported projects can predate namespace reservations. Their inventory
             // still owns the project. The unique key serializes new claims and imports.
             let foreign_owner: bool = sqlx::query_scalar("SELECT EXISTS(
@@ -376,7 +377,7 @@ impl PostgresStackRepository {
                 .await
                 .map_err(storage)?;
                 if let Some(commit) = applied_git_commit {
-                    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$3 AND lower(COALESCE(resolvedcommitsha,dispatchedcommitsha))=lower($4) AND status='Queued' AND attempts>0")
+                    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$3 AND lower(COALESCE(resolvedcommitsha,CASE WHEN NOT comparepaths THEN dispatchedcommitsha END))=lower($4) AND status='Queued' AND attempts>0")
                         .bind(claim.stack_id).bind(claim.release_id)
                         .bind(citadel_stacks::stack_webhook_fingerprint(&claim.spec)?).bind(commit)
                         .execute(&mut *tx).await.map_err(storage)?;

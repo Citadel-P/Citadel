@@ -12,6 +12,8 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Volume system classification adds field 14; existing field numbers are unchanged.
     // Image requests add opt-in identity-only reads. Volume inspect adds a read mode with Details as the default.
     // Admission responses add the container grant deadline, Stack service and Swarm notices.
+    // Deployment Apply adds private cgroup selection (6) and Stack Apply adds optional rule details (7).
+    // Configured network IDs use repeated field 23. Missing IDs provide no ownership evidence.
     let sources = [
         (
             "script_service.proto",
@@ -26,7 +28,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "40e89e5ec3e83aae75c0e82058bf0148f456e33c417118ddbdb6e67bd4b43a85",
+            "bb8eaf53e627807278b789c5c8f724280f5a901961dd902b29930591de603723",
         ),
         (
             "platform_service.proto",
@@ -41,12 +43,12 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "679ef40f632ae630ac2972d3d0e7d4125b56c13af566d1b4727b0bf80d9341bb",
+            "e0e7fb68733cc0d2f4cb73a468806a061fb9c3aa434f86d26ead68dc95c2a44f",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "535a5013e11376d6a3b693557c601d1a01c0d0a73d1b11de258ca01c10d76d42",
+            "c750f0753e5c95ff23c7cdaea96615ea7ce34a985e32b796ac12726f1fabf4c6",
         ),
         (
             "image_service.proto",
@@ -140,6 +142,7 @@ fn health_collection_is_opt_in_and_old_inventory_preserves_unknown_evidence() {
     };
     let decoded = ContainerMessage::decode(old.encode_to_vec().as_slice()).unwrap();
     assert_eq!(decoded.id, old.id);
+    assert!(decoded.network_ids.is_empty());
     assert!(decoded.health_observation.is_none());
     let mut current = ContainerMessage {
         health_observation: Some(Default::default()),
@@ -147,6 +150,7 @@ fn health_collection_is_opt_in_and_old_inventory_preserves_unknown_evidence() {
     };
     assert_eq!(current.encode_to_vec(), [0xb2, 0x01, 0]); // field 22, message
     current.id = old.id.clone();
+    current.network_ids = vec!["configured-network".into()];
     current.health_observation = Some(ContainerHealthObservation {
         configuration: "Enabled".into(),
         result: Some("Healthy".into()),

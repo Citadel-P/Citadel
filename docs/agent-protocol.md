@@ -146,6 +146,10 @@ it does not turn them into completed failures or cause another replacement.
 
 ## Network inventory
 
+Container list summaries include configured Docker network IDs in
+`ContainerMessage.networkIds` (23). Core checks those IDs against the Stack's
+verified containers, including stopped containers, before operating on a project network.
+
 Network list responses include attached endpoints in the additive shared
 `Network.containers` field (17). Local and Agent runtimes derive these from the
 container inventory already fetched for usage counts; configured networks without

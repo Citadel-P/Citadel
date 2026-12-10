@@ -263,7 +263,7 @@ jobs:
           cargo test --locked -p citadel-docker --lib "$compose_env_test" -- --ignored --exact --list | grep -Fx "$compose_env_test: test"
           cargo test --locked -p citadel-docker --lib "$compose_env_helper" -- --exact --list | grep -Fx "$compose_env_helper: test"
           cargo test --locked -p citadel-docker --lib "$compose_env_test" -- --ignored --exact
-          for case_name in compose_literal_host_review_survives_sibling_schema_interpolation compose_preflight_checks_interpolated_profile_service_in_an_override swarm_preflight_denies_a_resolved_driver_device_before_deploy; do
+          for case_name in compose_bind_review_requires_a_literal_mode compose_literal_host_review_survives_sibling_schema_interpolation compose_preflight_checks_interpolated_profile_service_in_an_override swarm_preflight_denies_a_resolved_driver_device_before_deploy; do
             cargo test --locked -p citadel-docker --test local_runtime "$case_name" -- --ignored --exact --list | grep -Fx "$case_name: test"
             cargo test --locked -p citadel-docker --test local_runtime "$case_name" -- --ignored --exact
           done

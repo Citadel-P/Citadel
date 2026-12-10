@@ -192,6 +192,7 @@ async fn targeted_container_discovery_preserves_siblings_identity_fencing_and_no
         .await
         .unwrap();
     let mut container = citadel_platforms::RuntimeContainerSummary {
+        network_ids: vec![],
         health: None,
         mounts: None,
         id: "observed-new".into(),

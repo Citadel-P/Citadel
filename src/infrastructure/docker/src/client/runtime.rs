@@ -261,6 +261,7 @@ pub fn map_container(container: ContainerSummary) -> RuntimeContainerSummary {
     RuntimeContainerSummary {
         health: None,
         mounts: container.mounts,
+        network_ids: container.network_ids,
         stack,
         is_system,
         system_role,
@@ -462,6 +463,7 @@ pub fn container_observation(
     let mounts = document.get_mut("Mounts").map(serde_json::Value::take);
     let inspected: super::projection::ContainerInspect = serde_json::from_value(document)?;
     let mut observation = map_container(ContainerSummary {
+        network_ids: Vec::new(),
         mounts,
         id: inspected.id,
         names: vec![inspected.name],

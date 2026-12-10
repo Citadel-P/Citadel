@@ -86,6 +86,7 @@ pub(super) async fn verify(
 ) {
     let project = "authorization-source";
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
+        service_ids: Vec::new(),
         orphaned_owner_id: None,
         platform_id: platform,
         platform_name: "fixture".into(),

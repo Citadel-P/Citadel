@@ -14,6 +14,9 @@ use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[path = "stack_runtime_local/upgrade.rs"]
+mod upgrade;
+
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL, CITADEL_RUNTIME_IMAGE, Docker CLI, Compose, and a Unix socket"]
 async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
@@ -288,11 +291,42 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
             corrected.messages
         );
     }
+    // A post-deploy failure can leave a running container. Delete must remove
+    // those exact resources even though the operation reported a failure.
+    replacement.spec.common_mut().post_deploy = Some(citadel_stacks::StackCommand {
+        path: "./".into(),
+        commands: vec!["exit 1".into()],
+    });
+    let failed = fixture
+        .runtime
+        .apply(&replacement, &clean, &[], &fixture.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(failed.status, citadel_stacks::StackReleaseStatus::Failed);
+    let remaining_ids: Vec<_> = fixture
+        .docker
+        .list_containers(true)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.labels.get("com.citadel.stack-id") == Some(&fixture.stack_id.to_string()))
+        .map(|c| c.id)
+        .collect();
+    assert!(!remaining_ids.is_empty());
     fixture
         .runtime
         .delete(&deleting, &fixture.cancellation)
         .await
         .unwrap();
+    assert!(
+        fixture
+            .docker
+            .list_containers(true)
+            .await
+            .unwrap()
+            .iter()
+            .all(|c| !remaining_ids.contains(&c.id))
+    );
     fixture
         .docker
         .delete_volume(&format!("{}_data", fixture.project_name), false)
@@ -316,6 +350,9 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
     sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid, platformid, namespace, createdat, importedownerid, importedcontainers) VALUES ($1,$2,$3,now(),$4,ARRAY['different-container'])")
         .bind(fixture.stack_id).bind(fixture.platform_id).bind(&project).bind(former_owner)
         .execute(&fixture.pool).await.unwrap();
+    let report_foreign_endpoint = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let foreign_endpoint = report_foreign_endpoint.clone();
+    let deleted_network = mutations.clone();
     let docker = Router::new()
         .route(
             "/version",
@@ -327,7 +364,8 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
                 let project = project.clone();
                 async move {
                     Json(serde_json::json!([{
-                        "Id":"fixture-container",
+                        "Id":"fixture-container", "State":"exited",
+                        "NetworkSettings":{"Networks":{"backend":{"NetworkID":"fixture-network","EndpointID":""}}},
                         "Names":["/fixture"],
                         "Labels": {
                             "com.docker.compose.project":project,
@@ -344,11 +382,19 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
                 let networks = if report_foreign_network.load(std::sync::atomic::Ordering::SeqCst) {
                     serde_json::json!([{"Id": "foreign", "Labels": {"com.docker.compose.project": network_project, "com.citadel.stack-id": Uuid::now_v7()}}])
                 } else {
-                    serde_json::json!([])
+                    let endpoints = if report_foreign_endpoint.load(std::sync::atomic::Ordering::SeqCst) {
+                        serde_json::json!({"different-container":{"Name":"other"}})
+                    } else { serde_json::json!({}) };
+                    serde_json::json!([{"Id":"fixture-network","Containers":endpoints,"Labels":{
+                        "com.docker.compose.project":network_project,"com.docker.compose.network":"backend"}}])
                 };
                 async move { Json(networks) }
             }),
         )
+        .route("/v1.49/networks/fixture-network", axum::routing::delete(move || {
+            deleted_network.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { axum::http::StatusCode::NO_CONTENT }
+        }))
         .route(
             "/v1.49/containers/fixture-container",
             axum::routing::delete(move || {
@@ -385,8 +431,14 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
     );
     assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
     foreign_network.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        router.delete(&claim, &fixture.cancellation).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    foreign_endpoint.store(false, std::sync::atomic::Ordering::SeqCst);
     router.delete(&claim, &fixture.cancellation).await.unwrap();
-    assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 2);
     server.abort();
     fixture.dispose().await;
 }
@@ -580,6 +632,157 @@ async fn local_swarm_stack_apply_and_delete_use_the_native_stack_lifecycle() {
     fixture.dispose().await;
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable Swarm manager and workload database"]
+async fn local_swarm_import_checks_the_service_id_before_apply_and_delete() {
+    use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
+    use citadel_primitives::ActorId;
+    use citadel_stacks::{ImportComposeProject, StackImportKind, StackRepository};
+
+    let mut f = Fixture::new("DockerSwarm").await;
+    let former = f.stack_id;
+    let actor = ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);
+    let store = PostgresStackRepository::new(f.pool.clone());
+    // Deploy under the original ID, then remove its database registration offline.
+    let mut source = f.source();
+    source.files[0]
+        .content
+        .extend_from_slice(b"    deploy: {replicas: 0}\n");
+    let result = f
+        .runtime
+        .apply(&f.claim(), &source, &[], &f.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.status,
+        citadel_stacks::StackReleaseStatus::Healthy,
+        "{:?}",
+        result.messages
+    );
+    let network = f
+        .docker
+        .list_networks()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|network| {
+            network.labels.get("com.docker.stack.namespace") == Some(&f.project_name)
+                && network.labels.get("com.citadel.stack-id") == Some(&former.to_string())
+        })
+        .expect("the imported Swarm network carries the former owner's label");
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(former)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let snapshot = citadel_platforms::jobs::collect_swarm_snapshot(
+        &f.docker,
+        &citadel_platforms::jobs::InventoryCollectionTarget {
+            platform_id: f.platform_id,
+            platform_type: citadel_platforms::PlatformKind::DockerSwarm,
+        },
+        &f.cancellation,
+    )
+    .await
+    .unwrap();
+    persist_manager_snapshot(&f.pool, &snapshot).await;
+    let preview = f
+        .runtime
+        .import_claim(
+            f.platform_id,
+            &f.project_name,
+            Some(StackImportKind::SwarmStack),
+            &f.cancellation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.orphaned_owner_id, Some(former));
+    assert_eq!(preview.service_ids.len(), 1);
+    let imported = store
+        .import(
+            actor,
+            true,
+            &ImportComposeProject {
+                platform_id: f.platform_id,
+                name: f.project_name.clone(),
+                project_name: f.project_name.clone(),
+                description: None,
+                tag_ids: vec![],
+                spec: f.spec(),
+                import_kind: StackImportKind::SwarmStack,
+                preview_fingerprint: preview.runtime_fingerprint.clone(),
+                detected_secret_values: Default::default(),
+            },
+            &preview,
+        )
+        .await
+        .unwrap();
+    f.stack_id = imported.id;
+    let claim = store
+        .claim_apply(actor, true, f.stack_id, None, None)
+        .await
+        .unwrap();
+    f.release_id = claim.release_id;
+    let deletion = StackDeletionClaim {
+        platform_id: f.platform_id,
+        stack_id: f.stack_id,
+        platform_offline: false,
+        project_name: f.project_name.clone(),
+        platform_type: citadel_platforms::PlatformKind::DockerSwarm,
+    };
+    sqlx::query("UPDATE stackswarmnamespacereservations SET importedservices=ARRAY['different-id'] WHERE stackid=$1")
+        .bind(f.stack_id).execute(&f.pool).await.unwrap();
+    assert!(matches!(
+        f.runtime.delete(&deletion, &f.cancellation).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    let mut source = f.source();
+    source.files[0]
+        .content
+        .extend_from_slice(b"    deploy: {replicas: 0}\n");
+    assert!(matches!(
+        f.runtime
+            .apply(&claim, &source, &[], &f.cancellation, None)
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    sqlx::query("UPDATE stackswarmnamespacereservations SET importedservices=$2 WHERE stackid=$1")
+        .bind(f.stack_id)
+        .bind(&preview.service_ids)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let result = f
+        .runtime
+        .apply(&claim, &source, &[], &f.cancellation, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.status,
+        citadel_stacks::StackReleaseStatus::Healthy,
+        "{:?}",
+        result.messages
+    );
+    f.runtime.delete(&deletion, &f.cancellation).await.unwrap();
+    assert!(
+        f.docker
+            .list_swarm_services()
+            .await
+            .unwrap()
+            .iter()
+            .all(|s| !preview.service_ids.contains(&s.id))
+    );
+    assert!(
+        f.docker
+            .list_networks()
+            .await
+            .unwrap()
+            .iter()
+            .all(|n| n.id != network.id)
+    );
+    f.dispose().await;
+}
+
 struct Fixture {
     pool: sqlx::PgPool,
     docker: DockerClient,
@@ -597,14 +800,18 @@ impl Fixture {
     async fn new(platform_type: &'static str) -> Self {
         let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
             .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");
-        let image = std::env::var("CITADEL_RUNTIME_IMAGE")
-            .expect("CITADEL_RUNTIME_IMAGE is required for this fixture");
         MigrationRunner::migrate(&database_url).await.unwrap();
         let pool = PgPoolOptions::new()
             .max_connections(2)
             .connect(&database_url)
             .await
             .unwrap();
+        Self::with_pool(platform_type, pool).await
+    }
+
+    async fn with_pool(platform_type: &'static str, pool: sqlx::PgPool) -> Self {
+        let image = std::env::var("CITADEL_RUNTIME_IMAGE")
+            .expect("CITADEL_RUNTIME_IMAGE is required for this fixture");
         let platform_id = Uuid::now_v7();
         let stack_id = Uuid::now_v7();
         let project_name = format!("citadel-rust-{}", stack_id.simple());

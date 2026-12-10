@@ -489,6 +489,7 @@ pub(super) fn summary(
     Ok(ContainerMessage {
         health_observation: None,
         mounts_observed: c.mounts.is_some(),
+        network_ids: c.network_ids,
         mounts: c
             .mounts
             .as_ref()

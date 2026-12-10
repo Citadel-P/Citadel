@@ -58,6 +58,7 @@ pub(crate) async fn swarm_snapshot(
 pub(crate) struct ProjectEvidence {
     pub former_owner: Option<Uuid>,
     pub containers: Vec<String>,
+    pub services: Vec<String>,
     pub networks: Vec<String>,
 }
 
@@ -67,7 +68,7 @@ pub(crate) async fn project_evidence(
     platform: Uuid,
     project: &str,
 ) -> Result<ProjectEvidence, StackError> {
-    let evidence = sqlx::query_as("SELECT importedownerid AS former_owner, importedcontainers AS containers, verifiednetworks AS networks
+    let evidence = sqlx::query_as("SELECT importedownerid AS former_owner, importedcontainers AS containers, importedservices AS services, verifiednetworks AS networks
         FROM stackswarmnamespacereservations WHERE stackid=$1 AND platformid=$2 AND namespace=$3
           AND NOT EXISTS (SELECT 1 FROM stacks WHERE id=importedownerid)")
         .bind(stack).bind(platform).bind(project).fetch_optional(pool).await.map_err(storage)?;
@@ -86,23 +87,39 @@ pub(crate) async fn remember_project_networks(
     Ok(())
 }
 
-pub(crate) async fn imported_swarm_service_ids(
+/// Bind a pre-upgrade import to its former owner only when the entire live
+/// project still matches the immutable IDs captured by the migration.
+pub(crate) async fn confirm_imported_owner(
     pool: &PgPool,
-    platform: Uuid,
     stack: Uuid,
+    platform: Uuid,
     project: &str,
-) -> Result<Vec<String>, StackError> {
-    sqlx::query_scalar(
-        "SELECT dockerserviceid FROM swarmserviceprojections
-         WHERE platformid=$1 AND stackid=$2 AND dockerstacknamespace=$3
-           AND ownership='CitadelStack' AND swarmserviceid IS NULL AND NOT isstale",
+    owner: Uuid,
+    evidence: &ProjectEvidence,
+) -> Result<(), StackError> {
+    let count = sqlx::query(
+        "UPDATE stackswarmnamespacereservations SET importedownerid=$4
+        WHERE stackid=$1 AND platformid=$2 AND namespace=$3
+          AND (importedownerid IS NULL OR importedownerid=$4)
+          AND importedcontainers=$5 AND importedservices=$6
+          AND NOT EXISTS (SELECT 1 FROM stacks WHERE id=$4)",
     )
-    .bind(platform)
     .bind(stack)
+    .bind(platform)
     .bind(project)
-    .fetch_all(pool)
+    .bind(owner)
+    .bind(&evidence.containers)
+    .bind(&evidence.services)
+    .execute(pool)
     .await
-    .map_err(storage)
+    .map_err(storage)?
+    .rows_affected();
+    if count != 1 {
+        return Err(StackError::Conflict(
+            "The imported project's ownership changed.".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn compose_state_container_ids(
@@ -149,6 +166,7 @@ pub(crate) async fn import_platform(
 }
 
 pub(crate) struct ImportService {
+    pub docker_id: String,
     pub name: String,
     pub image: String,
     pub desired_tasks: i32,
@@ -169,6 +187,7 @@ pub(crate) async fn import_services(
     rows.into_iter()
         .map(|row| {
             Ok(ImportService {
+                docker_id: row.try_get("dockerserviceid").map_err(storage)?,
                 name: row.try_get("name").map_err(storage)?,
                 image: row.try_get("image").map_err(storage)?,
                 desired_tasks: row.try_get("desiredtaskcount").map_err(storage)?,
