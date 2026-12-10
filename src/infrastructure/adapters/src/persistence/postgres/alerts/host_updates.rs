@@ -126,26 +126,28 @@ impl PostgresAlertRepository {
         };
         let current: bool = row.try_get("currenthost").map_err(storage)?;
         let mut evaluation = RuleEvaluation::new(&mut tx);
-        if current {
-            for observation in check.observations(id, now) {
-                let (resets, winner) = citadel_alerts::rules::evaluation::select_observation_rules(
-                    &rules[observation.alert_type.as_str()],
-                    &observation,
-                    advanced,
-                );
-                for rule in resets.into_iter().chain(winner) {
-                    self.process_rule_in(&mut evaluation, rule, &observation, None, id)
-                        .await?;
-                }
+        for observation in check.observations(id, now) {
+            if !current
+                && observation.alert_type
+                    == AlertType::PlatformHostSecurityUpdatesAvailable.as_str()
+            {
+                continue;
+            }
+            let (resets, winner) = citadel_alerts::rules::evaluation::select_observation_rules(
+                &rules[observation.alert_type.as_str()],
+                &observation,
+                advanced,
+            );
+            for rule in resets.into_iter().chain(winner) {
+                self.process_rule_in(&mut evaluation, rule, &observation, None, id)
+                    .await?;
             }
         }
         let changed = evaluation.changed;
         // A new successful check wakes this row immediately. Revisit ongoing
         // staleness so enabling a rule after the first missed deadline works.
         let deadline = check.stale_at();
-        let next = if !current {
-            now + Duration::minutes(15)
-        } else if now >= deadline {
+        let next = if now >= deadline {
             now + Duration::hours(6)
         } else {
             deadline

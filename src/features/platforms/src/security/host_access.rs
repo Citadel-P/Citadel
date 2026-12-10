@@ -14,6 +14,10 @@ pub struct HostRequest {
     pub access: String,
     pub image: String,
     pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_definition: Option<String>,
 }
 
 /// Display the exact attachment submitted for review after owning-daemon path verification.
@@ -64,13 +68,18 @@ impl WorkloadAdmission {
             access: access.to_owned(),
             image: image.to_owned(),
             fingerprint,
+            checked_commit: None,
+            checked_definition: None,
         })
     }
 
     pub fn approves_host_request(&self, request: &HostRequest) -> bool {
         self.allowances.iter().any(|grant| {
-            grant.host_request.as_ref() == Some(request)
-                && grant.service == request.service
+            grant.host_request.as_ref().is_some_and(|approved| {
+                approved.fingerprint == request.fingerprint
+                    && approved.image == request.image
+                    && approved.access == request.access
+            }) && grant.service == request.service
                 && grant.metric == request.metric
                 && grant.expires_at.is_none_or(|end| end > Utc::now())
         })

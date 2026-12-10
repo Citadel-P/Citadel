@@ -57,6 +57,7 @@ pub struct HostRequestView {
     pub access: String,
     pub image: String,
     pub fingerprint: String,
+    pub checked_commit: Option<String>,
 }
 impl From<HostRequest> for HostRequestView {
     fn from(value: HostRequest) -> Self {
@@ -66,6 +67,7 @@ impl From<HostRequest> for HostRequestView {
             access: value.access,
             image: value.image,
             fingerprint: value.fingerprint,
+            checked_commit: value.checked_commit,
         }
     }
 }
@@ -89,7 +91,11 @@ impl From<LimitException> for WorkloadLimitExceptionView {
         Self {
             id: e.id,
             metric: e.allowance.metric.into(),
-            access: e.allowance.host_request.map(|r| r.access),
+            access: e.allowance.host_request.and_then(|request| {
+                // Older Stack approvals were recorded before checking display fields for secrets.
+                (request.service.is_none() || request.checked_definition.is_some())
+                    .then_some(request.access)
+            }),
             maximum: e.allowance.maximum,
             service: e.allowance.service,
             principal: e.principal,

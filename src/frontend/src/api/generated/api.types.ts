@@ -4346,6 +4346,7 @@ export interface HostPortBinding {
 
 export interface HostRequestView {
   access: string;
+  checkedCommit?: string | null;
   fingerprint: string;
   image: string;
   metric: ExceptionMetric;

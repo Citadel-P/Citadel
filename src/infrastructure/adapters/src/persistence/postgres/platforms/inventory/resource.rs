@@ -107,6 +107,18 @@ pub(crate) async fn persist_resource(
                 changed = persist_metadata(tx, platform, info, snapshot.observed_at).await?;
             }
         }
+        ResourceInventory::HostUpdates(info) => {
+            if node.is_none() {
+                store::validate_platform_identity(
+                    tx,
+                    platform,
+                    info,
+                    info.swarm.as_ref().is_some_and(|s| !s.node_id.is_empty()),
+                )
+                .await?;
+            }
+            changed = persist_host_updates(tx, snapshot, node, info).await?;
+        }
         ResourceInventory::Containers(values) => {
             changed = store::persist_container_set(
                 tx,
@@ -238,6 +250,46 @@ pub(crate) async fn persist_resource(
 
 fn conflict(message: &str) -> RuntimeCapabilityError {
     RuntimeCapabilityError::new(RuntimeErrorKind::Conflict, message, false)
+}
+
+/// Keep package results independent of inventory recovery and projection freshness.
+async fn persist_host_updates(
+    tx: &mut Transaction<'_, Postgres>,
+    snapshot: &ResourceSnapshot,
+    node: Option<&str>,
+    info: &citadel_platforms::RuntimePlatformInfo,
+) -> Result<bool, RuntimeCapabilityError> {
+    let incoming = info.host_updates.as_ref().map(sqlx::types::Json);
+    let platform = snapshot.platform_id;
+    let changed = if let Some(node) = node {
+        sqlx::query("UPDATE swarmnoderuntimeprojectionstates s
+              SET hostupdates=retained_host_updates(s.hostupdates,$3)
+              WHERE s.platformid=$1 AND s.dockernodeid=$2
+                AND s.reconciliationstartedat <= $4
+                AND s.hostupdates IS DISTINCT FROM retained_host_updates(s.hostupdates,$3)
+                AND EXISTS (SELECT 1 FROM swarmnodeprojections n WHERE n.platformid=$1 AND n.dockernodeid=$2 AND NOT n.isstale)")
+            .bind(platform).bind(node).bind(incoming).bind(snapshot.observed_at)
+            .execute(&mut **tx).await.map_err(storage)?
+    } else {
+        sqlx::query("UPDATE platforms
+              SET platformdescriptor=(platformdescriptor::jsonb || jsonb_build_object('hostUpdates',retained_host_updates(platformdescriptor::jsonb->'hostUpdates',$2)))::json
+              WHERE id=$1 AND platformdescriptor::jsonb->'hostUpdates' IS DISTINCT FROM retained_host_updates(platformdescriptor::jsonb->'hostUpdates',$2)")
+            .bind(platform).bind(incoming).execute(&mut **tx).await.map_err(storage)?
+    };
+    if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    crate::persistence::postgres::alerts::host_updates::record(
+        tx,
+        platform,
+        node.unwrap_or_else(|| {
+            crate::persistence::postgres::alerts::host_updates::manager_node(info)
+        }),
+        info.host_updates.as_ref(),
+    )
+    .await
+    .map_err(storage)?;
+    Ok(true)
 }
 
 /// Platform metadata never overwrites resource counts or resource projections.

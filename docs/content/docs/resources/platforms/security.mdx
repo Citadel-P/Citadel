@@ -15,7 +15,7 @@ Platform readers can view the Security tab. Administrators can change the policy
 | **Enforced** | Citadel blocks the operation and identifies the setting to change. New Platforms start here. |
 | **Disabled** | Citadel skips configurable rules. Engine-control sockets and protected Citadel storage remain restricted. |
 
-To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows results recorded during workload operations. Opening the page or changing the policy does not trigger a scan. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place.
+To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows results recorded during workload operations. Opening the page or changing the policy does not trigger a scan. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
 
 To see what changed, open **Platform Protections Changed** in the Platform’s **Activity** tab and compare the policy before and after the edit.
 
@@ -42,7 +42,7 @@ Starting or restarting an adopted container checks its existing Docker settings.
 
 These controls apply to operations performed through Citadel. Restrict direct access to the Docker socket and remote daemon separately. The Docker and host configuration shown on the Security tab reflects the daemon’s observations. An unknown value means Citadel could not verify the setting.
 
-With **Isolate host namespaces** enforced, Citadel requests a private cgroup namespace for managed Deployments and verifies it before starting the new container. In Evaluate mode, Docker chooses the namespace. Citadel reports that the effective setting is unknown until creation.
+With **Isolate host namespaces** enforced, Citadel requests a private cgroup namespace for managed Deployments and verifies it before starting the new container. Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
 
 ### Reading Evaluate results
 
@@ -56,7 +56,7 @@ Open **Platform → Security → Policy findings** and expand a workload to see 
 
 ## Workload resource exceptions
 
-CPU and memory restrictions start off. To enable them, turn on **Restrict resource limits** and enter at least one maximum. A new or changed maximum must be at least 0.01 CPU or 6 MiB. On standalone Docker, it cannot exceed the host's CPU count or memory. A saved maximum that is now out of range, for example after the host shrank, stays as it is, so you can still change the mode or other protections. Each configured maximum applies per container or Swarm replica. For example, with a 2 GiB ceiling, a workload with a 512 MiB hard limit can run. A workload with only a memory reservation still needs a hard limit. If a limit exceeds the effective ceiling, the finding shows both values. If Citadel cannot verify limit support on the target, check the daemon and, for Swarm, the service’s placement.
+CPU and memory restrictions start off. To enable them, turn on **Restrict resource limits** and enter at least one maximum. A new or changed maximum must be at least 0.01 CPU or 6 MiB. On standalone Docker, it cannot exceed the host's CPU count or memory. A saved maximum that is now out of range, for example after the host shrank, stays as it is, so you can still change the mode or other protections. Each configured maximum applies per container or Swarm replica. For example, with a 2 GiB ceiling, a workload with a 512 MiB hard limit can run. A workload with only a memory reservation still needs a hard limit. If a limit exceeds the effective ceiling, the finding shows the ceiling. Stack findings omit the rendered value because it can come from an environment binding. If Citadel cannot verify limit support on the target, check the daemon and, for Swarm, the service’s placement.
 
 To allow a higher limit for one workload:
 
@@ -75,6 +75,8 @@ For a Deployment or a standalone Compose Stack, you can also approve an explicit
 - **No new privileges** starts off on Swarm Platforms. Docker’s Stack CLI cannot apply this setting. Requiring it in **Enforced** mode blocks Swarm Stack applies. Native Swarm Services use the Docker API and can apply it on supported nodes.
 - **Resource limits** require verified kernel support on the target. In a multi-node Swarm, an exact manager node ID placement constraint lets Citadel verify support. Unverified placement produces a finding in Evaluate and blocks execution in Enforced.
 - **Node-local storage** requires access to the owning Docker host. In a multi-node Swarm Stack, pin a stateful service with an exact `node.id` constraint. For a worker, connect its node Agent and pre-create a dedicated local named volume without driver options. Use literal node IDs and volume names in the Compose file so Core can inspect the volume on that worker. Bind mounts and node-local storage for standalone Swarm Service resources require verified manager placement. Citadel rejects unpinned node-local storage because Swarm can move the task to another host.
+
+Stack approvals require a current workload check. Editing the definition clears pending requests. For Git-backed Stacks, use the checked commit listed with the request to review the configuration. Citadel withholds a request when its review fields contain a configured interpolation value.
 
 ## Host updates
 

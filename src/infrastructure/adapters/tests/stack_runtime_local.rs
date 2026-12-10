@@ -21,7 +21,7 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
     let mut source = fixture.source();
     source.files[0]
         .content
-        .extend_from_slice(b"    security_opt: [no-new-privileges:true]\n    volumes: [data:/data]\nvolumes: { data: {} }\n");
+        .extend_from_slice(b"    security_opt: [no-new-privileges:true]\n    cgroup: private\n    volumes: [data:/data]\nvolumes: { data: {} }\n");
     let applied = fixture
         .runtime
         .apply(&fixture.claim(), &source, &[], &fixture.cancellation, None)

@@ -398,7 +398,7 @@ function Protections({
   platformId: string;
   settings: PlatformSecurityView;
   swarm: boolean;
-  capacity?: { cpuCores: number; memoryBytes: number };
+  capacity?: { cpuCores?: number; memoryBytes?: number };
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const client = useQueryClient();
@@ -587,7 +587,7 @@ function Protections({
                 <ResourceLimitInput
                   metric="Memory"
                   className={limitInputClassName}
-                  max={capacity && Math.floor(capacity.memoryBytes / 1048576)}
+                  max={capacity?.memoryBytes ? Math.floor(capacity.memoryBytes / 1048576) : undefined}
                   error={limitErrors.memory}
                   value={policy.maxMemoryBytes}
                   onChange={(maxMemoryBytes) => change({ maxMemoryBytes })}
@@ -632,7 +632,7 @@ const minimumMemoryBytes = 6 * 1048576;
 function limitCeilingErrors(
   policy: PlatformWorkloadPolicy,
   saved: PlatformWorkloadPolicy,
-  capacity?: { cpuCores: number; memoryBytes: number },
+  capacity?: { cpuCores?: number; memoryBytes?: number },
 ) {
   const changed = (value: number | null | undefined, previous: number | null | undefined) =>
     value != null && (!saved.restrictLimits || value !== previous) ? value : null;
@@ -884,9 +884,9 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                 settings={settings}
                 swarm={swarm}
                 capacity={
-                  swarm || !platform.cpuCount || !platform.memTotal
+                  swarm
                     ? undefined
-                    : { cpuCores: platform.cpuCount, memoryBytes: platform.memTotal }
+                    : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined }
                 }
               />
               {settings.canManage && <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />}

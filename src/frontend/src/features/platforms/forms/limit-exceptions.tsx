@@ -311,7 +311,7 @@ function WorkloadExceptions({
         {host ? (
           <fieldset>
             <legend className="text-sm">Requests from the latest workload check</legend>
-            {current.requests?.some((r) => r.metric === metric) && (
+            {current.requests?.some((r) => r.metric === metric && !r.checkedCommit) && (
               <p className="mt-1 text-xs text-muted-foreground">
                 <Link
                   className="table-link font-medium text-foreground"
@@ -329,7 +329,7 @@ function WorkloadExceptions({
                 <SecurityRuleRow
                   key={r.fingerprint}
                   label={[r.service, r.access].filter(Boolean).join(' · ')}
-                  description={r.image}>
+                  description={[r.image, r.checkedCommit && `Checked Git commit ${r.checkedCommit}`].filter(Boolean).join(" · ")}>
                   {(id, descriptionId) => (
                     <input
                       id={id}

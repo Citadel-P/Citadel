@@ -1,6 +1,6 @@
 //! Evaluate normalized Docker configuration without retaining interpolated secrets.
 use citadel_platforms::security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root};
-use citadel_stacks::StackPolicyRule as Rule;
+use citadel_stacks::{LimitViolation, StackPolicyRule as Rule};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -12,15 +12,26 @@ pub(super) struct Assessment {
     pub requests: Vec<citadel_platforms::security::HostRequest>,
 }
 
+pub(super) struct PolicyEvaluation<'a> {
+    pub admission: &'a WorkloadAdmission,
+    pub orchestration: super::StackOrchestrationMode,
+    pub image_non_root: bool,
+    pub interpolation_inputs: &'a [String],
+}
+
 pub(super) fn evaluate(
     name: &str,
     service: &Value,
     volumes: &Value,
     networks: &Value,
-    admission: &WorkloadAdmission,
-    orchestration: super::StackOrchestrationMode,
-    image_non_root: bool,
+    evaluation: PolicyEvaluation<'_>,
 ) -> Assessment {
+    let PolicyEvaluation {
+        admission,
+        orchestration,
+        image_non_root,
+        interpolation_inputs,
+    } = evaluation;
     let policy = admission.effective_policy(Some(name), chrono::Utc::now());
     if policy.mode == PolicyMode::Disabled {
         return Assessment::default();
@@ -102,18 +113,22 @@ pub(super) fn evaluate(
         {
             return false;
         }
+        let image = service["image"].as_str().unwrap_or_default();
+        if interpolation_inputs
+            .iter()
+            .filter_map(|entry| entry.split_once('=').map(|(_, value)| value))
+            .filter(|value| !value.is_empty())
+            .any(|value| image.contains(value) || access.contains(value) || name.contains(value))
+        {
+            return false;
+        }
         let mut config = service.clone();
         if let Some(labels) = config["labels"].as_object_mut() {
             labels.remove("com.citadel.release-id");
         }
-        let Some(request) = admission.host_request(
-            metric,
-            Some(name),
-            access,
-            service["image"].as_str().unwrap_or_default(),
-            &config,
-            has_volume,
-        ) else {
+        let Some(request) =
+            admission.host_request(metric, Some(name), access, image, &config, has_volume)
+        else {
             return false;
         };
         let allowed = admission.approves_host_request(&request);
@@ -144,6 +159,13 @@ pub(super) fn evaluate(
             remedy,
         );
     }
+    check(
+        Protection::HostNamespaces,
+        orchestration == super::StackOrchestrationMode::DockerCompose
+            && service["cgroup"] != "private"
+            && !shares_namespace("cgroup"),
+        Rule::UnverifiedCgroup,
+    );
     check(Protection::HostNamespaces, host_network, Rule::HostNetwork);
     let other_devices = present(&service["device_cgroup_rules"])
         || present(&service["gpus"])
@@ -303,24 +325,17 @@ pub(super) fn evaluate(
         });
     let memory = bytes(limit("memory", "mem_limit"));
     if policy.restrict_limits {
-        for rule in [
-            policy.max_nano_cpus.map(|maximum| Rule::CpuLimit {
-                maximum,
-                actual: nanos,
-                supported: admission.support.cpu_cfs_quota,
-            }),
-            policy.max_memory_bytes.map(|maximum| Rule::MemoryLimit {
-                maximum,
-                actual: memory,
-                supported: admission.support.memory_limit,
-            }),
-        ]
-        .into_iter()
-        .flatten()
+        if let Some(maximum) = policy.max_nano_cpus
+            && let Some(violation) =
+                LimitViolation::check(maximum, nanos, admission.support.cpu_cfs_quota)
         {
-            if rule.remedy().is_some() {
-                findings.push((name.to_owned(), rule));
-            }
+            findings.push((name.to_owned(), Rule::CpuLimit { maximum, violation }));
+        }
+        if let Some(maximum) = policy.max_memory_bytes
+            && let Some(violation) =
+                LimitViolation::check(maximum, memory, admission.support.memory_limit)
+        {
+            findings.push((name.to_owned(), Rule::MemoryLimit { maximum, violation }));
         }
     }
     Assessment {
@@ -447,9 +462,12 @@ mod tests {
                 &service,
                 &Value::Null,
                 &json!({(key): definition}),
-                &admission,
-                DockerCompose,
-                false,
+                super::PolicyEvaluation {
+                    admission: &admission,
+                    orchestration: DockerCompose,
+                    image_non_root: false,
+                    interpolation_inputs: &[],
+                },
             )
             .findings;
             for field in ["networks:", "sysctls:"] {
@@ -466,7 +484,8 @@ mod tests {
 
     #[test]
     fn compose_findings_name_the_fields_without_disclosing_their_values() {
-        let service = json!({"pid":"service:private-target", "runtime":"private-runtime",
+        let service = json!({
+            "cgroup": "private","pid":"service:private-target", "runtime":"private-runtime",
             "device_cgroup_rules":["private-rule"], "post_start":[{"user":"private-user"}],
             "user":"1000", "security_opt":["no-new-privileges"]});
         let mut admission = WorkloadAdmission::default();
@@ -476,9 +495,12 @@ mod tests {
             &service,
             &Value::Null,
             &Value::Null,
-            &admission,
-            DockerCompose,
-            false,
+            super::PolicyEvaluation {
+                admission: &admission,
+                orchestration: DockerCompose,
+                image_non_root: false,
+                interpolation_inputs: &[],
+            },
         )
         .findings;
         assert_eq!(findings.len(), 4);
@@ -504,16 +526,19 @@ mod tests {
     #[test]
     fn distinguishes_compose_hooks_and_the_swarm_converter() {
         let admission = WorkloadAdmission::default();
-        let service = json!({"security_opt":["no-new-privileges:true"]});
+        let service = json!({"security_opt":["no-new-privileges:true"], "cgroup":"private"});
         let check = |service: &Value, mode| {
             evaluate(
                 "web",
                 service,
                 &Value::Null,
                 &Value::Null,
-                &admission,
-                mode,
-                false,
+                PolicyEvaluation {
+                    admission: &admission,
+                    orchestration: mode,
+                    image_non_root: false,
+                    interpolation_inputs: &[],
+                },
             )
             .findings
         };
@@ -540,12 +565,114 @@ mod host_exception_tests {
     use serde_json::json;
 
     #[test]
+    fn compose_requires_explicit_private_cgroups_and_hides_rendered_limit_values() {
+        let marker = 98_765_432;
+        for mode in [PolicyMode::Evaluate, PolicyMode::Enforced] {
+            let mut admission = WorkloadAdmission::default();
+            admission.policy.mode = mode;
+            admission.policy.restrict_limits = true;
+            admission.policy.max_memory_bytes = Some(64 << 20);
+            admission.support.memory_limit = Some(true);
+            for (cgroup, expected) in [
+                (None, Some(Rule::UnverifiedCgroup)),
+                (Some("host"), Some(Rule::Cgroup)),
+                (Some("private"), None),
+            ] {
+                let mut service =
+                    json!({"mem_limit": marker, "security_opt": ["no-new-privileges:true"]});
+                if let Some(value) = cgroup {
+                    service["cgroup"] = json!(value);
+                }
+                let assessment = evaluate(
+                    "api",
+                    &service,
+                    &Value::Null,
+                    &Value::Null,
+                    PolicyEvaluation {
+                        admission: &admission,
+                        orchestration: super::super::StackOrchestrationMode::DockerCompose,
+                        image_non_root: false,
+                        interpolation_inputs: &[],
+                    },
+                );
+                let cgroup = assessment
+                    .findings
+                    .iter()
+                    .find(|(_, rule)| rule.id() == "Cgroup")
+                    .map(|(_, rule)| rule);
+                assert_eq!(cgroup, expected.as_ref());
+                let (_, limit) = assessment
+                    .findings
+                    .iter()
+                    .find(|(_, rule)| rule.id() == "MemoryLimit")
+                    .unwrap();
+                assert!(limit.message("api").unwrap().contains("64 MiB or less"));
+                assert!(!limit.message("api").unwrap().contains(&marker.to_string()));
+                assert!(
+                    !serde_json::to_string(limit)
+                        .unwrap()
+                        .contains(&marker.to_string())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn requests_with_sensitive_display_values_are_withheld_even_if_previously_approved() {
+        let mut admission = WorkloadAdmission {
+            review_key: Some(uuid::Uuid::now_v7()),
+            ..Default::default()
+        };
+        let service = json!({
+            "image": format!("example.invalid/privatefixture/app@sha256:{}", "a".repeat(64)),
+            "cgroup": "private",
+            "security_opt": ["no-new-privileges:true"],
+            "network_mode": "host"
+        });
+        let assess = |admission: &WorkloadAdmission, inputs: &[String]| {
+            evaluate(
+                "api",
+                &service,
+                &Value::Null,
+                &Value::Null,
+                PolicyEvaluation {
+                    admission,
+                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
+                    image_non_root: false,
+                    interpolation_inputs: inputs,
+                },
+            )
+        };
+        let request = assess(&admission, &[]).requests.remove(0);
+        admission.allowances.push(LimitAllowance {
+            metric: request.metric,
+            maximum: None,
+            service: request.service.clone(),
+            expires_at: None,
+            host_request: Some(request),
+        });
+        assert!(assess(&admission, &[]).findings.is_empty());
+        for mode in [PolicyMode::Evaluate, PolicyMode::Enforced] {
+            admission.policy.mode = mode;
+            let assessment = assess(&admission, &["PATH_SEGMENT=privatefixture".into()]);
+            assert!(assessment.requests.is_empty());
+            assert!(!assessment.used_exception);
+            assert!(
+                assessment
+                    .findings
+                    .iter()
+                    .any(|(_, rule)| *rule == Rule::NetworkMode)
+            );
+        }
+    }
+
+    #[test]
     fn exact_mount_approval_cannot_change_source_destination_or_mode() {
         let mut admission = WorkloadAdmission {
             review_key: Some(uuid::Uuid::now_v7()),
             ..Default::default()
         };
-        let mut service = json!({"image":format!("example@sha256:{}","a".repeat(64)), "security_opt":["no-new-privileges"],
+        let mut service = json!({"image":format!("example@sha256:{}","a".repeat(64)), "security_opt":["no-new-privileges"], "cgroup":"private",
             "volumes":[{"type":"bind","source":"/srv/example","target":"/data","read_only":true}]});
         let assess = |service: &Value, admission: &WorkloadAdmission| {
             evaluate(
@@ -553,9 +680,12 @@ mod host_exception_tests {
                 service,
                 &Value::Null,
                 &Value::Null,
-                admission,
-                super::super::StackOrchestrationMode::DockerCompose,
-                false,
+                PolicyEvaluation {
+                    admission,
+                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
+                    image_non_root: false,
+                    interpolation_inputs: &[],
+                },
             )
         };
         let result = assess(&service, &admission);
@@ -592,7 +722,7 @@ mod host_exception_tests {
         };
         let mut service = json!({
             "image": format!("example@sha256:{}", "a".repeat(64)),
-            "network_mode": "host", "security_opt": ["no-new-privileges"],
+            "network_mode": "host", "security_opt": ["no-new-privileges"], "cgroup":"private",
             "labels": {"com.citadel.release-id": "previous"},
             "devices": ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]
         });
@@ -602,9 +732,12 @@ mod host_exception_tests {
                 service,
                 &Value::Null,
                 &Value::Null,
-                admission,
-                super::super::StackOrchestrationMode::DockerCompose,
-                false,
+                PolicyEvaluation {
+                    admission,
+                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
+                    image_non_root: false,
+                    interpolation_inputs: &[],
+                },
             )
         };
         let result = assess("camera", &service, &admission);

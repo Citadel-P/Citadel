@@ -874,6 +874,30 @@ async fn verify_node_local_resources(
             .bind(platform).fetch_one(pool).await.unwrap()
     };
     assert!(stale().await);
+    let package_result = |seconds: i64, count| {
+        let observed_at = started + chrono::Duration::seconds(seconds);
+        let mut info = snapshot.info.clone();
+        info.host_updates = Some(citadel_platforms::host_updates::HostUpdates {
+            queried_at: Some(observed_at),
+            refreshed_at: Some(observed_at),
+            total: count,
+            ..Default::default()
+        });
+        citadel_platforms::jobs::ResourceSnapshot {
+            platform_id: platform,
+            observed_at,
+            inventory: citadel_platforms::jobs::ResourceInventory::HostUpdates(Box::new(info)),
+        }
+    };
+    store
+        .persist_resource(session, &package_result(1, 2))
+        .await
+        .unwrap();
+    assert!(
+        stale().await,
+        "package data cannot finish inventory recovery"
+    );
+
     assert_eq!(
         store
             .complete_resource_recovery(session, old.observed_at)
@@ -900,6 +924,26 @@ async fn verify_node_local_resources(
         citadel_platforms::jobs::ProjectionChange::Unchanged
     );
     assert!(!stale().await);
+    store
+        .persist_resource(session, &package_result(2, 1))
+        .await
+        .unwrap();
+    assert!(
+        !stale().await,
+        "package data cannot restart inventory recovery"
+    );
+    let (generation_started, total): (chrono::DateTime<chrono::Utc>, String) = sqlx::query_as(
+        "SELECT reconciliationstartedat,hostupdates->>'total' FROM swarmnoderuntimeprojectionstates WHERE platformid=$1 AND dockernodeid='worker'",
+    )
+    .bind(platform)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        generation_started.timestamp_micros(),
+        started.timestamp_micros()
+    );
+    assert_eq!(total, "1");
 }
 
 #[tokio::test]

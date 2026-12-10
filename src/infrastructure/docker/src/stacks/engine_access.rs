@@ -74,6 +74,7 @@ pub(super) async fn check_rendered(
     args: Vec<String>,
     directory: &Path,
     environment: &[String],
+    interpolation_inputs: &[String],
     cancellation: &CancellationToken,
 ) -> Result<super::protections::Assessment, StackError> {
     // The resolved project and Compose errors may contain interpolated secrets.
@@ -434,9 +435,12 @@ pub(super) async fn check_rendered(
             &document["services"][&name],
             &document["volumes"],
             &document["networks"],
-            &admission,
-            mode,
-            image_non_root,
+            super::protections::PolicyEvaluation {
+                admission: &admission,
+                orchestration: mode,
+                image_non_root,
+                interpolation_inputs,
+            },
         );
         assessment.valid_until = assessment
             .valid_until

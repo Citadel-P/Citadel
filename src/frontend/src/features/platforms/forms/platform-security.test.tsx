@@ -235,6 +235,28 @@ it("limits resource ceilings to Docker's minimums and the standalone host's capa
   }
 });
 
+it.each([
+  [{ cpuCount: 2 }, 'Maximum CPU (cores)', '3', "Use 2 cores or less, this host's capacity."],
+  [{ memTotal: 8 * 1024 ** 3 }, 'Maximum memory (MiB)', '9000', "Use 8192 MiB or less, this host's capacity."],
+])('validates each known host limit independently (%o)', async (capacity, label, value, message) => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Enforced', protections: [] } }),
+    ),
+    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const platform = { id: 'docker-1', status: 'Online', ...capacity } as PlatformView;
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  await user.click(await screen.findByRole('switch', { name: 'Restrict resource limits' }));
+  const input = screen.getByLabelText(label);
+  await user.type(input, value);
+  expect(input).toHaveAccessibleDescription(message);
+  expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
+});
+
 it('keeps a saved out-of-range ceiling editable so the policy can be disabled', async () => {
   const platform = { id: 'docker-1', status: 'Online', cpuCount: 2, memTotal: 8 * 1024 ** 3 } as PlatformView;
   const security = 'http://localhost/api/v1/platforms/:id/security';

@@ -54,13 +54,12 @@ impl PostgresStackRepository {
         else {
             return Err(StackError::NotFound);
         };
-        // A delivery without a revision may refer to a newer branch head. It always
-        // replaces queued work, so a branch check already in progress can settle only
-        // the row it observed and never a later receipt.
+        // A receipt replaces only the pending follow-up, leaving any active
+        // branch lookup in place.
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(
             SELECT 1 FROM stackwebhookdeployqueue
-            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND status IN ('Queued','Processing')
+            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND status IN ('Queued','Checking','Processing')
               AND $3::text IS NOT NULL AND lower(dispatchedcommitsha)=lower($3))",
         )
         .bind(expected.id)
@@ -98,7 +97,7 @@ pub(super) async fn claim(
     spec: &StackSpec,
     applied_git_commit: Option<&str>,
 ) -> Result<(), StackError> {
-    let row = sqlx::query("SELECT * FROM stackwebhookdeployqueue WHERE id=$1 AND stackid=$2 AND status='Queued' AND availableat<=now() FOR UPDATE")
+    let row = sqlx::query("SELECT * FROM stackwebhookdeployqueue WHERE id=$1 AND stackid=$2 AND status IN ('Queued','Checking') AND availableat<=now() FOR UPDATE")
         .bind(id).bind(stack_id).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or(StackError::Conflict("Webhook is no longer queued.".into()))?;
     if row
         .try_get::<Uuid, _>("expectedstackreleaseid")
@@ -182,6 +181,7 @@ pub(super) async fn settle_redundant(
     pool: &PgPool,
     job: Uuid,
     head: &str,
+    expected_version: i64,
 ) -> Result<bool, StackError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     // Enqueue and the Apply claim lock the Stack before its queue rows; keep that order.
@@ -202,14 +202,15 @@ pub(super) async fn settle_redundant(
          FROM stackwebhookdeployqueue q
          JOIN stacks s ON s.id=q.stackid
          JOIN stackreleases r ON r.id=s.currentstackreleaseid
-         WHERE q.id=$1 AND q.status='Queued' AND q.dispatchedcommitsha IS NULL
+         WHERE q.id=$1 AND q.status='Checking' AND q.dispatchedcommitsha IS NULL
            AND q.resolvedcommitsha IS NULL
            AND q.expectedstackreleaseid=s.currentstackreleaseid AND s.controlstate='Idle'
-           AND lower(s.lastappliedgitcommitsha)=lower($2)
+           AND lower(s.lastappliedgitcommitsha)=lower($2) AND s.rowversion=$3
          FOR UPDATE OF q",
     )
     .bind(job)
     .bind(head)
+    .bind(expected_version)
     .fetch_optional(&mut *tx)
     .await
     .map_err(storage)?
@@ -243,26 +244,110 @@ pub(super) async fn settle_redundant(
     Ok(true)
 }
 
+/// The webhook worker owns the active check. A Checking row survives worker
+/// restart and cannot be replaced by enqueue while external Git work runs.
+pub(super) async fn reserve(pool: &PgPool, job: Uuid) -> Result<Option<i64>, StackError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let stack = sqlx::query(
+        "SELECT s.id,s.rowversion,s.controlstate,s.currentstackreleaseid,r.spec,p.status AS platformstatus
+         FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+         JOIN platforms p ON p.id=r.platformid
+         WHERE s.id=(SELECT stackid FROM stackwebhookdeployqueue WHERE id=$1)
+         FOR NO KEY UPDATE OF s,r",
+    )
+    .bind(job)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(storage)?;
+    let Some(stack) = stack else { return Ok(None) };
+    let spec = StackSpec::from_storage_value(stack.try_get("spec").map_err(storage)?)?;
+    let row = sqlx::query(
+        "SELECT expectedstackreleaseid,expectedspecfingerprint,dispatchedcommitsha,resolvedcommitsha
+         FROM stackwebhookdeployqueue WHERE id=$1 AND status IN ('Queued','Checking') AND availableat<=now() FOR UPDATE",
+    )
+    .bind(job)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(storage)?;
+    let Some(row) = row else { return Ok(None) };
+    if !can_queue_stack_webhook(&spec)
+        || row.get::<Uuid, _>("expectedstackreleaseid")
+            != stack.get::<Uuid, _>("currentstackreleaseid")
+        || row.get::<String, _>("expectedspecfingerprint") != stack_webhook_fingerprint(&spec)?
+    {
+        return Err(StackError::NotFound);
+    }
+    if stack.get::<String, _>("platformstatus") != "Online"
+        || stack.get::<String, _>("controlstate") != "Idle"
+    {
+        return Ok(None);
+    }
+    if row
+        .get::<Option<String>, _>("dispatchedcommitsha")
+        .is_none()
+        && row.get::<Option<String>, _>("resolvedcommitsha").is_none()
+    {
+        sqlx::query("UPDATE stackwebhookdeployqueue SET status='Checking' WHERE id=$1")
+            .bind(job)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+    }
+    tx.commit().await.map_err(storage)?;
+    Ok(Some(stack.get("rowversion")))
+}
+
 pub(super) async fn defer(pool: &PgPool, job: Uuid, error: &str) -> Result<(), StackError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    sqlx::query(
-        "UPDATE stackwebhookdeployqueue
-         SET attempts=attempts+1,lasterror=$2,
+    // Enqueue and Apply acquire Stack/Release before editing queue rows.
+    sqlx::query("SELECT s.id FROM stacks s WHERE s.id=(SELECT stackid FROM stackwebhookdeployqueue WHERE id=$1) FOR NO KEY UPDATE")
+        .bind(job).fetch_optional(&mut *tx).await.map_err(storage)?;
+    let retried = sqlx::query(
+        "UPDATE stackwebhookdeployqueue q
+         SET status='Queued',attempts=attempts+1,lasterror=$2,
              availableat=now()+make_interval(secs => 5 * power(2,attempts)::integer)
-         WHERE id=$1 AND status='Queued' AND dispatchedcommitsha IS NULL AND resolvedcommitsha IS NULL",
+         WHERE id=$1 AND status='Checking' AND attempts<2
+           AND NOT EXISTS (SELECT 1 FROM stackwebhookdeployqueue next WHERE next.stackid=q.stackid AND next.status='Queued')",
     )
     .bind(job)
     .bind(error)
     .execute(&mut *tx)
     .await
     .map_err(storage)?;
-    sqlx::query(
-        "DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status='Queued' AND attempts>=3",
-    )
-    .bind(job)
-    .execute(&mut *tx)
-    .await
-    .map_err(storage)?;
+    if retried.rows_affected() == 0 {
+        let retired = sqlx::query(
+            "WITH retired AS (DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status='Checking' RETURNING stackid,attempts)
+             SELECT s.id,s.name,r.platformid FROM retired q JOIN stacks s ON s.id=q.stackid
+             JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE q.attempts>=2",
+        )
+        .bind(job)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?;
+        if let Some(retired) = retired {
+            super::activity::insert_stack_activity(
+                &mut tx,
+                retired.get("id"),
+                retired.get::<&str, _>("name"),
+                retired.get("platformid"),
+                ActorId::new(Uuid::from_u128(1)),
+                ActivityEventInfo::StackApplied {
+                    stack: None,
+                    result: citadel_activities::StackResultActivitySnapshot::new(
+                        None,
+                        Some(
+                            "Could not check the configured Git branch after three attempts."
+                                .into(),
+                        ),
+                        None,
+                        Default::default(),
+                    ),
+                },
+                ActivityStatus::Failure,
+            )
+            .await?;
+        }
+    }
     tx.commit().await.map_err(storage)?;
     Ok(())
 }
@@ -272,7 +357,10 @@ pub(super) fn ready(
     limit: i64,
 ) -> BoxFuture<'_, Result<Vec<StackWebhookJob>, StackError>> {
     Box::pin(async move {
-        sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.dispatchedcommitsha IS NULL AND q.resolvedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid WHERE q.status='Queued' AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
+        sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.dispatchedcommitsha IS NULL AND q.resolvedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid
+            WHERE (q.status='Checking' OR (q.status='Queued' AND NOT EXISTS (
+                SELECT 1 FROM stackwebhookdeployqueue active WHERE active.stackid=q.stackid AND active.status='Checking'
+            ))) AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")
             .bind(limit.clamp(1,100)).fetch_all(pool).await.map_err(storage)?.into_iter()
             .map(|row| {
                 let unresolved: bool = row.try_get("unresolved").map_err(storage)?;

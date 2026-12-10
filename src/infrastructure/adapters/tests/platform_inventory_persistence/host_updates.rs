@@ -72,7 +72,7 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
         ResourceSnapshot {
             platform_id: platform,
             observed_at: Utc::now(),
-            inventory: ResourceInventory::Platform(Box::new(info)),
+            inventory: ResourceInventory::HostUpdates(Box::new(info)),
         }
     };
     store.persist_resource(&report(2, 0, false)).await.unwrap();
@@ -116,11 +116,11 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
     assert!(open_hosts(&pool, platform, STALE).await.is_empty());
     assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
 
+    store.mark_swarm_stale(platform, Utc::now()).await.unwrap();
     sqlx::query("UPDATE hostupdatealertstates SET refreshedat=now()-interval '12 hours',dueat=now() WHERE platformid=$1 AND nodeid='node-2'")
         .bind(platform).execute(&pool).await.unwrap();
     evaluate(&alerts).await;
     assert_eq!(open_hosts(&pool, platform, STALE).await, ["node-2"]);
-    store.mark_swarm_stale(platform, Utc::now()).await.unwrap();
     assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
     inventory.observed_at = Utc::now();
     inventory

@@ -268,7 +268,7 @@ fn hard_limit_finding(
     })
 }
 
-fn cpu_limit(nanos: i64) -> String {
+pub fn cpu_limit(nanos: i64) -> String {
     let fraction = format!("{:09}", nanos % 1_000_000_000);
     let whole = nanos / 1_000_000_000;
     match fraction.trim_end_matches('0') {
@@ -277,7 +277,7 @@ fn cpu_limit(nanos: i64) -> String {
     }
 }
 
-fn memory_limit(bytes: i64) -> String {
+pub fn memory_limit(bytes: i64) -> String {
     if bytes % 1_048_576 == 0 {
         format!("{} MiB", bytes / 1_048_576)
     } else {

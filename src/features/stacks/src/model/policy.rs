@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Only fixed Compose rules and typed limit observations cross the Agent boundary.
+/// Policy reporting carries the configured ceiling and violation category, never rendered limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "rule", deny_unknown_fields)]
 pub enum StackPolicyRule {
@@ -14,6 +14,7 @@ pub enum StackPolicyRule {
     Uts,
     UserNamespace,
     Cgroup,
+    UnverifiedCgroup,
     NetworkMode,
     HostNetwork,
     Devices,
@@ -35,14 +36,49 @@ pub enum StackPolicyRule {
     UnknownNetworkDriver,
     CpuLimit {
         maximum: i64,
-        actual: Option<i64>,
-        supported: Option<bool>,
+        violation: LimitViolation,
     },
     MemoryLimit {
         maximum: i64,
-        actual: Option<i64>,
-        supported: Option<bool>,
+        violation: LimitViolation,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LimitViolation {
+    Unsupported,
+    Unverified,
+    ExceedsMaximum,
+    Missing,
+}
+
+impl LimitViolation {
+    pub fn check(maximum: i64, actual: Option<i64>, supported: Option<bool>) -> Option<Self> {
+        Some(match (supported, actual) {
+            (Some(false), _) => Self::Unsupported,
+            (None, _) => Self::Unverified,
+            (Some(true), Some(actual)) if actual > maximum => Self::ExceedsMaximum,
+            (Some(true), Some(actual)) if actual > 0 => return None,
+            _ => Self::Missing,
+        })
+    }
+
+    fn remedy(self, resource: &str, ceiling: String) -> String {
+        match self {
+            Self::Unsupported => format!(
+                "The target reports that it cannot enforce a {resource} limit. Select a target that supports this limit."
+            ),
+            Self::Unverified => format!(
+                "Citadel could not verify {resource} limit support on the target. Check the target daemon and workload placement."
+            ),
+            Self::ExceedsMaximum => format!(
+                "The {resource} hard limit exceeds the configured ceiling. Reduce it to {ceiling} or less."
+            ),
+            Self::Missing => format!(
+                "The workload has no positive {resource} hard limit. Set one at or below {ceiling}."
+            ),
+        }
+    }
 }
 
 impl StackPolicyRule {
@@ -57,7 +93,7 @@ impl StackPolicyRule {
             Self::Ipc => "Ipc",
             Self::Uts => "Uts",
             Self::UserNamespace => "UserNamespace",
-            Self::Cgroup => "Cgroup",
+            Self::Cgroup | Self::UnverifiedCgroup => "Cgroup",
             Self::NetworkMode => "NetworkMode",
             Self::HostNetwork => "HostNetwork",
             Self::Devices => "Devices",
@@ -83,9 +119,7 @@ impl StackPolicyRule {
     }
 
     pub fn remedy(&self) -> Option<String> {
-        use citadel_platforms::security::{
-            cpu_limit_finding, memory_limit_finding, network_isolation_finding,
-        };
+        use citadel_platforms::security::{cpu_limit, memory_limit, network_isolation_finding};
         Some(match self {
             Self::Privileged => "privileged: remove privileged: true from the service",
             Self::PostStartPrivileged => "post_start.privileged: disable privileged execution in the post-start hook",
@@ -97,6 +131,7 @@ impl StackPolicyRule {
             Self::Uts => "uts: remove the shared hostname namespace setting",
             Self::UserNamespace => "userns_mode: remove the shared user namespace setting",
             Self::Cgroup => "cgroup: this service shares its cgroup namespace. Set cgroup to private",
+            Self::UnverifiedCgroup => "cgroup: Citadel cannot verify the daemon default. Set cgroup to private",
             Self::NetworkMode => "network_mode: remove the shared network mode and use an isolated Docker network",
             Self::HostNetwork => "networks: replace the host network attachment with an isolated Docker network",
             Self::Devices => "devices: remove host device mappings from the service",
@@ -116,8 +151,8 @@ impl StackPolicyRule {
             Self::Sysctls => "sysctls: use only net.ipv4.ip_unprivileged_port_start, net.ipv4.ip_local_port_range or net.ipv4.tcp_syncookies",
             Self::HostNetworkDriver => network_isolation_finding(Some("host"))?,
             Self::UnknownNetworkDriver => network_isolation_finding(None)?,
-            Self::CpuLimit {maximum,actual,supported} => return cpu_limit_finding(*maximum,*actual,*supported),
-            Self::MemoryLimit {maximum,actual,supported} => return memory_limit_finding(*maximum,*actual,*supported),
+            Self::CpuLimit { maximum, violation } => return Some(violation.remedy("CPU", cpu_limit(*maximum))),
+            Self::MemoryLimit { maximum, violation } => return Some(violation.remedy("memory", memory_limit(*maximum))),
         }.into())
     }
 

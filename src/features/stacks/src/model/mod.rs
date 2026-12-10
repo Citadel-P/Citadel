@@ -8,7 +8,7 @@ pub use spec::{
     StackUpdateBehavior, StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
 mod policy;
-pub use policy::StackPolicyRule;
+pub use policy::{LimitViolation, StackPolicyRule};
 mod operations;
 pub use operations::{
     AppliedStackContainers, PreparedStackState, ResolvedStackBindings,

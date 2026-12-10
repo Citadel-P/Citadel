@@ -69,6 +69,31 @@ pub(crate) async fn compose_container_ids(
         .map_err(storage)
 }
 
+pub(crate) async fn compose_state_container_ids(
+    pool: &PgPool,
+    platform_id: Uuid,
+    stack_id: Uuid,
+    project: &str,
+) -> Result<Vec<String>, StackError> {
+    let (ids, owned): (Vec<String>, bool) = sqlx::query_as(
+        "SELECT COALESCE(array_agg(dockercontainerid ORDER BY dockercontainerid), '{}'),
+                COALESCE(bool_and((stackid=$2) IS TRUE AND deploymentid IS NULL AND NOT issystem), true)
+         FROM containers WHERE platformid=$1 AND stack=$3 AND NOT isswarmtask",
+    )
+    .bind(platform_id)
+    .bind(stack_id)
+    .bind(project)
+    .fetch_one(pool)
+    .await
+    .map_err(storage)?;
+    if !owned {
+        return Err(StackError::Conflict(
+            "The Compose project includes containers outside this Stack. Review project ownership and adopt external containers before operating them.".into(),
+        ));
+    }
+    Ok(ids)
+}
+
 pub(crate) async fn swarm_service_ids(
     pool: &PgPool,
     platform_id: Uuid,

@@ -159,7 +159,11 @@ impl StackService {
     /// Resolve a commit-less delivery's branch once, before any Stack claim. An
     /// unchanged head settles the job without touching the operator's chosen state;
     /// otherwise the Apply materializes exactly this revision without a second sync.
-    async fn resolve_webhook(&self, job: &StackWebhookJob) -> Result<WebhookRevision, StackError> {
+    async fn resolve_webhook(
+        &self,
+        job: &StackWebhookJob,
+        expected_version: i64,
+    ) -> Result<WebhookRevision, StackError> {
         let (Some((repository, branch)), Some(materializer)) =
             (&job.unresolved_branch, &self.source_materializer)
         else {
@@ -170,7 +174,11 @@ impl StackService {
             .await
         {
             Ok(Some(head)) => Ok(
-                if self.store.settle_redundant_webhook(job.id, &head).await? {
+                if self
+                    .store
+                    .settle_redundant_webhook(job.id, &head, expected_version)
+                    .await?
+                {
                     WebhookRevision::Settled
                 } else {
                     WebhookRevision::Pinned(head)
@@ -209,7 +217,20 @@ impl StackService {
                 processed += 1;
                 continue;
             }
-            let revision = match self.resolve_webhook(&job).await? {
+            let Ok(permit) = self.reserve_apply_capacity() else {
+                break;
+            };
+            let expected_version = match self.store.reserve_webhook(job.id).await {
+                Ok(Some(version)) => version,
+                Ok(None) => continue,
+                Err(StackError::NotFound) => {
+                    self.store.discard_webhook(job.id).await?;
+                    processed += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let revision = match self.resolve_webhook(&job, expected_version).await? {
                 WebhookRevision::Settled => {
                     processed += 1;
                     continue;
@@ -222,7 +243,7 @@ impl StackService {
             }
             let actor = ActorId::new(Uuid::from_u128(1));
             match self
-                .start_apply_versioned(
+                .start_apply_with_permit(
                     actor,
                     true,
                     job.stack_id,
@@ -230,9 +251,11 @@ impl StackService {
                     Some(job.id),
                     crate::StackApplyOptions {
                         caller: Some(actor.into()),
+                        expected_version: Some(expected_version),
                         ..Default::default()
                     },
                     revision,
+                    permit,
                 )
                 .await
             {

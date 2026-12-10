@@ -11894,6 +11894,12 @@
           "access": {
             "type": "string"
           },
+          "checkedCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "fingerprint": {
             "type": "string"
           },

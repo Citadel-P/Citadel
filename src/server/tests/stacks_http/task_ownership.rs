@@ -609,6 +609,139 @@ async fn sha_less_delivery_during_a_branch_check_is_applied_once() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn sha_less_lookup_cannot_replace_a_newer_manual_apply() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+    branch.set_head(&a);
+    service.queue_webhook(&stack, None).await.unwrap();
+    drain_webhooks(&service).await;
+    let before = runtime.apply_calls.lock().unwrap().len();
+
+    branch.set_head(&b);
+    service.queue_webhook(&stack, None).await.unwrap();
+    branch.pause_after_lookup.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(service.process_webhooks(), async {
+            branch.looked_up.notified().await;
+            branch.set_head(&c);
+            let mut progress = service
+                .apply(
+                    actor,
+                    true,
+                    citadel_stacks::ApplyStack {
+                        id: stack.id,
+                        recreate: None,
+                    },
+                )
+                .await
+                .unwrap();
+            while progress.recv().await.is_some() {}
+            assert_eq!(installed_commit(&pool, stack.id).await.as_ref(), Some(&c));
+            branch.resume.notify_one();
+        })
+        .0
+        .unwrap();
+    })
+    .await
+    .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(c));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
+    assert!(!branch.materialized.lock().unwrap().contains(&Some(b)));
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platforms() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let a = "a".repeat(40);
+    branch.set_head(&a);
+    service.queue_webhook(&stack, None).await.unwrap();
+    drain_webhooks(&service).await;
+    let before = runtime.apply_calls.lock().unwrap().len();
+    let syncs = branch.syncs.load(Ordering::SeqCst);
+    let b = "b".repeat(40);
+    branch.set_head(&b);
+    service.queue_webhook(&stack, None).await.unwrap();
+    let platform: Uuid = sqlx::query_scalar("SELECT platformid FROM stackreleases WHERE id=$1")
+        .bind(stack.current_stack_release_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(service.process_webhooks().await.unwrap(), 0);
+    }
+    assert_eq!(branch.syncs.load(Ordering::SeqCst), syncs);
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before);
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for _ in 0..3 {
+        branch.pause_after_lookup.store(true, Ordering::SeqCst);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let (worked, ()) = tokio::join!(service.process_webhooks(), async {
+                branch.looked_up.notified().await;
+                let latest = repository
+                    .get_authorized(actor, true, stack.id)
+                    .await
+                    .unwrap();
+                service.queue_webhook(&latest, None).await.unwrap();
+                branch.resume.notify_one();
+            });
+            assert_eq!(worked.unwrap(), 1);
+        })
+        .await
+        .unwrap();
+        assert_eq!(installed_commit(&pool, stack.id).await.as_ref(), Some(&b));
+        assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
+        assert_eq!(queued_webhooks(&pool, stack.id).await.len(), 1);
+    }
+    drain_webhooks(&service).await;
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
+
+    let latest = repository
+        .get_authorized(actor, true, stack.id)
+        .await
+        .unwrap();
+    service.queue_webhook(&latest, None).await.unwrap();
+    let before_disabled = branch.syncs.load(Ordering::SeqCst);
+    let release = latest.current_stack_release_id;
+    let mut definition = latest.resource.spec.unwrap();
+    let citadel_stacks::StackSpec::Git {
+        webhook: Some(webhook),
+        ..
+    } = &mut definition
+    else {
+        panic!("expected Git Stack");
+    };
+    webhook.config.enabled = false;
+    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
+        .bind(release)
+        .bind(definition.to_storage_value().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    assert_eq!(branch.syncs.load(Ordering::SeqCst), before_disabled);
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let branch = Arc::new(super::updates::GitSource::default());
@@ -714,6 +847,8 @@ async fn redundant_settlement_and_explicit_delivery_share_lock_order() {
         .await
         .unwrap();
 
+    let version = repository.reserve_webhook(job).await.unwrap().unwrap();
+
     let waiting = || async {
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
@@ -740,7 +875,7 @@ async fn redundant_settlement_and_explicit_delivery_share_lock_order() {
     let settle = tokio::spawn({
         let repository = repository.clone();
         let a = a.clone();
-        async move { repository.settle_redundant_webhook(job, &a).await }
+        async move { repository.settle_redundant_webhook(job, &a, version).await }
     });
     wait_for(1).await;
     let enqueue = tokio::spawn({

@@ -20,6 +20,9 @@ impl PostgresSwarmServiceRepository {
                 ServiceOperationKind::Apply => policy::ApplySwarmService::REQUIREMENT,
             };
             ensure_access(&mut tx, actor_id, administrator, id, requirement).await?;
+            // Match the platform-first order of policy and exception edits.
+            sqlx::query("SELECT p.id FROM platforms p JOIN swarmservices s ON s.platformid=p.id WHERE s.id=$1 FOR SHARE OF p")
+                .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
             let row=sqlx::query("SELECT s.*,p.status platform_status,p.platformdescriptor FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR UPDATE OF s")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
             ensure_idle(&row)?;

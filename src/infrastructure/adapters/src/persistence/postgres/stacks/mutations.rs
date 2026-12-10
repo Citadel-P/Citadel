@@ -52,7 +52,7 @@ impl PostgresStackRepository {
 impl PostgresStackRepository {
     pub(super) fn discard_webhook_impl(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>> {
         Box::pin(async move {
-            sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status='Queued'")
+            sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status IN ('Queued','Checking')")
                 .bind(id)
                 .execute(&self.pool)
                 .await
@@ -217,6 +217,13 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
+            if old_platform == new_platform && old_spec != *spec {
+                crate::persistence::postgres::platforms::security::clear_stack_host_requests(
+                    &mut tx, id,
+                )
+                .await
+                .map_err(storage)?;
+            }
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
                 .bind(release_id)
@@ -372,6 +379,11 @@ impl PostgresStackRepository {
                 spec.common_mut().project_name = Some(normalize_project_name(&old_name, id));
                 sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
                     .bind(id).bind(spec.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
+                crate::persistence::postgres::platforms::security::clear_stack_host_requests(
+                    &mut tx, id,
+                )
+                .await
+                .map_err(storage)?;
             }
             sqlx::query("UPDATE stacks SET name=$2,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id)

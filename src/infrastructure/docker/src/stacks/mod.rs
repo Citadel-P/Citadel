@@ -188,6 +188,8 @@ impl LocalStackApply {
                 let (updated, selected) = environment::repository_inputs(&files).await?;
                 environment::inputs(&selected)?;
                 contents = updated + &environment::inputs(configured_entries)?.0;
+                entries = selected;
+                entries.extend_from_slice(configured_entries);
             }
             tokio::fs::write(&generated_env, contents)
                 .await
@@ -216,6 +218,7 @@ impl LocalStackApply {
                     config,
                     &working_directory,
                     environment,
+                    &entries,
                     cancellation,
                 )
                 .await?;
@@ -244,6 +247,7 @@ impl LocalStackApply {
                     config,
                     &working_directory,
                     environment,
+                    &entries,
                     cancellation,
                 )
                 .await?;

@@ -300,7 +300,13 @@ pub(super) async fn change(
                             "The requested access must match an enabled protection and the selected service.",
                         ));
                     }
-                    let exists = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM workloadassessments WHERE platformid=$1 AND COALESCE(deploymentid,stackid,swarmserviceid)=$2 AND CASE WHEN deploymentid IS NOT NULL THEN 1 WHEN stackid IS NOT NULL THEN 2 ELSE 20 END=$3 AND hostrequests @> $4)")
+                    let exists = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM workloadassessments a
+                        LEFT JOIN stacks s ON s.id=a.stackid
+                        LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
+                        WHERE a.platformid=$1 AND COALESCE(a.deploymentid,a.stackid,a.swarmserviceid)=$2
+                        AND CASE WHEN a.deploymentid IS NOT NULL THEN 1 WHEN a.stackid IS NOT NULL THEN 2 ELSE 20 END=$3
+                        AND a.hostrequests @> $4
+                        AND (a.stackid IS NULL OR $4::jsonb->0->>'checkedDefinition'=encode(sha256(convert_to(r.spec::jsonb::text,'UTF8')),'hex')))")
                         .bind(target.platform).bind(target.id).bind(target.kind as i32).bind(Json([request])).fetch_one(&mut *tx).await.map_err(storage)?;
                     if !exists {
                         return Err(PolicyError::Invalid(

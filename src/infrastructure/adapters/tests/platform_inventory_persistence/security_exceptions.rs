@@ -34,6 +34,8 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         access: "Host networking".into(),
         image: format!("sha256:{}", "a".repeat(64)),
         fingerprint: "reviewed fingerprint".into(),
+        checked_commit: None,
+        checked_definition: None,
     };
     let grant = || ExceptionChange::Grant {
         allowance: LimitAllowance {
@@ -211,6 +213,33 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
     ));
     sqlx::query("UPDATE deployments SET controlstate='Idle',status='Healthy' WHERE id=$1")
         .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let operation = Uuid::now_v7();
+    for state in ["Prepared", "PendingAcceptance"] {
+        sqlx::query(
+            "UPDATE swarmservices SET operationstate=$2,operationkind='ForceUpdate',
+              operationid=$3,targetdesiredspechash=desiredspechash,targetrowversion=rowversion,
+              preparedat=now(),operationclusterid='fixture-cluster',operationactorid=$4
+              WHERE id=$1",
+        )
+        .bind(swarm_service)
+        .bind(state)
+        .bind(operation)
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(
+            store
+                .replace_policy(platform, 0, actor, policy.clone())
+                .await,
+            Err(PolicyError::ApplyingWorkload)
+        ));
+    }
+    sqlx::query("UPDATE swarmservices SET operationstate='Accepted' WHERE id=$1")
+        .bind(swarm_service)
         .execute(&pool)
         .await
         .unwrap();

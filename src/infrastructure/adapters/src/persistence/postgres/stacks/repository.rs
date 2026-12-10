@@ -85,6 +85,10 @@ impl StackRepository for PostgresStackRepository {
         self.ready_webhooks_impl(limit)
     }
 
+    fn reserve_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<Option<i64>, StackError>> {
+        Box::pin(webhooks::reserve(&self.pool, id))
+    }
+
     fn discard_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>> {
         self.discard_webhook_impl(id)
     }
@@ -101,8 +105,14 @@ impl StackRepository for PostgresStackRepository {
         &'a self,
         job: Uuid,
         head: &'a str,
+        expected_version: i64,
     ) -> BoxFuture<'a, Result<bool, StackError>> {
-        Box::pin(webhooks::settle_redundant(&self.pool, job, head))
+        Box::pin(webhooks::settle_redundant(
+            &self.pool,
+            job,
+            head,
+            expected_version,
+        ))
     }
 
     fn record_drift<'a>(

@@ -99,7 +99,16 @@ impl PostgresStackRepository {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
-                spec = StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                let restored =
+                    StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                if restored != spec || platform_id != current_platform {
+                    crate::persistence::postgres::platforms::security::clear_stack_host_requests(
+                        &mut tx, id,
+                    )
+                    .await
+                    .map_err(storage)?;
+                }
+                spec = restored;
                 "Rollback"
             } else {
                 "Apply"
@@ -138,14 +147,17 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
-            if let Some(job_id) = webhook_job_id
-                && release_id != current_release
-            {
+            if release_id != current_release && rollback_release_id.is_none() {
                 sqlx::query(
-                    "UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$2 WHERE id=$1",
+                    "UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$3
+                     WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$4
+                       AND (status IN ('Queued','Checking') OR id=$5)",
                 )
-                .bind(job_id)
+                .bind(id)
+                .bind(current_release)
                 .bind(release_id)
+                .bind(citadel_stacks::stack_webhook_fingerprint(&spec)?)
+                .bind(webhook_job_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;

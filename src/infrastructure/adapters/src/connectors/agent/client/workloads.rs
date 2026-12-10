@@ -267,6 +267,8 @@ mod tests {
             access: "Host networking".into(),
             image: format!("example@sha256:{}", "a".repeat(64)),
             fingerprint: "review-token".into(),
+            checked_commit: None,
+            checked_definition: None,
         };
         let cancellation = CancellationToken::new();
         let (sender, mut receiver) = tokio::sync::mpsc::channel(1);

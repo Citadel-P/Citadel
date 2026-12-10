@@ -406,8 +406,9 @@ impl StackRuntime for StackRuntimeRouter {
             }?;
             let mut requests = Vec::new();
             result.messages.retain_mut(|item| {
-                if let Some(request) = item.host_request.take() {
+                if let Some(mut request) = item.host_request.take() {
                     if requests.len() < 64 {
+                        request.checked_commit = source.resolved_commit_sha.clone();
                         requests.push(request);
                     }
                     return false;
@@ -676,9 +677,10 @@ impl StackRuntime for StackRuntimeRouter {
                     "Container state actions are unavailable for Swarm Stacks.".into(),
                 ));
             }
-            let ids = self
-                .compose_container_ids(claim.platform_id, &claim.project_name)
-                .await?;
+            let ids = crate::persistence::postgres::stacks::runtime_inventory::compose_state_container_ids(
+                &self.pool, claim.platform_id, claim.stack_id, &claim.project_name,
+            )
+            .await?;
             if ids.is_empty() {
                 return Err(StackError::NotFound);
             }

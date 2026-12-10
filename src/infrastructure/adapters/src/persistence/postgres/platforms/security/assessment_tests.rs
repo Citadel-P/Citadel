@@ -42,6 +42,8 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         access: "Host networking".into(),
         image: "worker".into(),
         fingerprint: "fixture".into(),
+        checked_commit: None,
+        checked_definition: None,
     };
     record_workload_check(
         &pool,
@@ -92,7 +94,13 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .await
         .unwrap();
     assert_eq!(remaining, ["worker finding"]);
-    assert_eq!(requests.0.as_slice(), std::slice::from_ref(&request));
+    let [checked] = requests.0.as_slice() else {
+        panic!("expected one checked Stack request")
+    };
+    assert!(checked.checked_definition.is_some());
+    let mut request = request;
+    request.checked_definition = checked.checked_definition.clone();
+    assert_eq!(checked, &request);
     assert!(!complete);
     sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
         .bind(platform)
@@ -101,6 +109,39 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .unwrap();
     use citadel_platforms::security::PlatformSecurityRepository;
     let store = super::PostgresPlatformSecurity(pool.clone());
+    let target = citadel_platforms::security::WorkloadTarget {
+        platform,
+        kind: ResourceType::Stack,
+        id: stack,
+    };
+    assert_eq!(
+        store.host_requests(target).await.unwrap(),
+        vec![request.clone()]
+    );
+    sqlx::query("UPDATE stackreleases SET spec='{\"command\":\"new definition\"}' WHERE id=$1")
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.host_requests(target).await.unwrap().is_empty());
+    let old_request = citadel_platforms::security::ExceptionChange::Grant {
+        allowance: citadel_platforms::security::LimitAllowance {
+            metric: request.metric,
+            maximum: None,
+            host_request: Some(request.clone()),
+            service: request.service.clone(),
+            expires_at: None,
+        },
+        principal: None,
+        reason: "Reviewed configuration".into(),
+    };
+    assert!(matches!(
+        store.change_exception(target, actor, 1, old_request).await,
+        Err(PolicyError::Invalid(
+            "The workload request changed. Review the latest check."
+        ))
+    ));
+
     let report = store
         .findings(platform, citadel_primitives::ActorId::new(actor), true)
         .await

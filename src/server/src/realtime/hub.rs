@@ -220,7 +220,7 @@ impl RealtimeHub {
                 return self.publish_inventory_observation(
                     snapshot.platform_id,
                     match &snapshot.inventory {
-                        R::Platform(_) => "platform",
+                        R::Platform(_) | R::HostUpdates(_) => "platform",
                         R::Containers(_) => "container",
                         _ => "swarm",
                     },

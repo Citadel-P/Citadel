@@ -585,7 +585,7 @@ esac
         runtime.admission.policy.mode = PolicyMode::Enforced;
         runtime.admission.review_key = Some(uuid::Uuid::now_v7());
         let image = format!("example@sha256:{}", "a".repeat(64));
-        let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "security_opt":["no-new-privileges:true"]});
+        let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "cgroup":"private", "security_opt":["no-new-privileges:true"]});
         let request = runtime
             .admission
             .host_request(
@@ -1054,6 +1054,7 @@ async fn swarm_stack_limit_support_follows_each_services_placement() {
     let services: Vec<_> = result
         .messages
         .iter()
+        .filter(|item| item.event_type == citadel_stacks::StackApplyEventType::PolicyFinding)
         .filter_map(|item| item.service.as_deref())
         .collect();
     assert_eq!(services, ["a_flexible", "c_worker"]);

@@ -152,9 +152,40 @@ impl StackService {
         options: crate::StackApplyOptions,
         source_commit: Option<String>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        let permit = self.operations.clone().try_acquire_owned().map_err(|_| {
+        let permit = self.reserve_apply_capacity()?;
+        self.start_apply_with_permit(
+            actor,
+            administrator,
+            id,
+            rollback,
+            webhook_job_id,
+            options,
+            source_commit,
+            permit,
+        )
+        .await
+    }
+
+    pub(crate) fn reserve_apply_capacity(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, StackError> {
+        self.operations.clone().try_acquire_owned().map_err(|_| {
             StackError::Conflict("Too many Stack operations are already running.".to_owned())
-        })?;
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_apply_with_permit(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        rollback: Option<Uuid>,
+        webhook_job_id: Option<Uuid>,
+        options: crate::StackApplyOptions,
+        source_commit: Option<String>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+    ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
         let claim = self
             .store
             .claim_apply_versioned(actor, administrator, id, rollback, webhook_job_id, options)

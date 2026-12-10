@@ -71,9 +71,7 @@ impl EventRefreshSender {
         let sender = match request.refresh.projection_kind() {
             Some(ProjectionKind::Containers) => &self.containers,
             Some(ProjectionKind::Images) => &self.images,
-            Some(ProjectionKind::Platform) if request.refresh == EventRefresh::HostUpdates => {
-                &self.host_updates
-            }
+            None if request.refresh == EventRefresh::HostUpdates => &self.host_updates,
             Some(ProjectionKind::Platform) => &self.platform,
             Some(ProjectionKind::Networks) => &self.networks,
             Some(ProjectionKind::Volumes) => &self.volumes,

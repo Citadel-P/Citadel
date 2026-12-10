@@ -20,7 +20,7 @@ mod read_models;
 
 pub use model::{
     AppliedStackContainers, ComposeProjectImportValidation, ComposeProjectRuntimeService,
-    ComposeProjectServiceComparison, ImageUpdateState, PreparedStackState,
+    ComposeProjectServiceComparison, ImageUpdateState, LimitViolation, PreparedStackState,
     RecreateStackOnNewCommitState, RecreateStackOnNewImageState, ResolvedStackBindings,
     ResolvedStackBuildImageBinding, ResourceBindingSnapshot, Stack, StackAction,
     StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,

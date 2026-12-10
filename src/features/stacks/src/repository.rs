@@ -90,6 +90,8 @@ pub trait StackRepository: Send + Sync {
         &self,
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<crate::StackWebhookJob>, StackError>>;
+    /// Reserve one branch lookup and return the Stack version it observes.
+    fn reserve_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<Option<i64>, StackError>>;
     fn discard_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>>;
     /// Re-queue a commit-less job whose branch lookup failed, with backoff, and close
     /// it after the bounded number of attempts.
@@ -106,6 +108,7 @@ pub trait StackRepository: Send + Sync {
         &'a self,
         _job: Uuid,
         _head: &'a str,
+        _expected_version: i64,
     ) -> BoxFuture<'a, Result<bool, StackError>> {
         Box::pin(async { Ok(false) })
     }
