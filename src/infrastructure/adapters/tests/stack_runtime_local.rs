@@ -23,6 +23,7 @@ async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starte
     let starter =
         include_str!("../../../frontend/src/features/stacks/form/standalone-starter.yaml");
     for (flag, external) in [
+        ("false", false),
         (r#""false""#, false),
         (r#""${EXTERNAL}""#, false),
         (r#""${EXTERNAL}""#, true),
@@ -39,8 +40,9 @@ async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starte
                 .unwrap();
         }
         let compose = format!(
-            "{}\n    command: [sh, -c, 'sleep 60']\n    networks: [app]\nnetworks:\n  app:\n    name: {name}\n    external: {flag}\n",
-            starter.replace("image: hello-world", &format!("image: {}", f.image))
+            "{}\n    profiles: [manual]\n    command: [sh, -c, 'sleep 60']\n    networks: [app]\n  base:\n    image: {}\nnetworks:\n  app:\n    name: {name}\n    external: {flag}\n",
+            starter.replace("image: hello-world", &format!("image: {}", f.image)),
+            f.image
         );
         let mut source = f.source();
         source.files[1].content = create_ownership_labels_override(
@@ -52,10 +54,12 @@ async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starte
         .unwrap()
         .into_bytes();
         source.files[0].content = compose.into_bytes();
+        let mut claim = f.claim();
+        claim.service_names = vec!["hello_world".into()];
         let applied = f
             .runtime
             .apply(
-                &f.claim(),
+                &claim,
                 &source,
                 &[format!("EXTERNAL={external}")],
                 &f.cancellation,

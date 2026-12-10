@@ -891,18 +891,31 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             >= 2
     );
 
+    let swarm_starter = include_str!("../../frontend/src/features/stacks/form/swarm-starter.yaml");
+    let swarm_input = json!({
+        "name":format!("swarm-stack-{suffix}"),
+        "platformId":swarm_platform_id,
+        "stackSource":"WebEditor",
+        "spec":{"$type":"WebEditor","composeFile":swarm_starter,"updateBehavior":"Disabled","destroyBeforeDeploy":false}
+    });
+    let preflight = request(
+        &app,
+        Method::POST,
+        "/api/v1/stacks/preflight/swarm",
+        Some(admin.clone()),
+        Some(swarm_input.clone()),
+    )
+    .await;
+    assert_eq!(preflight.status(), StatusCode::OK);
+    let assessment = response_json(preflight).await;
+    assert_eq!(assessment["isCompatible"], true, "{assessment}");
     let swarm_created = response_json(
         request(
             &app,
             Method::POST,
             "/api/v1/stacks",
             Some(admin.clone()),
-            Some(json!({
-                "name":format!("swarm-stack-{suffix}"),
-                "platformId":swarm_platform_id,
-                "stackSource":"WebEditor",
-                "spec":{"$type":"WebEditor","composeFile":"services:\n  api:\n    image: nginx:alpine\n","updateBehavior":"Disabled","destroyBeforeDeploy":false}
-            })),
+            Some(swarm_input),
         )
         .await,
     )

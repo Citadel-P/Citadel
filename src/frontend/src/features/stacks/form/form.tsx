@@ -890,6 +890,7 @@ export const StackForm = ({
   const currentPlatformType =
     stackPlatforms.find((platform) => platform.id === currentPlatformId)?.type ?? lockedPlatformType;
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
+  const composeEdited = useRef(false);
   const starter = isSwarmStack ? swarmStarter : standaloneStarter;
   const formUpdate = useMemo(() => {
     const draft = normalizeDisabledWebhook(update);
@@ -1279,22 +1280,30 @@ export const StackForm = ({
                       </span>
                     </span>
                   )}
-                  onSelect={(platform) =>
-                    set((previous) => ({
-                      platformId: platform?.id,
-                      ...(platform?.type === PlatformType.DockerSwarm
-                        ? {
-                            driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
-                            spec: {
-                              ...previous.spec,
-                              destroyBeforeDeploy: false,
-                              preDeploy: null,
-                              postDeploy: null,
-                            } as StackSpec,
-                          }
-                        : {}),
-                    }))
-                  }
+                  onSelect={(platform) => {
+                    const swarm = platform?.type === PlatformType.DockerSwarm;
+                    set((previous) => {
+                      const spec = previous.spec;
+                      const replaceStarter =
+                        mode === 'add' &&
+                        !duplicateFrom &&
+                        !isComposeImport &&
+                        !composeEdited.current &&
+                        spec?.$type === 'WebEditor' &&
+                        spec.composeFile === starter;
+                      return {
+                        platformId: platform?.id,
+                        ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
+                        ...((swarm || replaceStarter) && {
+                          spec: {
+                            ...spec,
+                            ...(replaceStarter && { composeFile: swarm ? swarmStarter : standaloneStarter }),
+                            ...(swarm && { destroyBeforeDeploy: false, preDeploy: null, postDeploy: null }),
+                          } as StackSpec,
+                        }),
+                      };
+                    });
+                  }}
                   placeholder="Select Platform"
                   allowClear={false}
                 />
@@ -1576,15 +1585,16 @@ export const StackForm = ({
                             completionItems={effectiveConfigurationNames}
                             completionItemDetail="Citadel variable or secret"
                             completionMode="variable"
-                            onValueChange={(v) =>
+                            onValueChange={(v) => {
+                              composeEdited.current = true;
                               set((prev) => ({
                                 spec: {
                                   ...(prev.spec as any),
                                   $type: 'WebEditor',
                                   composeFile: v,
                                 } as any,
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         ),
                       }),
@@ -2125,6 +2135,7 @@ export const StackForm = ({
       lockedPlatformType,
       selectablePlatforms,
       importedPlatformSelection,
+      starter,
     ],
   );
 
@@ -2228,6 +2239,10 @@ export const StackForm = ({
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
+        onReset={() => {
+          composeEdited.current = false;
+          setFormUpdate({});
+        }}
         onSave={handleSave}
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}

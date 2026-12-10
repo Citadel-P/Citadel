@@ -2,8 +2,6 @@
 services:
   hello_world:
     image: hello-world
-    security_opt:
-      - no-new-privileges:true
     # networks:
     #   - default
     # ports:

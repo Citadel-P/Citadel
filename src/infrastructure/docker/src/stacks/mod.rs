@@ -211,6 +211,18 @@ impl LocalStackApply {
                 .cloned()
                 .collect::<Vec<_>>();
             source_access::check(&source_paths, &working_directory, root).await?;
+            let compose_config = |labels: Option<&Path>| {
+                let mut args = compose_args(
+                    &compose_paths,
+                    labels,
+                    &env_paths,
+                    &self.project_name,
+                    &["config", "--format", "json"],
+                );
+                args.extend(self.service_names.iter().cloned());
+                prepend_docker_config(&mut args, docker_config.as_deref());
+                args
+            };
             if let Some(labels) = ownership.as_mut()
                 && labels.get("x-citadel-conditional-networks").is_some()
             {
@@ -227,13 +239,7 @@ impl LocalStackApply {
                     }
                     args
                 } else {
-                    compose_args(
-                        &compose_paths,
-                        None,
-                        &env_paths,
-                        &self.project_name,
-                        &["config", "--format", "json"],
-                    )
+                    compose_config(None)
                 };
                 engine_access::resolve_network_labels(
                     &self.docker,
@@ -257,15 +263,7 @@ impl LocalStackApply {
             }
             let mut compose_deadline = None;
             if !swarm || convert_compose_to_swarm {
-                let mut config = compose_args(
-                    &compose_paths,
-                    labels_override.as_deref(),
-                    &env_paths,
-                    &self.project_name,
-                    &["config", "--format", "json"],
-                );
-                config.extend(self.service_names.iter().cloned());
-                prepend_docker_config(&mut config, docker_config.as_deref());
+                let config = compose_config(labels_override.as_deref());
                 let findings = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerCompose,

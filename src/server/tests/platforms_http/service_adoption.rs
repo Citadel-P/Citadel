@@ -414,6 +414,8 @@ async fn service_adoption_rejects_unauthorized_stale_tampered_and_conflicting_so
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn policy_denied_operations_release_an_adopted_swarm_service() {
     let (f, runtime) = setup().await;
+    runtime.lock().await.services.get_mut("service-1").unwrap()["Spec"]["TaskTemplate"]["ContainerSpec"]
+        ["User"] = json!("0");
     let admin = f.administrator.clone();
     let draft = json_body(send(&f, &url(&f, "adoption-draft"), Some(admin.clone())).await).await;
     let adopted = json_body(
@@ -450,7 +452,7 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
             progress.as_array().unwrap().last().unwrap()["message"]
                 .as_str()
                 .unwrap()
-                .contains("non-zero task UID"),
+                .contains("The UID must be greater than zero."),
             "{action}: {progress}"
         );
         let saved = json_body(send(&f, &path, Some(admin.clone())).await).await;
@@ -475,7 +477,7 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
             info["Reason"]
                 .as_str()
                 .unwrap()
-                .contains("non-zero task UID")
+                .contains("The UID must be greater than zero.")
         );
         assert!(runtime.lock().await.mutations.is_empty());
     }

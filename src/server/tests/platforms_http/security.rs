@@ -223,8 +223,15 @@ async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
     let fixture = fixture().await;
     let admin = fixture.administrator.clone();
     let workload = Uuid::now_v7();
-    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,spec,status) VALUES($1,$2,$3,$4,'{}','Created')")
-        .bind(workload).bind(workload.to_string()).bind(fixture.platform_id).bind(fixture.actor_id).execute(&fixture.pool).await.unwrap();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,spec,status) VALUES($1,$2,$3,$4,$5,'Created')")
+        .bind(workload)
+        .bind(workload.to_string())
+        .bind(fixture.platform_id)
+        .bind(fixture.actor_id)
+        .bind(json!({"image":{"$type":"Local","imageId":"sha256:test"},"updateBehavior":"Disabled"}))
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let policy_url = format!("/api/v1/platforms/{}/security", fixture.platform_id);
     let inherited = format!("{policy_url}/workloads/Deployment/{workload}");
     let exceptions = format!("{inherited}/exceptions");

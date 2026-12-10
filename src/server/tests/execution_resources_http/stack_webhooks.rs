@@ -135,12 +135,17 @@ pub async fn verify(
         .bind(stack.current_stack_release_id)
         .bind(json!({"SourceType":"Git","GitRepositoryId":repository,"Branch":"main","ResolvedCommitSha":"a".repeat(40)}))
         .execute(pool).await.unwrap();
-    sqlx::query("UPDATE stacks SET lastappliedgitcommitsha=$2 WHERE id=$1")
-        .bind(stack.id)
-        .bind("b".repeat(40))
-        .execute(pool)
-        .await
-        .unwrap();
+    // The failed attempt used the same configuration as the last successful Apply.
+    sqlx::query(
+        "UPDATE stacks s SET lastappliedgitcommitsha=$2,healthappliedspec=r.spec,
+            healthappliedplatformid=r.platformid FROM stackreleases r
+            WHERE s.id=$1 AND r.id=s.currentstackreleaseid",
+    )
+    .bind(stack.id)
+    .bind("b".repeat(40))
+    .execute(pool)
+    .await
+    .unwrap();
     let mut unrelated = payload.clone();
     unrelated["changedPaths"] = json!(["docs/readme.md"]);
     assert_eq!(
