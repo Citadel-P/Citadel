@@ -88,11 +88,11 @@ impl WorkloadAdmission {
         });
         limit_deadlines
             .chain(requests.iter().filter_map(|request| {
-                coverage_end(self.allowances.iter().filter(|g| {
-                    g.metric == request.metric
-                        && g.service == request.service
-                        && g.host_request.as_ref() == Some(request)
-                }))
+                coverage_end(
+                    self.allowances
+                        .iter()
+                        .filter(|g| g.matches_host_request(request)),
+                )
             }))
             .min()
     }

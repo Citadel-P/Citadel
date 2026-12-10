@@ -207,6 +207,36 @@ pub async fn verify(
         "discarded work still counts as processed"
     );
     assert_eq!(count().await, 0);
+    // A deployed branch-following Stack must enqueue a SHA-less HTTP delivery
+    // without running the repository hook, even with no supplied changed paths.
+    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
+        .bind(stack.current_stack_release_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stacks SET lastappliedgitcommitsha=$2 WHERE id=$1")
+        .bind(stack.id)
+        .bind("a".repeat(40))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(platform)
+        .execute(pool)
+        .await
+        .unwrap();
+    entitlement.0.store(true, Ordering::Relaxed);
+    let response = send(app, stack.id, "disposable-stack-hook", json!({})).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(response_json(response).await["status"], "queued");
+    assert_eq!(count().await, 1);
+    assert_eq!(stacks.process_webhooks().await.unwrap(), 0);
+    assert_eq!(count().await, 1);
+    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1")
+        .bind(stack.id)
+        .execute(pool)
+        .await
+        .unwrap();
     let duplicate = stacks
         .duplicate_draft(ActorId::new(SYSTEM_ACTOR_ID), true, stack.id)
         .await

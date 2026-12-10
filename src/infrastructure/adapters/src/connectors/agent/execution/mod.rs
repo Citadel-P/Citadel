@@ -14,7 +14,7 @@ use citadel_contracts::citadel::{
     },
     edge::v1::EdgeCommandKind,
 };
-use citadel_platforms::{ImageInventoryPort, NetworkInventoryPort, NetworkMutationPort};
+use citadel_platforms::{ImageInventoryPort, NetworkMutationPort};
 use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind};
 use prost::Message;
 use std::{sync::Arc, time::Duration};
@@ -346,22 +346,6 @@ impl AgentExecutionClient {
                     session: session.clone(),
                 }
                 .list_container_metadata(request, cancellation)
-                .await
-            }
-        }
-    }
-
-    pub async fn list_networks(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<Vec<citadel_platforms::RuntimeNetworkSummary>, RuntimeCapabilityError> {
-        match self {
-            Self::Direct(client) => client.list_networks(cancellation).await,
-            Self::Edge(session) => {
-                crate::connectors::edge::EdgeRuntime {
-                    session: session.clone(),
-                }
-                .list_networks(cancellation)
                 .await
             }
         }

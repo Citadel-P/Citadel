@@ -742,6 +742,63 @@ async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platfo
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn explicit_branch_reset_survives_an_active_branch_lookup() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let (a, b) = ("a".repeat(40), "b".repeat(40));
+    branch.set_head(&a);
+    service.queue_webhook(&stack, None).await.unwrap();
+    drain_webhooks(&service).await;
+    let before = runtime.apply_calls.lock().unwrap().len();
+
+    branch.set_head(&b);
+    service.queue_webhook(&stack, None).await.unwrap();
+    branch.pause_after_lookup.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (processed, ()) = tokio::join!(service.process_webhooks(), async {
+            branch.looked_up.notified().await;
+            branch.set_head(&a);
+            assert!(matches!(
+                service.queue_webhook(&stack, Some(&a)).await.unwrap(),
+                citadel_stacks::StackWebhookOutcome::Queued
+            ));
+            branch.resume.notify_one();
+        });
+        processed.unwrap();
+    })
+    .await
+    .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(a));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 2);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn offline_webhook_jobs_do_not_fill_the_ready_batch() {
+    let (pool, repository, _, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    for _ in 0..10 {
+        let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+        service.queue_webhook(&stack, None).await.unwrap();
+        sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+            .bind(stack.platform_id.unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let online = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    service.queue_webhook(&online, None).await.unwrap();
+    assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    assert_eq!(branch.syncs.load(Ordering::SeqCst), 1);
+    assert!(installed_commit(&pool, online.id).await.is_some());
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let branch = Arc::new(super::updates::GitSource::default());

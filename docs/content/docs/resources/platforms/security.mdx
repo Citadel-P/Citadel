@@ -76,7 +76,7 @@ For a Deployment or a standalone Compose Stack, you can also approve an explicit
 - **Resource limits** require verified kernel support on the target. In a multi-node Swarm, an exact manager node ID placement constraint lets Citadel verify support. Unverified placement produces a finding in Evaluate and blocks execution in Enforced.
 - **Node-local storage** requires access to the owning Docker host. In a multi-node Swarm Stack, pin a stateful service with an exact `node.id` constraint. For a worker, connect its node Agent and pre-create a dedicated local named volume without driver options. Use literal node IDs and volume names in the Compose file so Core can inspect the volume on that worker. Bind mounts and node-local storage for standalone Swarm Service resources require verified manager placement. Citadel rejects unpinned node-local storage because Swarm can move the task to another host.
 
-Stack approvals require a current workload check. Editing the definition clears pending requests. For Git-backed Stacks, use the checked commit listed with the request to review the configuration. Citadel withholds a request when its review fields contain a configured interpolation value.
+Deployment and Stack approvals require a current workload check. Editing the definition clears pending requests. For Git-backed Stacks, use the checked commit listed with the request to review the configuration. For Compose approvals, set the image and the requested host access directly in the definition. Citadel withholds a request when those fields depend on interpolation.
 
 ## Host updates
 

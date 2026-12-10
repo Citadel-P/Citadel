@@ -75,14 +75,21 @@ impl WorkloadAdmission {
 
     pub fn approves_host_request(&self, request: &HostRequest) -> bool {
         self.allowances.iter().any(|grant| {
-            grant.host_request.as_ref().is_some_and(|approved| {
+            grant.matches_host_request(request)
+                && grant.expires_at.is_none_or(|end| end > Utc::now())
+        })
+    }
+}
+
+impl super::LimitAllowance {
+    pub(super) fn matches_host_request(&self, request: &HostRequest) -> bool {
+        self.metric == request.metric
+            && self.service == request.service
+            && self.host_request.as_ref().is_some_and(|approved| {
                 approved.fingerprint == request.fingerprint
                     && approved.image == request.image
                     && approved.access == request.access
-            }) && grant.service == request.service
-                && grant.metric == request.metric
-                && grant.expires_at.is_none_or(|end| end > Utc::now())
-        })
+            })
     }
 }
 

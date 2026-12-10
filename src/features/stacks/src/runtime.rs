@@ -110,6 +110,18 @@ pub trait StackSourceMaterializerPort: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Return true only if a complete comparison proves the checked head has no
+    /// changes to this Stack's configured inputs.
+    fn no_relevant_webhook_changes<'a>(
+        &'a self,
+        _spec: &'a crate::StackSpec,
+        _source: &'a crate::StackReleaseSource,
+        _head: &'a str,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
 }
 
 pub trait StackBindingResolverPort: Send + Sync {

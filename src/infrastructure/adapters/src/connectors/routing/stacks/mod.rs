@@ -22,11 +22,10 @@ use citadel_docker::client::DockerClient;
 mod drift_observation;
 mod image_inventory;
 mod import;
+mod project_ownership;
 pub(crate) mod update_scanner;
 mod worker_storage;
 pub use update_scanner::StackUpdateRuntime;
-
-use citadel_docker::stacks::run_docker;
 
 #[derive(Clone)]
 pub struct StackRuntimeRouter {
@@ -272,53 +271,6 @@ impl StackRuntimeRouter {
             .map_err(agent_error)?;
         Ok(prepared)
     }
-
-    async fn compose_container_ids(
-        &self,
-        platform_id: Uuid,
-        project: &str,
-    ) -> Result<Vec<String>, StackError> {
-        crate::persistence::postgres::stacks::runtime_inventory::compose_container_ids(
-            &self.pool,
-            platform_id,
-            project,
-        )
-        .await
-    }
-
-    async fn swarm_service_ids(
-        &self,
-        platform_id: Uuid,
-        project: &str,
-    ) -> Result<Vec<String>, StackError> {
-        crate::persistence::postgres::stacks::runtime_inventory::swarm_service_ids(
-            &self.pool,
-            platform_id,
-            project,
-        )
-        .await
-    }
-
-    async fn delete_compose_networks<F, Fut>(
-        &self,
-        networks: Vec<citadel_platforms::RuntimeNetworkSummary>,
-        project: &str,
-        delete: F,
-    ) -> Result<(), StackError>
-    where
-        F: Fn(String) -> Fut,
-        Fut: std::future::Future<Output = Result<(), citadel_platforms::RuntimeCapabilityError>>,
-    {
-        for network in networks.into_iter().filter(|network| {
-            network
-                .labels
-                .get("com.docker.compose.project")
-                .is_some_and(|value| value == project)
-        }) {
-            delete(network.id).await.map_err(agent_error)?;
-        }
-        Ok(())
-    }
 }
 
 impl StackRuntime for StackRuntimeRouter {
@@ -371,6 +323,14 @@ impl StackRuntime for StackRuntimeRouter {
                 );
             }
             let target = self.platform(claim.platform_id).await?;
+            self.project_targets(
+                claim.platform_id,
+                claim.stack_id,
+                &claim.project_name,
+                claim.platform_type,
+                cancellation,
+            )
+            .await?;
             let registry = self.stack_registry(claim.spec.common().registry_id).await?;
             let mut result = if target.connector == citadel_platforms::ConnectorKind::Local {
                 self.apply_local(
@@ -575,51 +535,17 @@ impl StackRuntime for StackRuntimeRouter {
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         async move {
-            let target = self.platform(claim.platform_id).await?;
-            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm
-                && (target.connector == citadel_platforms::ConnectorKind::Local)
-            {
-                let args = vec![
-                    "stack".to_owned(),
-                    "rm".to_owned(),
-                    claim.project_name.clone(),
-                ];
-                let result = run_docker(
-                    self.docker.endpoint(),
-                    &args,
-                    &std::env::temp_dir(),
-                    &[],
+            use citadel_platforms::NetworkMutationPort;
+            let (container_ids, service_ids, network_ids) = self
+                .project_targets(
+                    claim.platform_id,
+                    claim.stack_id,
+                    &claim.project_name,
+                    claim.platform_type,
                     cancellation,
-                    None,
                 )
                 .await?;
-                return if result.status == StackReleaseStatus::Healthy {
-                    Ok(())
-                } else {
-                    Err(StackError::RuntimeRejected(last_message(&result)))
-                };
-            }
-
-            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-                let service_ids = self
-                    .swarm_service_ids(claim.platform_id, &claim.project_name)
-                    .await?;
-                let agent = self.agent_for(&target, cancellation).await?;
-                for service_id in service_ids {
-                    agent.delete_managed_swarm_service(
-                        citadel_contracts::citadel::swarm::v1::DeleteManagedSwarmServiceRequest {
-                            operation_id: Uuid::now_v7().to_string(),
-                            service_id,
-                        },
-                        cancellation,
-                    ).await.map_err(agent_error)?;
-                }
-                return Ok(());
-            }
-
-            let container_ids = self
-                .compose_container_ids(claim.platform_id, &claim.project_name)
-                .await?;
+            let target = self.platform(claim.platform_id).await?;
             if target.connector == citadel_platforms::ConnectorKind::Local {
                 for id in container_ids {
                     self.docker
@@ -627,21 +553,17 @@ impl StackRuntime for StackRuntimeRouter {
                         .await
                         .map_err(runtime_io)?;
                 }
-                let networks = citadel_platforms::NetworkInventoryPort::list_networks(
-                    &self.docker,
-                    cancellation,
-                )
-                .await
-                .map_err(agent_error)?;
-                self.delete_compose_networks(networks, &claim.project_name, |id| async move {
-                    citadel_platforms::NetworkMutationPort::delete_network(
-                        &self.docker,
-                        &id,
-                        cancellation,
-                    )
-                    .await
-                })
-                .await
+                for id in service_ids {
+                    self.docker
+                        .delete_swarm_service(&id)
+                        .await
+                        .map_err(runtime_io)?;
+                }
+                for id in network_ids {
+                    NetworkMutationPort::delete_network(&self.docker, &id, cancellation)
+                        .await
+                        .map_err(agent_error)?;
+                }
             } else {
                 let agent = self.agent_for(&target, cancellation).await?;
                 for id in container_ids {
@@ -650,16 +572,22 @@ impl StackRuntime for StackRuntimeRouter {
                         .await
                         .map_err(agent_error)?;
                 }
-                let networks = agent
-                    .list_networks(cancellation)
-                    .await
-                    .map_err(agent_error)?;
-                let agent = &agent;
-                self.delete_compose_networks(networks, &claim.project_name, |id| async move {
-                    agent.delete_network(&id, cancellation).await
-                })
-                .await
+                for service_id in service_ids {
+                    agent.delete_managed_swarm_service(
+                        citadel_contracts::citadel::swarm::v1::DeleteManagedSwarmServiceRequest {
+                            operation_id: Uuid::now_v7().to_string(), service_id,
+                        },
+                        cancellation,
+                    ).await.map_err(agent_error)?;
+                }
+                for id in network_ids {
+                    agent
+                        .delete_network(&id, cancellation)
+                        .await
+                        .map_err(agent_error)?;
+                }
             }
+            Ok(())
         }
         .boxed()
     }
@@ -1278,14 +1206,6 @@ fn compose_snapshot(
     }
 }
 
-fn last_message(result: &StackRuntimeResult) -> String {
-    result
-        .messages
-        .iter()
-        .rev()
-        .find_map(|item| item.message.clone())
-        .unwrap_or_else(|| "Docker rejected the Stack operation.".to_owned())
-}
 fn orchestration(value: &citadel_platforms::PlatformKind) -> StackOrchestrationMode {
     match value {
         citadel_platforms::PlatformKind::Docker => StackOrchestrationMode::DockerCompose,

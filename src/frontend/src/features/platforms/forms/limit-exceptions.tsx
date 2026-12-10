@@ -344,7 +344,7 @@ function WorkloadExceptions({
               ))}
             {!current.requests?.some((r) => r.metric === metric) && (
               <p className="text-xs text-muted-foreground">
-                No eligible request. Check the workload using a digest-pinned image and an explicit host access setting.
+                No eligible request. Use a digest-pinned image and explicit host access settings. For Compose approvals, enter those values directly in the definition.
               </p>
             )}
           </fieldset>

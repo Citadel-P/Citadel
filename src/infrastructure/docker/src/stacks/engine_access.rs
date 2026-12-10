@@ -74,31 +74,22 @@ pub(super) async fn check_rendered(
     args: Vec<String>,
     directory: &Path,
     environment: &[String],
-    interpolation_inputs: &[String],
     cancellation: &CancellationToken,
 ) -> Result<super::protections::Assessment, StackError> {
     // The resolved project and Compose errors may contain interpolated secrets.
     // Capture privately, with bounded output and without a progress subscriber.
-    let mut request = ProcessRequest::new(&runtime.docker)
-        .args(args)
-        .current_dir(directory)
-        .env("HOME", directory)
-        .env("DOCKER_CONFIG", directory.join(".citadel/docker"))
-        .limits(ProcessLimits {
-            maximum_stdout_bytes: 16 * 1024 * 1024,
-            ..ProcessLimits::default()
-        });
-    for entry in environment {
-        if let Some((name, value)) = entry.split_once('=') {
-            request = request.env(name, value);
-        }
-    }
-    let output = citadel_processes::run(request, cancellation)
-        .await
-        .map_err(|error| match error {
-            ProcessError::Cancelled => StackError::Cancelled,
-            _ => unreadable(),
-        })?;
+    let output = render(
+        &runtime.docker,
+        args.clone(),
+        directory,
+        environment,
+        cancellation,
+    )
+    .await
+    .map_err(|error| match error {
+        ProcessError::Cancelled => StackError::Cancelled,
+        _ => unreadable(),
+    })?;
     if !output.succeeded() || output.stdout_truncated {
         return Err(unreadable());
     }
@@ -127,6 +118,39 @@ pub(super) async fn check_rendered(
         }
         project.services.retain(|name, _| selected.contains(name));
     }
+    // Compare review fields with Compose's own unexpanded model. This covers
+    // merged and inherited definitions without guessing from secret values.
+    let literal = if mode == StackOrchestrationMode::DockerCompose
+        && runtime.admission.review_key.is_some()
+        && runtime.admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
+        && project.services.keys().any(|name| {
+            let service = &document["services"][name];
+            service["image"]
+                .as_str()
+                .is_some_and(|image| image.contains("@sha256:"))
+                && (service["network_mode"] == "host"
+                    || !service["devices"].is_null()
+                    || service["volumes"]
+                        .as_array()
+                        .is_some_and(|mounts| mounts.iter().any(|m| m["type"] == "bind")))
+        }) {
+        let config = args
+            .windows(3)
+            .position(|args| args == ["config", "--format", "json"])
+            .ok_or_else(unreadable)?;
+        let mut args = args;
+        args.insert(config + 1, "--no-interpolate".into());
+        let output = render(&runtime.docker, args, directory, environment, cancellation).await;
+        if matches!(output, Err(ProcessError::Cancelled)) {
+            return Err(StackError::Cancelled);
+        }
+        output
+            .ok()
+            .filter(|output| output.succeeded() && !output.stdout_truncated)
+            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
+    } else {
+        None
+    };
     let names = project.services.keys().cloned().collect::<Vec<_>>();
     check_project(&project, runtime.client.endpoint())?;
     let mut referenced = BTreeMap::new();
@@ -439,7 +463,9 @@ pub(super) async fn check_rendered(
                 admission: &admission,
                 orchestration: mode,
                 image_non_root,
-                interpolation_inputs,
+                literal_service: literal
+                    .as_ref()
+                    .and_then(|config| config["services"].get(&name)),
             },
         );
         assessment.valid_until = assessment
@@ -485,6 +511,30 @@ pub(super) async fn check_rendered(
         }
     }
     Ok(assessment)
+}
+
+async fn render(
+    docker: &str,
+    args: Vec<String>,
+    directory: &Path,
+    environment: &[String],
+    cancellation: &CancellationToken,
+) -> Result<citadel_execution::ProcessOutput, ProcessError> {
+    let mut request = ProcessRequest::new(docker)
+        .args(args)
+        .current_dir(directory)
+        .env("HOME", directory)
+        .env("DOCKER_CONFIG", directory.join(".citadel/docker"))
+        .limits(ProcessLimits {
+            maximum_stdout_bytes: 16 * 1024 * 1024,
+            ..ProcessLimits::default()
+        });
+    for entry in environment {
+        if let Some((name, value)) = entry.split_once('=') {
+            request = request.env(name, value);
+        }
+    }
+    citadel_processes::run(request, cancellation).await
 }
 
 fn uses_external_object(service: &serde_json::Value, project: &serde_json::Value) -> bool {

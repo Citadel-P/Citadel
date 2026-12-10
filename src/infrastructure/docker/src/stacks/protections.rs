@@ -16,7 +16,7 @@ pub(super) struct PolicyEvaluation<'a> {
     pub admission: &'a WorkloadAdmission,
     pub orchestration: super::StackOrchestrationMode,
     pub image_non_root: bool,
-    pub interpolation_inputs: &'a [String],
+    pub literal_service: Option<&'a Value>,
 }
 
 pub(super) fn evaluate(
@@ -30,7 +30,7 @@ pub(super) fn evaluate(
         admission,
         orchestration,
         image_non_root,
-        interpolation_inputs,
+        literal_service,
     } = evaluation;
     let policy = admission.effective_policy(Some(name), chrono::Utc::now());
     if policy.mode == PolicyMode::Disabled {
@@ -114,12 +114,36 @@ pub(super) fn evaluate(
             return false;
         }
         let image = service["image"].as_str().unwrap_or_default();
-        if interpolation_inputs
-            .iter()
-            .filter_map(|entry| entry.split_once('=').map(|(_, value)| value))
-            .filter(|value| !value.is_empty())
-            .any(|value| image.contains(value) || access.contains(value) || name.contains(value))
-        {
+        let verified = literal_service.is_some_and(|literal| {
+            literal["image"].as_str() == Some(image)
+                && match metric {
+                    citadel_platforms::security::ExceptionKind::HostNetwork => {
+                        literal["network_mode"] == "host"
+                    }
+                    citadel_platforms::security::ExceptionKind::HostDevice => {
+                        single_device(&literal["devices"]).as_deref() == Some(access)
+                    }
+                    citadel_platforms::security::ExceptionKind::HostPath => literal["volumes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|mount| {
+                            mount["type"] == "bind"
+                                && mount["source"]
+                                    .as_str()
+                                    .zip(mount["target"].as_str())
+                                    .is_some_and(|(source, target)| {
+                                        citadel_platforms::security::bind_access(
+                                            source,
+                                            target,
+                                            mount["read_only"] == true,
+                                        ) == access
+                                    })
+                        }),
+                    _ => false,
+                }
+        });
+        if !verified {
             return false;
         }
         let mut config = service.clone();
@@ -466,7 +490,7 @@ mod tests {
                     admission: &admission,
                     orchestration: DockerCompose,
                     image_non_root: false,
-                    interpolation_inputs: &[],
+                    literal_service: Some(&service),
                 },
             )
             .findings;
@@ -499,7 +523,7 @@ mod tests {
                 admission: &admission,
                 orchestration: DockerCompose,
                 image_non_root: false,
-                interpolation_inputs: &[],
+                literal_service: Some(&service),
             },
         )
         .findings;
@@ -537,7 +561,7 @@ mod tests {
                     admission: &admission,
                     orchestration: mode,
                     image_non_root: false,
-                    interpolation_inputs: &[],
+                    literal_service: Some(service),
                 },
             )
             .findings
@@ -592,7 +616,7 @@ mod host_exception_tests {
                         admission: &admission,
                         orchestration: super::super::StackOrchestrationMode::DockerCompose,
                         image_non_root: false,
-                        interpolation_inputs: &[],
+                        literal_service: Some(&service),
                     },
                 );
                 let cgroup = assessment
@@ -629,7 +653,7 @@ mod host_exception_tests {
             "security_opt": ["no-new-privileges:true"],
             "network_mode": "host"
         });
-        let assess = |admission: &WorkloadAdmission, inputs: &[String]| {
+        let assess = |admission: &WorkloadAdmission, literal_service: Option<&Value>| {
             evaluate(
                 "api",
                 &service,
@@ -639,11 +663,11 @@ mod host_exception_tests {
                     admission,
                     orchestration: super::super::StackOrchestrationMode::DockerCompose,
                     image_non_root: false,
-                    interpolation_inputs: inputs,
+                    literal_service,
                 },
             )
         };
-        let request = assess(&admission, &[]).requests.remove(0);
+        let request = assess(&admission, Some(&service)).requests.remove(0);
         admission.allowances.push(LimitAllowance {
             metric: request.metric,
             maximum: None,
@@ -651,10 +675,12 @@ mod host_exception_tests {
             expires_at: None,
             host_request: Some(request),
         });
-        assert!(assess(&admission, &[]).findings.is_empty());
+        assert!(assess(&admission, Some(&service)).findings.is_empty());
+        let mut interpolated = service.clone();
+        interpolated["image"] = json!("example.invalid/${PATH_SEGMENT}/app@sha256:example");
         for mode in [PolicyMode::Evaluate, PolicyMode::Enforced] {
             admission.policy.mode = mode;
-            let assessment = assess(&admission, &["PATH_SEGMENT=privatefixture".into()]);
+            let assessment = assess(&admission, Some(&interpolated));
             assert!(assessment.requests.is_empty());
             assert!(!assessment.used_exception);
             assert!(
@@ -684,7 +710,7 @@ mod host_exception_tests {
                     admission,
                     orchestration: super::super::StackOrchestrationMode::DockerCompose,
                     image_non_root: false,
-                    interpolation_inputs: &[],
+                    literal_service: Some(service),
                 },
             )
         };
@@ -736,7 +762,7 @@ mod host_exception_tests {
                     admission,
                     orchestration: super::super::StackOrchestrationMode::DockerCompose,
                     image_non_root: false,
-                    interpolation_inputs: &[],
+                    literal_service: Some(service),
                 },
             )
         };

@@ -54,21 +54,6 @@ pub(crate) async fn swarm_snapshot(
     })
 }
 
-pub(crate) async fn compose_container_ids(
-    pool: &PgPool,
-    platform_id: Uuid,
-    project: &str,
-) -> Result<Vec<String>, StackError> {
-    sqlx::query_scalar(
-            "SELECT dockercontainerid FROM containers WHERE platformid=$1 AND stack=$2 AND NOT isswarmtask ORDER BY dockercontainerid",
-        )
-        .bind(platform_id)
-        .bind(project)
-        .fetch_all(pool)
-        .await
-        .map_err(storage)
-}
-
 pub(crate) async fn compose_state_container_ids(
     pool: &PgPool,
     platform_id: Uuid,
@@ -92,21 +77,6 @@ pub(crate) async fn compose_state_container_ids(
         ));
     }
     Ok(ids)
-}
-
-pub(crate) async fn swarm_service_ids(
-    pool: &PgPool,
-    platform_id: Uuid,
-    project: &str,
-) -> Result<Vec<String>, StackError> {
-    sqlx::query_scalar(
-            "SELECT dockerserviceid FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 AND NOT isstale ORDER BY dockerserviceid",
-        )
-        .bind(platform_id)
-        .bind(project)
-        .fetch_all(pool)
-        .await
-        .map_err(storage)
 }
 
 pub(crate) async fn import_platform(

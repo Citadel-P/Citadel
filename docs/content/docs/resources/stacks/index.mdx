@@ -211,3 +211,5 @@ Compose uses the staged working directory and private registry configuration.
 This reduces accidental secret inheritance; it does not sandbox shell commands.
 
 Keep Compose includes, environment files, build contexts, and Dockerfiles within the staged project. Use a Build Project for advanced build options and reference the resulting image from the Stack.
+
+Stack deletion checks Docker ownership before removing containers or Swarm services. Networks without a verifiable Stack owner and Swarm configs and secrets remain in Docker.

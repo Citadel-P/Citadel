@@ -28,7 +28,7 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         kind: ResourceType::Deployment,
         id,
     };
-    let request = HostRequest {
+    let mut request = HostRequest {
         metric: ExceptionKind::HostNetwork,
         service: None,
         access: "Host networking".into(),
@@ -37,6 +37,9 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         checked_commit: None,
         checked_definition: None,
     };
+    request.checked_definition = Some(sqlx::query_scalar(
+        "SELECT encode(sha256(convert_to(spec::jsonb::text,'UTF8')),'hex') FROM deployments WHERE id=$1",
+    ).bind(id).fetch_one(&pool).await.unwrap());
     let grant = || ExceptionChange::Grant {
         allowance: LimitAllowance {
             metric: request.metric,
@@ -60,6 +63,21 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         .unwrap();
     assert_eq!(observed.unevaluated, 0);
     assert_eq!(observed.items[0].resource_id, id);
+    sqlx::query("UPDATE deployments SET spec='{\"command\":\"new definition\"}' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.host_requests(target).await.unwrap().is_empty());
+    assert!(matches!(
+        store.change_exception(target, actor, 0, grant()).await,
+        Err(PolicyError::Invalid(_))
+    ));
+    sqlx::query("UPDATE deployments SET spec='{}' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
     store
         .change_exception(target, actor, 0, grant())
         .await

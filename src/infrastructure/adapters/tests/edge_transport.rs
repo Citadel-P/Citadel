@@ -944,6 +944,20 @@ async fn verify_node_local_resources(
         started.timestamp_micros()
     );
     assert_eq!(total, "1");
+    sqlx::query("UPDATE swarmnodeprojections SET isstale=true WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).execute(pool).await.unwrap();
+    store
+        .persist_resource(session, &package_result(4, 3))
+        .await
+        .unwrap();
+    let total: String = sqlx::query_scalar("SELECT hostupdates->>'total' FROM swarmnoderuntimeprojectionstates WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).fetch_one(pool).await.unwrap();
+    assert_eq!(
+        total, "3",
+        "a transient manager outage cannot drop a worker's package sample"
+    );
+    sqlx::query("UPDATE swarmnodeprojections SET isstale=false WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).execute(pool).await.unwrap();
 }
 
 #[tokio::test]

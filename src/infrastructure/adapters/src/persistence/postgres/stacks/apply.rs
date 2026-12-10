@@ -102,8 +102,10 @@ impl PostgresStackRepository {
                 let restored =
                     StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
                 if restored != spec || platform_id != current_platform {
-                    crate::persistence::postgres::platforms::security::clear_stack_host_requests(
-                        &mut tx, id,
+                    crate::persistence::postgres::platforms::security::clear_host_requests(
+                        &mut tx,
+                        citadel_primitives::ResourceType::Stack,
+                        id,
                     )
                     .await
                     .map_err(storage)?;
@@ -185,7 +187,7 @@ impl PostgresStackRepository {
                     id,
                 )
             });
-            if platform_type == citadel_platforms::PlatformKind::DockerSwarm {
+            {
                 sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now()) ON CONFLICT(stackid) DO UPDATE SET platformid=EXCLUDED.platformid,namespace=EXCLUDED.namespace")
                     .bind(id).bind(platform_id).bind(&project_name)
                     .execute(&mut *tx).await.map_err(database_error)?;

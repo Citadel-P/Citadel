@@ -94,19 +94,57 @@ pub(crate) struct StackFindingScope {
     pub message: String,
 }
 
-pub(crate) async fn clear_stack_host_requests(
+pub(crate) async fn clear_host_requests(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    stack: Uuid,
+    kind: citadel_primitives::ResourceType,
+    id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH cleared AS (UPDATE workloadassessments SET hostrequests='[]'::jsonb
-        WHERE stackid=$1 AND hostrequests<>'[]'::jsonb RETURNING platformid)
+        WHERE (CASE WHEN $1 THEN stackid ELSE deploymentid END)=$2
+          AND hostrequests<>'[]'::jsonb RETURNING platformid)
         SELECT pg_notify('citadel_platform_findings',platformid::text) FROM cleared",
     )
-    .bind(stack)
+    .bind(kind == citadel_primitives::ResourceType::Stack)
+    .bind(id)
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+pub(super) async fn host_review_definition<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    target: WorkloadTarget,
+) -> Result<Option<String>, PolicyError> {
+    use citadel_primitives::ResourceType;
+    if target.kind == ResourceType::Deployment {
+        return sqlx::query_scalar(
+            "SELECT encode(sha256(convert_to(spec::jsonb::text,'UTF8')),'hex')
+            FROM deployments WHERE platformid=$1 AND id=$2",
+        )
+        .bind(target.platform)
+        .bind(target.id)
+        .fetch_optional(db)
+        .await
+        .map_err(storage);
+    }
+    if target.kind != ResourceType::Stack {
+        return Ok(None);
+    }
+    let spec: Option<serde_json::Value> = sqlx::query_scalar(
+        "SELECT r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+         WHERE r.platformid=$1 AND s.id=$2",
+    )
+    .bind(target.platform)
+    .bind(target.id)
+    .fetch_optional(db)
+    .await
+    .map_err(storage)?;
+    spec.map(|spec| {
+        let spec = citadel_stacks::StackSpec::from_storage_value(spec).map_err(storage)?;
+        citadel_stacks::stack_webhook_fingerprint(&spec).map_err(storage)
+    })
+    .transpose()
 }
 
 pub(crate) async fn record_workload_check(
@@ -134,18 +172,20 @@ pub(crate) async fn record_workload_check(
         ResourceType::SwarmService => ("swarmserviceid", "swarmservices"),
         _ => return Err(PolicyError::Invalid("Unsupported workload.")),
     };
-    let request_evidence = if kind == ResourceType::Stack {
-        "(SELECT COALESCE(jsonb_agg(req || jsonb_build_object('checkedDefinition', encode(sha256(convert_to(r.spec::jsonb::text,'UTF8')),'hex')) ORDER BY pos), '[]'::jsonb)
-          FROM jsonb_array_elements($6::jsonb) WITH ORDINALITY AS evidence(req,pos)
-          JOIN stacks s ON s.id=w.id JOIN stackreleases r ON r.id=s.currentstackreleaseid)"
-    } else {
-        "$6"
-    };
     let (findings, requests, checked_services, services) = evidence;
+    let mut requests = requests.to_vec();
+    if !requests.is_empty() {
+        let definition = host_review_definition(pool, WorkloadTarget { platform, kind, id })
+            .await?
+            .ok_or(PolicyError::NotFound)?;
+        for request in &mut requests {
+            request.checked_definition = Some(definition.clone());
+        }
+    }
     // Stack entries use a service/rule key. Preserve the display text and original
     // revision for unchecked siblings, including legacy message-keyed rows.
     let statement = format!("WITH recorded AS (INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests,complete,findingservices)
-        SELECT p.id,w.id,p.policyrevision,$4,$5,({request_evidence}),$7,$9 FROM platforms p JOIN {table} w ON w.platformid=p.id
+        SELECT p.id,w.id,p.policyrevision,$4,$5,$6,$7,$9 FROM platforms p JOIN {table} w ON w.platformid=p.id
         WHERE p.id=$1 AND w.id=$2 AND p.policyrevision=$3
         ON CONFLICT ({column}) DO UPDATE SET platformid=EXCLUDED.platformid,policyrevision=EXCLUDED.policyrevision,
         findingservices=CASE WHEN EXCLUDED.complete OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findingservices ELSE
@@ -230,15 +270,21 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
         target: WorkloadTarget,
     ) -> BoxFuture<'_, Result<Vec<citadel_platforms::security::HostRequest>, PolicyError>> {
         Box::pin(async move {
-            let records = sqlx::query_scalar::<_,Json<Vec<_>>>("SELECT COALESCE(jsonb_agg(req ORDER BY pos), '[]'::jsonb) FROM workloadassessments a
-                LEFT JOIN stacks s ON s.id=a.stackid
-                LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
-                CROSS JOIN LATERAL jsonb_array_elements(a.hostrequests) WITH ORDINALITY AS evidence(req,pos)
+            let definition = host_review_definition(&self.0, target).await?;
+            let Some(definition) = definition else {
+                return Ok(Vec::new());
+            };
+            let records = sqlx::query_scalar::<_,Json<Vec<citadel_platforms::security::HostRequest>>>(
+                "SELECT hostrequests FROM workloadassessments a
                 WHERE a.platformid=$1 AND COALESCE(a.deploymentid,a.stackid,a.swarmserviceid)=$2
-                  AND CASE WHEN a.deploymentid IS NOT NULL THEN 1 WHEN a.stackid IS NOT NULL THEN 2 ELSE 20 END=$3
-                  AND (a.stackid IS NULL OR req->>'checkedDefinition'=encode(sha256(convert_to(r.spec::jsonb::text,'UTF8')),'hex'))")
+                  AND CASE WHEN a.deploymentid IS NOT NULL THEN 1 WHEN a.stackid IS NOT NULL THEN 2 ELSE 20 END=$3")
                 .bind(target.platform).bind(target.id).bind(target.kind as i32).fetch_optional(&self.0).await.map_err(storage)?;
-            Ok(records.map(|v| v.0).unwrap_or_default())
+            Ok(records
+                .map(|v| v.0)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|request| request.checked_definition.as_ref() == Some(&definition))
+                .collect())
         })
     }
     fn limit_exceptions(

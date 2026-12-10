@@ -106,7 +106,7 @@ impl PostgresAlertRepository {
         let mut tx = self.pool.begin().await.map_err(storage)?;
         let row = sqlx::query(r#"
             SELECT h.*,p.name,n.hostname,now() AS evaluatedat,
-                (h.nodeid=COALESCE(p.platformdescriptor->>'nodeID','') OR n.isstale=false) IS TRUE AS currenthost
+                (h.nodeid=COALESCE(p.platformdescriptor->>'nodeID','') OR n.dockernodeid IS NOT NULL) IS TRUE AS currenthost
             FROM hostupdatealertstates h JOIN platforms p ON p.id=h.platformid
             LEFT JOIN swarmnodeprojections n ON n.platformid=h.platformid AND n.dockernodeid=h.nodeid
             WHERE h.id=$1 AND h.dueat<=now() FOR UPDATE OF h SKIP LOCKED"#)

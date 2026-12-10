@@ -267,7 +267,7 @@ async fn persist_host_updates(
               WHERE s.platformid=$1 AND s.dockernodeid=$2
                 AND s.reconciliationstartedat <= $4
                 AND s.hostupdates IS DISTINCT FROM retained_host_updates(s.hostupdates,$3)
-                AND EXISTS (SELECT 1 FROM swarmnodeprojections n WHERE n.platformid=$1 AND n.dockernodeid=$2 AND NOT n.isstale)")
+                AND EXISTS (SELECT 1 FROM swarmnodeprojections n WHERE n.platformid=$1 AND n.dockernodeid=$2)")
             .bind(platform).bind(node).bind(incoming).bind(snapshot.observed_at)
             .execute(&mut **tx).await.map_err(storage)?
     } else {

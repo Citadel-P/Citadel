@@ -569,13 +569,13 @@ test ! -f "$root/fail"
 #[tokio::test]
 async fn compose_rechecks_only_required_grants_after_shutdown() {
     use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode};
-    for granted_service in ["db", "web"] {
+    for (granted_service, is_git) in [("db", false), ("web", false), ("web", true)] {
         let fixture = Fixture::new(
             r#"
 root=$(dirname "$0")
 case " $* " in
-  *' config --format json '*) cat "$root/rendered";;
-  *' down '*) touch "$root/down"; sleep 4;;
+  *' config --no-interpolate --format json '*|*' config --format json '*) cat "$root/rendered";;
+  *' rm --stop --force '*) touch "$root/remove"; sleep 4;;
   *' up '*) touch "$root/up";;
 esac
 "#,
@@ -586,7 +586,7 @@ esac
         runtime.admission.review_key = Some(uuid::Uuid::now_v7());
         let image = format!("example@sha256:{}", "a".repeat(64));
         let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "cgroup":"private", "security_opt":["no-new-privileges:true"]});
-        let request = runtime
+        let mut request = runtime
             .admission
             .host_request(
                 ExceptionKind::HostNetwork,
@@ -597,6 +597,8 @@ esac
                 false,
             )
             .unwrap();
+        request.checked_definition = Some("a".repeat(64));
+        request.checked_commit = is_git.then(|| "b".repeat(40));
         runtime.admission.allowances = vec![LimitAllowance {
             metric: ExceptionKind::HostNetwork,
             maximum: None,
@@ -610,9 +612,15 @@ esac
         let rendered = serde_json::json!({"services":{"web":service}});
         std::fs::write(fixture.0.join("rendered"), rendered.to_string()).unwrap();
         let result = runtime
-            .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
+            .apply(
+                &stack_source(),
+                &["LOG_LEVEL=2".into()],
+                None,
+                &CancellationToken::new(),
+                None,
+            )
             .await;
-        assert!(fixture.0.join("down").exists(), "{result:?}");
+        assert!(fixture.0.join("remove").exists(), "{result:?}");
         if granted_service == "web" {
             assert!(result.unwrap_err().to_string().contains("expired"));
             assert!(!fixture.0.join("up").exists());

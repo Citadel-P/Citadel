@@ -28,8 +28,10 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .bind(platform).bind(format!("scope-{platform}")).bind(format!("unix:///tmp/{platform}.sock")).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid) VALUES($1,$2,$3,'WebEditor','{}','{}',$4)")
         .bind(stack).bind(format!("scope-{stack}")).bind(actor).bind(release).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,'{}',$4,'Healthy','1')")
-        .bind(release).bind(actor).bind(platform).bind(stack).execute(&pool).await.unwrap();
+    let source = serde_json::json!({"$type":"WebEditor", "ComposeFile":"services: {}",
+        "BuildImageBindings":[{"ServiceName":"api","BuildProjectId":Uuid::now_v7()}]});
+    sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,$5,$4,'Healthy','1')")
+        .bind(release).bind(actor).bind(platform).bind(stack).bind(&source).execute(&pool).await.unwrap();
     let started = chrono::Utc::now();
     let findings: Vec<String> = vec!["api finding".into(), "worker finding".into()];
     let services = BTreeMap::from([
@@ -114,15 +116,14 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         kind: ResourceType::Stack,
         id: stack,
     };
+    sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec::jsonb,'{BuildImageBindings,0,AppliedAt}',to_jsonb(now())) WHERE id=$1")
+        .bind(release).execute(&pool).await.unwrap();
     assert_eq!(
         store.host_requests(target).await.unwrap(),
         vec![request.clone()]
     );
-    sqlx::query("UPDATE stackreleases SET spec='{\"command\":\"new definition\"}' WHERE id=$1")
-        .bind(release)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec::jsonb,'{ComposeFile}',to_jsonb('services: {new: {image: nginx}}'::text)) WHERE id=$1")
+        .bind(release).execute(&pool).await.unwrap();
     assert!(store.host_requests(target).await.unwrap().is_empty());
     let old_request = citadel_platforms::security::ExceptionChange::Grant {
         allowance: citadel_platforms::security::LimitAllowance {

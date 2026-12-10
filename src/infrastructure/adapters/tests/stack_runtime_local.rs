@@ -245,6 +245,67 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
 
 #[tokio::test]
 #[ignore = "requires the disposable workload database fixture"]
+async fn local_compose_delete_requires_live_ownership_before_sending_mutations() {
+    use axum::{Json, Router, routing::get};
+    let fixture = Fixture::new("Docker").await;
+    let project = fixture.project_name.clone();
+    let mutations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let unexpected = mutations.clone();
+    let docker = Router::new()
+        .route(
+            "/version",
+            get(|| async { Json(serde_json::json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})) }),
+        )
+        .route(
+            "/v1.49/containers/json",
+            get(move || {
+                let project = project.clone();
+                async move {
+                    Json(serde_json::json!([{
+                        "Id":"fixture-container",
+                        "Names":["/fixture"],
+                        "Labels": {
+                            "com.docker.compose.project":project,
+                            "com.citadel.stack-id": Uuid::now_v7()
+                        }
+                    }]))
+                }
+            }),
+        )
+        .fallback(move || {
+            unexpected.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, docker).await.unwrap() });
+    let docker = DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
+    let router = StackRuntimeRouter::new(fixture.pool.clone(), docker, None);
+    let result = router
+        .delete(
+            &StackDeletionClaim {
+                stack_id: fixture.stack_id,
+                platform_id: fixture.platform_id,
+                platform_offline: false,
+                project_name: fixture.project_name.clone(),
+                platform_type: citadel_platforms::PlatformKind::Docker,
+            },
+            &fixture.cancellation,
+        )
+        .await;
+    assert!(
+        matches!(result, Err(citadel_stacks::StackError::Conflict(_))),
+        "{result:?}"
+    );
+    assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    server.abort();
+    fixture.dispose().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable workload database fixture"]
 async fn edge_compose_snapshot_requests_only_the_project_including_stopped_containers() {
     use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
     use citadel_contracts::citadel::{
@@ -293,6 +354,43 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
         },
     );
     assert!(snapshot.unwrap().containers.is_empty());
+    let claim = StackDeletionClaim {
+        stack_id: fixture.stack_id,
+        platform_id: fixture.platform_id,
+        platform_offline: false,
+        project_name: fixture.project_name.clone(),
+        platform_type: citadel_platforms::PlatformKind::Docker,
+    };
+    let (result, ()) = tokio::join!(router.delete(&claim, &fixture.cancellation), async {
+        let envelope = tokio::time::timeout(Duration::from_secs(5), outbound.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let Some(core_envelope::Body::Command(command)) = envelope.body else {
+            panic!("expected the ownership lookup");
+        };
+        assert_eq!(command.kind(), EdgeCommandKind::ContainerList);
+        let mut response = ListContainersResponse::default();
+        let container = response
+            .containers
+            .entry("fixture-container".into())
+            .or_default();
+        container.id = "fixture-container".into();
+        container.labels = [("com.citadel.stack-id".into(), Uuid::now_v7().to_string())].into();
+        let id = Uuid::parse_str(&envelope.command_id).unwrap();
+        session.output(id, response.encode_to_vec());
+        session.complete(id, true);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), outbound.recv())
+                .await
+                .is_err()
+        );
+    });
+    assert!(matches!(
+        result,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+
     fixture.dispose().await;
 }
 

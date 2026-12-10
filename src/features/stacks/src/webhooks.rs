@@ -173,17 +173,54 @@ impl StackService {
             .branch_head(*repository, branch, &self.shutdown)
             .await
         {
-            Ok(Some(head)) => Ok(
+            Ok(Some(head)) => {
                 if self
                     .store
                     .settle_redundant_webhook(job.id, &head, expected_version)
                     .await?
                 {
-                    WebhookRevision::Settled
-                } else {
-                    WebhookRevision::Pinned(head)
-                },
-            ),
+                    return Ok(WebhookRevision::Settled);
+                }
+                let actor = ActorId::new(Uuid::from_u128(1));
+                let stack = match self.store.get_authorized(actor, true, job.stack_id).await {
+                    Ok(stack) => stack,
+                    Err(StackError::NotFound) => {
+                        self.store.discard_webhook(job.id).await?;
+                        return Ok(WebhookRevision::Settled);
+                    }
+                    Err(error) => return Err(error),
+                };
+                if stack.row_version == expected_version
+                    && let (
+                        Some(
+                            spec @ StackSpec::Git {
+                                webhook: Some(config),
+                                ..
+                            },
+                        ),
+                        Some(source),
+                        Some(applied),
+                    ) = (
+                        stack.spec.as_ref(),
+                        stack.source.as_ref(),
+                        stack.last_applied_git_commit.as_deref(),
+                    )
+                    && !config.force_deploy
+                    && source.git_repository_id == Some(*repository)
+                    && source.branch.as_deref() == Some(branch.as_str())
+                    && source.resolved_commit_sha.eq_ignore_ascii_case(applied)
+                    && materializer
+                        .no_relevant_webhook_changes(spec, source, &head, &self.shutdown)
+                        .await
+                    && self
+                        .store
+                        .settle_redundant_webhook(job.id, applied, expected_version)
+                        .await?
+                {
+                    return Ok(WebhookRevision::Settled);
+                }
+                Ok(WebhookRevision::Pinned(head))
+            }
             Ok(None) => Ok(WebhookRevision::Unpinned),
             Err(error) => {
                 self.store.defer_webhook(job.id, &error.to_string()).await?;

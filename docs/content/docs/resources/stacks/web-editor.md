@@ -203,7 +203,7 @@ The command path is relative to the run directory. Keep commands idempotent; the
 
 ## Destroy Before Deploy
 
-The **Destroy** option runs `docker compose down` before redeploying the stack.
+The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks.
 
 This option is available only for Docker Standalone Stacks. Enable it when the
 application requires a full shutdown before deployment and you accept the

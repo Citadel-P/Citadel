@@ -188,8 +188,6 @@ impl LocalStackApply {
                 let (updated, selected) = environment::repository_inputs(&files).await?;
                 environment::inputs(&selected)?;
                 contents = updated + &environment::inputs(configured_entries)?.0;
-                entries = selected;
-                entries.extend_from_slice(configured_entries);
             }
             tokio::fs::write(&generated_env, contents)
                 .await
@@ -218,7 +216,6 @@ impl LocalStackApply {
                     config,
                     &working_directory,
                     environment,
-                    &entries,
                     cancellation,
                 )
                 .await?;
@@ -247,7 +244,6 @@ impl LocalStackApply {
                     config,
                     &working_directory,
                     environment,
-                    &entries,
                     cancellation,
                 )
                 .await?;
@@ -385,27 +381,29 @@ impl LocalStackApply {
                 })
             } else {
                 if self.destroy_before_deploy && self.service_names.is_empty() {
-                    let down = compose_args(
+                    // Remove the project containers while retaining networks whose
+                    // ownership Compose cannot prove before a project-wide down.
+                    let remove = compose_args(
                         &compose_paths,
                         labels_override.as_deref(),
                         &env_paths,
                         &self.project_name,
-                        &["down"],
+                        &["rm", "--stop", "--force"],
                     );
-                    let mut down = down;
-                    prepend_docker_config(&mut down, docker_config.as_deref());
+                    let mut remove = remove;
+                    prepend_docker_config(&mut remove, docker_config.as_deref());
                     self.check_admission_deadlines(compose_deadline)?;
-                    let down_result = run_process(
+                    let remove_result = run_process(
                         &self.docker,
-                        &down,
+                        &remove,
                         &working_directory,
                         environment,
                         cancellation,
                         progress,
                     )
                     .await?;
-                    let status = down_result.status;
-                    append_messages_bounded(&mut messages, down_result.messages);
+                    let status = remove_result.status;
+                    append_messages_bounded(&mut messages, remove_result.messages);
                     if status != StackReleaseStatus::Healthy {
                         return Ok(StackRuntimeResult { status, messages });
                     }

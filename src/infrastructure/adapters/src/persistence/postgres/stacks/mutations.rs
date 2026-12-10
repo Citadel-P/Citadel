@@ -218,8 +218,10 @@ impl PostgresStackRepository {
                     .map_err(storage)?;
             }
             if old_platform == new_platform && old_spec != *spec {
-                crate::persistence::postgres::platforms::security::clear_stack_host_requests(
-                    &mut tx, id,
+                crate::persistence::postgres::platforms::security::clear_host_requests(
+                    &mut tx,
+                    citadel_primitives::ResourceType::Stack,
+                    id,
                 )
                 .await
                 .map_err(storage)?;
@@ -379,8 +381,10 @@ impl PostgresStackRepository {
                 spec.common_mut().project_name = Some(normalize_project_name(&old_name, id));
                 sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
                     .bind(id).bind(spec.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
-                crate::persistence::postgres::platforms::security::clear_stack_host_requests(
-                    &mut tx, id,
+                crate::persistence::postgres::platforms::security::clear_host_requests(
+                    &mut tx,
+                    citadel_primitives::ResourceType::Stack,
+                    id,
                 )
                 .await
                 .map_err(storage)?;

@@ -22,7 +22,8 @@ impl PostgresStackRepository {
         }
         let fingerprint = stack_webhook_fingerprint(expected_spec)?;
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let row = sqlx::query("SELECT s.currentstackreleaseid,s.lastappliedgitcommitsha,r.spec,r.status FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+        let row = sqlx::query("SELECT s.currentstackreleaseid,s.lastappliedgitcommitsha,r.spec,r.status,
+            EXISTS (SELECT 1 FROM stackwebhookdeployqueue q WHERE q.stackid=s.id AND q.status='Checking') AS branch_check_active FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
             .bind(expected.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
         let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
         if row
@@ -39,6 +40,9 @@ impl PostgresStackRepository {
             row.try_get("lastappliedgitcommitsha").map_err(storage)?;
         // An in-flight Apply can replace the installed commit before this push is claimed.
         if row.try_get::<&str, _>("status").map_err(storage)? != "Applying"
+            && !row
+                .try_get::<bool, _>("branch_check_active")
+                .map_err(storage)?
             && commit
                 .zip(applied_commit.as_deref())
                 .is_some_and(|(commit, applied)| commit.eq_ignore_ascii_case(applied))
@@ -358,6 +362,8 @@ pub(super) fn ready(
 ) -> BoxFuture<'_, Result<Vec<StackWebhookJob>, StackError>> {
     Box::pin(async move {
         sqlx::query("SELECT q.id,q.stackid,q.gitrepositoryid,q.branch,q.dispatchedcommitsha IS NULL AND q.resolvedcommitsha IS NULL unresolved FROM stackwebhookdeployqueue q JOIN stacks s ON s.id=q.stackid
+            JOIN stackreleases r ON r.id=s.currentstackreleaseid
+            JOIN platforms p ON p.id=r.platformid AND p.status='Online'
             WHERE (q.status='Checking' OR (q.status='Queued' AND NOT EXISTS (
                 SELECT 1 FROM stackwebhookdeployqueue active WHERE active.stackid=q.stackid AND active.status='Checking'
             ))) AND q.availableat<=now() AND s.controlstate='Idle' ORDER BY q.availableat,q.queuedat,q.id LIMIT $1")

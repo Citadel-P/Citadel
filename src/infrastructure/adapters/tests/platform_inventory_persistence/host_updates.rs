@@ -117,6 +117,18 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
     assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
 
     store.mark_swarm_stale(platform, Utc::now()).await.unwrap();
+    for count in [0_i64, 3] {
+        // This is a new, authenticated sample from a node whose last manager view is stale.
+        sqlx::query("UPDATE hostupdatealertstates SET securitycount=$2,dueat=now() WHERE platformid=$1 AND nodeid='node-2'")
+            .bind(platform).bind(count).execute(&pool).await.unwrap();
+        evaluate(&alerts).await;
+        assert_eq!(
+            open_hosts(&pool, platform, SECURITY)
+                .await
+                .contains(&"node-2".into()),
+            count > 0
+        );
+    }
     sqlx::query("UPDATE hostupdatealertstates SET refreshedat=now()-interval '12 hours',dueat=now() WHERE platformid=$1 AND nodeid='node-2'")
         .bind(platform).execute(&pool).await.unwrap();
     evaluate(&alerts).await;
@@ -139,7 +151,7 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
             .await
             .unwrap();
     assert_eq!(remaining, ["node-1"]);
-    let reason: String = sqlx::query_scalar("SELECT resolutionnote FROM alertevents WHERE resourceid=$1 AND info->>'DockerNodeId'='node-2' AND type=$2")
+    let reason: String = sqlx::query_scalar("SELECT resolutionnote FROM alertevents WHERE resourceid=$1 AND info->>'DockerNodeId'='node-2' AND type=$2 ORDER BY createdat DESC LIMIT 1")
         .bind(platform).bind(SECURITY).fetch_one(&pool).await.unwrap();
     assert_eq!(reason, "Node removed from Swarm.");
 }

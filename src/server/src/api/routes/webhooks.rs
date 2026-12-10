@@ -911,7 +911,7 @@ async fn receive_stack_webhook(
     {
         return Ok(WebhookDispatch::noop("Branch mismatch"));
     }
-    let mut commit = payload
+    let commit = payload
         .get("after")
         .or_else(|| payload.get("checkout_sha"))
         .or_else(|| payload.get("commitSha"))
@@ -939,39 +939,6 @@ async fn receive_stack_webhook(
             {
                 return Ok(WebhookDispatch::noop("No relevant path changes"));
             }
-        } else if stack.status != citadel_stacks::StackReleaseStatus::Applying
-            && let Some(applied_sha) = stack.last_applied_git_commit.as_deref()
-            && applied_sha.eq_ignore_ascii_case(&source.resolved_commit_sha)
-        {
-            let cancellation = CancellationToken::new();
-            let head = state
-                .git
-                .synchronize_commit(SYSTEM_ACTOR_ID, *git_repo_id, branch, &cancellation)
-                .await
-                .map_err(|_| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Repository synchronization failed.",
-                    )
-                })?;
-            if head.eq_ignore_ascii_case(applied_sha) {
-                return Ok(WebhookDispatch::noop("No new commit"));
-            }
-            if let Ok(changes) = state
-                .git
-                .compare(*git_repo_id, applied_sha, &head, &cancellation)
-                .await
-                && !changes.is_truncated
-                && !changes.files.iter().any(|file| {
-                    stack_git_path_matches(stack.spec.as_ref().unwrap(), source, &file.path)
-                        || file.previous_path.as_deref().is_some_and(|path| {
-                            stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path)
-                        })
-                })
-            {
-                return Ok(WebhookDispatch::noop("No relevant path changes"));
-            }
-            commit = Some(head);
         }
     }
     if *update_behavior == StackUpdateBehavior::Notify {
