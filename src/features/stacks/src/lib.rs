@@ -27,7 +27,7 @@ pub use model::{
     StackBuildImageBinding, StackCommand, StackDeletionClaim, StackDrift, StackDriftContext,
     StackDriftMode, StackDriftMonitorFailure, StackDriftMonitorResult, StackDriftPolicy,
     StackDriftReport, StackError, StackImportClaim, StackImportKind, StackOperationClaim,
-    StackOrchestrationMode, StackProgressItem, StackReconciliationAction,
+    StackOrchestrationMode, StackPolicyRule, StackProgressItem, StackReconciliationAction,
     StackReconciliationActionType, StackReconciliationResult, StackReconciliationStatus,
     StackRelease, StackReleaseSource, StackReleaseStatus, StackRuntimeContainer,
     StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot, StackSource, StackSourceFile,

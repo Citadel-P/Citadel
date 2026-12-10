@@ -388,6 +388,7 @@ impl AgentStackService for MutationFixture {
         Ok(Response::new(Box::pin(futures_util::stream::iter([Ok(
             StackApplyResponse {
                 policy_service: None,
+                policy_rule_json: None,
                 host_request_json: None,
                 r#type: StackApplyEventType::CommandCompleted as i32,
                 message: Some("done".to_owned()),
@@ -808,6 +809,7 @@ fn deployment_command() -> RuntimeDeploymentCommand {
     RuntimeDeploymentCommand {
         admission_deadline_ms: None,
         no_new_privileges: false,
+        private_cgroup_namespace: false,
         deployment_id: uuid::Uuid::now_v7(),
         name: "web".to_owned(),
         image_id: "sha256:image".to_owned(),

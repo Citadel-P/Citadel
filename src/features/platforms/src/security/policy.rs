@@ -209,28 +209,63 @@ impl WorkloadPolicy {
             ),
         ] {
             let Some(maximum) = maximum else { continue };
-            let reason = match (supported, actual) {
-                (Some(false), _) => format!(
-                    "The target reports that it cannot enforce a {resource} limit. Select a target that supports this limit."
-                ),
-                (None, _) if support.is_some() => format!(
-                    "Citadel could not verify {resource} limit support on the target. Check the target daemon and workload placement."
-                ),
-                (_, Some(value)) if value > maximum => format!(
-                    "The {resource} hard limit is {}. Reduce it to {} or less.",
-                    format_limit(value),
-                    format_limit(maximum)
-                ),
-                (_, Some(value)) if value > 0 => continue,
-                _ => format!(
-                    "The workload has no positive {resource} hard limit. Set one at or below {}.",
-                    format_limit(maximum)
-                ),
-            };
-            findings.push(reason);
+            if let Some(reason) = hard_limit_finding(
+                resource,
+                maximum,
+                actual,
+                supported,
+                support.is_some(),
+                format_limit,
+            ) {
+                findings.push(reason);
+            }
         }
         findings
     }
+}
+
+pub fn cpu_limit_finding(
+    maximum: i64,
+    actual: Option<i64>,
+    supported: Option<bool>,
+) -> Option<String> {
+    hard_limit_finding("CPU", maximum, actual, supported, true, cpu_limit)
+}
+
+pub fn memory_limit_finding(
+    maximum: i64,
+    actual: Option<i64>,
+    supported: Option<bool>,
+) -> Option<String> {
+    hard_limit_finding("memory", maximum, actual, supported, true, memory_limit)
+}
+
+fn hard_limit_finding(
+    resource: &str,
+    maximum: i64,
+    actual: Option<i64>,
+    supported: Option<bool>,
+    check_support: bool,
+    format_limit: fn(i64) -> String,
+) -> Option<String> {
+    Some(match (supported, actual) {
+        (Some(false), _) => format!(
+            "The target reports that it cannot enforce a {resource} limit. Select a target that supports this limit."
+        ),
+        (None, _) if check_support => format!(
+            "Citadel could not verify {resource} limit support on the target. Check the target daemon and workload placement."
+        ),
+        (_, Some(value)) if value > maximum => format!(
+            "The {resource} hard limit is {}. Reduce it to {} or less.",
+            format_limit(value),
+            format_limit(maximum)
+        ),
+        (_, Some(value)) if value > 0 => return None,
+        _ => format!(
+            "The workload has no positive {resource} hard limit. Set one at or below {}.",
+            format_limit(maximum)
+        ),
+    })
 }
 
 fn cpu_limit(nanos: i64) -> String {

@@ -34,7 +34,8 @@
            LEAST(w.oldest,r.oldest) AS policyrevision,
            LEAST(w.oldest,r.oldest) <> GREATEST(w.newest,r.newest) AS mixed_revisions,
            GREATEST(CASE WHEN cardinality(v.findings)>0 THEN v.evaluatedat END,r.evaluatedat) AS evaluatedat,v.complete,
-           ARRAY(SELECT DISTINCT reason FROM unnest(v.findings || r.findings) AS reason ORDER BY reason LIMIT 64) AS findings
+           ARRAY(SELECT COALESCE(v.findingservices->key->>'message',key) AS reason FROM unnest(v.findings) AS key
+                 UNION SELECT unnest(r.findings) ORDER BY reason LIMIT 64) AS findings
     FROM visible v LEFT JOIN runtime_findings r ON r.kind=v.kind AND r.id=v.id
     CROSS JOIN LATERAL (
         SELECT min(revision) AS oldest, max(revision) AS newest

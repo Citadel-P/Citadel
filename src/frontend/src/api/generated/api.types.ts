@@ -3236,10 +3236,17 @@ export interface DashboardFleetPage {
 
 export interface DashboardFleetReason {
   code: string;
+  /** The value currently deployed, such as the running image digest or current commit. */
+  currentEvidence?: string | null;
+  /** The newer value that raised the reason, such as an available image digest or remote commit. */
   evidence?: string | null;
+  /** The image reference that an image update concerns. */
+  image?: string | null;
   observedAt?: string | null;
   /** @format int64 */
   occurrences: number;
+  /** The Stack service that uses the image. */
+  service?: string | null;
   /** @format uuid */
   target?: string | null;
 }

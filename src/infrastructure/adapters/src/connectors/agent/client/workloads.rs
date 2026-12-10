@@ -118,6 +118,7 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
     ApplyDeploymentRequest {
         admission_deadline_ms: command.admission_deadline_ms,
         no_new_privileges: command.no_new_privileges,
+        private_cgroup_namespace: command.private_cgroup_namespace,
         image_id: command.image_id.clone(),
         name: command.name.clone(),
         spec: Some(ProtoDeploymentSpec {
@@ -171,6 +172,7 @@ where
             {
                 messages.push(citadel_stacks::StackProgressItem {
                     service: None,
+                    policy_rule: None,
                     host_request: Some(request),
                     event_type: citadel_stacks::StackApplyEventType::PolicyFinding,
                     message: None,
@@ -215,6 +217,11 @@ where
         }
         let message = citadel_stacks::StackProgressItem {
             service: item.policy_service.filter(|name| name.len() <= 255),
+            policy_rule: item
+                .policy_rule_json
+                .as_deref()
+                .filter(|value| value.len() <= 512)
+                .and_then(|value| serde_json::from_str(value).ok()),
             host_request: None,
             event_type,
             message: item.message,

@@ -1328,6 +1328,12 @@ async fn remove_absent_swarm_resources(
             .await
             .map_err(storage)?;
     }
+    crate::persistence::postgres::alerts::host_updates::retire_departed_nodes(
+        transaction,
+        platform_id,
+    )
+    .await
+    .map_err(storage)?;
     Ok(())
 }
 

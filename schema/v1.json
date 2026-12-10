@@ -7599,7 +7599,22 @@
           "code": {
             "type": "string"
           },
+          "currentEvidence": {
+            "description": "The value currently deployed, such as the running image digest or current commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "evidence": {
+            "description": "The newer value that raised the reason, such as an available image digest or remote commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "The image reference that an image update concerns.",
             "type": [
               "string",
               "null"
@@ -7614,6 +7629,13 @@
           "occurrences": {
             "format": "int64",
             "type": "integer"
+          },
+          "service": {
+            "description": "The Stack service that uses the image.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "target": {
             "format": "uuid",

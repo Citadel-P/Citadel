@@ -337,6 +337,7 @@ impl LocalStackApply {
                     Err(_) => {
                         let item = StackProgressItem {
                             service: None,
+                            policy_rule: None,
                             host_request: None,
                             event_type: StackApplyEventType::StdErr,
                             message: Some("Swarm deployment timed out after 5 minutes.".into()),
@@ -610,6 +611,7 @@ pub(crate) async fn run_stack_commands(
     {
         let item = StackProgressItem {
             service: None,
+            policy_rule: None,
             host_request: None,
             event_type: StackApplyEventType::StdErr,
             message: Some(format!("Command path '{}' does not exist.", command.path)),
@@ -697,6 +699,7 @@ async fn report_assessment(
     for request in assessment.requests.into_iter().take(64) {
         messages.push(StackProgressItem {
             service: None,
+            policy_rule: None,
             host_request: Some(request),
             event_type: StackApplyEventType::PolicyFinding,
             message: None,
@@ -705,12 +708,14 @@ async fn report_assessment(
             severity: None,
         });
     }
-    for message in items {
+    for finding in items {
+        let message = finding
+            .as_ref()
+            .and_then(|(service, rule)| rule.message(service));
+        let (service, policy_rule) = finding.unzip();
         let item = StackProgressItem {
-            service: message
-                .as_ref()
-                .and_then(|reason| assessment.services.get(reason))
-                .cloned(),
+            service,
+            policy_rule,
             host_request: None,
             event_type: StackApplyEventType::PolicyFinding,
             severity: message.as_ref().map(|_| "warning".to_string()),
@@ -723,8 +728,12 @@ async fn report_assessment(
         }
         messages.push(item);
     }
-    if let Some(reason) = denial {
-        let last = StackProgressItem::completed(StackReleaseStatus::Failed, reason);
+    if let Some((service, rule)) = denial
+        && let Some(reason) = rule.message(&service)
+    {
+        let mut last = StackProgressItem::completed(StackReleaseStatus::Failed, reason);
+        last.service = Some(service);
+        last.policy_rule = Some(rule);
         if let Some(progress) = progress {
             progress.send(last.clone()).await;
         }
@@ -849,6 +858,7 @@ pub(crate) async fn collect_process(
     append_messages_bounded(&mut messages, stderr);
     let completed = StackProgressItem {
         service: None,
+        policy_rule: None,
         host_request: None,
         event_type: StackApplyEventType::CommandCompleted,
         message: None,
@@ -923,6 +933,7 @@ pub(crate) async fn emit_process_line(
     }
     let item = StackProgressItem {
         service: None,
+        policy_rule: None,
         host_request: None,
         event_type,
         message: Some(line.into_owned()),

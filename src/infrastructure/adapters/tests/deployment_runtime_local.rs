@@ -49,6 +49,7 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     let command = RuntimeDeploymentCommand {
         admission_deadline_ms: None,
         no_new_privileges: false,
+        private_cgroup_namespace: false,
         deployment_id,
         name: format!("citadel-rust-deployment-apply-{}", deployment_id.simple()),
         image_id: image,

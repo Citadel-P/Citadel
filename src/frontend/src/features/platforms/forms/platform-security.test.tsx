@@ -113,10 +113,32 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
     expect(card.queryByText('Block privileged execution')).toBeNull();
     expect(card.queryByText('64 MiB per container')).toBeNull();
   } else {
-    expect(card.getByText('Reports configurable rule violations during workload operations.')).toBeVisible();
+    expect(card.getByText(/Built-in safeguards can still block the operation/)).toBeVisible();
     expect(card.getByText('Block privileged execution')).toBeVisible();
     expect(card.getByText('64 MiB per container')).toBeVisible();
   }
+});
+
+it('shows HTTP failure details and removes cached security settings when access is revoked', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  const unavailable = 'The saved workload checks could not be loaded.';
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ detail: unavailable }, { status: 503 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const { queryClient } = renderCitadel(
+    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
+  );
+  expect(await screen.findByText(unavailable)).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Add exception' })).toBeVisible();
+  server.use(http.get(security, () => HttpResponse.json({ type: 'forbidden' }, { status: 403 })));
+  await queryClient.invalidateQueries({ queryKey: ['getPlatformSecurity', { id: 'docker-1' }] });
+  expect(await screen.findByText('You do not have permission to access this resource.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Add exception' })).toBeNull();
 });
 
 it('displays every protection and keeps edits in a discardable draft', async () => {
@@ -164,7 +186,7 @@ it('displays every protection and keeps edits in a discardable draft', async () 
   await user.click(screen.getByRole('radio', { name: 'Strict' }));
   expect(screen.getByRole('switch', { name: 'Require a non-root user' })).toBeChecked();
   expect(screen.getByRole('switch', { name: 'Require a read-only root filesystem' })).toBeChecked();
-  expect(await screen.findByText('Awaiting a full check against the current policy for 2 workloads.')).toBeVisible();
+  expect(await screen.findByText(/2 workloads have no complete check under the current policy/)).toBeVisible();
 });
 
 it("limits resource ceilings to Docker's minimums and the standalone host's capacity", async () => {
@@ -350,7 +372,7 @@ it('counts workloads with policy findings for the Security tab', async () => {
   expect(await screen.findByText('2')).toHaveTextContent('2 workloads with policy findings');
 });
 
-it('labels findings retained from different policy revisions', async () => {
+it('shows which policy was checked and labels capped results', async () => {
   const security = 'http://localhost/api/v1/platforms/:id/security';
   server.use(
     http.get(security, () =>
@@ -369,6 +391,15 @@ it('labels findings retained from different policy revisions', async () => {
             evaluatedAt: '2026-12-01T10:00:00Z',
             reasons: ['API finding', 'Worker finding'],
           },
+          {
+            resourceId: 'old-stack',
+            resourceType: 'Stack',
+            name: 'Old stack',
+            revision: 0,
+            mixedRevisions: false,
+            evaluatedAt: '2026-11-30T10:00:00Z',
+            reasons: Array.from({ length: 64 }, (_, index) => `Recorded finding ${index + 1}`),
+          },
         ],
         unevaluated: 1,
       }),
@@ -377,19 +408,21 @@ it('labels findings retained from different policy revisions', async () => {
   const { user } = renderCitadel(
     <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
   );
-  expect(await screen.findByText('Checked across multiple policy revisions')).toBeVisible();
-  expect(screen.getByText('2 violations')).toBeVisible();
+  expect(await screen.findByText('Some findings come from earlier policy revisions')).toBeVisible();
+  expect(screen.getByText('2 findings')).toBeVisible();
   expect(screen.queryByText('API finding')).toBeNull();
-  const details = screen.getByRole('button', { name: 'Violations for API and worker' });
+  const details = screen.getByRole('button', { name: 'Policy findings for API and worker' });
   await user.click(details);
   expect(details).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('API finding')).toBeVisible();
   expect(screen.getByText('Worker finding')).toBeVisible();
   await user.click(details);
   expect(screen.queryByText('API finding')).toBeNull();
-  expect(screen.getByText('Latest check', { exact: false })).toBeVisible();
-  expect(screen.queryByText('Checked at revision 0')).toBeNull();
-  expect(await screen.findByText('1 workload · Evaluate')).toBeVisible();
+  expect(screen.getAllByText('Latest check', { exact: false })).toHaveLength(2);
+  expect(screen.getByText('Checked under policy revision 0. Current revision is 1.')).toBeVisible();
+  expect(screen.getByText('64 findings shown (reporting limit)')).toBeVisible();
+  expect(screen.getByText(/1 workload has no complete check under the current policy/)).toBeVisible();
+  expect(screen.getByText('2 workloads · Current mode is Evaluate')).toBeVisible();
   const workload = screen.getByRole('link', { name: 'API and worker' });
   expect(workload).toHaveAttribute('href', '/stacks/edit/stack');
   expect(workload).toHaveClass('table-link');

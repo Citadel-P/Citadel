@@ -929,6 +929,7 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     let command = RuntimeDeploymentCommand {
         admission_deadline_ms: None,
             no_new_privileges: false,
+            private_cgroup_namespace: true,
             deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
         spec: serde_json::from_value(serde_json::json!({"image":{"$type":"External","registryId":Uuid::nil(),"imageTag":"nginx"},"networks":["bridge"]})).unwrap(),
     };
@@ -949,6 +950,7 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
                 EdgeCommandKind::DeploymentApplyWithAdmission as i32
             );
             let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
+            assert!(request.private_cgroup_namespace);
             let spec = request.spec.unwrap();
             assert_eq!(
                 spec.labels["com.citadel.deployment-id"],

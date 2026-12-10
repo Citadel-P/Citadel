@@ -19,7 +19,9 @@ BEGIN
     INSERT INTO stacks(id,name,createdbyactorid,driftpolicy,stacksource,stackupdatestate)
     VALUES(stack_id,'web-stack',actor_id,'{}','WebEditor',json_build_object('RecreateStackOnNewImageState',
         json_build_object('AutoUpdateStates',json_build_array(json_build_object('UpdateAvailable',true,'CurrentDigest','old',
-        'RemoteDigest','new','LastCheckedAt',now())))));
+        'RemoteDigest','new','LastCheckedAt',now(),'ServiceName','web','ImageName','nginx:1.27'),
+        json_build_object('UpdateAvailable',true,'CurrentDigest','old-cache','RemoteDigest','new-cache',
+        'LastCheckedAt',now(),'ServiceName','cache','ImageName','redis:7')))));
     INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version)
     VALUES(release_id,stack_id,host_id,actor_id,'{}','Healthy','1');
     UPDATE stacks SET currentstackreleaseid=release_id WHERE id=stack_id;

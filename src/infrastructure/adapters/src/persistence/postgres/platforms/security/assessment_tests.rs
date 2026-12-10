@@ -5,6 +5,13 @@ use sqlx::{PgPool, types::Json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+fn scope(service: &str, message: &str) -> super::StackFindingScope {
+    super::StackFindingScope {
+        service: service.into(),
+        message: message.into(),
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable CITADEL_PLATFORM_DATABASE_URL"]
 async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full_check() {
@@ -26,8 +33,8 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
     let started = chrono::Utc::now();
     let findings: Vec<String> = vec!["api finding".into(), "worker finding".into()];
     let services = BTreeMap::from([
-        (findings[0].clone(), Some("api".into())),
-        (findings[1].clone(), Some("worker".into())),
+        (findings[0].clone(), scope("api", "common remedy")),
+        (findings[1].clone(), scope("worker", "common remedy")),
     ]);
     let request = HostRequest {
         metric: ExceptionKind::HostNetwork,
@@ -102,10 +109,10 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
     assert_eq!(report.items.len(), 1);
     assert_eq!(report.items[0].resource_id, stack);
     assert_eq!(report.items[0].revision, 0);
-    assert_eq!(report.items[0].reasons, ["worker finding"]);
+    assert_eq!(report.items[0].reasons, ["common remedy"]);
 
     let api_findings = vec!["new api finding".to_string()];
-    let api_scope = BTreeMap::from([(api_findings[0].clone(), Some("api".into()))]);
+    let api_scope = BTreeMap::from([(api_findings[0].clone(), scope("api", "new api finding"))]);
     for (offset, service, findings) in [
         (2, "api", api_findings.as_slice()),
         (3, "worker", &[]),
@@ -149,7 +156,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
                 assert_eq!(report.items[0].revision, 0);
                 assert_eq!(
                     report.items[0].reasons,
-                    ["new api finding", "worker finding"]
+                    ["common remedy", "new api finding"]
                 );
             }
             3 => {
@@ -160,4 +167,24 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
             _ => assert!(report.items.is_empty()),
         }
     }
+
+    // Existing installations can retain message-keyed evidence until that service is checked.
+    sqlx::query("UPDATE workloadassessments SET findings=ARRAY['legacy warning'],findingservices=$2 WHERE stackid=$1")
+        .bind(stack).bind(serde_json::json!({"legacy warning": "worker"})).execute(&pool).await.unwrap();
+    record_workload_check(
+        &pool,
+        platform,
+        ResourceType::Stack,
+        stack,
+        1,
+        started + chrono::Duration::seconds(5),
+        (&[], &[], Some(&["api".into()]), None),
+    )
+    .await
+    .unwrap();
+    let report = store
+        .findings(platform, citadel_primitives::ActorId::new(actor), true)
+        .await
+        .unwrap();
+    assert_eq!(report.items[0].reasons, ["legacy warning"]);
 }

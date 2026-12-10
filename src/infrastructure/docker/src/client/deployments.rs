@@ -11,6 +11,7 @@ pub struct CreateConfig<'a> {
     pub run_as_uid: Option<u32>,
     pub read_only_root: bool,
     pub no_new_privileges: bool,
+    pub private_cgroup_namespace: bool,
     pub image: &'a str,
     pub labels: std::collections::BTreeMap<String, String>,
     pub command: Option<&'a [String]>,
@@ -68,6 +69,9 @@ impl CreateConfig<'_> {
         if self.read_only_root {
             body["HostConfig"]["ReadonlyRootfs"] = json!(true);
         }
+        if self.private_cgroup_namespace {
+            body["HostConfig"]["CgroupnsMode"] = json!("private");
+        }
         if self.no_new_privileges {
             body["HostConfig"]["SecurityOpt"] = json!(["no-new-privileges:true"]);
         }
@@ -76,11 +80,11 @@ impl CreateConfig<'_> {
 }
 
 impl DockerClient {
-    pub async fn apply_container_config<T: serde::Serialize + ?Sized>(
+    pub async fn apply_container_config(
         &self,
         name: &str,
         image_id: &str,
-        body: &T,
+        body: &serde_json::Value,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeDeploymentResult, DeploymentError> {
         let container_id = tokio::select! {
@@ -89,6 +93,17 @@ impl DockerClient {
             result = self.create_container(name, body) => result,
         }
         .map_err(runtime)?;
+        if body["HostConfig"]["CgroupnsMode"] == "private" {
+            let inspection = self.inspect_container_document(&container_id).await;
+            if !inspection.is_ok_and(|doc| doc["HostConfig"]["CgroupnsMode"] == "private") {
+                if let Err(error) = self.delete_container(&container_id, false, false).await {
+                    tracing::warn!(%error, %container_id, "Could not remove unstarted Deployment container");
+                }
+                return Err(DeploymentError::Validation(
+                    "Docker could not confirm a private cgroup namespace. The container was not started. Check that the target daemon supports private cgroup namespaces.".into()
+                ));
+            }
+        }
         let start_result = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),

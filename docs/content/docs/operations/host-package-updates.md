@@ -98,6 +98,6 @@ For managed Swarm node Agents, use the [per-node socket volume setup](/resources
 
 ## 4. Verify the result in Citadel
 
-Open **Platforms → your Platform → Security → Host updates**. The first check starts automatically. With Platform Write permission, you can also select **Check again** on an online Platform. Allow at least a minute between manual checks.
+Open **Platforms → your Platform → Security → Host updates**. The first check starts automatically. With Platform Write permission, you can also select **Check again** on an online Platform. Requests made during the one-minute cooldown are combined into one check.
 
-Look for **Last successful check** and a current timestamp. Zero available updates with a recent timestamp is a successful check. If the panel still shows **No PackageKit observation**, verify that the process connected to the local Docker socket has the environment setting and can reach the proxy at that exact path. If it shows **Unavailable** after a previous success, check the host's repository access and the logs for `packagekit.service` and `citadel-packagekit-proxy.service`. The previous package list remains visible until another check succeeds.
+Look for **Last successful check** and a current timestamp. Zero available updates with a recent timestamp is a successful check. If the panel still shows **No package check recorded**, verify that the process connected to the local Docker socket has the environment setting and can reach the proxy at that exact path. If it shows **Last known** after a previous success, check the host's repository access and the logs for `packagekit.service` and `citadel-packagekit-proxy.service`. The previous package list remains visible until another check succeeds.

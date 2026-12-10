@@ -50,13 +50,12 @@ pub(crate) async fn wait_for_prior_policy_write(
 async fn require_workload_idle(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     platform: Uuid,
-    workload: Option<Uuid>,
 ) -> Result<(), PolicyError> {
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id AND s.currentstackreleaseid=r.id
-        WHERE r.platformid=$1 AND ($2::uuid IS NULL OR s.id=$2) AND s.controlstate='Processing'
-        AND r.status IN ('Applying','Pending') UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND ($2::uuid IS NULL OR d.id=$2) AND d.controlstate='Processing' AND d.status='Applying')")
-        .bind(platform).bind(workload).fetch_one(&mut **tx).await.map_err(storage)?;
+        WHERE r.platformid=$1 AND s.controlstate='Processing'
+        AND r.status IN ('Applying','Pending') UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND d.controlstate='Processing' AND d.status='Applying')")
+        .bind(platform).fetch_one(&mut **tx).await.map_err(storage)?;
     if busy {
         Err(PolicyError::ApplyingWorkload)
     } else {
@@ -86,6 +85,12 @@ pub(crate) async fn admission_policy(
     Ok((policy_from(&row)?, support))
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct StackFindingScope {
+    pub service: String,
+    pub message: String,
+}
+
 pub(crate) async fn record_workload_check(
     pool: &PgPool,
     platform: Uuid,
@@ -97,7 +102,7 @@ pub(crate) async fn record_workload_check(
         &[String],
         &[citadel_platforms::security::HostRequest],
         Option<&[String]>,
-        Option<&std::collections::BTreeMap<String, Option<String>>>,
+        Option<&std::collections::BTreeMap<String, StackFindingScope>>,
     ),
 ) -> Result<(), PolicyError> {
     use citadel_primitives::ResourceType;
@@ -112,14 +117,14 @@ pub(crate) async fn record_workload_check(
         _ => return Err(PolicyError::Invalid("Unsupported workload.")),
     };
     let (findings, requests, checked_services, services) = evidence;
-    // Fresh findings use the service name directly. Carry a sibling's service and
-    // original revision together when a partial check retains its evidence.
+    // Stack entries use a service/rule key. Preserve the display text and original
+    // revision for unchecked siblings, including legacy message-keyed rows.
     let statement = format!("WITH recorded AS (INSERT INTO workloadassessments(platformid,{column},policyrevision,evaluatedat,findings,hostrequests,complete,findingservices)
         SELECT p.id,w.id,p.policyrevision,$4,$5,$6,$7,$9 FROM platforms p JOIN {table} w ON w.platformid=p.id
         WHERE p.id=$1 AND w.id=$2 AND p.policyrevision=$3
         ON CONFLICT ({column}) DO UPDATE SET platformid=EXCLUDED.platformid,policyrevision=EXCLUDED.policyrevision,
         findingservices=CASE WHEN EXCLUDED.complete OR workloadassessments.platformid<>EXCLUDED.platformid THEN EXCLUDED.findingservices ELSE
-        COALESCE((SELECT jsonb_object_agg(old_reason, jsonb_build_object('service', service, 'revision', COALESCE((scope->>'revision')::bigint, workloadassessments.policyrevision)))
+        COALESCE((SELECT jsonb_object_agg(old_reason, (CASE WHEN jsonb_typeof(scope)='object' THEN scope ELSE '{{}}'::jsonb END) || jsonb_build_object('service', service, 'revision', COALESCE((scope->>'revision')::bigint, workloadassessments.policyrevision)))
                   FROM unnest(workloadassessments.findings) AS old_reason
                   CROSS JOIN LATERAL (SELECT workloadassessments.findingservices->old_reason AS scope) meta
                   CROSS JOIN LATERAL (SELECT COALESCE(scope->>'service',scope->>0) AS service) owner
@@ -145,7 +150,7 @@ pub(crate) async fn record_workload_check(
         .bind(Json(requests))
         .bind(checked_services.is_none())
         .bind(checked_services.unwrap_or_default())
-        .bind(Json(services.cloned().unwrap_or_default()))
+        .bind(Json(services.unwrap_or(&std::collections::BTreeMap::new())))
         .fetch_optional(pool)
         .await
         .map_err(storage)?;
@@ -346,7 +351,7 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
             if previous.policy == policy {
                 return Ok(previous);
             }
-            require_workload_idle(&mut tx, platform, None).await?;
+            require_workload_idle(&mut tx, platform).await?;
             let row = sqlx::query("UPDATE platforms SET workloadpolicy=$2,policyrevision=policyrevision+1,policychangedat=now(),policychangedby=$3 WHERE id=$1 RETURNING workloadpolicy,policyrevision,policychangedat,policychangedby")
                 .bind(platform).bind(Json(&policy)).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
             let after = policy_from(&row)?;

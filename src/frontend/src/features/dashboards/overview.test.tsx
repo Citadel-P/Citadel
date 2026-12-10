@@ -602,6 +602,67 @@ it('investigates the full Updates selection with its original scope and server-s
   ]);
 });
 
+it('details each image update with its workload and platform', async () => {
+  const board = fromTemplate('Overview');
+  board.widgets = board.widgets.filter((w) => w.settings.kind === 'NeedsAttention');
+  const alert = '30000000-0000-4000-8000-000000000001';
+  const update = (service: string, image: string, current: string, evidence: string) => ({
+    code: 'Image update',
+    occurrences: 1,
+    observedAt: '2026-12-01T10:00:00Z',
+    target: alert,
+    service,
+    image,
+    currentEvidence: current,
+    evidence,
+  });
+  server.use(
+    http.get('*/api/v1/dashboards/fleet', () =>
+      HttpResponse.json({
+        rows: [
+          {
+            id: 'stack-1',
+            kind: 'Stack',
+            name: 'voting-app',
+            platformName: 'demo-host',
+            state: 'Healthy',
+            reasons: [
+              update('redis', 'redis:7', 'sha256:aaaaaaaaaaaaaaaaaaaa', 'sha256:bbbbbbbbbbbbbbbbbbbb'),
+              update('vote', 'voting/vote:latest', 'sha256:cccccccccccccccccccc', 'sha256:dddddddddddddddddddd'),
+            ],
+          },
+        ],
+        total: 1,
+        updates: 1,
+        problems: 0,
+        alerts: 0,
+        states: [],
+      }),
+    ),
+    http.get('*/api/v1/application/info', () => HttpResponse.json({})),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
+  );
+  const { user } = renderCitadel(
+    <AppProvider>
+      <DashboardGrid configuration={board} />
+    </AppProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: /voting-app/ }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'voting-app' }));
+  expect(sheet.getByText('Stack · demo-host')).toBeVisible();
+  expect(sheet.getByRole('link', { name: 'Open stack' })).toHaveAttribute('href', '/stacks/edit/stack-1');
+  expect(sheet.getByText('Image updates')).toBeVisible();
+  expect(sheet.getByText('2 images')).toBeVisible();
+  expect(sheet.getByText('redis:7')).toBeVisible();
+  expect(sheet.getByText('voting/vote:latest')).toBeVisible();
+  expect(sheet.getAllByText('Running')).toHaveLength(2);
+  expect(sheet.getByText('sha256:aaaaaaaaaaaa')).toHaveAttribute('title', 'sha256:aaaaaaaaaaaaaaaaaaaa');
+  expect(sheet.getByText('sha256:dddddddddddd')).toBeVisible();
+  expect(sheet.getAllByRole('button', { name: 'Open alert' })).toHaveLength(1);
+});
+
 it('resolves shared watchlist pins once, preserves order, and hides unavailable sources', async () => {
   const board = fromTemplate('Blank');
   const ids = [1, 2, 3, 4].map((i) => '10000000-0000-4000-8000-00000000000' + i);

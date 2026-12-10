@@ -80,22 +80,22 @@ impl DockerClient {
                         last_attempt = Some(Instant::now());
                     }
                     manual = false;
-                    loop {
-                        tokio::select! {
-                            _=sleep_until(scheduled)=>{refresh=true;break;}
-                            _=monitor.refresh.notified()=>{
-                                if last_attempt.is_none_or(|t|t.elapsed()>=MANUAL_COOLDOWN){refresh=true;manual=true;break;}
+                    tokio::select! {
+                        () = monitor.manual_refresh_due(last_attempt) => {
+                            refresh = true;
+                            manual = true;
+                        }
+                        () = sleep_until(scheduled) => { refresh = true; }
+                        event = events.next() => {
+                            if event.is_none() {
+                                return Err::<(), _>(zbus::Error::Failure("Package service disconnected".into()));
                             }
-                            event=events.next()=>{
-                                if event.is_none(){return Err::<(),_>(zbus::Error::Failure("Package service disconnected".into()))}
-                                sleep(Duration::from_secs(2)).await;
-                                // A burst of metadata changes requires one candidate query.
-                                for _ in 0..64 {
-                                    if !matches!(events.next().now_or_never(), Some(Some(_))) { break; }
-                                }
-                                refresh=false;
-                                break;
+                            sleep(Duration::from_secs(2)).await;
+                            // A burst of metadata changes requires one candidate query.
+                            for _ in 0..64 {
+                                if !matches!(events.next().now_or_never(), Some(Some(_))) { break; }
                             }
+                            refresh = false;
                         }
                     }
                 }
@@ -116,7 +116,7 @@ impl DockerClient {
             tokio::select! {
                 ()=stop.cancelled()=>return,
                 ()=sleep(Duration::from_secs(300))=>{},
-                ()=monitor.refresh.notified()=>{if last_attempt.is_some_and(|t|t.elapsed()<MANUAL_COOLDOWN){tokio::select!{()=stop.cancelled()=>return,()=sleep(MANUAL_COOLDOWN)=>{}}}}
+                () = monitor.manual_refresh_due(last_attempt) => {}
             }
             last_attempt = Some(Instant::now());
         }
@@ -124,6 +124,14 @@ impl DockerClient {
 }
 
 impl PackageMonitor {
+    async fn manual_refresh_due(&self, last_attempt: Option<Instant>) {
+        // Keep Notify's single pending permit through cooldown and event-only checks.
+        if let Some(last) = last_attempt {
+            sleep_until(last + MANUAL_COOLDOWN).await;
+        }
+        self.refresh.notified().await;
+    }
+
     async fn check(
         &self,
         connection: &Connection,

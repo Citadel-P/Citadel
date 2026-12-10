@@ -385,7 +385,7 @@ impl PostgresStackRepository {
                 .map_err(storage)?
                 .into_iter()
                 .collect();
-            findings.extend(result.policy_findings().into_keys());
+            findings.extend(result.policy_findings());
             let mut notices = Vec::new();
             for notice in result.messages.iter().filter_map(|m| {
                 (m.event_type == citadel_stacks::StackApplyEventType::SystemMessage)

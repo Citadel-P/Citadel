@@ -15,6 +15,7 @@ pub struct ResolvedStackBuildImageBinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackProgressItem {
     pub service: Option<String>,
+    pub policy_rule: Option<StackPolicyRule>,
     pub host_request: Option<citadel_platforms::security::HostRequest>,
     pub event_type: StackApplyEventType,
     pub message: Option<String>,
@@ -57,6 +58,7 @@ impl StackProgressItem {
     pub fn system(message: impl Into<String>) -> Self {
         Self {
             service: None,
+            policy_rule: None,
             host_request: None,
             event_type: StackApplyEventType::SystemMessage,
             message: Some(message.into()),
@@ -70,6 +72,7 @@ impl StackProgressItem {
     pub fn completed(status: StackReleaseStatus, message: impl Into<String>) -> Self {
         Self {
             service: None,
+            policy_rule: None,
             host_request: None,
             event_type: StackApplyEventType::CommandCompleted,
             message: Some(message.into()),
@@ -246,11 +249,20 @@ pub struct StackImportClaim {
 }
 
 impl StackRuntimeResult {
-    pub fn policy_findings(&self) -> std::collections::BTreeMap<String, Option<String>> {
+    pub fn policy_findings(&self) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
         self.messages
             .iter()
-            .filter(|item| item.event_type == StackApplyEventType::PolicyFinding)
-            .filter_map(|item| Some((item.message.clone()?, item.service.clone())))
+            .filter_map(|item| {
+                let message = item.message.as_ref()?;
+                let rule = item
+                    .policy_rule
+                    .as_ref()
+                    .map_or(message.as_str(), StackPolicyRule::id);
+                (item.event_type == StackApplyEventType::PolicyFinding
+                    && seen.insert((item.service.as_deref(), rule)))
+                .then(|| message.clone())
+            })
             .collect()
     }
 }

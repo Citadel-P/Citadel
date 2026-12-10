@@ -7,6 +7,8 @@ pub use spec::{
     StackReleaseSource, StackReleaseStatus, StackSource, StackSpec, StackSpecCommon,
     StackUpdateBehavior, StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
+mod policy;
+pub use policy::StackPolicyRule;
 mod operations;
 pub use operations::{
     AppliedStackContainers, PreparedStackState, ResolvedStackBindings,

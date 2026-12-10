@@ -985,6 +985,82 @@ async fn compose_preflight_checks_interpolated_profile_service_in_an_override() 
 }
 
 #[tokio::test]
+async fn swarm_stack_limit_support_follows_each_services_placement() {
+    use axum::{Json, Router, routing::get};
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance, WorkloadPolicy};
+    use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let node_checks = Arc::new(AtomicUsize::new(0));
+    let counter = node_checks.clone();
+    let app = Router::new()
+        .route("/version", get(|| async { Json(json!({"ApiVersion": "1.49", "MinAPIVersion": "1.41"})) }))
+        .route("/v1.49/info", get(|| async {
+            Json(json!({"MemoryLimit": true, "Swarm": {"ControlAvailable": true, "NodeID": "manager"}}))
+        }))
+        .route("/v1.49/nodes", get(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            async { Json(json!([{"ID": "manager"}, {"ID": "worker"}])) }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let fixture =
+        Fixture::new(r#"case " $* " in *" stack config "*) cat "$(dirname "$0")/rendered";; esac"#);
+    let flexible = json!({"deploy": {"resources": {"limits": {"memory": "32M"}}}});
+    let rendered = json!({"services": {
+        "a_flexible": flexible,
+        "b_manager": {"deploy": {
+            "placement": {"constraints": ["node.id == manager"]},
+            "resources": {"limits": {"memory": "64M"}}
+        }},
+        "c_worker": {"deploy": {
+            "placement": {"constraints": ["node.role == worker"]},
+            "resources": {"limits": {"memory": "32M"}}
+        }}
+    }});
+    std::fs::write(fixture.0.join("rendered"), rendered.to_string()).unwrap();
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerSwarm);
+    runtime.client = citadel_docker::client::DockerClient::with_endpoint(
+        endpoint,
+        Duration::from_secs(2),
+        "/host",
+    )
+    .unwrap();
+    runtime.admission.policy = WorkloadPolicy {
+        restrict_limits: true,
+        max_memory_bytes: Some(32 << 20),
+        ..WorkloadPolicy::for_new_platform(true)
+    };
+    runtime.admission.allowances.push(LimitAllowance {
+        metric: ExceptionKind::Memory,
+        maximum: Some(64 << 20),
+        host_request: None,
+        service: Some("b_manager".into()),
+        expires_at: None,
+    });
+
+    let result = runtime
+        .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
+        .await
+        .unwrap();
+    server.abort();
+    let services: Vec<_> = result
+        .messages
+        .iter()
+        .filter_map(|item| item.service.as_deref())
+        .collect();
+    assert_eq!(services, ["a_flexible", "c_worker"]);
+    assert_eq!(node_checks.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
 #[ignore = "requires Docker CLI; renders native Swarm configuration without contacting a daemon"]
 async fn swarm_preflight_denies_a_resolved_driver_device_before_deploy() {
     let fixture = Fixture::new(

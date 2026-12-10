@@ -98,12 +98,12 @@ impl StackService for Runtime {
                         yield event(item);
                     }
                     // Apply reports command completion. Core observes container health separately.
-                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
+                    yield StackApplyResponse{policy_service:None,policy_rule_json:None,host_request_json:None,r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
                 }
                 Err(citadel_stacks::StackError::Cancelled)=>Err(Status::cancelled("Stack apply cancelled"))?,
                 Err(error)=>{
-                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
-                    yield StackApplyResponse{policy_service:None,host_request_json:None,r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};
+                    yield StackApplyResponse{policy_service:None,policy_rule_json:None,host_request_json:None,r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
+                    yield StackApplyResponse{policy_service:None,policy_rule_json:None,host_request_json:None,r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};
                 }
             }
         })))
@@ -120,6 +120,9 @@ fn event(v: citadel_stacks::StackProgressItem) -> StackApplyResponse {
             citadel_stacks::StackApplyEventType::CommandCompleted => 4,
         },
         policy_service: v.service,
+        policy_rule_json: v
+            .policy_rule
+            .and_then(|rule| serde_json::to_string(&rule).ok()),
         host_request_json: v.host_request.map(|request| request.evidence()),
         message: v.message,
         exit_code: v.exit_code,

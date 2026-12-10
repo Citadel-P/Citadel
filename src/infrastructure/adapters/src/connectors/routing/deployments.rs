@@ -288,6 +288,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             .map_err(|error| DeploymentError::Storage(error.to_string()))?;
             command.admission_deadline_ms = None;
             command.no_new_privileges = false;
+            command.private_cgroup_namespace = false;
             let started = chrono::Utc::now();
             let (revision, mut admission) =
                 crate::persistence::postgres::platforms::security::execution_admission(
@@ -356,18 +357,21 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             if policy.mode == PolicyMode::Disabled {
                 return Ok(Vec::new());
             }
-            if policy.restrict_limits {
+            let require_private_cgroup = policy.mode == PolicyMode::Enforced
+                && policy.protections.contains(&Protection::HostNamespaces);
+            let mut linux_target = false;
+            if policy.restrict_limits || require_private_cgroup {
                 use citadel_platforms::PlatformInfoPort;
                 let runtime = self
                     .runtime
                     .resolve(platform, None, false, cancel)
                     .await
                     .map_err(agent_runtime)?;
-                admission.support = runtime
-                    .get_info(cancel)
-                    .await
-                    .map(|i| i.security)
-                    .unwrap_or_default();
+                let info = runtime.get_info(cancel).await.ok();
+                linux_target = info
+                    .as_ref()
+                    .is_some_and(|info| info.os_type.eq_ignore_ascii_case("linux"));
+                admission.support = info.map(|info| info.security).unwrap_or_default();
             }
             let mut violations: Vec<_> = policy
                 .limit_violations(
@@ -378,6 +382,9 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .into_iter()
                 .map(|message| ("spec.resourceSpec", message))
                 .collect();
+            if require_private_cgroup && !linux_target {
+                violations.push(("platformId", "Docker did not confirm a Linux target for private cgroup namespaces. Verify the target daemon before applying this Deployment.".into()));
+            }
             let mut requests = Vec::new();
             let has_volume = mounts.clone().any(|mount| mount["Type"] == "volume");
             let mut host_approved = false;
@@ -500,6 +507,11 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .map(DeploymentAdmissionMessage::Violation)
                 .collect();
             if policy.mode == PolicyMode::Evaluate
+                && policy.protections.contains(&Protection::HostNamespaces)
+            {
+                messages.push(DeploymentAdmissionMessage::Advisory("Docker chooses the cgroup namespace at creation. Its effective isolation cannot be verified before creation in Evaluate mode.".into()));
+            }
+            if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::NoNewPrivileges)
             {
                 messages.push(DeploymentAdmissionMessage::Advisory(
@@ -530,6 +542,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         &requests,
                     )
                     .map(|d| d.timestamp_millis());
+                command.private_cgroup_namespace = require_private_cgroup;
                 command.no_new_privileges =
                     policy.protections.contains(&Protection::NoNewPrivileges);
             }
@@ -893,6 +906,7 @@ fn docker_create_body(command: &RuntimeDeploymentCommand) -> Result<Value, Deplo
         run_as_uid: lifecycle.and_then(|v| v.run_as_uid),
         read_only_root: lifecycle.is_some_and(|v| v.read_only_root),
         no_new_privileges: command.no_new_privileges,
+        private_cgroup_namespace: command.private_cgroup_namespace,
         image: &command.image_id,
         labels: command.spec.labels.unwrap_or_default(),
         command: command.spec.command.as_deref(),
@@ -1017,6 +1031,7 @@ mod tests {
         RuntimeDeploymentCommand {
             admission_deadline_ms: None,
             no_new_privileges: false,
+            private_cgroup_namespace: false,
             deployment_id: Uuid::from_u128(0x1234),
             name: "web".to_owned(),
             image_id: "sha256:image".to_owned(),
@@ -1053,6 +1068,21 @@ mod tests {
             .unwrap()
             .push("bridge".into());
         assert!(docker_create_body(&command).is_err());
+    }
+
+    #[test]
+    fn deployment_body_only_pins_the_cgroup_namespace_when_required() {
+        let mut command = command();
+        assert!(
+            docker_create_body(&command).unwrap()["HostConfig"]
+                .get("CgroupnsMode")
+                .is_none()
+        );
+        command.private_cgroup_namespace = true;
+        assert_eq!(
+            docker_create_body(&command).unwrap()["HostConfig"]["CgroupnsMode"],
+            "private"
+        );
     }
 
     #[test]

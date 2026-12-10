@@ -261,6 +261,7 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       });
 
       conn.on('PlatformFindingsChanged', (id: string) => {
+        void queryClient.invalidateQueries({ queryKey: ['listWorkloadLimitExceptions', { id }] });
         void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id }] });
       });
 

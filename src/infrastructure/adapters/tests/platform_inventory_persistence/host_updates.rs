@@ -115,6 +115,33 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
     evaluate(&alerts).await;
     assert!(open_hosts(&pool, platform, STALE).await.is_empty());
     assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
+
+    sqlx::query("UPDATE hostupdatealertstates SET refreshedat=now()-interval '12 hours',dueat=now() WHERE platformid=$1 AND nodeid='node-2'")
+        .bind(platform).execute(&pool).await.unwrap();
+    evaluate(&alerts).await;
+    assert_eq!(open_hosts(&pool, platform, STALE).await, ["node-2"]);
+    store.mark_swarm_stale(platform, Utc::now()).await.unwrap();
+    assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
+    inventory.observed_at = Utc::now();
+    inventory
+        .swarm
+        .as_mut()
+        .unwrap()
+        .nodes
+        .retain(|node| node.id != "node-2");
+    store.persist(&inventory).await.unwrap();
+    assert!(open_hosts(&pool, platform, SECURITY).await.is_empty());
+    assert!(open_hosts(&pool, platform, STALE).await.is_empty());
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT nodeid FROM hostupdatealertstates WHERE platformid=$1")
+            .bind(platform)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, ["node-1"]);
+    let reason: String = sqlx::query_scalar("SELECT resolutionnote FROM alertevents WHERE resourceid=$1 AND info->>'DockerNodeId'='node-2' AND type=$2")
+        .bind(platform).bind(SECURITY).fetch_one(&pool).await.unwrap();
+    assert_eq!(reason, "Node removed from Swarm.");
 }
 
 #[tokio::test]

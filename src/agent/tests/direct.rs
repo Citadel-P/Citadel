@@ -129,7 +129,7 @@ async fn mock_docker(
         "/v1.49/containers/create" if uri.contains("late-helper") => { tokio::time::sleep(Duration::from_secs(2)).await; json!({"Id":"late-helper","Warnings":[]}) },
         "/v1.49/containers/create"=>json!({"Id":"created-container","Warnings":[]}),
         "/v1.49/containers/created-container/start"=>return axum::http::StatusCode::NO_CONTENT.into_response(),
-        "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","State":{"Running":true,"Status":"running"}}),
+        "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","HostConfig":{"CgroupnsMode":"private"},"State":{"Running":true,"Status":"running"}}),
         "/v1.49/containers/slow/json"=>json!({"Id":"slow","Config":{"Labels":{}}}),
         "/v1.49/containers/slow/start"=>{tokio::time::sleep(Duration::from_secs(5)).await;return axum::http::StatusCode::NO_CONTENT.into_response()},
         "/v1.49/containers/fixture/json"=>json!({"Id":"fixture","SizeRw":9007199254740993i64,"State":{"Status":"running","Running":true,"ExitCode":0},"Config":{"Image":"redis","Env":null,"Labels":null,"ExposedPorts":{"6379/tcp":{}}},"HostConfig":{"ReadonlyRootfs":false,"Memory":0,"PortBindings":{"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"6379"}]}},"NetworkSettings":{"HairpinMode":false,"Networks":{"frontend":{"NetworkID":"net","Aliases":null,"GlobalIPv6Address":"::1"}}}}),
@@ -405,6 +405,7 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     let r = ApplyDeploymentRequest {
         admission_deadline_ms: None,
         no_new_privileges: true,
+        private_cgroup_namespace: true,
         image_id: "redis".into(),
         name: "cache".into(),
         spec: Some(DeploymentSpec {
@@ -447,6 +448,7 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
         body["HostConfig"]["SecurityOpt"],
         serde_json::json!(["no-new-privileges:true"])
     );
+    assert_eq!(body["HostConfig"]["CgroupnsMode"], "private");
     assert_eq!(body["HostConfig"]["ReadonlyRootfs"], true);
     assert_eq!(body["HostConfig"]["NanoCpus"], 1000000000);
     assert_eq!(body["HostConfig"]["Memory"], 268435456);

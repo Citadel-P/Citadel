@@ -416,18 +416,41 @@ impl StackRuntime for StackRuntimeRouter {
             });
             let mut checked = false;
             let mut findings = Vec::new();
-            for message in &result.messages {
-                if message.event_type == citadel_stacks::StackApplyEventType::PolicyFinding {
-                    checked = true;
-                    if let Some(reason) = &message.message
-                        && findings.len() < 64
-                    {
-                        findings.push(reason.clone());
-                    }
+            let mut services = std::collections::BTreeMap::new();
+            let redactions = environment
+                .iter()
+                .filter_map(|entry| entry.split_once('=').map(|(_, value)| value.to_owned()))
+                .collect::<Vec<_>>();
+            for item in &mut result.messages {
+                if item.event_type != citadel_stacks::StackApplyEventType::PolicyFinding {
+                    continue;
+                }
+                checked = true;
+                item.redact_message(&redactions);
+                let Some(message) = &item.message else {
+                    continue;
+                };
+                if findings.len() >= 64 {
+                    continue;
+                }
+                let key = if let (Some(service), Some(rule)) = (&item.service, &item.policy_rule) {
+                    let key = format!("{service}:{}", rule.id());
+                    services.insert(
+                        key.clone(),
+                        crate::persistence::postgres::platforms::security::StackFindingScope {
+                            service: service.clone(),
+                            message: message.clone(),
+                        },
+                    );
+                    key
+                } else {
+                    message.clone()
+                };
+                if !findings.contains(&key) {
+                    findings.push(key);
                 }
             }
             if checked {
-                let services = result.policy_findings();
                 // The runtime has already acted. A reporting failure must not
                 // turn a completed apply into an ambiguous retry.
                 if let Err(e) =

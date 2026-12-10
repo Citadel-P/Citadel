@@ -85,6 +85,7 @@ message StackApplyResponse {
     optional string stack_status = 4;
     optional string host_request_json = 5;
     optional string policy_service = 6;
+    optional string policy_rule_json = 7;
 }
 
 enum StackApplyEventType {

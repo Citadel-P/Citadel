@@ -889,19 +889,14 @@ export const ActorCell = ({ type, name }: { type: ActorType; name: string | unde
   );
 };
 
-export const TargetCell = ({
-  resourceType,
-  resourceId,
-  resourceName,
-  dockerNodeId,
-  resourcePath,
-}: {
+type TargetReference = {
   resourceType: ActivityResourceType | AlertResourceType;
   resourceId: string | undefined;
   resourceName: string | undefined;
   dockerNodeId?: string | null;
-  resourcePath?: string | null;
-}) => {
+};
+
+const targetConfig = ({ resourceType, resourceId, resourceName, dockerNodeId }: TargetReference) => {
   const resourceConfig: Partial<Record<string, { Icon: any; path: string }>> = {
     [ActivityResourceType.Dashboard]: { Icon: CitadelIcons.Dashboard, path: `/dashboards/${resourceId}` },
     [ActivityResourceType.AlertRule]: { Icon: Megaphone, path: `/alert-rules/edit/${resourceId}` },
@@ -935,16 +930,22 @@ export const TargetCell = ({
     },
   };
 
-  const config = resourceConfig[resourceType];
+  return resourceConfig[resourceType];
+};
+
+export const targetPath = (target: TargetReference) => targetConfig(target)?.path;
+
+export const TargetCell = ({ resourcePath, ...target }: TargetReference & { resourcePath?: string | null }) => {
+  const config = targetConfig(target);
   if (!config) return null;
   const { Icon, path } = config;
-  const target = resourcePath?.startsWith(`${path}#`) || resourcePath?.startsWith(`${path}?`) ? resourcePath : path;
+  const href = resourcePath?.startsWith(`${path}#`) || resourcePath?.startsWith(`${path}?`) ? resourcePath : path;
 
   return (
     <div className="flex flex-row items-center gap-2">
       <Icon width={13} height={13} className="text-foreground/80" />
-      <Link to={target} className="table-link">
-        {resourceName}
+      <Link to={href} className="table-link">
+        {target.resourceName}
       </Link>
     </div>
   );

@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useRead, useMutate } from '@/lib/hooks';
+import { requestErrorMessage } from '@/lib/request-error';
 import { CitadelIcons } from '@/lib/icons';
 
 const workloads = [LookupResourceType.Deployment, LookupResourceType.Stack, LookupResourceType.SwarmService] as const;
@@ -60,7 +61,7 @@ export function LimitExceptions({ platformId, swarm }: { platformId: string; swa
       {list.isLoading ? (
         <p>Loading exceptions…</p>
       ) : list.isError ? (
-        <p role="alert">{list.error.message}</p>
+        <p role="alert">{requestErrorMessage(list.error)}</p>
       ) : active.length === 0 ? (
         <p className="text-sm text-muted-foreground">No workloads have active exceptions.</p>
       ) : (
@@ -199,13 +200,15 @@ function WorkloadExceptions({
   });
   const revoke = useMutate('revokeWorkloadLimitException', { onSuccess: reconcile });
   if (query.isLoading) return <p>Loading exceptions…</p>;
-  if (!current) return <p role="alert">{query.error?.message ?? 'Exceptions unavailable.'}</p>;
-  const request = current.requests?.find((r) => r.fingerprint === fingerprint);
+  if (query.error) return <p role="alert">{requestErrorMessage(query.error)}</p>;
+  if (!current) return <p role="alert">Exceptions unavailable.</p>;
+  const request = current.requests?.find((r) => r.fingerprint === fingerprint && r.metric === metric);
   const host =
     metric === ExceptionMetric.HostNetwork ||
     metric === ExceptionMetric.HostDevice ||
     metric === ExceptionMetric.HostPath;
   const pending = grant.isPending || revoke.isPending;
+  const error = grant.error || revoke.error || team.error;
   return (
     <div className="space-y-4 text-sm">
       {current.items.length === 0 ? (
@@ -253,6 +256,7 @@ function WorkloadExceptions({
         className="grid gap-3 md:max-w-xl"
         onSubmit={(e) => {
           e.preventDefault();
+          if (host && !request) return;
           grant.mutate({
             ...params,
             data: {
@@ -402,9 +406,9 @@ function WorkloadExceptions({
             placeholder={'Choose ' + subject.toLowerCase()}
           />
         )}
-        {(grant.error || revoke.error || team.error) && (
+        {error && (
           <p role="alert" className="text-destructive">
-            {(grant.error || revoke.error || team.error)?.message}
+            {requestErrorMessage(error)}
           </p>
         )}
         <Button

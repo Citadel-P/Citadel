@@ -9,6 +9,34 @@ use crate::StackSource;
 use crate::StackUpdateState;
 
 #[test]
+fn redaction_preserves_typed_remedies_and_independent_service_identity() {
+    let secrets = ["api".into(), "worker".into(), "true".into()];
+    let mut messages = Vec::new();
+    for service in ["api", "worker"] {
+        let rule = crate::StackPolicyRule::ReadOnly;
+        let mut item = StackProgressItem::system(rule.message(service).unwrap());
+        item.service = Some(service.into());
+        item.policy_rule = Some(rule);
+        item.event_type = crate::StackApplyEventType::PolicyFinding;
+        item.redact_message(&secrets);
+        item.redact_message(&[]); // Core receives the already redacted Agent event.
+        assert_eq!(
+            item.message.as_deref(),
+            Some(
+                "Service ********: read_only: the root filesystem is writable. Set read_only to true and mount writable storage where the service writes data."
+            )
+        );
+        assert_eq!(item.service.as_deref(), Some(service));
+        messages.push(item);
+    }
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages,
+    };
+    assert_eq!(result.policy_findings().len(), 2);
+}
+
+#[test]
 fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
     for status in [StackReleaseStatus::Healthy, StackReleaseStatus::Failed] {
         let mut result = StackRuntimeResult {
@@ -17,6 +45,7 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
                 StackProgressItem::system("pre-deploy: secret-value"),
                 StackProgressItem {
                     service: None,
+                    policy_rule: None,
                     host_request: None,
                     event_type: crate::StackApplyEventType::StdErr,
                     message: Some("error: secret-value".into()),

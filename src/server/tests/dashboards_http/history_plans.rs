@@ -148,5 +148,8 @@ async fn execute(
     if read != FleetRead::Summary {
         q = q.bind(25_i64).bind(0_i64);
     }
+    if read == FleetRead::Attention {
+        q = q.bind(citadel_primitives::ResourceType::Platform as i32);
+    }
     q.fetch_one(conn).await.unwrap()
 }

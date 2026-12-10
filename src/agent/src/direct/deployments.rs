@@ -88,6 +88,7 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
             .as_ref()
             .is_some_and(|v| v.read_only_root),
         no_new_privileges: r.no_new_privileges,
+        private_cgroup_namespace: r.private_cgroup_namespace,
         image: &r.image_id,
         labels: spec.labels.into_iter().collect(),
         command: (!spec.command.is_empty()).then_some(&spec.command),
@@ -121,6 +122,7 @@ mod tests {
         let r = ApplyDeploymentRequest {
             admission_deadline_ms: None,
             no_new_privileges: false,
+            private_cgroup_namespace: false,
             image_id: "nginx".into(),
             name: "test".into(),
             spec: Some(DeploymentSpec {

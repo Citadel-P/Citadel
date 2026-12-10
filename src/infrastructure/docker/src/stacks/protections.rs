@@ -1,12 +1,12 @@
 //! Evaluate normalized Docker configuration without retaining interpolated secrets.
 use citadel_platforms::security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root};
+use citadel_stacks::StackPolicyRule as Rule;
 use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct Assessment {
-    pub findings: Vec<String>,
+    pub findings: Vec<(String, Rule)>,
     pub truncated: bool,
-    pub services: std::collections::BTreeMap<String, String>,
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
     pub used_exception: bool,
     pub requests: Vec<citadel_platforms::security::HostRequest>,
@@ -28,7 +28,7 @@ pub(super) fn evaluate(
     let mut findings = Vec::new();
     let mut check = |rule, violated, field| {
         if violated && policy.protections.contains(&rule) {
-            findings.push(String::from(field));
+            findings.push((name.to_owned(), field));
         }
     };
     let present = |v: &Value| match v {
@@ -40,19 +40,11 @@ pub(super) fn evaluate(
     check(
         Protection::Privileged,
         service["privileged"] == true,
-        "privileged: remove privileged: true from the service",
+        Rule::Privileged,
     );
     for (field, privileged, user) in [
-        (
-            "post_start",
-            "post_start.privileged: disable privileged execution in the post-start hook",
-            "post_start.user: set the hook user to a numeric, non-zero UID",
-        ),
-        (
-            "pre_stop",
-            "pre_stop.privileged: disable privileged execution in the pre-stop hook",
-            "pre_stop.user: set the hook user to a numeric, non-zero UID",
-        ),
+        ("post_start", Rule::PostStartPrivileged, Rule::PostStartUser),
+        ("pre_stop", Rule::PreStopPrivileged, Rule::PreStopUser),
     ] {
         let hooks = service[field].as_array().into_iter().flatten();
         check(
@@ -81,8 +73,12 @@ pub(super) fn evaluate(
         .as_object()
         .into_iter()
         .flatten()
-        .any(|(name, _)| {
-            networks[name]["name"] == "host" || networks[name]["driver"] == "host" || name == "host"
+        .any(|(key, _)| {
+            let definition = &networks[key];
+            let name = definition["name"]
+                .as_str()
+                .or_else(|| (definition["external"] == true).then_some(key.as_str()));
+            name == Some("host") || definition["driver"] == "host"
         });
     let mut requests = Vec::new();
     let mut used_host_exception = false;
@@ -135,21 +131,12 @@ pub(super) fn evaluate(
             "Host networking",
         );
     for (field, remedy) in [
-        ("pid", "pid: remove the shared process namespace setting"),
-        (
-            "ipc",
-            "ipc: remove the shared IPC setting or use private IPC",
-        ),
-        ("uts", "uts: remove the shared hostname namespace setting"),
-        (
-            "userns_mode",
-            "userns_mode: remove the shared user namespace setting",
-        ),
-        ("cgroup", "cgroup: use a private cgroup namespace"),
-        (
-            "network_mode",
-            "network_mode: remove the shared network mode and use an isolated Docker network",
-        ),
+        ("pid", Rule::Pid),
+        ("ipc", Rule::Ipc),
+        ("uts", Rule::Uts),
+        ("userns_mode", Rule::UserNamespace),
+        ("cgroup", Rule::Cgroup),
+        ("network_mode", Rule::NetworkMode),
     ] {
         check(
             Protection::HostNamespaces,
@@ -157,11 +144,7 @@ pub(super) fn evaluate(
             remedy,
         );
     }
-    check(
-        Protection::HostNamespaces,
-        host_network,
-        "networks: replace the host network attachment with an isolated Docker network",
-    );
+    check(Protection::HostNamespaces, host_network, Rule::HostNetwork);
     let other_devices = present(&service["device_cgroup_rules"])
         || present(&service["gpus"])
         || present(&service["deploy"]["resources"]["reservations"]["devices"]);
@@ -173,20 +156,14 @@ pub(super) fn evaluate(
     check(
         Protection::HostDevices,
         present(&service["devices"]) && !device_allowed,
-        "devices: remove host device mappings from the service",
+        Rule::Devices,
     );
     for (value, reason) in [
-        (
-            &service["device_cgroup_rules"],
-            "device_cgroup_rules: remove rules that grant access to host devices",
-        ),
-        (
-            &service["gpus"],
-            "gpus: remove the GPU request from the service",
-        ),
+        (&service["device_cgroup_rules"], Rule::DeviceRules),
+        (&service["gpus"], Rule::Gpus),
         (
             &service["deploy"]["resources"]["reservations"]["devices"],
-            "deploy.resources.reservations.devices: remove the device reservation",
+            Rule::DeviceReservations,
         ),
     ] {
         check(Protection::HostDevices, present(value), reason);
@@ -216,20 +193,16 @@ pub(super) fn evaluate(
             _ => true,
         };
     }
-    check(
-        Protection::HostStorage,
-        host_storage,
-        "volumes: use tmpfs or a managed local volume without driver options",
-    );
+    check(Protection::HostStorage, host_storage, Rule::Volumes);
     check(
         Protection::HostStorage,
         present(&service["volumes_from"]),
-        "volumes_from: attach the required volumes directly instead of inheriting mounts",
+        Rule::VolumesFrom,
     );
     check(
         Protection::AdditionalCapabilities,
         present(&service["cap_add"]),
-        "cap_add: remove additional Linux capabilities",
+        Rule::Capabilities,
     );
     let opts = service["security_opt"]
         .as_array()
@@ -246,9 +219,9 @@ pub(super) fn evaluate(
         Protection::NoNewPrivileges,
         !no_new || orchestration == super::StackOrchestrationMode::DockerSwarm,
         if orchestration == super::StackOrchestrationMode::DockerSwarm {
-            "security_opt: Docker stack deploy cannot enforce no-new-privileges for a Swarm Stack. Use a native Swarm Service if this protection is required"
+            Rule::SwarmNoNewPrivileges
         } else {
-            "security_opt: set no-new-privileges to true"
+            Rule::NoNewPrivileges
         },
     );
     check(
@@ -259,17 +232,17 @@ pub(super) fn evaluate(
                 "no-new-privileges" | "no-new-privileges:true" | "no-new-privileges=true"
             )
         }),
-        "security_opt: remove overrides other than no-new-privileges to keep the default security profiles",
+        Rule::SecurityOptions,
     );
     check(
         Protection::ConfinementOverride,
         service["runtime"].as_str().is_some_and(|r| r != "runc"),
-        "runtime: remove the custom runtime or select runc",
+        Rule::Runtime,
     );
     check(
         Protection::ReadOnlyRoot,
         service["read_only"] != true,
-        "read_only: set read_only to true and use writable mounts for data",
+        Rule::ReadOnly,
     );
     check(
         Protection::NonRoot,
@@ -277,7 +250,7 @@ pub(super) fn evaluate(
             .as_str()
             .filter(|s| !s.is_empty())
             .map_or(image_non_root, numeric_non_root),
-        "user: set the service user to a numeric, non-zero UID",
+        Rule::User,
     );
     let sysctls = &service["sysctls"];
     let unsafe_sysctl = if let Some(keys) = sysctls.as_object() {
@@ -297,9 +270,9 @@ pub(super) fn evaluate(
         Protection::UnsafeSysctls,
         unsafe_sysctl,
         if host_namespace || host_network {
-            "sysctls: remove the sysctl settings or isolate the service namespaces before using approved network sysctls"
+            Rule::SharedSysctls
         } else {
-            "sysctls: use only net.ipv4.ip_unprivileged_port_start, net.ipv4.ip_local_port_range or net.ipv4.tcp_syncookies"
+            Rule::Sysctls
         },
     );
     let limits = &service["deploy"]["resources"]["limits"];
@@ -329,12 +302,31 @@ pub(super) fn evaluate(
             crate::containers::admission::quota_nanos(integer("cpu_quota"), integer("cpu_period"))
         });
     let memory = bytes(limit("memory", "mem_limit"));
-    findings.extend(policy.limit_violations(nanos, memory, &admission.support));
+    if policy.restrict_limits {
+        for rule in [
+            policy.max_nano_cpus.map(|maximum| Rule::CpuLimit {
+                maximum,
+                actual: nanos,
+                supported: admission.support.cpu_cfs_quota,
+            }),
+            policy.max_memory_bytes.map(|maximum| Rule::MemoryLimit {
+                maximum,
+                actual: memory,
+                supported: admission.support.memory_limit,
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if rule.remedy().is_some() {
+                findings.push((name.to_owned(), rule));
+            }
+        }
+    }
     Assessment {
         valid_until: admission.required_grant_deadline(Some(name), nanos, memory, &requests),
         findings,
         truncated: false,
-        services: Default::default(),
         requests,
         used_exception: used_host_exception
             || policy.uses_raised_limit(&admission.policy, nanos, memory, &admission.support),
@@ -427,6 +419,52 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn host_network_checks_use_the_docker_network_name_or_driver() {
+        let admission = WorkloadAdmission::default();
+        for (key, definition, shares_host) in [
+            ("host", json!({"driver": "bridge"}), false),
+            (
+                "host",
+                json!({"name": "project_host", "driver": "bridge"}),
+                false,
+            ),
+            (
+                "host",
+                json!({"external": true, "name": "shared_bridge"}),
+                false,
+            ),
+            ("outside", json!({"external": true, "name": "host"}), true),
+            ("host", json!({"external": true}), true),
+            ("outside", json!({"driver": "host"}), true),
+        ] {
+            let service = json!({
+                "networks": {(key): {}},
+                "sysctls": {"net.ipv4.ip_unprivileged_port_start": "0"},
+                "security_opt": ["no-new-privileges"]
+            });
+            let findings = evaluate(
+                "web",
+                &service,
+                &Value::Null,
+                &json!({(key): definition}),
+                &admission,
+                DockerCompose,
+                false,
+            )
+            .findings;
+            for field in ["networks:", "sysctls:"] {
+                assert_eq!(
+                    findings
+                        .iter()
+                        .any(|(_, rule)| rule.remedy().unwrap().starts_with(field)),
+                    shares_host,
+                    "{field} on {key} with {definition}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn compose_findings_name_the_fields_without_disclosing_their_values() {
         let service = json!({"pid":"service:private-target", "runtime":"private-runtime",
             "device_cgroup_rules":["private-rule"], "post_start":[{"user":"private-user"}],
@@ -450,9 +488,17 @@ mod tests {
             "device_cgroup_rules:",
             "post_start.user:",
         ] {
-            assert!(findings.iter().any(|message| message.starts_with(field)));
+            assert!(
+                findings
+                    .iter()
+                    .any(|(_, rule)| rule.remedy().unwrap().starts_with(field))
+            );
         }
-        assert!(findings.iter().all(|message| !message.contains("private-")));
+        assert!(
+            findings
+                .iter()
+                .all(|(_, rule)| !rule.remedy().unwrap().contains("private-"))
+        );
     }
 
     #[test]
@@ -475,14 +521,14 @@ mod tests {
         assert!(
             check(&service, DockerSwarm)
                 .iter()
-                .any(|reason| reason.contains("cannot enforce"))
+                .any(|(_, rule)| rule.remedy().unwrap().contains("cannot enforce"))
         );
         let mut service = service;
         service["post_start"] = json!([{"privileged":true}]);
         assert!(
             check(&service, DockerCompose)
                 .iter()
-                .any(|reason| reason.contains("privileged execution"))
+                .any(|(_, rule)| rule.remedy().unwrap().contains("privileged execution"))
         );
     }
 }
@@ -597,7 +643,12 @@ mod host_exception_tests {
             let mut changed = service.clone();
             changed["devices"] = json!([mapping]);
             let checked = assess("camera", &changed, &admission);
-            assert!(checked.findings.iter().any(|f| f.starts_with("devices:")));
+            assert!(
+                checked
+                    .findings
+                    .iter()
+                    .any(|(_, rule)| rule.remedy().unwrap().starts_with("devices:"))
+            );
             if !mapping.starts_with("/dev/dri/") {
                 assert!(
                     !checked

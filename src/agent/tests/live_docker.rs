@@ -426,6 +426,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
             ApplyDeploymentRequest {
                 admission_deadline_ms: None,
                 no_new_privileges: false,
+                private_cgroup_namespace: false,
                 image_id: "redis:latest".into(),
                 name: format!("{prefix}-deployment"),
                 spec: Some(DeploymentSpec {

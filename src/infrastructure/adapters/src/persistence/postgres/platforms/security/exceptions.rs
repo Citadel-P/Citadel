@@ -234,9 +234,7 @@ pub(super) async fn change(
     {
         return Err(PolicyError::Conflict);
     }
-    if matches!(target.kind, ResourceType::Stack | ResourceType::Deployment) {
-        require_workload_idle(&mut tx, target.platform, Some(target.id)).await?;
-    }
+    require_workload_idle(&mut tx, target.platform).await?;
     sqlx::query(membership)
         .bind(target.platform)
         .bind(target.id)

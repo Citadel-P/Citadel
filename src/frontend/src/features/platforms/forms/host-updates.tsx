@@ -10,6 +10,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
 import { useRead, useMutate } from '@/lib/hooks';
+import { requestErrorMessage } from '@/lib/request-error';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 
 const freshnessMs = 6 * 3600 * 1000;
@@ -84,17 +85,19 @@ export function HostUpdatesSection({
           current={updates.observation}
           status={updates.status}
           loading={updates.host.isLoading}
-          error={updates.host.error?.message}
+          error={updates.host.error ? requestErrorMessage(updates.host.error) : undefined}
         />
       )}
       {refresh.isSuccess && (
         <p role="status" className="text-xs text-muted-foreground">
-          Check requested
+          {platform.platformDescriptor?.$type === 'DockerSwarm'
+            ? 'At least one node accepted the package check. Each node reports its own result.'
+            : 'Package check requested. The result will appear here when the host reports it.'}
         </p>
       )}
       {refresh.error && (
         <p role="alert" className="break-words text-sm text-destructive">
-          {refresh.error.message}
+          {requestErrorMessage(refresh.error)}
         </p>
       )}
     </DetailSection>
@@ -113,7 +116,7 @@ function HostDetail({ platform, node, online = true }: { platform: PlatformView;
       current={current}
       status={hostUpdateStatus(current, online && platform.status === 'Online')}
       loading={result.isLoading}
-      error={result.error?.message}
+      error={result.error ? requestErrorMessage(result.error) : undefined}
     />
   );
 }
@@ -142,14 +145,34 @@ function HostUpdateDetails({
       <div className="flex items-start gap-2.5 rounded-md bg-muted/40 p-3">
         <TriangleAlert className={'mt-0.5 size-4 shrink-0 ' + statusIconClass.warning} aria-hidden="true" />
         <div className="space-y-0.5">
-          <p className="text-sm">No PackageKit observation</p>
-          <p className="text-xs text-muted-foreground">OS patch status is unavailable for this host.</p>
+          <p className="text-sm">No package check recorded</p>
+          <p className="text-xs text-muted-foreground">
+            To see available updates, connect Citadel to PackageKit on this host.{' '}
+            <a
+              className="table-link"
+              href="https://docs.citadelplane.com/operations/host-package-updates/"
+              target="_blank"
+              rel="noreferrer">
+              Host setup guide
+            </a>
+          </p>
         </div>
       </div>
     );
   return (
     <div className="space-y-2 text-sm">
       <p>{status}</p>
+      {status === 'Last known' && (
+        <p className="text-xs text-muted-foreground">
+          The last successful check found {current.total} {current.total === 1 ? 'update' : 'updates'}. Current package
+          status is unknown.
+        </p>
+      )}
+      {status === 'Unavailable' && (
+        <p className="text-xs text-muted-foreground">
+          Citadel has no successful package check for this host. Check the host connection and PackageKit service.
+        </p>
+      )}
       {current.queriedAt && (
         <p className="text-xs text-muted-foreground">
           Last successful check <Timestamp value={current.queriedAt} formatDateTime={fmt} className="text-xs" />
@@ -178,7 +201,7 @@ function PackageList({ current }: { current: HostUpdatesView }) {
       )}
       {current.total > current.packages.length && (
         <p className="text-xs text-muted-foreground">
-          Showing {current.packages.length} of {current.total} candidates.
+          Showing {current.packages.length} of {current.total} available updates.
         </p>
       )}
     </>
@@ -217,7 +240,7 @@ function ClusterUpdates({
         <p>Loading Swarm membership…</p>
       ) : query.error ? (
         <AlertMessage type="error" title="Node coverage unavailable">
-          {query.error.message}
+          {requestErrorMessage(query.error)}
         </AlertMessage>
       ) : (
         <>

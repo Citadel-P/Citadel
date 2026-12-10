@@ -111,6 +111,7 @@ pub struct ResolvedDeploymentBuild {
 pub struct RuntimeDeploymentCommand {
     pub admission_deadline_ms: Option<i64>,
     pub no_new_privileges: bool,
+    pub private_cgroup_namespace: bool,
     pub deployment_id: Uuid,
     pub name: String,
     pub image_id: String,

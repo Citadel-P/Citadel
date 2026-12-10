@@ -258,6 +258,7 @@ impl ApplyOperation {
         let mut command = RuntimeDeploymentCommand {
             admission_deadline_ms: None,
             no_new_privileges: false,
+            private_cgroup_namespace: false,
             deployment_id: self.claim.id,
             name: self.claim.name.clone(),
             image_id: image.docker_image_id.clone(),
@@ -372,8 +373,8 @@ impl ApplyOperation {
             .count()
         {
             0 => "Deployment is now running.".into(),
-            1 => "Deployment applied with 1 policy violation.".into(),
-            n => format!("Deployment applied with {n} policy violations."),
+            1 => "Deployment applied with 1 policy finding.".into(),
+            n => format!("Deployment applied with {n} policy findings."),
         };
         self.send(DeploymentProgress {
             status: Some("Completed".into()),

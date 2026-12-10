@@ -135,6 +135,7 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
     let command = citadel_deployments::RuntimeDeploymentCommand {
         admission_deadline_ms: None,
         no_new_privileges: false,
+        private_cgroup_namespace: false,
         deployment_id: Uuid::now_v7(),
         name: "nginx".into(),
         image_id: "sha256:abc".into(),

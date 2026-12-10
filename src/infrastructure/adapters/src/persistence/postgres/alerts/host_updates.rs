@@ -37,6 +37,39 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// Called inside a successful manager inventory transaction, after membership is current.
+pub(crate) async fn retire_departed_nodes(
+    tx: &mut Transaction<'_, Postgres>,
+    platform: Uuid,
+) -> Result<(), sqlx::Error> {
+    let removed: Vec<(Uuid, String)> = sqlx::query_as(
+        "DELETE FROM hostupdatealertstates h WHERE platformid=$1 AND nodeid <> ''
+         AND NOT EXISTS (SELECT 1 FROM swarmnodeprojections n
+                         WHERE n.platformid=h.platformid AND n.dockernodeid=h.nodeid AND NOT n.isstale)
+         RETURNING id,nodeid",
+    ).bind(platform).fetch_all(&mut **tx).await?;
+    if removed.is_empty() {
+        return Ok(());
+    }
+    // Taking the deadline row first fences the alert worker before incident resolution.
+    let (ids, nodes): (Vec<_>, Vec<_>) = removed.into_iter().unzip();
+    sqlx::query("DELETE FROM alertrulestates WHERE resourceid=ANY($1)")
+        .bind(ids)
+        .execute(&mut **tx)
+        .await?;
+    let resolved = sqlx::query("UPDATE alertevents SET resolvedat=now(),updatedat=now(),openincidentkey=NULL,
+        resolvedbyactorid='00000000-0000-0000-0000-000000000001',resolutionnote='Node removed from Swarm.'
+        WHERE resourceid=$1 AND type IN ('PlatformHostSecurityUpdatesAvailable','PlatformHostUpdateChecksStale')
+          AND info->>'DockerNodeId'=ANY($2) AND resolvedat IS NULL")
+        .bind(platform).bind(nodes).execute(&mut **tx).await?;
+    if resolved.rows_affected() > 0 {
+        sqlx::query("SELECT pg_notify('citadel_alert_changes','')")
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
 pub(crate) fn manager_node(info: &citadel_platforms::RuntimePlatformInfo) -> &str {
     info.swarm
         .as_ref()

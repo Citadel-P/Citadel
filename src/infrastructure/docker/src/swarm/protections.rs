@@ -109,12 +109,12 @@ pub fn admit(
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .is_some_and(|s| !numeric_non_root(s)),
-            "User: set the task user to a numeric, non-zero UID.",
+            "User: Citadel could not verify a non-root task user. Set the task user to the numeric UID your service runs as. The UID must be greater than zero.",
         ),
         (
             Protection::ReadOnlyRoot,
             container["ReadOnly"] != true,
-            "Enable Read-only root filesystem for this service. Use writable mounts for application data.",
+            "The task root filesystem is writable. Enable Read-only root filesystem for this service and mount writable storage where the application writes data.",
         ),
         (
             Protection::UnsafeSysctls,
@@ -219,7 +219,7 @@ async fn verify_target(
                 .is_err()
             || !docker.immutable_image_runs_non_root(image).await
         {
-            findings.push("User: set a numeric, non-zero task UID. The image default could not be verified for the target nodes.".into());
+            findings.push("User: Citadel could not verify the image’s default user on the target nodes. Set the task user to the numeric, non-zero UID your service runs as.".into());
         }
     }
     let mut used_exception = false;
@@ -228,7 +228,7 @@ async fn verify_target(
         let support = match docker.info().await {
             Ok(info)
                 if docker
-                    .verify_manager_placement(constraints, &info)
+                    .verify_manager_placement(constraints, &info, &mut None)
                     .await
                     .is_ok() =>
             {

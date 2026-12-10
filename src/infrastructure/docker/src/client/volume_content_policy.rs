@@ -29,7 +29,8 @@ impl DockerClient {
             .info()
             .await
             .map_err(|_| "Cannot verify the Swarm manager identity for this mount.")?;
-        self.verify_manager_placement(constraints, &info).await
+        self.verify_manager_placement(constraints, &info, &mut None)
+            .await
     }
 
     /// The manager can attest local storage and kernel capabilities only for itself.
@@ -37,6 +38,7 @@ impl DockerClient {
         &self,
         constraints: &serde_json::Value,
         info: &super::projection::DockerInfo,
+        manager_is_only_node: &mut Option<Result<(), &'static str>>,
     ) -> Result<(), &'static str> {
         let swarm = info
             .swarm
@@ -53,14 +55,18 @@ impl DockerClient {
         {
             return Ok(());
         }
-        let nodes = self
-            .list_swarm_nodes()
-            .await
-            .map_err(|_| "Cannot verify storage placement against current Swarm membership.")?;
-        if nodes.len() == 1 && nodes[0].id == swarm.node_id {
-            return Ok(());
+        if let Some(result) = *manager_is_only_node {
+            return result;
         }
-        Err("Cannot verify the target node. Constrain the service to the verified manager node ID.")
+        let result = match self.list_swarm_nodes().await {
+            Ok(nodes) if nodes.len() == 1 && nodes[0].id == swarm.node_id => Ok(()),
+            Ok(_) => Err(
+                "Cannot verify the target node. Constrain the service to the verified manager node ID.",
+            ),
+            Err(_) => Err("Cannot verify storage placement against current Swarm membership."),
+        };
+        *manager_is_only_node = Some(result);
+        result
     }
 
     /// Bind sources must be checked on the Unix daemon host that will perform the mount.

@@ -69,6 +69,7 @@ run_cargo test --locked --workspace --test deployment_apply_persistence -- --ign
 direct_drift=grouped_drift_discards_successful_reply_from_replaced_direct_client
 run_cargo test --locked --workspace --test agent_mutations "$direct_drift" -- --ignored --exact --list | grep -Fx "$direct_drift: test"
 run_cargo test --locked --workspace --test agent_mutations "$direct_drift" -- --ignored --exact --test-threads=1
+run_cargo test --locked -p citadel-adapters --lib clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full_check -- --ignored
 run_cargo test --locked --workspace --test stack_persistence --test platform_inventory_persistence -- --ignored --test-threads=1
 run_cargo test --locked --workspace --test platforms_http -- --ignored --test-threads=1
 run_cargo test --locked --workspace --test edge_transport -- --ignored --test-threads=1

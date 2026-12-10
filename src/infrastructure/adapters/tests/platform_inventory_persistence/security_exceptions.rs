@@ -149,20 +149,15 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
             .await,
         Err(PolicyError::ApplyingWorkload)
     ));
-    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
-        .bind(release)
-        .execute(&pool)
-        .await
-        .unwrap();
     let deployment = Uuid::now_v7();
-    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,'Applying deployment',$2,'{}','Applying','Processing',$3)")
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,'Applying deployment',$2,'{}','Healthy','Idle',$3)")
         .bind(deployment).bind(platform).bind(actor).execute(&pool).await.unwrap();
     let target = WorkloadTarget {
         platform,
         kind: ResourceType::Deployment,
         id: deployment,
     };
-    let change = ExceptionChange::Grant {
+    let change = || ExceptionChange::Grant {
         allowance: LimitAllowance {
             metric: ExceptionKind::Memory,
             maximum: Some(2048),
@@ -173,8 +168,39 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         reason: "Pending resize".into(),
         principal: None,
     };
+    assert!(
+        matches!(
+            store.change_exception(target, actor, 0, change()).await,
+            Err(PolicyError::ApplyingWorkload)
+        ),
+        "an unrelated Stack owns the platform revision"
+    );
+    let swarm_service = Uuid::now_v7();
+    sqlx::query("INSERT INTO swarmservices(id,name,dockername,platformid,createdbyactorid,desiredspechash,health,spec,synchronizationstate,updatedat) VALUES($1,$2,$2,$3,$4,'hash','Healthy','{}','InSync',now())")
+        .bind(swarm_service).bind(format!("service-{swarm_service}")).bind(platform).bind(actor).execute(&pool).await.unwrap();
+    let swarm_target = WorkloadTarget {
+        platform,
+        kind: ResourceType::SwarmService,
+        id: swarm_service,
+    };
     assert!(matches!(
-        store.change_exception(target, actor, 0, change).await,
+        store
+            .change_exception(swarm_target, actor, 0, change())
+            .await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
+    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE deployments SET controlstate='Processing',status='Applying' WHERE id=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.change_exception(target, actor, 0, change()).await,
         Err(PolicyError::ApplyingWorkload)
     ));
     assert!(matches!(

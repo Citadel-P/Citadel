@@ -461,7 +461,7 @@ impl SwarmServiceService {
 fn policy_summary(outcome: &str, result: &crate::RuntimeServiceResult) -> String {
     match result.policy_violations.len() {
         0 => format!("{outcome}."),
-        1 => format!("{outcome} with 1 policy violation."),
-        n => format!("{outcome} with {n} policy violations."),
+        1 => format!("{outcome} with 1 policy finding."),
+        n => format!("{outcome} with {n} policy findings."),
     }
 }
