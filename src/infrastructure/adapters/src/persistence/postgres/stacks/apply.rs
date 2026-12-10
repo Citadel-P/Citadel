@@ -187,10 +187,22 @@ impl PostgresStackRepository {
                     id,
                 )
             });
-            {
-                sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now()) ON CONFLICT(stackid) DO UPDATE SET platformid=EXCLUDED.platformid,namespace=EXCLUDED.namespace")
-                    .bind(id).bind(platform_id).bind(&project_name)
-                    .execute(&mut *tx).await.map_err(database_error)?;
+            // Imported projects can predate namespace reservations. Their inventory
+            // still owns the project. The unique key serializes new claims and imports.
+            let foreign_owner: bool = sqlx::query_scalar("SELECT EXISTS(
+                SELECT 1 FROM containers WHERE platformid=$1 AND stack=$2 AND stackid<>$3 AND NOT isswarmtask
+                UNION ALL SELECT 1 FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 AND stackid<>$3)")
+                .bind(platform_id).bind(&project_name).bind(id).fetch_one(&mut *tx).await.map_err(storage)?;
+            if foreign_owner {
+                return Err(StackError::ProjectInUse);
+            }
+            let reserved = sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,applyingreleaseid)
+                VALUES($1,$2,$3,now(),$4) ON CONFLICT(platformid,namespace) DO UPDATE SET stackid=EXCLUDED.stackid
+                WHERE stackswarmnamespacereservations.stackid=EXCLUDED.stackid")
+                .bind(id).bind(platform_id).bind(&project_name).bind(release_id)
+                .execute(&mut *tx).await.map_err(database_error)?;
+            if reserved.rows_affected() != 1 {
+                return Err(StackError::ProjectInUse);
             }
             if !options.service_names.is_empty() {
                 if platform_type != citadel_platforms::PlatformKind::Docker
@@ -339,6 +351,15 @@ impl PostgresStackRepository {
             }
             sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,applyservices='{}',stackupdatestate=COALESCE($3::json,stackupdatestate),rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing'")
                 .bind(claim.stack_id).bind(claim.release_id).bind(update_state).execute(&mut *tx).await.map_err(storage)?;
+            if result.status == StackReleaseStatus::Healthy {
+                sqlx::query("DELETE FROM stackswarmnamespacereservations WHERE stackid=$1 AND (platformid,namespace)<>($2,$3)")
+                    .bind(claim.stack_id).bind(claim.platform_id).bind(&claim.project_name)
+                    .execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query("UPDATE stackswarmnamespacereservations SET applyingreleaseid=NULL WHERE stackid=$1 AND applyingreleaseid=$2")
+                    .bind(claim.stack_id).bind(claim.release_id).execute(&mut *tx).await.map_err(storage)?;
+            } else {
+                release_pending_namespace(&mut tx, claim).await?;
+            }
             // Only an acknowledged full Apply establishes effective membership. A
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
@@ -479,6 +500,7 @@ impl PostgresStackRepository {
                 ));
             }
             if !keep_claim {
+                release_pending_namespace(&mut tx, claim).await?;
                 webhooks::settle(&mut tx, claim, webhook_failure).await?;
                 let snapshot = stack_snapshot(
                     claim.stack_id,
@@ -556,4 +578,19 @@ impl PostgresStackRepository {
                 }).collect()
         })
     }
+}
+
+async fn release_pending_namespace(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StackOperationClaim,
+) -> Result<(), StackError> {
+    sqlx::query(
+        "DELETE FROM stackswarmnamespacereservations WHERE stackid=$1 AND applyingreleaseid=$2",
+    )
+    .bind(claim.stack_id)
+    .bind(claim.release_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(())
 }

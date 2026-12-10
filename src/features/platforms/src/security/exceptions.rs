@@ -42,7 +42,7 @@ pub struct LimitException {
 
 pub enum ExceptionChange {
     Grant {
-        allowance: LimitAllowance,
+        allowance: Box<LimitAllowance>,
         principal: Option<Uuid>,
         reason: String,
     },

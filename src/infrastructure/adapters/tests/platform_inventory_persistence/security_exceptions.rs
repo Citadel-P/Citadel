@@ -16,12 +16,24 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         .connect(&url)
         .await
         .unwrap();
+    for image in [
+        json!({"$type": "Build", "BuildProjectId": Uuid::now_v7()}),
+        json!({"$type": "External", "RegistryId": Uuid::now_v7(), "ImageTag": "example:stable"}),
+    ] {
+        check_deployment_host_grant(&pool, image).await;
+    }
+}
+
+async fn check_deployment_host_grant(pool: &sqlx::PgPool, image: serde_json::Value) {
     let platform = Uuid::now_v7();
     let actor = Uuid::now_v7();
-    seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    seed_platform(pool, platform, actor, Uuid::now_v7()).await;
+    sqlx::query("UPDATE platforms SET platformdescriptor=$2, workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Evaluate'::text)) WHERE id=$1")
+        .bind(platform).bind(json!({"$type": "Docker"})).execute(pool).await.unwrap();
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,'Discovery',$2,'{}','Healthy','Idle',$3)")
-        .bind(id).bind(platform).bind(actor).execute(&pool).await.unwrap();
+    let definition = json!({"Image": image, "UpdateBehavior": "Disabled"});
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid) VALUES($1,$5,$2,$4,'Healthy','Idle',$3)")
+        .bind(id).bind(platform).bind(actor).bind(&definition).bind(format!("Discovery-{id}")).execute(pool).await.unwrap();
     let store = PostgresPlatformSecurity(pool.clone());
     let target = WorkloadTarget {
         platform,
@@ -37,17 +49,23 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         checked_commit: None,
         checked_definition: None,
     };
-    request.checked_definition = Some(sqlx::query_scalar(
-        "SELECT encode(sha256(convert_to(spec::jsonb::text,'UTF8')),'hex') FROM deployments WHERE id=$1",
-    ).bind(id).fetch_one(&pool).await.unwrap());
+    let checked =
+        citadel_deployments::DeploymentSpec::from_storage_value(definition.clone()).unwrap();
+    request.checked_definition = Some(
+        sqlx::query_scalar("SELECT encode(sha256($1),'hex')")
+            .bind(serde_json::to_vec(&checked).unwrap())
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+    );
     let grant = || ExceptionChange::Grant {
-        allowance: LimitAllowance {
+        allowance: Box::new(LimitAllowance {
             metric: request.metric,
             maximum: None,
             host_request: Some(request.clone()),
             expires_at: None,
             service: None,
-        },
+        }),
         reason: "LAN discovery".into(),
         principal: None,
     };
@@ -56,16 +74,45 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         Err(PolicyError::Invalid(_))
     ));
     sqlx::query("INSERT INTO workloadassessments(platformid,deploymentid,policyrevision,evaluatedat,findings,hostrequests) VALUES ($1,$2,0,now(),ARRAY['Host network'], $3)")
-        .bind(platform).bind(id).bind(sqlx::types::Json([&request])).execute(&pool).await.unwrap();
+        .bind(platform).bind(id).bind(sqlx::types::Json([&request])).execute(pool).await.unwrap();
     let observed = store
         .findings(platform, ActorId::new(actor), true)
         .await
         .unwrap();
     assert_eq!(observed.unevaluated, 0);
     assert_eq!(observed.items[0].resource_id, id);
-    sqlx::query("UPDATE deployments SET spec='{\"command\":\"new definition\"}' WHERE id=$1")
+    use citadel_adapters::persistence::postgres::deployments::PostgresDeploymentRepository;
+    use citadel_deployments::{
+        DeploymentImageInfo, DeploymentRepository, RuntimeContainerState, RuntimeDeploymentResult,
+    };
+    let deployments = PostgresDeploymentRepository::new(pool.clone());
+    let actor_id = ActorId::new(actor);
+    let mut claim = deployments.claim_apply(actor_id, true, id).await.unwrap();
+    if let DeploymentImageInfo::Build { applied_at, .. } = &mut claim.spec.image {
+        *applied_at = Some(chrono::Utc::now());
+    }
+    let result = RuntimeDeploymentResult {
+        docker_container_id: format!("container-{id}"),
+        docker_image_id: request.image.clone(),
+        state: RuntimeContainerState::Running,
+    };
+    deployments
+        .complete_apply(actor_id, &claim, &result, Some(&request.image), &[])
+        .await
+        .unwrap();
+    let definition: serde_json::Value =
+        sqlx::query_scalar("SELECT spec FROM deployments WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        store.host_requests(target).await.unwrap(),
+        [request.clone()]
+    );
+    sqlx::query("UPDATE deployments SET spec=spec::jsonb || jsonb_build_object('Command',jsonb_build_array('new')) WHERE id=$1")
         .bind(id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
     assert!(store.host_requests(target).await.unwrap().is_empty());
@@ -73,9 +120,10 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         store.change_exception(target, actor, 0, grant()).await,
         Err(PolicyError::Invalid(_))
     ));
-    sqlx::query("UPDATE deployments SET spec='{}' WHERE id=$1")
+    sqlx::query("UPDATE deployments SET spec=$2 WHERE id=$1")
         .bind(id)
-        .execute(&pool)
+        .bind(&definition)
+        .execute(pool)
         .await
         .unwrap();
     store
@@ -92,7 +140,8 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].id, rows[0].name.as_str()), (id, "Discovery"));
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].name, format!("Discovery-{id}"));
     assert!(
         store
             .exception_workloads(platform, ActorId::new(actor), false)
@@ -101,7 +150,7 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
             .is_empty()
     );
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,1,$2,1,0)")
-        .bind(actor).bind(id).execute(&pool).await.unwrap();
+        .bind(actor).bind(id).execute(pool).await.unwrap();
     assert_eq!(
         store
             .exception_workloads(platform, ActorId::new(actor), false)
@@ -178,13 +227,13 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         id: deployment,
     };
     let change = || ExceptionChange::Grant {
-        allowance: LimitAllowance {
+        allowance: Box::new(LimitAllowance {
             metric: ExceptionKind::Memory,
             maximum: Some(2048),
             host_request: None,
             service: None,
             expires_at: None,
-        },
+        }),
         reason: "Pending resize".into(),
         principal: None,
     };

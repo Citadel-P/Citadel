@@ -196,6 +196,19 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
+    let renamed = format!("renamed-{suffix}");
+    store
+        .rename(actor, true, created.id, &renamed)
+        .await
+        .unwrap();
+    let deleting = store
+        .claim_delete(actor, true, &[created.id])
+        .await
+        .unwrap();
+    assert_eq!(deleting[0].project_name, first_claim.project_name);
+    let recovered = store.stale_delete_claims(i64::MAX, 100).await.unwrap();
+    assert!(recovered.iter().any(|(_, claim)| claim == &deleting[0]));
+    store.release_delete(&[created.id]).await.unwrap();
     let rolled_back = store.get_authorized(actor, true, created.id).await.unwrap();
     assert!(
         rolled_back
@@ -602,8 +615,52 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .await
             .is_err()
     );
+    let evidence: (Option<Uuid>, Vec<String>) = sqlx::query_as(
+        "SELECT importedownerid,importedcontainers FROM stackswarmnamespacereservations WHERE stackid=$1")
+        .bind(compose_imported.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        evidence,
+        (Some(old_owner), vec![compose_container_id.clone()])
+    );
+    let competitor = store
+        .create(
+            actor,
+            true,
+            &CreateStack {
+                name: format!("competitor-{suffix}"),
+                platform_id: swarm_platform_id,
+                description: None,
+                spec: compose_input.spec.clone(),
+                stack_source: StackSource::WebEditor,
+                drift_policy: None,
+                tag_ids: vec![],
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .claim_apply(actor, true, competitor.id, None, None)
+            .await,
+        Err(citadel_stacks::StackError::ProjectInUse)
+    ));
+    let owner_claim = store
+        .claim_apply(actor, true, compose_imported.id, None, None)
+        .await
+        .unwrap();
+    store
+        .fail_apply(actor, &owner_claim, "fixture failure", false)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .claim_apply(actor, true, competitor.id, None, None)
+            .await,
+        Err(citadel_stacks::StackError::ProjectInUse)
+    ));
     let compose_delete = store
-        .claim_delete(actor, true, &[compose_imported.id])
+        .claim_delete(actor, true, &[compose_imported.id, competitor.id])
         .await
         .unwrap();
     store.complete_delete(actor, &compose_delete).await.unwrap();
@@ -1050,6 +1107,77 @@ async fn concurrency_fixture() -> (
         .await
         .unwrap();
     (pool, store, actor, stack)
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn failed_project_change_keeps_the_deployed_reservation() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let original = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &original,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .update(
+            actor,
+            true,
+            stack.id,
+            current.row_version,
+            &UpdateStack {
+                name: None,
+                description: None,
+                platform_id: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(current.row_version),
+            },
+            &spec("nginx:alpine", Some("replacement")),
+        )
+        .await
+        .unwrap();
+    let failed = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(failed.project_name, "replacement");
+    let held = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        "SELECT namespace,applyingreleaseid FROM stackswarmnamespacereservations WHERE stackid=$1",
+    )
+    .bind(stack.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held.len(), 2);
+    assert!(held.contains(&(original.project_name.clone(), None)));
+    assert!(held.contains(&(failed.project_name.clone(), Some(failed.release_id))));
+    store
+        .fail_apply(actor, &failed, "fixture failure", false)
+        .await
+        .unwrap();
+    let remaining: Vec<String> = sqlx::query_scalar(
+        "SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=$1",
+    )
+    .bind(stack.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, [original.project_name]);
 }
 
 #[tokio::test]

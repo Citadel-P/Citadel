@@ -126,13 +126,13 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .bind(release).execute(&pool).await.unwrap();
     assert!(store.host_requests(target).await.unwrap().is_empty());
     let old_request = citadel_platforms::security::ExceptionChange::Grant {
-        allowance: citadel_platforms::security::LimitAllowance {
+        allowance: Box::new(citadel_platforms::security::LimitAllowance {
             metric: request.metric,
             maximum: None,
             host_request: Some(request.clone()),
             service: request.service.clone(),
             expires_at: None,
-        },
+        }),
         principal: None,
         reason: "Reviewed configuration".into(),
     };

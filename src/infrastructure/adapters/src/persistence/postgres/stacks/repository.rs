@@ -65,8 +65,9 @@ impl StackRepository for PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
+        compare_paths: bool,
     ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
-        self.enqueue_webhook_impl(expected, commit)
+        self.enqueue_webhook_impl(expected, commit, compare_paths)
     }
 
     fn record_webhook_revision<'a>(

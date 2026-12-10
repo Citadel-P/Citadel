@@ -37,8 +37,9 @@ impl PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
+        compare_paths: bool,
     ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
-        Box::pin(self.enqueue_stack_webhook(expected, commit))
+        Box::pin(self.enqueue_stack_webhook(expected, commit, compare_paths))
     }
 }
 impl PostgresStackRepository {
@@ -511,8 +512,6 @@ impl PostgresStackRepository {
                         "The Docker Stack changed while it was being imported.".to_owned(),
                     ));
                 }
-                sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,$4)")
-                    .bind(id).bind(input.platform_id).bind(&claim.project_name).bind(now).execute(&mut *tx).await.map_err(database_error)?;
             } else {
                 let changed=sqlx::query("UPDATE containers SET stackid=$1 WHERE platformid=$2 AND stackid IS NULL AND deploymentid IS NULL AND stack=$3 AND NOT isswarmtask AND NOT issystem AND COALESCE(controlstate,'Idle') <> 'Processing'")
                     .bind(id).bind(input.platform_id).bind(&claim.project_name).execute(&mut *tx).await.map_err(storage)?.rows_affected();
@@ -522,6 +521,9 @@ impl PostgresStackRepository {
                     ));
                 }
             }
+            sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,importedownerid,importedcontainers) VALUES($1,$2,$3,$4,$5,$6)")
+                .bind(id).bind(input.platform_id).bind(&claim.project_name).bind(now)
+                .bind(claim.orphaned_owner_id).bind(&claim.container_ids).execute(&mut *tx).await.map_err(database_error)?;
             let snapshot = stack_snapshot(
                 id,
                 &input.name,

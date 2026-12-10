@@ -121,7 +121,7 @@ curl -X POST \
 
 The JSON body is optional. Citadel recognizes `branch`, `commitSha` (or `commit`), `repository`, and `changedPaths` when the target action uses Git metadata. When metadata is omitted, Citadel uses the saved resource identity and configured branch. `Idempotency-Key` is recorded for diagnostics; resource processing locks remain the retry-safety boundary.
 
-For Stack deliveries without a commit SHA, The listener queues the delivery. The worker checks the configured branch and compares its changes when the Platform is online and an Apply slot is free. New deliveries coalesce into one follow-up during a branch check. If a manual Apply finishes during that check, Citadel rechecks the branch before deploying. An unchanged branch leaves a manually stopped Stack stopped.
+The listener queues Stack deliveries that omit a commit SHA. When a delivery omits changed paths, the worker compares the installed revision with the configured branch head, even if the delivery includes a SHA. The check runs once the Platform is online and an Apply slot is free. Force deploy skips the path comparison. New deliveries coalesce into one follow-up during a branch check. If a manual Apply finishes during that check, Citadel rechecks the branch before deploying. An unchanged branch leaves a manually stopped Stack stopped.
 
 ### GitHub, Forgejo, And Gitea
 

@@ -706,6 +706,10 @@ pub enum StackError {
     LicenseRequired(&'static str),
     #[error("{0}")]
     Conflict(String),
+    #[error(
+        "The Docker project is already owned by another Stack. Choose a different project name."
+    )]
+    ProjectInUse,
     #[error("Stack runtime is unavailable: {0}")]
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]

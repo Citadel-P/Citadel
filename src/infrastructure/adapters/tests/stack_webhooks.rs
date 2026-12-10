@@ -42,7 +42,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .listen(citadel_runtime::RuntimeSignal::StackWebhooks.channel())
         .await
         .unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
         .await
         .unwrap()
@@ -53,7 +56,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         "the wakeup must expose committed queue work"
     );
     store
-        .enqueue_webhook(&stack, Some(&commit.to_uppercase()))
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()), false)
         .await
         .unwrap();
     assert!(
@@ -82,7 +85,12 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
             .await,
         Err(StackError::NotFound)
     ));
-    assert!(store.enqueue_webhook(&stack, Some(&commit)).await.is_err());
+    assert!(
+        store
+            .enqueue_webhook(&stack, Some(&commit), false)
+            .await
+            .is_err()
+    );
     let state: String = sqlx::query_scalar("SELECT controlstate FROM stacks WHERE id=$1")
         .bind(stack.id)
         .fetch_one(&pool)
@@ -103,7 +111,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let claim = a.or(b).unwrap();
     store
-        .enqueue_webhook(&stack, Some(&commit.to_uppercase()))
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()), false)
         .await
         .unwrap();
     assert!(
@@ -181,7 +189,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     let stack = store.get_authorized(actor, true, stack.id).await.unwrap();
     // This notification arrives before the Apply commits, so the worker must
     // check the evidence again when it claims the already queued notification.
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
     let source = StackReleaseSource::from_storage_value(json!({
         "SourceType":"Git",
         "GitRepositoryId":repository,
@@ -233,7 +244,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         assert_eq!(current.status, status);
         assert_eq!(
             store
-                .enqueue_webhook(&current, Some(&commit))
+                .enqueue_webhook(&current, Some(&commit), false)
                 .await
                 .unwrap(),
             StackWebhookOutcome::AlreadyApplied,
@@ -245,7 +256,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     let failed_commit = "b".repeat(40);
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     store
-        .enqueue_webhook(&current, Some(&failed_commit))
+        .enqueue_webhook(&current, Some(&failed_commit), false)
         .await
         .unwrap();
     let new_job = store.ready_webhooks(10).await.unwrap().remove(0);
@@ -265,7 +276,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .unwrap();
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     store
-        .enqueue_webhook(&current, Some(&commit.to_uppercase()))
+        .enqueue_webhook(&current, Some(&commit.to_uppercase()), false)
         .await
         .unwrap();
     let waiting: Uuid = sqlx::query_scalar(
@@ -287,7 +298,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .unwrap();
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     store
-        .enqueue_webhook(&current, Some(&commit))
+        .enqueue_webhook(&current, Some(&commit), false)
         .await
         .unwrap();
     store
@@ -314,7 +325,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     ] {
         if !first {
             let current = store.get_authorized(actor, true, stack.id).await.unwrap();
-            store.enqueue_webhook(&current, None).await.unwrap();
+            store.enqueue_webhook(&current, None, false).await.unwrap();
         }
         let rollback = store.ready_webhooks(10).await.unwrap().remove(0);
         let webhook = store

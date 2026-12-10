@@ -213,6 +213,7 @@ impl LocalStackApply {
                 let findings = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerCompose,
+                    &source_paths,
                     config,
                     &working_directory,
                     environment,
@@ -241,6 +242,7 @@ impl LocalStackApply {
                 let findings = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerSwarm,
+                    &source_paths,
                     config,
                     &working_directory,
                     environment,

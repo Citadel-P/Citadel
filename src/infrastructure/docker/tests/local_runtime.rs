@@ -921,6 +921,92 @@ async fn compose_preflight_denial_leaves_the_running_project_alone() {
 }
 
 #[tokio::test]
+async fn init_steps_are_rejected_before_full_or_scoped_apply() {
+    for scoped in [false, true] {
+        for source_step in [false, true] {
+            let fixture = Fixture::new(
+                r#"case " $* " in
+                *' config --format json '*) echo '{"services":{"web":{"image":"example:stable","pre_start":[{"image":"example:init","command":["true"]}]}}}';;
+                *) touch "$(dirname "$0")/mutation";;
+            esac"#,
+            );
+            let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+            runtime.destroy_before_deploy = true;
+            if scoped {
+                runtime.service_names.push("web".into());
+            }
+            let mut source = stack_source();
+            source.files[0].content = if source_step {
+                b"x-base: &base {pre_start: [{image: example:init}]}\nservices: {web: {<<: *base, image: example}}"
+                    .to_vec()
+            } else {
+                b"services: {web: {image: example}}".to_vec()
+            };
+            let error = runtime
+                .apply(&source, &[], None, &CancellationToken::new(), None)
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("Service web uses pre_start"),
+                "{error}"
+            );
+            assert!(!fixture.0.join("mutation").exists());
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
+async fn compose_literal_host_review_survives_sibling_schema_interpolation() {
+    use citadel_platforms::security::{LimitAllowance, PolicyMode};
+    let fixture = Fixture::new(
+        r#"case " $* " in *' config '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
+    );
+    let mut source = stack_source();
+    let image = format!("example@sha256:{}", "a".repeat(64));
+    let manifest = format!(
+        "services:\n  web:\n    image: {image}\n    network_mode: host\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n  db:\n    image: example\n    pull_policy: \"${{PULL_POLICY}}\"\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n"
+    );
+    source.files[0].content = manifest.into_bytes();
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.admission.review_key = Some(uuid::Uuid::now_v7());
+    let env = vec!["PULL_POLICY=always".into()];
+    for scoped in [false, true] {
+        runtime.service_names = if scoped { vec!["web".into()] } else { vec![] };
+        runtime.admission.policy.mode = PolicyMode::Evaluate;
+        runtime.admission.allowances.clear();
+        let checked = runtime
+            .apply(&source, &env, None, &CancellationToken::new(), None)
+            .await
+            .unwrap();
+        let request = checked
+            .messages
+            .into_iter()
+            .find_map(|m| m.host_request)
+            .expect("literal web service should be reviewable");
+        assert_eq!(request.service.as_deref(), Some("web"));
+        runtime.admission.allowances.push(LimitAllowance {
+            metric: request.metric,
+            maximum: None,
+            service: request.service.clone(),
+            expires_at: None,
+            host_request: Some(request),
+        });
+        runtime.admission.policy.mode = PolicyMode::Enforced;
+        let granted = runtime
+            .apply(&source, &env, None, &CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            granted.status,
+            StackReleaseStatus::Healthy,
+            "{:?}",
+            granted.messages
+        );
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
 async fn compose_preflight_checks_interpolated_profile_service_in_an_override() {
     let fixture = Fixture::new(

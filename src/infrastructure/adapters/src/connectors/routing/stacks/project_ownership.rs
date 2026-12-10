@@ -1,4 +1,5 @@
 use super::*;
+use crate::connectors::containers::ownership::{Owner, owner as container_owner};
 use citadel_platforms::{NetworkInventoryPort, PlatformKind, SwarmInventoryPort};
 
 impl StackRuntimeRouter {
@@ -15,6 +16,8 @@ impl StackRuntimeRouter {
         let owner = stack.to_string();
         let mut container_ids = Vec::new();
         let mut service_ids = Vec::new();
+        let mut former_owner = None;
+        let mut verified_networks = Vec::new();
         let networks = if kind == PlatformKind::DockerSwarm {
             let runtime = self
                 .runtime
@@ -46,17 +49,10 @@ impl StackRuntimeRouter {
                 .iter()
                 .any(|service| service.ownership == DockerStackExternal)
             {
-                sqlx::query_scalar(
-                    "SELECT dockerserviceid FROM swarmserviceprojections
-                    WHERE platformid=$1 AND stackid=$2 AND dockerstacknamespace=$3
-                      AND ownership='CitadelStack' AND swarmserviceid IS NULL AND NOT isstale",
+                crate::persistence::postgres::stacks::runtime_inventory::imported_swarm_service_ids(
+                    &self.pool, platform, stack, project,
                 )
-                .bind(platform)
-                .bind(stack)
-                .bind(project)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?
+                .await?
             } else {
                 Vec::new()
             };
@@ -78,25 +74,34 @@ impl StackRuntimeRouter {
                     cancel,
                 )
                 .await?;
-            let adopted = if containers
-                .iter()
-                .any(|c| !c.labels.contains_key("com.citadel.stack-id"))
+            let evidence =
+                crate::persistence::postgres::stacks::runtime_inventory::project_evidence(
+                    &self.pool, stack, platform, project,
+                )
+                .await?;
+            former_owner = evidence.former_owner;
+            verified_networks = evidence.networks;
+            let imported_ids = evidence.containers;
+            let adopted = if imported_ids.is_empty()
+                && containers
+                    .iter()
+                    .any(|c| !c.labels.contains_key("com.citadel.stack-id"))
             {
                 crate::persistence::postgres::stacks::runtime_inventory::compose_state_container_ids(
                     &self.pool, platform, stack, project,
                 ).await?
             } else {
-                Vec::new()
+                imported_ids
             };
             for container in containers {
-                if container.is_system
-                    || container.is_swarm_task
-                    || container.labels.contains_key("com.citadel.deployment-id")
-                    || !container
-                        .labels
-                        .get("com.citadel.stack-id")
-                        .map_or_else(|| adopted.contains(&container.id), |id| id == &owner)
-                {
+                let owned = match container_owner(&container.labels) {
+                    Ok(Some(Owner::Stack(id))) => {
+                        id == stack || (Some(id) == former_owner && adopted.contains(&container.id))
+                    }
+                    Ok(None) => former_owner.is_none() && adopted.contains(&container.id),
+                    _ => false,
+                };
+                if container.is_system || container.is_swarm_task || !owned {
                     return Err(ownership_conflict());
                 }
                 container_ids.push(container.id);
@@ -115,21 +120,49 @@ impl StackRuntimeRouter {
             "com.docker.compose.project"
         };
         let mut network_ids = Vec::new();
+        let mut network_ids_to_remember = Vec::new();
+        let former_label = former_owner.map(|id| id.to_string());
         for network in networks
             .into_iter()
             .filter(|n| n.labels.get(namespace).is_some_and(|p| p == project))
         {
             let network_owner = network.labels.get("com.citadel.stack-id");
+            let verified_legacy = kind == PlatformKind::Docker
+                && (network_owner.is_none() || network_owner == former_label.as_ref())
+                && network.labels.contains_key("com.docker.compose.network")
+                && (verified_networks.contains(&network.id) || !network.containers.is_empty())
+                && network
+                    .containers
+                    .keys()
+                    .all(|id| container_ids.contains(id));
             if network.labels.contains_key("com.citadel.system")
                 || network.labels.contains_key("com.citadel.system-role")
-                || network_owner.is_some_and(|id| id != &owner)
-                || (network_owner.is_none() && container_ids.is_empty() && service_ids.is_empty())
+                || (!verified_legacy && network_owner.is_some_and(|id| id != &owner))
+                || (!verified_legacy
+                    && network_owner.is_none()
+                    && (kind == PlatformKind::Docker || service_ids.is_empty()))
             {
                 return Err(ownership_conflict());
             }
-            if network_owner.is_some() {
+            if verified_legacy {
+                network_ids_to_remember.push(network.id.clone());
+            }
+            if network_owner == Some(&owner) || verified_legacy {
                 network_ids.push(network.id);
             }
+        }
+        // Persist exact network IDs before removing any endpoints. A retry or a
+        // recovered Delete can then verify the same network with no containers left.
+        network_ids_to_remember.sort();
+        if kind == PlatformKind::Docker && network_ids_to_remember != verified_networks {
+            crate::persistence::postgres::stacks::runtime_inventory::remember_project_networks(
+                &self.pool,
+                stack,
+                platform,
+                project,
+                &network_ids_to_remember,
+            )
+            .await?;
         }
         Ok((container_ids, service_ids, network_ids))
     }

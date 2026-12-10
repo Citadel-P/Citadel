@@ -376,7 +376,7 @@ async fn create_webhook_stack(
 async fn sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack() {
     let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     runtime.apply_failure.store(2, Ordering::Relaxed);
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
     let revision: String = sqlx::query_scalar(
@@ -436,7 +436,7 @@ async fn fresh_sha_less_webhook_survives_an_in_flight_apply() {
         let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
         branch.set_head(&"a".repeat(40));
         let before = runtime.apply_calls.lock().unwrap().len();
-        service.queue_webhook(&stack, None).await.unwrap();
+        service.queue_webhook(&stack, None, false).await.unwrap();
         if manual {
             runtime.apply_failure.store(2, Ordering::Relaxed);
             assert_eq!(service.process_webhooks().await.unwrap(), 1);
@@ -467,7 +467,7 @@ async fn fresh_sha_less_webhook_survives_an_in_flight_apply() {
             }
             branch.set_head(&"b".repeat(40));
             for _ in 0..2 {
-                service.queue_webhook(&stack, None).await.unwrap();
+                service.queue_webhook(&stack, None, false).await.unwrap();
             }
             runtime.release_apply.notify_one();
         };
@@ -506,7 +506,7 @@ async fn sha_less_follow_up_for_an_unchanged_branch_keeps_a_stopped_stack() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     branch.set_head(&"a".repeat(40));
     let before = runtime.apply_calls.lock().unwrap().len();
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     runtime.hold_apply.store(1, Ordering::Relaxed);
     let apply = async {
         assert_eq!(service.process_webhooks().await.unwrap(), 1);
@@ -515,7 +515,7 @@ async fn sha_less_follow_up_for_an_unchanged_branch_keeps_a_stopped_stack() {
         while runtime.hold_apply.load(Ordering::Relaxed) != 0 {
             tokio::task::yield_now().await;
         }
-        service.queue_webhook(&stack, None).await.unwrap();
+        service.queue_webhook(&stack, None, false).await.unwrap();
         runtime.release_apply.notify_one();
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -578,12 +578,12 @@ async fn sha_less_delivery_during_a_branch_check_is_applied_once() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     assert_eq!(installed_commit(&pool, stack.id).await, Some(a.clone()));
     let before = runtime.apply_calls.lock().unwrap().len();
 
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.pause_after_lookup.store(true, Ordering::SeqCst);
     let check = async {
         service.process_webhooks().await.unwrap();
@@ -591,7 +591,7 @@ async fn sha_less_delivery_during_a_branch_check_is_applied_once() {
     let deliver = async {
         branch.looked_up.notified().await;
         branch.set_head(&b);
-        service.queue_webhook(&stack, None).await.unwrap();
+        service.queue_webhook(&stack, None, false).await.unwrap();
         branch.resume.notify_one();
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -616,12 +616,12 @@ async fn sha_less_lookup_cannot_replace_a_newer_manual_apply() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     let before = runtime.apply_calls.lock().unwrap().len();
 
     branch.set_head(&b);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.pause_after_lookup.store(true, Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(service.process_webhooks(), async {
@@ -662,13 +662,13 @@ async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platfo
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let a = "a".repeat(40);
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     let before = runtime.apply_calls.lock().unwrap().len();
     let syncs = branch.syncs.load(Ordering::SeqCst);
     let b = "b".repeat(40);
     branch.set_head(&b);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     let platform: Uuid = sqlx::query_scalar("SELECT platformid FROM stackreleases WHERE id=$1")
         .bind(stack.current_stack_release_id)
         .fetch_one(&pool)
@@ -699,7 +699,7 @@ async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platfo
                     .get_authorized(actor, true, stack.id)
                     .await
                     .unwrap();
-                service.queue_webhook(&latest, None).await.unwrap();
+                service.queue_webhook(&latest, None, false).await.unwrap();
                 branch.resume.notify_one();
             });
             assert_eq!(worked.unwrap(), 1);
@@ -717,7 +717,7 @@ async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platfo
         .get_authorized(actor, true, stack.id)
         .await
         .unwrap();
-    service.queue_webhook(&latest, None).await.unwrap();
+    service.queue_webhook(&latest, None, false).await.unwrap();
     let before_disabled = branch.syncs.load(Ordering::SeqCst);
     let release = latest.current_stack_release_id;
     let mut definition = latest.resource.spec.unwrap();
@@ -749,19 +749,22 @@ async fn explicit_branch_reset_survives_an_active_branch_lookup() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     let before = runtime.apply_calls.lock().unwrap().len();
 
     branch.set_head(&b);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.pause_after_lookup.store(true, Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let (processed, ()) = tokio::join!(service.process_webhooks(), async {
             branch.looked_up.notified().await;
             branch.set_head(&a);
             assert!(matches!(
-                service.queue_webhook(&stack, Some(&a)).await.unwrap(),
+                service
+                    .queue_webhook(&stack, Some(&a), false)
+                    .await
+                    .unwrap(),
                 citadel_stacks::StackWebhookOutcome::Queued
             ));
             branch.resume.notify_one();
@@ -771,8 +774,68 @@ async fn explicit_branch_reset_survives_an_active_branch_lookup() {
     .await
     .unwrap();
     drain_webhooks(&service).await;
-    assert_eq!(installed_commit(&pool, stack.id).await, Some(a));
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(a.clone()));
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 2);
+
+    // A delayed A after B has queued must check the branch again, just like a reset.
+    let latest = repository
+        .get_authorized(actor, true, stack.id)
+        .await
+        .unwrap()
+        .resource;
+    service.queue_webhook(&latest, None, false).await.unwrap();
+    branch.pause_after_lookup.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (processed, ()) = tokio::join!(service.process_webhooks(), async {
+            branch.looked_up.notified().await;
+            branch.set_head(&b);
+            service
+                .queue_webhook(&latest, Some(&b), false)
+                .await
+                .unwrap();
+            service
+                .queue_webhook(&latest, Some(&a), false)
+                .await
+                .unwrap();
+            branch.resume.notify_one();
+        });
+        processed.unwrap();
+    })
+    .await
+    .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(b.clone()));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 3);
+
+    let latest = repository
+        .get_authorized(actor, true, stack.id)
+        .await
+        .unwrap()
+        .resource;
+    let c = "c".repeat(40);
+    branch.set_head(&c);
+    branch.unrelated_changes.store(true, Ordering::SeqCst);
+    sqlx::query("UPDATE stackreleases SET status='Stopped' WHERE id=$1")
+        .bind(latest.current_stack_release_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    service
+        .queue_webhook(&latest, Some(&c), true)
+        .await
+        .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(b));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 3);
+    branch.unrelated_changes.store(false, Ordering::SeqCst);
+    let syncs = branch.syncs.load(Ordering::SeqCst);
+    service
+        .queue_webhook(&latest, Some(&c), true)
+        .await
+        .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(branch.syncs.load(Ordering::SeqCst), syncs + 1);
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(c));
 }
 
 #[tokio::test]
@@ -783,7 +846,7 @@ async fn offline_webhook_jobs_do_not_fill_the_ready_batch() {
     let service = service.with_source_materializer(branch.clone());
     for _ in 0..10 {
         let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
-        service.queue_webhook(&stack, None).await.unwrap();
+        service.queue_webhook(&stack, None, false).await.unwrap();
         sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
             .bind(stack.platform_id.unwrap())
             .execute(&pool)
@@ -791,10 +854,54 @@ async fn offline_webhook_jobs_do_not_fill_the_ready_batch() {
             .unwrap();
     }
     let online = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
-    service.queue_webhook(&online, None).await.unwrap();
+    service.queue_webhook(&online, None, false).await.unwrap();
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
     assert_eq!(branch.syncs.load(Ordering::SeqCst), 1);
     assert!(installed_commit(&pool, online.id).await.is_some());
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn conflicting_project_receipts_leave_room_for_other_stacks() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    for _ in 0..10 {
+        let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+        let platform = stack.platform_id.unwrap();
+        let owner = repository
+            .create(
+                actor,
+                true,
+                &citadel_stacks::CreateStack {
+                    name: format!("owner-{}", stack.id),
+                    platform_id: platform,
+                    description: None,
+                    stack_source: citadel_stacks::StackSource::Git,
+                    spec: stack.spec.clone().unwrap(),
+                    drift_policy: None,
+                    tag_ids: vec![],
+                    duplicate_source: None,
+                },
+            )
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now())")
+            .bind(owner.id).bind(platform).bind(citadel_stacks::normalize_project_name(&stack.name, stack.id))
+            .execute(&pool).await.unwrap();
+        service
+            .queue_webhook(&stack, Some(&"c".repeat(40)), false)
+            .await
+            .unwrap();
+    }
+    let eligible = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    service.queue_webhook(&eligible, None, false).await.unwrap();
+    assert_eq!(service.process_webhooks().await.unwrap(), 10);
+    assert!(runtime.apply_calls.lock().unwrap().is_empty());
+    assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        installed_commit(&pool, eligible.id).await,
+        Some("c".repeat(40))
+    );
 }
 
 #[tokio::test]
@@ -806,7 +913,7 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     service
         .change_state(actor, true, &[stack.id], citadel_stacks::StackAction::Stop)
@@ -828,7 +935,7 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     };
     let before = runtime.apply_calls.lock().unwrap().len();
 
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.lookup_failures.store(1, Ordering::SeqCst);
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
     assert_eq!(queued_webhooks(&pool, stack.id).await, vec![(None, 1)]);
@@ -839,7 +946,7 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), before);
     assert_eq!(status().await, StackReleaseStatus::Stopped);
 
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.lookup_failures.store(3, Ordering::SeqCst);
     for attempt in 1..=3 {
         make_ready().await;
@@ -854,7 +961,7 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), before);
     assert_eq!(status().await, StackReleaseStatus::Stopped);
 
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     branch.lookup_failures.store(1, Ordering::SeqCst);
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
     branch.set_head(&b);
@@ -874,7 +981,7 @@ async fn sha_less_webhook_applies_the_checked_revision_with_one_sync() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let b = "b".repeat(40);
     branch.set_head(&b);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     assert_eq!(branch.syncs.load(Ordering::SeqCst), 1);
     assert_eq!(*branch.materialized.lock().unwrap(), vec![Some(b.clone())]);
@@ -891,13 +998,16 @@ async fn redundant_settlement_and_explicit_delivery_share_lock_order() {
     let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     branch.set_head(&a);
-    service.queue_webhook(&stack, None).await.unwrap();
+    service.queue_webhook(&stack, None, false).await.unwrap();
     drain_webhooks(&service).await;
     let stack = repository
         .get_authorized(actor, true, stack.id)
         .await
         .unwrap();
-    repository.enqueue_webhook(&stack, None).await.unwrap();
+    repository
+        .enqueue_webhook(&stack, None, false)
+        .await
+        .unwrap();
     let job: Uuid = sqlx::query_scalar("SELECT id FROM stackwebhookdeployqueue WHERE stackid=$1")
         .bind(stack.id)
         .fetch_one(&pool)
@@ -939,7 +1049,7 @@ async fn redundant_settlement_and_explicit_delivery_share_lock_order() {
         let repository = repository.clone();
         let stack = stack.clone();
         let b = b.clone();
-        async move { repository.enqueue_webhook(&stack, Some(&b)).await }
+        async move { repository.enqueue_webhook(&stack, Some(&b), false).await }
     });
     wait_for(2).await;
     holder.commit().await.unwrap();
@@ -968,7 +1078,7 @@ async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
         for dispatched in [None, Some(commit.as_str())] {
             let stack = create_webhook_stack(&pool, &repository, actor, git, kind).await;
             repository
-                .enqueue_webhook(&stack, dispatched)
+                .enqueue_webhook(&stack, dispatched, false)
                 .await
                 .unwrap();
             let job = repository

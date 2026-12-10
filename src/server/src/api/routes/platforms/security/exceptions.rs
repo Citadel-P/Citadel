@@ -213,7 +213,7 @@ pub(crate) async fn grant_limit_exception(
                 actor.actor_id.value(),
                 input.revision,
                 ExceptionChange::Grant {
-                    allowance,
+                    allowance: Box::new(allowance),
                     principal: input.principal,
                     reason: input.reason,
                 },

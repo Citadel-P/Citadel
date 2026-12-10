@@ -233,11 +233,14 @@ impl StackService {
         &self,
         expected: &crate::Stack,
         commit: Option<&str>,
+        compare_paths: bool,
     ) -> Result<StackWebhookOutcome, StackError> {
         if !self.automated_operations_enabled().await? {
             return Err(StackError::LicenseRequired("AutomatedOperations"));
         }
-        self.store.enqueue_webhook(expected, commit).await
+        self.store
+            .enqueue_webhook(expected, commit, compare_paths)
+            .await
     }
 
     /// One bounded batch; returns jobs consumed (including discarded jobs).
@@ -302,7 +305,7 @@ impl StackService {
                     while output.recv().await.is_some() {}
                     processed += 1;
                 }
-                Err(StackError::NotFound) => {
+                Err(StackError::NotFound | StackError::ProjectInUse) => {
                     self.store.discard_webhook(job.id).await?;
                     processed += 1;
                 }

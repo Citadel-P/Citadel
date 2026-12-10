@@ -241,6 +241,7 @@ async fn verify_single_flight(stacks: &StackService, actor: ActorId, id: Uuid, s
 pub(super) struct GitSource {
     pub(super) head: Mutex<String>,
     /// Branch synchronizations, each of which runs the repository's On Pull hook.
+    pub(super) unrelated_changes: std::sync::atomic::AtomicBool,
     pub(super) syncs: std::sync::atomic::AtomicUsize,
     pub(super) lookup_failures: std::sync::atomic::AtomicUsize,
     pub(super) materialized: Mutex<Vec<Option<String>>>,
@@ -253,6 +254,7 @@ impl Default for GitSource {
     fn default() -> Self {
         Self {
             head: Mutex::new("c".repeat(40)),
+            unrelated_changes: Default::default(),
             syncs: Default::default(),
             lookup_failures: Default::default(),
             materialized: Mutex::default(),
@@ -313,6 +315,16 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 ),
             })
         })
+    }
+
+    fn no_relevant_webhook_changes<'a>(
+        &'a self,
+        _: &'a citadel_stacks::StackSpec,
+        _: &'a citadel_stacks::StackReleaseSource,
+        _: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { self.unrelated_changes.load(Ordering::SeqCst) })
     }
 
     fn branch_head<'a>(

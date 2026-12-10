@@ -54,6 +54,57 @@ pub(crate) async fn swarm_snapshot(
     })
 }
 
+#[derive(Default, sqlx::FromRow)]
+pub(crate) struct ProjectEvidence {
+    pub former_owner: Option<Uuid>,
+    pub containers: Vec<String>,
+    pub networks: Vec<String>,
+}
+
+pub(crate) async fn project_evidence(
+    pool: &PgPool,
+    stack: Uuid,
+    platform: Uuid,
+    project: &str,
+) -> Result<ProjectEvidence, StackError> {
+    let evidence = sqlx::query_as("SELECT importedownerid AS former_owner, importedcontainers AS containers, verifiednetworks AS networks
+        FROM stackswarmnamespacereservations WHERE stackid=$1 AND platformid=$2 AND namespace=$3
+          AND NOT EXISTS (SELECT 1 FROM stacks WHERE id=importedownerid)")
+        .bind(stack).bind(platform).bind(project).fetch_optional(pool).await.map_err(storage)?;
+    Ok(evidence.unwrap_or_default())
+}
+
+pub(crate) async fn remember_project_networks(
+    pool: &PgPool,
+    stack: Uuid,
+    platform: Uuid,
+    project: &str,
+    networks: &[String],
+) -> Result<(), StackError> {
+    sqlx::query("UPDATE stackswarmnamespacereservations SET verifiednetworks=$4 WHERE stackid=$1 AND platformid=$2 AND namespace=$3")
+        .bind(stack).bind(platform).bind(project).bind(networks).execute(pool).await.map_err(storage)?;
+    Ok(())
+}
+
+pub(crate) async fn imported_swarm_service_ids(
+    pool: &PgPool,
+    platform: Uuid,
+    stack: Uuid,
+    project: &str,
+) -> Result<Vec<String>, StackError> {
+    sqlx::query_scalar(
+        "SELECT dockerserviceid FROM swarmserviceprojections
+         WHERE platformid=$1 AND stackid=$2 AND dockerstacknamespace=$3
+           AND ownership='CitadelStack' AND swarmserviceid IS NULL AND NOT isstale",
+    )
+    .bind(platform)
+    .bind(stack)
+    .bind(project)
+    .fetch_all(pool)
+    .await
+    .map_err(storage)
+}
+
 pub(crate) async fn compose_state_container_ids(
     pool: &PgPool,
     platform_id: Uuid,

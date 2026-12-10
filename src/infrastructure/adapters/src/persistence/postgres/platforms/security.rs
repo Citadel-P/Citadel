@@ -118,15 +118,24 @@ pub(super) async fn host_review_definition<'e>(
 ) -> Result<Option<String>, PolicyError> {
     use citadel_primitives::ResourceType;
     if target.kind == ResourceType::Deployment {
-        return sqlx::query_scalar(
-            "SELECT encode(sha256(convert_to(spec::jsonb::text,'UTF8')),'hex')
-            FROM deployments WHERE platformid=$1 AND id=$2",
-        )
-        .bind(target.platform)
-        .bind(target.id)
-        .fetch_optional(db)
-        .await
-        .map_err(storage);
+        use sha2::{Digest, Sha256};
+        let spec = sqlx::query_scalar("SELECT spec FROM deployments WHERE platformid=$1 AND id=$2")
+            .bind(target.platform)
+            .bind(target.id)
+            .fetch_optional(db)
+            .await
+            .map_err(storage)?;
+        return spec
+            .map(|value| {
+                let mut spec = citadel_deployments::DeploymentSpec::from_storage_value(value)
+                    .map_err(storage)?;
+                spec.image = spec.image.without_provenance();
+                Ok(Sha256::digest(serde_json::to_vec(&spec).map_err(storage)?)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect())
+            })
+            .transpose();
     }
     if target.kind != ResourceType::Stack {
         return Ok(None);

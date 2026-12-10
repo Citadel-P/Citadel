@@ -206,6 +206,7 @@ fn stacks_creation_error(error: citadel_stacks::StackError) -> CopyError {
         Error::Validation(_)
         | Error::NotFound
         | Error::Forbidden
+        | Error::ProjectInUse
         | Error::Conflict(_)
         | Error::Cancelled
         | Error::LicenseRequired(_)

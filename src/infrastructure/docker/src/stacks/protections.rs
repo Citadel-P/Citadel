@@ -93,6 +93,7 @@ pub(super) fn evaluate(
         });
     let mut requests = Vec::new();
     let mut used_host_exception = false;
+    let mut unverified_review = false;
     let has_volume = service["volumes_from"]
         .as_array()
         .is_some_and(|sources| !sources.is_empty())
@@ -144,6 +145,7 @@ pub(super) fn evaluate(
                 }
         });
         if !verified {
+            unverified_review |= admission.review_key.is_some();
             return false;
         }
         let mut config = service.clone();
@@ -361,6 +363,9 @@ pub(super) fn evaluate(
         {
             findings.push((name.to_owned(), Rule::MemoryLimit { maximum, violation }));
         }
+    }
+    if unverified_review {
+        findings.push((name.to_owned(), Rule::UnverifiedHostRequest));
     }
     Assessment {
         valid_until: admission.required_grant_deadline(Some(name), nanos, memory, &requests),

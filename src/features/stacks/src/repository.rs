@@ -79,6 +79,7 @@ pub trait StackRepository: Send + Sync {
         &'a self,
         expected: &'a crate::Stack,
         commit: Option<&'a str>,
+        compare_paths: bool,
     ) -> BoxFuture<'a, Result<StackWebhookOutcome, StackError>>;
     fn record_webhook_revision<'a>(
         &'a self,

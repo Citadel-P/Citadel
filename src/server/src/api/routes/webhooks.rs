@@ -926,20 +926,17 @@ async fn receive_stack_webhook(
             "Webhook commit must be a full commit ID.",
         ));
     }
+    let paths = changed_paths(&payload);
     if !config.force_deploy
         && let Some(source) = &stack.source
         && source.git_repository_id == Some(*git_repo_id)
         && source.branch.as_deref() == Some(branch)
+        && !paths.is_empty()
+        && !paths
+            .iter()
+            .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path))
     {
-        let paths = crate::api::routes::webhooks::changed_paths(&payload);
-        if !paths.is_empty() {
-            if !paths
-                .iter()
-                .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path))
-            {
-                return Ok(WebhookDispatch::noop("No relevant path changes"));
-            }
-        }
+        return Ok(WebhookDispatch::noop("No relevant path changes"));
     }
     if *update_behavior == StackUpdateBehavior::Notify {
         state
@@ -954,7 +951,14 @@ async fn receive_stack_webhook(
             })?;
         return Ok(WebhookDispatch::noop("Stack update notification queued."));
     }
-    match stacks.queue_webhook(&stack, commit.as_deref()).await {
+    match stacks
+        .queue_webhook(
+            &stack,
+            commit.as_deref(),
+            !config.force_deploy && paths.is_empty(),
+        )
+        .await
+    {
         Ok(citadel_stacks::StackWebhookOutcome::AlreadyApplied) => {
             Ok(WebhookDispatch::noop("No new commit"))
         }

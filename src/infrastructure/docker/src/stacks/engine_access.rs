@@ -71,6 +71,7 @@ pub fn swarm_volume_mount(
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
+    source_paths: &[std::path::PathBuf],
     args: Vec<String>,
     directory: &Path,
     environment: &[String],
@@ -101,6 +102,12 @@ pub(super) async fn check_rendered(
             serde_yaml_ng::from_slice(&output.stdout).map_err(|_| unreadable())?
         }
     };
+    for (name, service) in document["services"].as_object().into_iter().flatten() {
+        let steps = &service["pre_start"];
+        if !steps.is_null() && !steps.as_array().is_some_and(Vec::is_empty) {
+            return Err(super::source_access::unsupported_init(name));
+        }
+    }
     let mut project: Project =
         serde_json::from_value(document.clone()).map_err(|_| unreadable())?;
     if !runtime.service_names.is_empty() {
@@ -144,10 +151,14 @@ pub(super) async fn check_rendered(
         if matches!(output, Err(ProcessError::Cancelled)) {
             return Err(StackError::Cancelled);
         }
-        output
+        let model = output
             .ok()
             .filter(|output| output.succeeded() && !output.stdout_truncated)
-            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
+            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
+        match model {
+            Some(model) => Some(model),
+            None => super::source_access::literal_review_fields(source_paths).await,
+        }
     } else {
         None
     };
