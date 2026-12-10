@@ -22,6 +22,7 @@ pub(super) async fn read(
             continue;
         }
         let kind = match p {
+            SchedulePurpose::PlatformSecurity => "Platform",
             SchedulePurpose::Script => "Script",
             SchedulePurpose::Backup => "BackupPolicy",
             SchedulePurpose::Git => "GitRepository",

@@ -405,6 +405,7 @@ export const foundationOperations = {
   runBackupRestoreVolume: { method: 'POST', path: '/api/v1/backupRuns/{id}/restoreVolume/run' },
   runScript: { method: 'POST', path: '/api/v1/scripts/{id}/run' },
   scaleSwarmService: { method: 'POST', path: '/api/v1/swarmServices/{id}/scale' },
+  scanPlatformWorkloads: { method: 'POST', path: '/api/v1/platforms/{id}/security/scan' },
   searchTeams: { method: 'GET', path: '/api/v1/teams/search' },
   searchUsers: { method: 'GET', path: '/api/v1/users/search' },
   setDashboardVisibility: { method: 'PUT', path: '/api/v1/dashboards/{id}/visibility' },

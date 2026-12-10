@@ -94,3 +94,33 @@ impl AgentClient {
         .await
     }
 }
+
+impl AgentClient {
+    pub(crate) async fn observe_policy(
+        &self,
+        request: citadel_contracts::citadel::shared_models::v1::WorkloadObservationRequest,
+        template: bool,
+        cancel: &CancellationToken,
+    ) -> Result<
+        citadel_contracts::citadel::shared_models::v1::WorkloadObservation,
+        RuntimeCapabilityError,
+    > {
+        self.retry_unary(cancel, || async {
+            let path = if template {
+                "/citadel.swarm.v1.SwarmService/ObservePolicy"
+            } else {
+                "/citadel.containers.v1.ContainerService/ObservePolicy"
+            };
+            let signed = self
+                .signer
+                .sign(request.clone(), path, Some(self.operation_timeout))?;
+            let response = if template {
+                self.swarm_client().observe_policy(signed).await
+            } else {
+                self.container_client().observe_policy(signed).await
+            };
+            response.map(|r| r.into_inner()).map_err(normalize_status)
+        })
+        .await
+    }
+}

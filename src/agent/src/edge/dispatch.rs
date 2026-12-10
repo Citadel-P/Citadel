@@ -71,6 +71,8 @@ pub(super) async fn execute(
         PlatformPrune => unary!(PlatformService, prune),
         ContainerList => unary!(ContainerService, list),
         ContainerLogsStream => stream!(ContainerService, stream_container_logs),
+        ContainerObservePolicy => unary!(ContainerService, observe_policy),
+        SwarmObservePolicy => unary!(SwarmService, observe_policy),
         ContainerCheckAdmission => unary!(ContainerService, check_admission),
         ContainerInspect => unary!(ContainerService, inspect),
         ContainerProcesses => unary!(ContainerService, processes),

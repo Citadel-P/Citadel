@@ -43,7 +43,13 @@
               FROM unnest(v.findings) AS reason) scoped
     ) w
 )
-SELECT counts.unevaluated, findings.*
+SELECT counts.unevaluated, (SELECT count(*) FROM (
+    SELECT id,kind FROM current_findings WHERE cardinality(findings)>0
+    UNION SELECT c.id,w.kind FROM workloadsecuritychecks c JOIN security_workloads w ON w.id=c.id AND w.platformid=c.platformid
+    WHERE c.platformid=$2 AND cardinality(c.findings)>0 AND ($3 OR EXISTS (
+        SELECT FROM actor_scope s JOIN actorroles ar ON s.actorid=ar.actorid JOIN permissions p ON p.roleid=ar.roleid WHERE p.resourcetype=w.kind AND p.permissionlevel=ANY($4))
+        OR EXISTS(SELECT FROM actor_scope s JOIN resourceaccesses a ON s.actorid=a.actorid WHERE a.resourcetype=w.kind AND a.resourceid=w.id AND a.permissionlevel=ANY($4))))
+    affected) AS affected,findings.*
 FROM (SELECT count(*) FILTER (WHERE complete IS NOT TRUE OR policyrevision IS DISTINCT FROM (SELECT policyrevision FROM platforms WHERE id=$2)) AS unevaluated FROM visible) counts
 LEFT JOIN (
     SELECT * FROM current_findings WHERE cardinality(findings)>0

@@ -94,3 +94,22 @@ body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
   outline-offset: 2px;
   box-shadow: none;
 }
+
+/* The policy toast's invisible animation preserves its remaining time across description updates. */
+.citadel-toast-countdown {
+  position: absolute;
+  pointer-events: none;
+  animation: citadel-toast-countdown 10s linear;
+}
+
+[data-sonner-toaster]:hover .citadel-toast-countdown,
+[data-sonner-toast]:has(:focus-visible) .citadel-toast-countdown,
+.citadel-toast-countdown[data-paused] {
+  animation-play-state: paused;
+}
+
+@keyframes citadel-toast-countdown {
+  to {
+    opacity: 0;
+  }
+}

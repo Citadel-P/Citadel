@@ -680,6 +680,7 @@ fn node_command_allowed(kind: EdgeCommandKind) -> bool {
             | ContainerList
             | ContainerLogsStream
             | ContainerInspect
+            | ContainerObservePolicy
             | ContainerCheckAdmission
             | ContainerProcesses
             | ContainerCreate

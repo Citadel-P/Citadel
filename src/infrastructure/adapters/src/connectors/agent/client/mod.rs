@@ -2149,27 +2149,13 @@ impl citadel_platforms::SwarmInventoryPort for AgentClient {
         &'a self,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<RuntimeSwarmService>, RuntimeCapabilityError>> {
-        async move {
-            let response = self
-                .retry_unary(cancellation, || async {
-                    let request = self.signer.sign(
-                        ListSwarmServicesRequest { max_items: 10_000 },
-                        LIST_SWARM_SERVICES_METHOD,
-                        Some(self.operation_timeout),
-                    )?;
-                    self.swarm_client()
-                        .list_services(request)
-                        .await
-                        .map(|value| value.into_inner())
-                        .map_err(normalize_status)
-                })
-                .await?;
-            Ok(response
-                .services
-                .into_iter()
-                .map(map_swarm_service)
-                .collect())
-        }
+        self.list_service_summaries(
+            ListSwarmServicesRequest {
+                max_items: 10_000,
+                ..Default::default()
+            },
+            cancellation,
+        )
         .boxed()
     }
 

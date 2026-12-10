@@ -381,6 +381,7 @@ it('counts workloads with policy findings for the Security tab', async () => {
   server.use(
     http.get('http://localhost/api/v1/platforms/:id/security/findings', () =>
       HttpResponse.json({
+        affected: 3,
         items: [
           { ...finding, resourceId: 'a', reasons: ['Privileged mode is enabled.'] },
           { ...finding, resourceId: 'b', reasons: ['Privileged mode is enabled.'] },
@@ -391,7 +392,7 @@ it('counts workloads with policy findings for the Security tab', async () => {
     ),
   );
   renderCitadel(<PlatformSecurityCount resource={{ id: 'docker-1' } as PlatformView} />);
-  expect(await screen.findByText('2')).toHaveTextContent('2 workloads with policy findings');
+  expect(await screen.findByText('3')).toHaveTextContent('3 workloads with recorded policy findings');
 });
 
 it('shows which policy was checked and labels capped results', async () => {
@@ -452,4 +453,48 @@ it('shows which policy was checked and labels capped results', async () => {
   expect(workload.parentElement?.querySelector('svg.lucide-layers')).not.toBeNull();
   const guide = screen.getByRole('link', { name: /Platform security guide/ });
   expect(guide).not.toHaveClass('text-primary');
+});
+
+it('queues a runtime check on request and disables Run now while the platform is checking', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  let running = false;
+  const post = vi.fn(() => {
+    running = true;
+    return new HttpResponse(null, { status: 202 });
+  });
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+    http.get(security + '/findings', () =>
+      HttpResponse.json({
+        affected: 0,
+        items: [],
+        unevaluated: 0,
+        runtime: {
+          total: 2,
+          drafts: 1,
+          complete: 0,
+          deviations: 0,
+          running,
+          queued: false,
+          items: [],
+          nextAt: new Date(Date.now() + 600000).toISOString(),
+        },
+      }),
+    ),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.post(security + '/scan', post),
+  );
+  const { user, queryClient } = renderCitadel(
+    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck />,
+  );
+  const button = await screen.findByRole('button', { name: 'Run now' });
+  expect(post).not.toHaveBeenCalled();
+  expect(await screen.findByText('Checked 0 of 1 deployed managed workloads.')).toBeVisible();
+  await user.click(button);
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  await queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id: 'p' }] });
+  expect(await screen.findByText('Check in progress')).toBeVisible();
+  expect(button).toBeDisabled();
 });

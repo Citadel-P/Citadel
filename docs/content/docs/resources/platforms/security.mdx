@@ -15,9 +15,25 @@ Platform readers can view the Security tab. Administrators can change the policy
 | **Enforced** | Citadel blocks the operation and identifies the setting to change. New Platforms start here. |
 | **Disabled** | Citadel skips configurable rules. Engine-control sockets and protected Citadel storage remain restricted. |
 
-To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows results recorded during workload operations. Opening the page or changing the policy does not trigger a scan. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
+To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows both operation findings and observations from periodic runtime checks. Changing the policy queues a new check. Opening the tab reads the saved results. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
 
 To see what changed, open **Platform Protections Changed** in the Platform’s **Activity** tab and compare the policy before and after the edit.
+
+## Check deployed workloads
+
+In **Evaluate** and **Enforced**, Core schedules each deployed managed workload for another check 15 minutes after its last complete check. Both modes inspect Docker settings read-only. Running containers keep running and stopped containers stay stopped.
+
+Under **Policy findings**, **Next run** shows the next deadline. With Platform Write access, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
+
+| Workload | What Citadel inspects |
+| --- | --- |
+| Deployment | The bound container, including a stopped container. |
+| Standalone Stack | The containers belonging to its deployed Compose project, including replicas. |
+| Swarm Stack or managed Swarm Service | The deployed Service templates, including Services scaled to zero. Individual task containers are outside this check. |
+
+Coverage includes only workloads you can view. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope. A missing target, unverified ownership, or unsupported check leaves the result incomplete. **Last attempt** can therefore be newer than **Last complete check**. Earlier findings remain visible until a complete check replaces them.
+
+A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks apply active **Everyone** CPU and memory allowances for the inspected workload and service. An approval for a particular host attachment is tied to the reviewed configuration. Compare the observed deviation with the approval when Citadel cannot verify that relationship. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
 
 ## Workload protections
 

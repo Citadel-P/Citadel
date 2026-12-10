@@ -1205,6 +1205,7 @@ export enum ActivityResourceType {
 }
 
 export enum ActivityEventType {
+  DeploymentRuntimeFindingsChanged = "DeploymentRuntimeFindingsChanged",
   DeploymentCreated = "DeploymentCreated",
   DeploymentDuplicated = "DeploymentDuplicated",
   DeploymentUpdated = "DeploymentUpdated",
@@ -1258,6 +1259,7 @@ export enum ActivityEventType {
   ScriptRunCancelled = "ScriptRunCancelled",
   ScriptRunRejected = "ScriptRunRejected",
   ScriptWebhookReceived = "ScriptWebhookReceived",
+  StackRuntimeFindingsChanged = "StackRuntimeFindingsChanged",
   StackCreated = "StackCreated",
   StackDuplicated = "StackDuplicated",
   StackUpdated = "StackUpdated",
@@ -1351,6 +1353,7 @@ export enum ActivityEventType {
   BackupRunStarted = "BackupRunStarted",
   BackupRunCompleted = "BackupRunCompleted",
   BackupPolicyWebhookReceived = "BackupPolicyWebhookReceived",
+  SwarmServiceRuntimeFindingsChanged = "SwarmServiceRuntimeFindingsChanged",
   SwarmServiceCreated = "SwarmServiceCreated",
   SwarmServiceAdopted = "SwarmServiceAdopted",
   SwarmServiceUpdated = "SwarmServiceUpdated",
@@ -6030,7 +6033,10 @@ export interface PlatformFinding {
 }
 
 export interface PlatformFindings {
+  /** @format int64 */
+  affected: number;
   items: PlatformFinding[];
+  runtime: RuntimeScanSummary;
   truncated: boolean;
   /** @format int64 */
   unevaluated: number;
@@ -6639,6 +6645,13 @@ export type PublicActivityEventInfo =
       registry: RegistryActivitySnapshot;
     }
   | {
+      $type: "DeploymentRuntimeFindingsChanged";
+      findings: string[];
+      /** @format int64 */
+      revision: number;
+      truncated: boolean;
+    }
+  | {
       $type: "DeploymentCreated";
       deployment: DeploymentActivitySnapshot;
     }
@@ -6728,6 +6741,13 @@ export type PublicActivityEventInfo =
       result: DeploymentResultActivitySnapshot;
     }
   | {
+      $type: "StackRuntimeFindingsChanged";
+      findings: string[];
+      /** @format int64 */
+      revision: number;
+      truncated: boolean;
+    }
+  | {
       $type: "StackCreated";
       stack: StackActivitySnapshot;
     }
@@ -6787,6 +6807,13 @@ export type PublicActivityEventInfo =
       projectName: string;
       serviceNames?: string[];
       stack: StackActivitySnapshot;
+    }
+  | {
+      $type: "SwarmServiceRuntimeFindingsChanged";
+      findings: string[];
+      /** @format int64 */
+      revision: number;
+      truncated: boolean;
     }
   | {
       $type: "SwarmServiceCreated";
@@ -7793,6 +7820,51 @@ export interface RuntimeIpamConfig {
   gateway?: string | null;
   ipRange?: string | null;
   subnet?: string | null;
+}
+
+export interface RuntimeScanFinding {
+  /** @format date-time */
+  completedAt?: string | null;
+  findings: string[];
+  /** @format date-time */
+  lastAttemptAt?: string | null;
+  name: string;
+  /** @format date-time */
+  observedAt?: string | null;
+  raisedLimits: boolean;
+  /** @format uuid */
+  resourceId: string;
+  resourceType: string;
+  /** @format int64 */
+  revision?: number | null;
+  state: string;
+  template: boolean;
+  truncated: boolean;
+  /** @format date-time */
+  validUntil?: string | null;
+}
+
+export interface RuntimeScanSummary {
+  /** @format int64 */
+  complete: number;
+  /** @format date-time */
+  coverageValidUntil?: string | null;
+  /** @format int64 */
+  deviations: number;
+  /** @format int64 */
+  drafts: number;
+  items: RuntimeScanFinding[];
+  /** @format date-time */
+  latest?: string | null;
+  /** @format date-time */
+  nextAt?: string | null;
+  queued: boolean;
+  running: boolean;
+  /** @format int64 */
+  total: number;
+  truncated: boolean;
+  /** @format int64 */
+  unmanaged?: number | null;
 }
 
 export interface RuntimeSwarmPeer {
@@ -17275,6 +17347,31 @@ export class Api<
     checkHostUpdates: (id: string, params: RequestParams = {}) =>
       this.request<void, ProblemDetails>({
         path: `/api/v1/platforms/${id}/security/hostUpdates/check`,
+        method: "POST",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name ScanPlatformWorkloads
+     * @summary Request a managed workload security check
+     * @request POST:/api/v1/platforms/{id}/security/scan
+     * @secure
+     * @response `202` `void` Runtime check queued
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    scanPlatformWorkloads: (id: string, params: RequestParams = {}) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/scan`,
         method: "POST",
         secure: true,
         ...params,

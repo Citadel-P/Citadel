@@ -1,3 +1,4 @@
+import { FindingReason, RuntimeFindings } from './runtime-findings';
 import { useExpiryClock } from './use-expiry-clock';
 import { LimitExceptions, exceptionLimit } from './limit-exceptions';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
@@ -697,42 +698,36 @@ function ProtectionGroup({
   );
 }
 
-const reasonToken = /(--[a-z][\w-]*(?:=[\w:.\-/]+)?|\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b)/g;
-
-function FindingReason({ reason }: { reason: string }) {
-  return (
-    <>
-      {reason.split(reasonToken).map((part, index) =>
-        index % 2 ? (
-          <code key={index} className="rounded-sm bg-muted px-1 font-mono text-[0.9em] break-all">
-            {part}
-          </code>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
-
 function PolicyFindings({
   query,
+  platform,
+  canCheck,
   revision,
   mode,
 }: {
+  platform: PlatformView;
+  canCheck: boolean;
   query: ReturnType<typeof useRead<'getPlatformFindings'>>;
   revision?: number;
   mode?: PlatformPolicyMode;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
-  const count = findings?.items.length ?? 0;
+  const operations =
+    findings?.items.filter(
+      (op) =>
+        !findings.runtime?.items.some(
+          (row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType,
+        ),
+    ) ?? [];
+  const count = operations.length;
   return (
     <DetailSection
       title="Policy findings"
       icon={ClipboardList}
       actions={
         findings &&
+        !findings.runtime &&
         count > 0 && (
           <span className="text-xs text-muted-foreground">
             {count}
@@ -741,13 +736,28 @@ function PolicyFindings({
           </span>
         )
       }>
+      {findings?.runtime && (
+        <RuntimeFindings
+          runtime={findings.runtime}
+          operations={findings.items}
+          platformId={platform.id}
+          canCheck={canCheck && mode != null}
+          disabled={mode === PlatformPolicyMode.Disabled}
+          online={platform.status === 'Online'}
+        />
+      )}
+      {findings?.runtime && count > 0 && (
+        <p className="border-t pt-3 text-xs text-muted-foreground">
+          Last operation check · May include proposed configuration.
+        </p>
+      )}
       {query.isLoading ? (
         <Loader />
       ) : !findings ? (
         <AlertMessage title="Policy findings unavailable" type="error">
           {query.error && requestErrorMessage(query.error)}
         </AlertMessage>
-      ) : count === 0 ? (
+      ) : count === 0 && findings.runtime ? null : count === 0 ? (
         <div className="flex items-start gap-2.5 rounded-md bg-muted/40 p-3">
           <ClipboardList aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="space-y-0.5">
@@ -761,7 +771,7 @@ function PolicyFindings({
         </div>
       ) : (
         <ul className="divide-y">
-          {findings.items.map((row) => (
+          {operations.map((row) => (
             <Collapsible asChild key={row.resourceType + row.resourceId}>
               <li className="space-y-1.5 py-2.5 text-sm first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -837,13 +847,12 @@ function PolicyFindings({
 export function PlatformSecurityCount({ resource }: { resource: PlatformView }) {
   const query = useRead('getPlatformFindings', { id: resource.id });
   const findings = query.isError ? undefined : query.data?.data;
-  const count = findings?.items.length;
+  const count = findings?.affected;
   if (!count) return null;
   return (
     <Badge variant="secondary" className="tabular-nums">
       {count}
-      {findings.truncated && '+'}
-      <span className="sr-only"> {count === 1 ? 'workload' : 'workloads'} with policy findings</span>
+      <span className="sr-only"> {count === 1 ? 'workload' : 'workloads'} with recorded policy findings</span>
     </Badge>
   );
 }
@@ -873,7 +882,13 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <PolicyFindings query={findings} revision={settings?.revision} mode={settings?.policy.mode} />
+          <PolicyFindings
+            platform={platform}
+            canCheck={canCheck}
+            query={findings}
+            revision={settings?.revision}
+            mode={settings?.policy.mode}
+          />
           {query.isLoading ? (
             <Loader />
           ) : settings ? (

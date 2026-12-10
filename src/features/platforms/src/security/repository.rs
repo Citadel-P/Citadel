@@ -15,8 +15,10 @@ pub struct WorkloadFinding {
 }
 
 pub struct WorkloadFindings {
+    pub runtime: RuntimeScanSummary,
     pub items: Vec<WorkloadFinding>,
     pub unevaluated: i64,
+    pub affected: i64,
 }
 
 pub struct WorkloadExceptionSummary {
@@ -61,6 +63,10 @@ pub trait PlatformSecurityRepository: Send + Sync {
         Result<Option<crate::host_updates::HostUpdates>, PolicyError>,
     >;
 
+    fn request_scan(
+        &self,
+        platform: uuid::Uuid,
+    ) -> futures_util::future::BoxFuture<'_, Result<bool, PolicyError>>;
     fn findings(
         &self,
         platform: uuid::Uuid,
@@ -86,4 +92,35 @@ pub trait PlatformSecurityRepository: Send + Sync {
         actor: uuid::Uuid,
         policy: WorkloadPolicy,
     ) -> futures_util::future::BoxFuture<'_, Result<StoredPolicy, PolicyError>>;
+}
+
+pub struct RuntimeScanSummary {
+    pub total: i64,
+    pub drafts: i64,
+    pub unmanaged: Option<i64>,
+    pub complete: i64,
+    pub deviations: i64,
+    pub coverage_valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub next_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub latest: Option<chrono::DateTime<chrono::Utc>>,
+    pub queued: bool,
+    pub running: bool,
+    pub truncated: bool,
+    pub items: Vec<RuntimeScanFinding>,
+}
+
+pub struct RuntimeScanFinding {
+    pub resource_id: uuid::Uuid,
+    pub resource_type: String,
+    pub name: String,
+    pub state: String,
+    pub template: bool,
+    pub raised_limits: bool,
+    pub revision: Option<i64>,
+    pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub findings: Vec<String>,
+    pub truncated: bool,
 }

@@ -55,9 +55,11 @@ pub struct PlatformFinding {
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct PlatformFindings {
+    pub runtime: RuntimeScanSummary,
     pub items: Vec<PlatformFinding>,
     pub truncated: bool,
     pub unevaluated: i64,
+    pub affected: i64,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -111,6 +113,78 @@ impl From<HostUpdates> for HostUpdatesView {
                     classification: p.classification,
                 })
                 .collect(),
+        }
+    }
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeScanSummary {
+    pub total: i64,
+    pub drafts: i64,
+    pub unmanaged: Option<i64>,
+    pub complete: i64,
+    pub deviations: i64,
+    pub coverage_valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub next_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub latest: Option<chrono::DateTime<chrono::Utc>>,
+    pub queued: bool,
+    pub running: bool,
+    pub truncated: bool,
+    pub items: Vec<RuntimeScanFinding>,
+}
+impl From<citadel_platforms::security::RuntimeScanSummary> for RuntimeScanSummary {
+    fn from(v: citadel_platforms::security::RuntimeScanSummary) -> Self {
+        Self {
+            total: v.total,
+            drafts: v.drafts,
+            unmanaged: v.unmanaged,
+            complete: v.complete,
+            deviations: v.deviations,
+            coverage_valid_until: v.coverage_valid_until,
+            next_at: v.next_at,
+            latest: v.latest,
+            queued: v.queued,
+            running: v.running,
+            truncated: v.truncated,
+            items: v.items.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeScanFinding {
+    pub resource_id: uuid::Uuid,
+    pub resource_type: String,
+    pub name: String,
+    pub state: String,
+    pub template: bool,
+    pub raised_limits: bool,
+    pub revision: Option<i64>,
+    pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub findings: Vec<String>,
+    pub truncated: bool,
+}
+impl From<citadel_platforms::security::RuntimeScanFinding> for RuntimeScanFinding {
+    fn from(v: citadel_platforms::security::RuntimeScanFinding) -> Self {
+        Self {
+            resource_id: v.resource_id,
+            resource_type: v.resource_type,
+            name: v.name,
+            state: v.state,
+            template: v.template,
+            raised_limits: v.raised_limits,
+            revision: v.revision,
+            observed_at: v.observed_at,
+            last_attempt_at: v.last_attempt_at,
+            completed_at: v.completed_at,
+            valid_until: v.valid_until,
+            findings: v.findings,
+            truncated: v.truncated,
         }
     }
 }

@@ -9,6 +9,9 @@ use sqlx::types::Json;
 #[cfg(test)]
 mod assessment_tests;
 mod exceptions;
+mod scan;
+#[cfg(test)]
+mod scan_tests;
 use citadel_platforms::security::{ExceptionChange, LimitException, WorkloadTarget};
 pub(crate) use exceptions::{
     container_limit_allowances, execution_admission, workload_storage_access,
@@ -337,6 +340,9 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
         })
     }
 
+    fn request_scan(&self, platform: Uuid) -> BoxFuture<'_, Result<bool, PolicyError>> {
+        Box::pin(scan::request(&self.0, platform))
+    }
     fn findings(
         &self,
         platform: Uuid,
@@ -356,6 +362,7 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
             .fetch_all(&self.0)
             .await
             .map_err(storage)?;
+            let affected = rows[0].try_get("affected").map_err(storage)?;
             let unevaluated = rows[0].try_get("unevaluated").map_err(storage)?;
             let mut items = Vec::new();
             for row in rows {
@@ -378,7 +385,13 @@ impl PlatformSecurityRepository for PostgresPlatformSecurity {
                     reasons: row.try_get("findings").map_err(storage)?,
                 });
             }
-            Ok(citadel_platforms::security::WorkloadFindings { items, unevaluated })
+            let runtime = scan::summary(&self.0, platform, actor, administrator).await?;
+            Ok(citadel_platforms::security::WorkloadFindings {
+                items,
+                unevaluated,
+                affected,
+                runtime,
+            })
         })
     }
 

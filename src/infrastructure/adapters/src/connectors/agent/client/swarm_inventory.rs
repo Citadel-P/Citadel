@@ -90,3 +90,36 @@ impl AgentClient {
         SwarmConfigDataResponse
     );
 }
+
+impl super::AgentClient {
+    pub(crate) async fn list_service_summaries(
+        &self,
+        input: super::ListSwarmServicesRequest,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Result<
+        Vec<citadel_platforms::RuntimeSwarmService>,
+        citadel_platforms::RuntimeCapabilityError,
+    > {
+        use super::{LIST_SWARM_SERVICES_METHOD, map_swarm_service, normalize_status};
+
+        let response = self
+            .retry_unary(cancellation, || async {
+                let request = self.signer.sign(
+                    input.clone(),
+                    LIST_SWARM_SERVICES_METHOD,
+                    Some(self.operation_timeout),
+                )?;
+                self.swarm_client()
+                    .list_services(request)
+                    .await
+                    .map(|value| value.into_inner())
+                    .map_err(normalize_status)
+            })
+            .await?;
+        Ok(response
+            .services
+            .into_iter()
+            .map(map_swarm_service)
+            .collect())
+    }
+}

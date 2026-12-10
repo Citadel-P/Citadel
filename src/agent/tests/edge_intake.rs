@@ -134,6 +134,8 @@ async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
                         "/version" => axum::Json(serde_json::json!({"ApiVersion":"1.49","MinAPIVersion":"1.41","Version":"29"})).into_response(),
                         "/_ping" => "OK".into_response(),
                         "/v1.49/info" => axum::Json(serde_json::json!({"ID":format!("fixture-{id}"),"Name":"fixture-host","ServerVersion":"29"})).into_response(),
+                        "/v1.49/containers/policy/json" => axum::Json(serde_json::json!({"Id":"policy","State":{"Running":false},"Config":{},"Mounts":[],"HostConfig":{"ReadonlyRootfs":false}})).into_response(),
+                        "/v1.49/services/policy" => axum::Json(serde_json::json!({"ID":"policy","Version":{"Index":21},"Spec":{"Mode":{"Replicated":{"Replicas":0}},"TaskTemplate":{"ContainerSpec":{"Image":"example","ReadOnly":false}}}})).into_response(),
                         "/v1.49/events" => {
                             streams.fetch_add(1, Ordering::SeqCst);
                             let guard = StreamGuard(streams);
@@ -195,6 +197,32 @@ async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
             serde_json::from_slice(&std::fs::read(&identity_path).unwrap()).unwrap();
         assert_eq!(state["ResourceId"], target.resource_id.to_string());
         assert_eq!(state["PlatformId"], target.platform_id.to_string());
+        if !build {
+            use citadel_contracts::citadel::shared_models::v1::{
+                WorkloadObservation, WorkloadObservationRequest,
+            };
+            for (kind, version) in [
+                (EdgeCommandKind::ContainerObservePolicy, None),
+                (EdgeCommandKind::SwarmObservePolicy, Some(21)),
+            ] {
+                let request = WorkloadObservationRequest {
+                    id: "policy".into(),
+                    policy_json: r#"{"mode":"Evaluate","protections":["ReadOnlyRoot"],"restrictLimits":false}"#.into(),
+                    ..Default::default()
+                };
+                let result: WorkloadObservation =
+                    unary(&first, kind, request.encode_to_vec()).await;
+                assert_eq!(result.daemon_id, format!("fixture-{id}"));
+                assert_eq!(result.service_version, version);
+                assert!(result.complete);
+                assert_eq!(result.findings.len(), 1);
+                assert!(
+                    result.findings[0]
+                        .to_lowercase()
+                        .contains("root filesystem")
+                );
+            }
+        }
         let data = if !build {
             use citadel_contracts::citadel::images::v1::*;
             let host: CheckBuildHostResponse =

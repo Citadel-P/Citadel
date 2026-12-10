@@ -47,6 +47,8 @@ pub struct WorkerDependencies {
     pub agent_updates: citadel_updates::AgentUpdateService,
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub image_updates: Arc<citadel_platforms::image_updates::ImageUpdateService>,
+    pub security_runtime:
+        citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter,
     pub targets: Arc<PlatformRuntimeRegistry>,
     pub build_pool_targets:
         Arc<citadel_adapters::connectors::routing::build_pools::BuildPoolRuntimeRegistry>,
@@ -160,6 +162,7 @@ pub async fn register(
         checker,
         agent_updates,
         admission,
+        security_runtime,
         image_updates,
         targets,
         build_pool_targets,
@@ -187,6 +190,7 @@ pub async fn register(
         ),
         admission: admission.clone(),
         git: git.clone(),
+        security:citadel_platforms::security::scan::WorkloadScanService{store:Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),runtime:Arc::new(security_runtime)},
         images: image_updates,
         deployments: deployments.clone(),
         stacks: stacks.clone(),

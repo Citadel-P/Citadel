@@ -9,5 +9,7 @@ mod policy;
 mod repository;
 pub use policy::*;
 pub use repository::{
-    PlatformSecurityRepository, WorkloadExceptionSummary, WorkloadFinding, WorkloadFindings,
+    PlatformSecurityRepository, RuntimeScanFinding, RuntimeScanSummary, WorkloadExceptionSummary,
+    WorkloadFinding, WorkloadFindings,
 };
+pub mod scan;

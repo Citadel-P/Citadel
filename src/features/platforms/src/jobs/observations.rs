@@ -60,6 +60,7 @@ pub trait RuntimeProjectionStore: Send + Sync {
         node: Option<&'a str>,
         container: &'a RuntimeContainerSummary,
         observed: i64,
+        configuration_changed: bool,
     ) -> BoxFuture<'a, Result<ProjectionChange, RuntimeCapabilityError>>;
     fn container_event<'a>(
         &'a self,

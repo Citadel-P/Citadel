@@ -853,7 +853,13 @@ pub(crate) async fn apply_container_event(
             }
         } else if let Some(container) = &container {
             store
-                .container_observation(target.id, None, container, observed_at)
+                .container_observation(
+                    target.id,
+                    None,
+                    container,
+                    observed_at,
+                    event.action == "update",
+                )
                 .await?
         } else {
             store

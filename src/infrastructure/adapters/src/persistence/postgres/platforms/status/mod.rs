@@ -754,9 +754,27 @@ pub async fn container_observation_committed(
     container: &citadel_platforms::RuntimeContainerSummary,
     observed: i64,
 ) -> Result<ProjectionChange> {
+    persist_container_event_observation(pool, platform, node, container, observed, false).await
+}
+pub(crate) async fn persist_container_event_observation(
+    pool: &PgPool,
+    platform: Uuid,
+    node: Option<&str>,
+    container: &citadel_platforms::RuntimeContainerSummary,
+    observed: i64,
+    configuration_changed: bool,
+) -> Result<ProjectionChange> {
     let write = ProjectionWrite::begin(platform, node, ProjectionKind::Containers).await;
     let mut tx = pool.begin().await?;
-    let changed = container_observation_in(&mut tx, platform, node, container, observed).await?;
+    let changed = container_observation_in(
+        &mut tx,
+        platform,
+        node,
+        container,
+        observed,
+        configuration_changed,
+    )
+    .await?;
     tx.commit().await?;
     if let Some(id) = changed.identity {
         super::runtime_index::committed_identity(pool, platform, node, &container.id, Some(id));
@@ -775,6 +793,7 @@ pub(crate) async fn container_observation_in(
     node: Option<&str>,
     container: &citadel_platforms::RuntimeContainerSummary,
     observed: i64,
+    configuration_changed: bool,
 ) -> Result<ContainerEventChange> {
     // A delayed Agent event cannot renew an older inspection just because it
     // arrived after a newer lifecycle event or inventory observation.
@@ -788,6 +807,11 @@ pub(crate) async fn container_observation_in(
         )
         .await
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    if configuration_changed {
+        // An update can change limits in place while leaving the projected summary identical.
+        sqlx::query("SELECT refresh_workload_security_check(coalesce(deploymentid,stackid)) FROM containers WHERE platformid=$1 AND dockernodeid IS NOT DISTINCT FROM $2 AND dockercontainerid=$3 AND projectionobservedat=$4 AND NOT issystem AND NOT isswarmtask")
+            .bind(platform).bind(node).bind(&container.id).bind(observed).execute(&mut **tx).await?;
+    }
     if !changed {
         return Ok(ContainerEventChange {
             accepted: true,

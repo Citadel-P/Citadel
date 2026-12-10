@@ -117,6 +117,7 @@ pub async fn spawn_all(
             checker: state.updates.clone(),
             agent_updates: state.agent_updates.clone(),
             admission: state.admission.clone(),
+            security_runtime:citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter::new(pool.clone(),docker.clone(),agent.clone(),edge_registry.clone()).with_agent_resolver(runtime_targets.clone()),
             image_updates: platform_state.image_updates.clone(),
             targets: runtime_targets.clone(),
             build_pool_targets,

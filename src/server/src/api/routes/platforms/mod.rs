@@ -179,6 +179,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Platform
             security::exceptions::revoke_limit_exception
         ))
         .normalized_routes(utoipa_axum::routes!(security::findings))
+        .normalized_routes(utoipa_axum::routes!(security::request_scan))
         .normalized_routes(utoipa_axum::routes!(security::check_host_updates))
         .normalized_routes(utoipa_axum::routes!(security::host_updates))
         .normalized_routes(utoipa_axum::routes!(enroll))

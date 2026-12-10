@@ -6,6 +6,7 @@ import "shared_models.proto";
 package citadel.containers.v1;
 
 service ContainerService {
+  rpc ObservePolicy (citadel.shared_models.v1.WorkloadObservationRequest) returns (citadel.shared_models.v1.WorkloadObservation);
   rpc List (ListContainersRequest) returns (ListContainersResponse);
   rpc Start (ContainerIds) returns (google.protobuf.Empty);
   rpc Stop (ContainerIds) returns (google.protobuf.Empty);

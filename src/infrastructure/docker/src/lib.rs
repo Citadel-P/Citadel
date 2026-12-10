@@ -9,6 +9,7 @@ pub mod host_disk_usage;
 pub mod image_metadata;
 mod image_pull;
 mod packagekit;
+mod policy_observation;
 mod prune;
 pub mod stacks;
 pub mod swarm;

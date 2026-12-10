@@ -23,12 +23,12 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "6a74cd27a3c604bd740323cb885f9db2b4c21fb297240bea32cf4583bb7e3a61",
+            "e0d622336f323e42cc7dbd2d05b34b305fe2b0e2f1f41963f8944ae4b8c145f8",
         ),
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "bb8eaf53e627807278b789c5c8f724280f5a901961dd902b29930591de603723",
+            "59b133ea4a33db2cb97a75dd73432e9d48da0b9b1b79784a2a36eb5950f875bf",
         ),
         (
             "platform_service.proto",
@@ -38,7 +38,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "503736268260c69110b734f82e3df6e4374549c0f3c47180b5eda0cf169e8251",
+            "27eecf1a25c5a92eb94719211be55bb46dd98c5139ae75eaea11c8a507108eba",
         ),
         (
             "deployment_service.proto",
@@ -68,7 +68,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "51eb595621919900d67734c1471a79b8cf4820d14b0744d1124d4e0737485266",
+            "6870e08c2d801e5948d59b3bbfd3b4113d3599134f24a5501a83829c87c26717",
         ),
     ];
     for (name, source, expected) in sources {
@@ -98,6 +98,13 @@ fn missing_platform_security_observations_do_not_imply_successful_checks() {
     assert!(info.host_updates.is_none());
     let container = InspectContainerResponse::decode(&[][..]).unwrap();
     assert!(!container.admission_evaluated);
+    assert!(
+        !citadel_contracts::citadel::shared_models::v1::WorkloadObservation::decode(&[][..])
+            .unwrap()
+            .complete
+    );
+    assert_eq!(EdgeCommandKind::ContainerObservePolicy as i32, 133);
+    assert_eq!(EdgeCommandKind::SwarmObservePolicy as i32, 134);
     assert!(container.admission_findings.is_empty());
     assert_eq!(EdgeCommandKind::PlatformRefreshHostUpdates as i32, 123);
     assert!(EdgeCommandKind::try_from(80).is_err());

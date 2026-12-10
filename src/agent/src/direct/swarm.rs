@@ -83,15 +83,20 @@ impl SwarmService for Runtime {
         &self,
         r: Request<ListSwarmServicesRequest>,
     ) -> Result<Response<ListSwarmServicesResponse>, Status> {
+        let request = r.into_inner();
+        let filters = request
+            .stack_namespace
+            .as_deref()
+            .map(citadel_docker::client::inventory::stack_service_filter);
         let mut values = self
             .docker
-            .list_swarm_services()
+            .list_swarm_services_filtered(filters.as_deref())
             .await
             .map_err(docker_error)?;
         values.sort_by_key(|v| text(&v.spec, "Name").to_lowercase());
         let services = values
             .into_iter()
-            .take(limit(r.into_inner().max_items))
+            .take(limit(request.max_items))
             .map(|v| {
                 let running = v.service_status["RunningTasks"]
                     .as_i64()
@@ -107,6 +112,17 @@ impl SwarmService for Runtime {
             })
             .collect::<Result<_, Status>>()?;
         Ok(Response::new(ListSwarmServicesResponse { services }))
+    }
+    async fn observe_policy(
+        &self,
+        request: Request<citadel_contracts::citadel::shared_models::v1::WorkloadObservationRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::shared_models::v1::WorkloadObservation>, Status>
+    {
+        self.docker
+            .observe_service_policy(&request.into_inner())
+            .await
+            .map(Response::new)
+            .map_err(runtime_error)
     }
     async fn inspect_service(
         &self,

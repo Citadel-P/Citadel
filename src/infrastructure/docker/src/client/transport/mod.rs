@@ -597,6 +597,14 @@ impl DockerClient {
         self.raw_document(&format!("/containers/{}/json", urlencoding::encode(id)))
             .await
     }
+    pub(crate) async fn inspect_service_document(
+        &self,
+        id: &str,
+    ) -> Result<serde_json::Value, DockerError> {
+        validate_identifier(id)?;
+        self.raw_document(&format!("/services/{}", urlencoding::encode(id)))
+            .await
+    }
     pub async fn inspect_image_document(&self, id: &str) -> Result<serde_json::Value, DockerError> {
         validate_identifier(id)?;
         self.raw_document(&format!("/images/{}/json", urlencoding::encode(id)))

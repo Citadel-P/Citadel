@@ -435,6 +435,11 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Registry")]
         registry: RegistryActivitySnapshot,
     },
+    DeploymentRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
+    },
     DeploymentCreated {
         #[serde(rename = "Deployment")]
         deployment: DeploymentActivitySnapshot,
@@ -527,6 +532,11 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Result")]
         result: DeploymentResultActivitySnapshot,
     },
+    StackRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
+    },
     StackCreated {
         #[serde(rename = "Stack")]
         stack: StackActivitySnapshot,
@@ -596,6 +606,11 @@ pub enum ActivityEventInfo {
         project_name: String,
         #[serde(rename = "ServiceNames", default)]
         service_names: Vec<String>,
+    },
+    SwarmServiceRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
     },
     SwarmServiceCreated {
         #[serde(rename = "Service")]
@@ -1553,6 +1568,9 @@ impl ActivityEventInfo {
             Self::BackupPolicyRenamed { .. } => ActivityEventType::BackupPolicyRenamed,
             Self::BackupPolicyUpdated { .. } => ActivityEventType::BackupPolicyUpdated,
             Self::RegistryDeleted { .. } => ActivityEventType::RegistryDeleted,
+            Self::DeploymentRuntimeFindingsChanged { .. } => {
+                ActivityEventType::DeploymentRuntimeFindingsChanged
+            }
             Self::DeploymentCreated { .. } => ActivityEventType::DeploymentCreated,
             Self::DeploymentAdopted { .. } => ActivityEventType::DeploymentAdopted,
             Self::DeploymentDuplicated { .. } => ActivityEventType::DeploymentDuplicated,
@@ -1572,6 +1590,9 @@ impl ActivityEventInfo {
             Self::StackOperationRejected { .. } => ActivityEventType::StackOperationRejected,
             Self::StackDegraded { .. } => ActivityEventType::StackDegraded,
             Self::DeploymentApplied { .. } => ActivityEventType::DeploymentApplied,
+            Self::StackRuntimeFindingsChanged { .. } => {
+                ActivityEventType::StackRuntimeFindingsChanged
+            }
             Self::StackCreated { .. } => ActivityEventType::StackCreated,
             Self::StackDuplicated { .. } => ActivityEventType::StackDuplicated,
             Self::StackUpdated { .. } => ActivityEventType::StackUpdated,
@@ -1585,6 +1606,9 @@ impl ActivityEventInfo {
             Self::StackImported { .. } => ActivityEventType::StackImported,
             Self::StackDriftDetected { .. } => ActivityEventType::StackDriftDetected,
             Self::StackDriftResolved { .. } => ActivityEventType::StackDriftResolved,
+            Self::SwarmServiceRuntimeFindingsChanged { .. } => {
+                ActivityEventType::SwarmServiceRuntimeFindingsChanged
+            }
             Self::SwarmServiceCreated { .. } => ActivityEventType::SwarmServiceCreated,
             Self::SwarmServiceDuplicated { .. } => ActivityEventType::SwarmServiceDuplicated,
             Self::SwarmServiceAdopted { .. } => ActivityEventType::SwarmServiceAdopted,

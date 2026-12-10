@@ -11,9 +11,11 @@ export const purposes: Record<string, [string, string, string]> = {
   ServiceImages: ['Swarm service', 'Check image updates', 'swarm-services'],
   StackImages: ['Stack', 'Check image updates', 'stacks'],
   StackGit: ['Stack', 'Reconcile Git changes', 'stacks'],
+  PlatformSecurity: ['Platform', 'Workload security check', 'platforms'],
   Image: ['Image', 'Check registry tags', ''],
 };
 export function resourceLink(s: ScheduleView) {
+  if (s.purpose === 'PlatformSecurity') return `/platforms/edit/${s.ownerId}#security`;
   if (s.purpose === 'Image')
     return s.platformId && s.dockerImageId
       ? `/platforms/${s.platformId}/images/${formatId(s.dockerImageId)}`

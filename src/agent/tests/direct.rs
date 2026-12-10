@@ -27,6 +27,7 @@ use tonic::{metadata::MetadataValue, transport::Channel};
 #[derive(Default)]
 struct DockerState {
     calls: AtomicUsize,
+    policy_memory_bytes: AtomicUsize,
     fail_network_inspection: std::sync::atomic::AtomicBool,
     hold_network: std::sync::atomic::AtomicBool,
     inspecting: tokio::sync::Notify,
@@ -137,6 +138,8 @@ async fn mock_docker(
         "/v1.49/containers/create"=>json!({"Id":"created-container","Warnings":[]}),
         "/v1.49/containers/created-container/start"=>return axum::http::StatusCode::NO_CONTENT.into_response(),
         "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","HostConfig":{"CgroupnsMode":"private"},"State":{"Running":true,"Status":"running"}}),
+        "/v1.49/containers/policy/json"=>json!({"Id":"policy","Config":{"User":"1000","Env":["PRIVATE=never-in-findings"]},"Mounts":[],"HostConfig":{"ReadonlyRootfs":false,"Memory":state.policy_memory_bytes.load(Ordering::SeqCst)}}),
+        "/v1.49/services/policy"=>json!({"ID":"policy","Version":{"Index":21},"Spec":{"Name":"api","Mode":{"Replicated":{"Replicas":0}},"TaskTemplate":{"ContainerSpec":{"Image":"example","ReadOnly":false,"Env":["PRIVATE=never-in-findings"]}}}}),
         "/v1.49/containers/slow/json"=>json!({"Id":"slow","Config":{"Labels":{}}}),
         "/v1.49/containers/slow/start"=>{tokio::time::sleep(Duration::from_secs(5)).await;return axum::http::StatusCode::NO_CONTENT.into_response()},
         "/v1.49/containers/fixture/json"=>json!({"Id":"fixture","SizeRw":9007199254740993i64,"State":{"Status":"running","Running":true,"ExitCode":0},"Config":{"Image":"redis","Env":null,"Labels":null,"ExposedPorts":{"6379/tcp":{}}},"HostConfig":{"ReadonlyRootfs":false,"Memory":0,"PortBindings":{"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"6379"}]}},"NetworkSettings":{"HairpinMode":false,"Networks":{"frontend":{"NetworkID":"net","Aliases":null,"GlobalIPv6Address":"::1"}}}}),
@@ -353,7 +356,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 81);
+    assert_eq!(count, 83);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -1591,4 +1594,106 @@ async fn a_cancelled_helper_create_cannot_be_released_on_an_absent_name() {
         .unwrap()
         .into_inner();
     assert_eq!(info.occupied_data, 1);
+}
+
+#[tokio::test]
+async fn read_only_policy_observations_preserve_rules_modes_and_service_version() {
+    use citadel_contracts::citadel::{
+        containers::v1::container_service_client::ContainerServiceClient,
+        shared_models::v1::WorkloadObservationRequest,
+        swarm::v1::swarm_service_client::SwarmServiceClient,
+    };
+    let host = Harness::start().await;
+    let mut containers = ContainerServiceClient::new(host.channel().await);
+    let mut services = SwarmServiceClient::new(host.channel().await);
+    let mut reports = Vec::new();
+    for (nonce, mode) in [(1, "Evaluate"), (5, "Enforced")] {
+        let request=WorkloadObservationRequest { id:"policy".into(), policy_json:serde_json::json!({"mode":mode,"protections":["ReadOnlyRoot"],"restrictLimits":false}).to_string(), ..Default::default() };
+        let observed = containers
+            .observe_policy(signed(
+                &host.id,
+                request.clone(),
+                "/citadel.containers.v1.ContainerService/ObservePolicy",
+                [nonce; 16],
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(observed.complete);
+        assert_eq!(observed.daemon_id, "admission-fixture");
+        assert_eq!(observed.findings.len(), 1);
+        assert!(observed.findings[0].contains("writable"));
+        let template = services
+            .observe_policy(signed(
+                &host.id,
+                request,
+                "/citadel.swarm.v1.SwarmService/ObservePolicy",
+                [nonce + 1; 16],
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(template.complete);
+        assert_eq!(template.service_version, Some(21));
+        assert_eq!(template.findings.len(), 1);
+        assert!(template.findings[0].contains("writable"));
+        reports.push((
+            observed.findings,
+            template.findings,
+            observed.fingerprint,
+            template.fingerprint,
+        ));
+    }
+    assert_eq!(reports[0], reports[1]);
+    let mut fingerprints = Vec::new();
+    for (nonce, memory, expected) in [(12, 32 << 20, 0), (13, 128 << 20, 1)] {
+        host.state
+            .policy_memory_bytes
+            .store(memory, Ordering::SeqCst);
+        let sample = containers
+            .observe_policy(signed(
+                &host.id,
+                WorkloadObservationRequest {
+                    id: "policy".into(),
+                    policy_json: serde_json::json!({"mode":"Evaluate","protections":[],
+            "restrictLimits":true,"maxMemoryBytes":64 << 20})
+                    .to_string(),
+                    ..Default::default()
+                },
+                "/citadel.containers.v1.ContainerService/ObservePolicy",
+                [nonce; 16],
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(sample.complete);
+        assert_eq!(sample.findings.len(), expected);
+        fingerprints.push(sample.fingerprint);
+    }
+    assert_ne!(fingerprints[0], fingerprints[1]);
+    let missing = containers
+        .observe_policy(signed(
+            &host.id,
+            WorkloadObservationRequest {
+                id: "policy".into(),
+                policy_json:
+                    r#"{"mode":"Evaluate","protections":["HostDevices"],"restrictLimits":false}"#
+                        .into(),
+                ..Default::default()
+            },
+            "/citadel.containers.v1.ContainerService/ObservePolicy",
+            [23; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!missing.complete);
+    assert!(
+        host.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(method, _, _)| method == "GET" || method == "HEAD")
+    );
 }
