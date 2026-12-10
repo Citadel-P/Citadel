@@ -221,7 +221,7 @@ mod tests {
                 .filter(|op| op["operationId"].is_string())
                 .count()
         };
-        assert_eq!(operations(&full), 457);
+        assert_eq!(operations(&full), 467);
         assert!(
             public["paths"]
                 .get("/api/v1/installation/settings")
@@ -284,7 +284,7 @@ mod tests {
             assert_eq!(operation["security"], json!([{"Bearer": []}]));
             assert_eq!(operation["x-citadel-principal"], principal);
         }
-        assert_eq!(operations(&public), 317);
+        assert_eq!(operations(&public), 327);
         for (path, method, operation_id) in [
             ("/api/v1/updates", "get", "getInstanceUpdates"),
             ("/api/v1/updates/agents", "get", "getAgentUpdates"),
@@ -335,6 +335,15 @@ mod tests {
             assert_eq!(operation["x-citadel-principal"], "administrator");
         }
         for doc in [&full, &public] {
+            for (method, operation_id) in [
+                ("get", "getPlatformSecurity"),
+                ("put", "replacePlatformPolicy"),
+            ] {
+                let operation = &doc["paths"]["/api/v1/platforms/{id}/security"][method];
+                assert_eq!(operation["operationId"], operation_id);
+                assert_eq!(operation["security"], json!([{"Bearer": []}]));
+                assert_eq!(operation["x-citadel-principal"], "actor");
+            }
             let refresh = &doc["paths"]["/api/v1/platforms/{platformId}/swarm/refresh"]["post"];
             assert_eq!(refresh["operationId"], "refreshSwarmInventory");
             assert_eq!(refresh["security"], json!([{"Bearer": []}]));
