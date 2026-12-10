@@ -1675,6 +1675,9 @@ async fn maintenance_releases_each_orphan_resource_kind() {
     let platform = Uuid::now_v7();
     let actor = Uuid::now_v7();
     seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    let deployment = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,createdbyactorid,platformid,spec,status) VALUES($1,$2,$3,$4,'{}','Healthy')")
+        .bind(deployment).bind(deployment.to_string()).bind(actor).bind(platform).execute(&pool).await.unwrap();
     let statements = [
         "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
         "INSERT INTO registries(id,name,createdbyactorid,configuration,registryhost,status) VALUES($1,$2,$3,'{}','fixture.invalid','Enabled')",
@@ -1683,7 +1686,6 @@ async fn maintenance_releases_each_orphan_resource_kind() {
         "INSERT INTO buildprojects(id,name,normalizedname,createdbyactorid,gitrepositoryid,registryid,branch,imagerepository,platformid) VALUES($1,$2,$2,$3,$1,$1,'main','fixture/image',$4)",
         "INSERT INTO backuprepositories(id,name,normalizedname,createdbyactorid,passwordsecretid,spec,status,type) VALUES($1,$2,$2,$3,$1,'{}','Ready','Local')",
         "INSERT INTO backuppolicies(id,name,normalizedname,createdbyactorid,runasactorid,backuprepositoryid,source) VALUES($1,$2,$2,$3,$3,$1,'{}')",
-        "INSERT INTO deployments(id,name,createdbyactorid,platformid,spec,status) VALUES($1,$2,$3,$4,'{}','Healthy')",
         "INSERT INTO containers(id,name,platformid,dockercontainerid,dockerimageid,state,created,updated,ports) VALUES($1,$2,$4,$2,'image','Running',0,0,'{}')",
         "INSERT INTO images(id,name,platformid,dockerimageid,createdat,tags) VALUES($1,$2,$4,$2,CURRENT_TIMESTAMP,'[]')",
         "INSERT INTO stacks(id,name,createdbyactorid,driftpolicy,stacksource,stackupdatestate) VALUES($1,$2,$3,'{}','WebEditor','{}')",
@@ -1707,6 +1709,13 @@ async fn maintenance_releases_each_orphan_resource_kind() {
         .execute(&pool)
         .await
         .unwrap();
+    let resource_id = |table: &str| {
+        if table == "deployments" {
+            deployment
+        } else {
+            id
+        }
+    };
     // Timeouts must leave recent, future, and missing timestamps alone for every
     // epoch-based recovery predicate, before exercising expired orphans below.
     let timed_kinds = [
@@ -1723,7 +1732,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
             sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE {table} SET controlstate='Processing',controlstartedat=$2 WHERE id=$1"
             )))
-            .bind(id)
+            .bind(resource_id(table))
             .bind(started_at)
             .execute(&pool)
             .await
@@ -1736,7 +1745,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
             let actual: (String, Option<i64>) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT controlstate,controlstartedat FROM {table} WHERE id=$1"
             )))
-            .bind(id)
+            .bind(resource_id(table))
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -1759,7 +1768,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
             "UPDATE {table} SET controlstate='Processing',controlstartedat=EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)-7200 WHERE id=$1"
         );
         sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(id)
+            .bind(resource_id(table))
             .execute(&pool)
             .await
             .unwrap();
@@ -1770,7 +1779,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
     for table in kinds {
         let sql = format!("SELECT controlstate,controlstartedat FROM {table} WHERE id=$1");
         let actual: (String, Option<i64>) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(id)
+            .bind(resource_id(table))
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -1784,7 +1793,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
         let actual: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT status FROM {table} WHERE id=$1"
         )))
-        .bind(id)
+        .bind(resource_id(table))
         .fetch_one(&pool)
         .await
         .unwrap();

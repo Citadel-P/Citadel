@@ -119,6 +119,7 @@ pub struct RuntimeScanFinding {
     pub revision: Option<i64>,
     pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub last_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub attempt_issue: Option<String>,
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
     pub findings: Vec<String>,

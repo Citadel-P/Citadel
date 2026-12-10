@@ -1,7 +1,7 @@
 , visible AS (
     SELECT w.*,p.status AS platformstatus,p.workloadpolicy->>'mode' AS mode,p.policyrevision,
         w.kind=20 OR (w.kind=2 AND p.platformdescriptor->>'$type'='DockerSwarm') AS template,
-        c.generation,c.acknowledged,c.revision,c.completedat,c.observedat,c.lastattemptat,c.outcome,c.validuntil,
+        c.generation,c.acknowledged,c.revision,c.completedat,c.observedat,c.lastattemptat,CASE WHEN c.outcome='Unverified' THEN c.attemptissue END AS attemptissue,c.outcome,c.validuntil,
         c.raisedlimits,c.findings,c.truncated,c.manual,c.attempt,c.dueat
     FROM security_workloads w JOIN platforms p ON p.id=w.platformid
     LEFT JOIN workloadsecuritychecks c ON c.platformid=w.platformid AND c.id=w.id
@@ -32,7 +32,7 @@ FROM (
         bool_or(attempt IS NOT NULL AND dueat>now() AND mode<>'Disabled') IS TRUE AS running,
         max(completedat) AS latest FROM results
 ) summary LEFT JOIN (
-    SELECT id,kind,name,state,template,revision,observedat,lastattemptat,completedat,validuntil,
+    SELECT id,kind,name,state,template,revision,observedat,lastattemptat,attemptissue,completedat,validuntil,
         findings,truncated,raisedlimits FROM results WHERE state<>'Not deployed'
     ORDER BY cardinality(findings)>0 DESC NULLS LAST,state='Unverified' DESC,state='Current',name,id LIMIT 51
 ) details ON true ORDER BY cardinality(details.findings)>0 DESC NULLS LAST,details.state='Unverified' DESC,details.state='Current',details.name,details.id

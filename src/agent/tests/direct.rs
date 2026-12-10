@@ -140,6 +140,17 @@ async fn mock_docker(
         "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","HostConfig":{"CgroupnsMode":"private"},"State":{"Running":true,"Status":"running"}}),
         "/v1.49/containers/policy/json"=>json!({"Id":"policy","Config":{"User":"1000","Env":["PRIVATE=never-in-findings"]},"Mounts":[],"HostConfig":{"ReadonlyRootfs":false,"Memory":state.policy_memory_bytes.load(Ordering::SeqCst)}}),
         "/v1.49/services/policy"=>json!({"ID":"policy","Version":{"Index":21},"Spec":{"Name":"api","Mode":{"Replicated":{"Replicas":0}},"TaskTemplate":{"ContainerSpec":{"Image":"example","ReadOnly":false,"Env":["PRIVATE=never-in-findings"]}}}}),
+        path if path.starts_with("/v1.49/services/volume-") => {
+            let id = path.rsplit('/').next().unwrap();
+            let mut mount = json!({"Type":"volume","Target":"/data"});
+            match id {
+                "volume-empty" => mount["Source"] = json!(""),
+                "volume-custom" => mount["VolumeOptions"] = json!({"DriverConfig":{"Name":"custom"}}),
+                "volume-options" => mount["VolumeOptions"] = json!({"DriverConfig":{"Name":"local","Options":{"size":"10m"}}}),
+                _ => {}
+            }
+            json!({"ID":id,"Version":{"Index":21},"Spec":{"Name":"api","Mode":{"Replicated":{"Replicas":if id == "volume-empty" {0} else {1}}},"TaskTemplate":{"ContainerSpec":{"Image":"example","Mounts":[mount]}}}})
+        }
         "/v1.49/services/stack-api"=>json!({"ID":"stack-api","Version":{"Index":21},"Spec":{"Name":"demo_api","Labels":{"com.docker.stack.namespace":"demo"},"TaskTemplate":{"ContainerSpec":{"Image":"example"}}}}),
         "/v1.49/containers/slow/json"=>json!({"Id":"slow","Config":{"Labels":{}}}),
         "/v1.49/containers/slow/start"=>{tokio::time::sleep(Duration::from_secs(5)).await;return axum::http::StatusCode::NO_CONTENT.into_response()},
@@ -1646,9 +1657,28 @@ async fn read_only_policy_observations_preserve_rules_modes_and_service_version(
         ));
     }
     assert_eq!(reports[0], reports[1]);
-    for (nonce, id, project, remedy) in [
-        (7, "policy", None, "select Apply on the Service"),
-        (8, "stack-api", Some("demo"), "Use a native Swarm Service"),
+    for (nonce, id, project, mode, remedy) in [
+        (
+            7,
+            "policy",
+            None,
+            "Evaluate",
+            "No-new-privileges is off in the Service template.",
+        ),
+        (
+            9,
+            "policy",
+            None,
+            "Enforced",
+            "Select Apply to enable it on supported nodes.",
+        ),
+        (
+            8,
+            "stack-api",
+            Some("demo"),
+            "Evaluate",
+            "Use a native Swarm Service",
+        ),
     ] {
         let report = services
             .observe_policy(signed(
@@ -1657,7 +1687,7 @@ async fn read_only_policy_observations_preserve_rules_modes_and_service_version(
                     id: id.into(),
                     project: project.map(str::to_owned),
                     compose_service: project.map(|_| "api".into()),
-                    policy_json: r#"{"mode":"Evaluate","protections":["NoNewPrivileges"],"restrictLimits":false}"#.into(),
+                    policy_json: serde_json::json!({"mode":mode,"protections":["NoNewPrivileges"],"restrictLimits":false}).to_string(),
                 },
                 "/citadel.swarm.v1.SwarmService/ObservePolicy",
                 [nonce; 16],
@@ -1723,5 +1753,35 @@ async fn read_only_policy_observations_preserve_rules_modes_and_service_version(
             .unwrap()
             .iter()
             .all(|(method, _, _)| method == "GET" || method == "HEAD")
+    );
+}
+
+#[tokio::test]
+async fn read_only_service_observation_checks_anonymous_volume_templates_without_node_storage() {
+    use citadel_contracts::citadel::{
+        shared_models::v1::WorkloadObservationRequest,
+        swarm::v1::swarm_service_client::SwarmServiceClient,
+    };
+    let host = Harness::start().await;
+    let mut services = SwarmServiceClient::new(host.channel().await);
+    for (nonce, id, valid) in [
+        (1, "volume-absent", true),
+        (2, "volume-empty", true),
+        (3, "volume-custom", false),
+        (4, "volume-options", false),
+    ] {
+        let report = services.observe_policy(signed(&host.id, WorkloadObservationRequest {
+            id: id.into(), policy_json: r#"{"mode":"Evaluate","protections":["HostStorage"],"restrictLimits":false}"#.into(), ..Default::default()
+        }, "/citadel.swarm.v1.SwarmService/ObservePolicy",[nonce;16])).await.unwrap().into_inner();
+        assert_eq!(report.complete, valid, "{id}");
+        assert_eq!(report.findings.is_empty(), valid, "{id}");
+    }
+    assert!(
+        host.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, path, _)| !path.contains("/volumes") && !path.contains("/nodes"))
     );
 }

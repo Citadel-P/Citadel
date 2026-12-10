@@ -31,7 +31,7 @@ Under **Policy findings**, **Next run** shows the next deadline. With Platform W
 | Standalone Stack | The containers belonging to its deployed Compose project, including replicas. |
 | Swarm Stack or managed Swarm Service | The deployed Service templates, including Services scaled to zero. Individual task containers are outside this check. |
 
-Coverage includes only workloads you can view. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope. A missing target, unverified ownership, or unsupported check leaves the result incomplete. **Last attempt** can therefore be newer than **Last complete check**. Earlier findings remain visible until a complete check replaces them.
+Coverage includes only workloads you can view. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope. For an incomplete check, expand the workload to see the reason, such as a missing container or an unavailable connector, and the affected Stack service when known. **Last attempt** can therefore be newer than **Last complete check**. Earlier findings remain visible until a complete check replaces them.
 
 A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks apply active **Everyone** CPU and memory allowances for the inspected workload and service. An approval for a particular host attachment is tied to the reviewed configuration. Compare the observed deviation with the approval when Citadel cannot verify that relationship. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
 
@@ -56,17 +56,17 @@ Some operations also require permission to use the underlying host resource:
 - **Automatic Compose Stack updates** — Git and image updates can reattach the same project-owned volume to the same service and destination after a successful full apply. For Stacks created before this evidence was recorded, run one full apply with a user who has the volume permissions above.
 - **External Docker secret or config** — attaching one to a Stack or Swarm Service requires Platform Execute.
 
-Starting or restarting an adopted container checks its existing Docker settings. If a namespace is shared, the message identifies the setting. For example, `CgroupnsMode` refers to cgroup isolation and `NetworkMode` refers to networking. Recreate the container with the reported changes to apply them.
+Starting or restarting an adopted container checks its existing Docker settings. A namespace finding names the shared namespace and says whether it is shared with the host or another container.
 
 These controls apply to operations performed through Citadel. Restrict direct access to the Docker socket and remote daemon separately. The Docker and host configuration shown on the Security tab reflects the daemon’s observations. An unknown value means Citadel could not verify the setting.
 
-For a Deployment reporting `CgroupnsMode`, check **Platform → Security → Workload protections**. With **Isolate host namespaces** enabled and the mode set to **Enforced**, select **Redeploy** on the Deployment. Citadel creates a replacement container and verifies its private cgroup namespace before starting it. In **Evaluate**, Redeploy uses the Docker daemon’s cgroup namespace default, so the warning can recur. The policy mode applies across the Platform.
+If a Deployment is blocked because it shares the host cgroup namespace, select **Redeploy**. Citadel creates a replacement container and verifies its private cgroup namespace before starting it. In **Evaluate**, Redeploy uses the Docker daemon’s cgroup namespace default, so the warning can recur. The policy mode applies across the Platform.
 
 Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
 
 ### Reading Evaluate results
 
-- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message for each remedy. If both **Isolate host namespaces** and **Require no-new-privileges** are enforced, one **Redeploy** applies both settings.
+- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message to see the findings. If both **Isolate host namespaces** and **Require no-new-privileges** are enforced, one **Redeploy** applies both settings.
 - **Stack** — use the apply or rollback progress sheet to identify the Compose service and its setting. For a Git-backed Stack, make the correction in its source repository. Checking one service covers only that service. The apply or rollback Activity lists each policy finding as a warning and shows informational notices, such as a used workload exception, separately.
 - **Swarm Service** — a scale or update request can be accepted while replicas are still converging. Read the acceptance message for findings, then check the Service’s Activities for the rollout outcome. The Activity shows policy findings and Docker warnings as warnings, and informational notices, such as a used workload exception, separately.
 

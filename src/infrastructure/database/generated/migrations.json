@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 21,
+  "schemaVersion": 22,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "956490bdca42e356c170c70cccc23653236b04bd2a6d7e234c49084a7888cc13"
+    "sha256": "a906817de5e2ace41a7277c0bd8308b16012e42735bb32f300a6f58f580265a8"
   },
   "migrations": [
     {
@@ -170,6 +170,14 @@
       "name": "workload_security_checks",
       "file": "0021_workload_security_checks.sql",
       "sha256": "0f78e306535821b3af4e4768f11e36ce3b2edeef50bda180f77adabe5123acd5",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0022",
+      "name": "workload_check_evidence",
+      "file": "0022_workload_check_evidence.sql",
+      "sha256": "18916600c557c121d0870af39ee22ff7b9b2b0c4c9aacdfca2931c124cad6261",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

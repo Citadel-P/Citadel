@@ -24996,6 +24996,12 @@
       },
       "RuntimeScanFinding": {
         "properties": {
+          "attemptIssue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "completedAt": {
             "format": "date-time",
             "type": [

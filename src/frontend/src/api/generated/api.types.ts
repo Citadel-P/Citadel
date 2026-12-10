@@ -7823,6 +7823,7 @@ export interface RuntimeIpamConfig {
 }
 
 export interface RuntimeScanFinding {
+  attemptIssue?: string | null;
   /** @format date-time */
   completedAt?: string | null;
   findings: string[];

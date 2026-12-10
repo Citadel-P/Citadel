@@ -246,7 +246,11 @@ pub(crate) fn container_findings(
         (
             "CgroupnsMode",
             "cgroup",
-            "Start keeps the existing namespace. Check the policy mode under Platform → Security. On a Deployment, Redeploy creates a private namespace in Enforced mode. In Evaluate mode, Redeploy uses Docker's default, which may still be shared.",
+            if policy.mode == PolicyMode::Enforced {
+                "For a Deployment, select Redeploy to isolate it."
+            } else {
+                ""
+            },
         ),
     ] {
         let mode = h[key].as_str().unwrap_or_default();
@@ -257,9 +261,13 @@ pub(crate) fn container_findings(
         };
         shared_namespace = true;
         if policy.protections.contains(&Protection::HostNamespaces) {
-            findings.push(format!(
-                "This container shares its {namespace} namespace with {owner} ({key}). {remedy}"
-            ));
+            let mut finding =
+                format!("This container shares its {namespace} namespace with {owner}.");
+            if !remedy.is_empty() {
+                finding.push(' ');
+                finding.push_str(remedy);
+            }
+            findings.push(finding);
         }
     }
     let has_entries = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
@@ -325,7 +333,11 @@ pub(crate) fn container_findings(
         (
             Protection::NoNewPrivileges,
             !opts.clone().any(nnp),
-            "This container lacks no-new-privileges. On a Deployment, Redeploy enables this protection in Enforced mode. In Evaluate mode, Citadel only reports the missing protection.",
+            if policy.mode == PolicyMode::Enforced {
+                "No-new-privileges is off. For a Deployment, select Redeploy to enable it."
+            } else {
+                "No-new-privileges is off."
+            },
         ),
         (
             Protection::NonRoot,
@@ -394,10 +406,15 @@ mod tests {
         let reason = decision.denial.unwrap();
         assert!(!decision.authorization_denied);
         assert_eq!(decision.findings.len(), 2);
-        assert!(reason.contains("cgroup namespace with the host (CgroupnsMode)"));
-        assert!(reason.contains("Redeploy creates a private namespace in Enforced mode"));
-        assert!(reason.contains("Redeploy enables this protection in Enforced mode"));
-        assert!(!reason.contains("NetworkMode"));
+        assert!(reason.contains(
+            "cgroup namespace with the host. For a Deployment, select Redeploy to isolate it."
+        ));
+        assert!(
+            reason.contains(
+                "No-new-privileges is off. For a Deployment, select Redeploy to enable it."
+            )
+        );
+        assert!(!reason.contains("network namespace"));
 
         admission.policy.mode = PolicyMode::Evaluate;
         doc["HostConfig"]["PidMode"] = json!("container:private-target");
@@ -410,7 +427,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|f| f.contains("PID namespace with another container (PidMode)"))
+                .any(|f| f.contains("PID namespace with another container."))
         );
         assert!(findings.iter().all(|f| !f.contains("private-target")));
 

@@ -472,15 +472,7 @@ function Protections({
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            Changes apply to subsequent workload operations.
-            {settings.changedAt && (
-              <>
-                {' · '}Last changed{' '}
-                <Timestamp value={settings.changedAt} formatDateTime={formatDateTime} className="text-xs" />
-              </>
-            )}
-          </p>
+          <p className="text-xs text-muted-foreground">Changes apply to subsequent workload operations.</p>
           {settings.canManage && (
             <div className="flex flex-wrap items-center gap-2">
               {draft && (

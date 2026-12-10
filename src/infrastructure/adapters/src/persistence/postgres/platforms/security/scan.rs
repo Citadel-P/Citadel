@@ -54,7 +54,11 @@ impl ScanStore for PostgresPlatformSecurity {
                 None
             };
             let query = if native {
-                "SELECT dockerserviceid AS dockerid,NULL::text AS node,NULL::text AS service, coalesce(observeddockerversion,dockerversionindex) AS version FROM swarmservices WHERE id=$1 AND platformid=$2 AND dockerserviceid IS NOT NULL"
+                "SELECT p.dockerserviceid AS dockerid,NULL::text AS node,NULL::text AS service,p.versionindex AS version
+                 FROM swarmservices s JOIN swarmserviceprojections p ON p.platformid=s.platformid
+                     AND p.dockerserviceid=s.dockerserviceid AND p.swarmserviceid=s.id
+                 WHERE s.id=$1 AND s.platformid=$2 AND NOT p.isstale AND p.stackid IS NULL
+                     AND p.ownership='CitadelService' AND p.versionindex>0"
             } else if template {
                 "SELECT dockerserviceid AS dockerid,NULL::text AS node,substring(name FROM length(dockerstacknamespace)+2) AS service,versionindex AS version FROM swarmserviceprojections WHERE stackid=$1 AND platformid=$2 ORDER BY dockerserviceid"
             } else {
@@ -123,6 +127,16 @@ impl ScanStore for PostgresPlatformSecurity {
     ) -> BoxFuture<'a, Result<(), PolicyError>> {
         Box::pin(async move {
             let mut tx = self.0.begin().await.map_err(storage)?;
+            // Policy and exception writers lock the Platform before invalidating check rows.
+            let revision: Option<i64> =
+                sqlx::query_scalar("SELECT policyrevision FROM platforms WHERE id=$1 FOR SHARE")
+                    .bind(w.platform)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            if revision != Some(w.revision) {
+                return Ok(());
+            }
             let old=sqlx::query("SELECT c.findings,c.truncated,s.name,s.kind FROM workloadsecuritychecks c JOIN platforms p ON p.id=c.platformid JOIN security_workloads s ON s.id=c.id AND s.platformid=p.id WHERE c.id=$1 AND c.attempt=$2 AND c.generation=$3 AND p.policyrevision=$4 AND p.status='Online' AND NOT coalesce(s.busy,false) FOR UPDATE OF c")
             .bind(w.id).bind(w.attempt).bind(w.generation).bind(w.revision).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(old) = old else { return Ok(()) };
@@ -134,14 +148,14 @@ impl ScanStore for PostgresPlatformSecurity {
             let complete = outcome == "Complete";
             let continuing = outcome == "Continuing";
             let reasons: Vec<_> = w.progress.reasons.iter().cloned().collect();
-            sqlx::query("UPDATE workloadsecuritychecks SET attempt=NULL,outcome=$2,manual=manual AND $3,continuation=$4,
+            sqlx::query("UPDATE workloadsecuritychecks SET attempt=NULL,outcome=$2,attemptissue=$14,manual=manual AND $3,continuation=$4,
             failures=CASE WHEN $2='Unverified' THEN least(failures+1,4) ELSE 0 END,
             dueat=least(now()+ CASE WHEN $2='Complete' THEN interval '15 minutes' WHEN $2 IN ('Pending','Continuing') THEN interval '3 seconds' ELSE make_interval(mins=>(ARRAY[1,2,5,15])[least(failures+1,4)]) END,$9),
             acknowledged=CASE WHEN $5 THEN generation ELSE acknowledged END,
             observedat=CASE WHEN $5 THEN $6 ELSE observedat END,completedat=CASE WHEN $5 THEN now() ELSE completedat END,
             revision=CASE WHEN $5 THEN $7 ELSE revision END,findings=CASE WHEN $5 THEN $8 ELSE findings END,
             validuntil=CASE WHEN $5 THEN least($6::timestamptz+interval '30 minutes',$9) ELSE validuntil END,
-            truncated=CASE WHEN $5 THEN $10 ELSE truncated END,bindinghash=CASE WHEN $5 THEN $11 ELSE bindinghash END,securityhash=CASE WHEN $5 THEN $12 ELSE securityhash END,raisedlimits=CASE WHEN $5 THEN $13 ELSE raisedlimits END WHERE id=$1").bind(w.id).bind(outcome).bind(continuing).bind(continuing.then_some(Json(&w.progress))).bind(complete).bind(w.progress.oldest).bind(w.revision).bind(&reasons).bind(w.expires.filter(|t|*t>Utc::now())).bind(w.progress.truncated).bind(&w.progress.membership).bind(&w.progress.fingerprint).bind(w.progress.raised_limits).execute(&mut *tx).await.map_err(storage)?;
+            truncated=CASE WHEN $5 THEN $10 ELSE truncated END,bindinghash=CASE WHEN $5 THEN $11 ELSE bindinghash END,securityhash=CASE WHEN $5 THEN $12 ELSE securityhash END,raisedlimits=CASE WHEN $5 THEN $13 ELSE raisedlimits END WHERE id=$1").bind(w.id).bind(outcome).bind(continuing).bind(continuing.then_some(Json(&w.progress))).bind(complete).bind(w.progress.oldest).bind(w.revision).bind(&reasons).bind(w.expires.filter(|t|*t>Utc::now())).bind(w.progress.truncated).bind(&w.progress.membership).bind(&w.progress.fingerprint).bind(w.progress.raised_limits).bind(w.progress.issue.as_deref().filter(|_| outcome == "Unverified")).execute(&mut *tx).await.map_err(storage)?;
             if complete
                 && (old.get::<Vec<String>, _>("findings") != reasons
                     || old.get::<bool, _>("truncated") != w.progress.truncated)
@@ -315,6 +329,7 @@ pub(super) async fn summary(
                     revision: row.get("revision"),
                     observed_at: row.get("observedat"),
                     last_attempt_at: row.get("lastattemptat"),
+                    attempt_issue: row.get("attemptissue"),
                     completed_at: row.get("completedat"),
                     valid_until: row.get("validuntil"),
                     findings: row

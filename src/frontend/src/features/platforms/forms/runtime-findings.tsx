@@ -153,7 +153,10 @@ export function RuntimeFindings({
                     </p>
                   )}
                   {state === 'Unverified' && (
-                    <p>Citadel could not verify every target and enabled rule. Another check is scheduled.</p>
+                    <p>
+                      {row.attemptIssue ?? 'Citadel could not verify every target and enabled rule.'} Another check is
+                      scheduled.
+                    </p>
                   )}
                   {row.template && (
                     <p>Checks cover the Service template. Individual replicas are outside this observation.</p>

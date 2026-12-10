@@ -59,9 +59,11 @@ impl DockerClient {
     ) -> bool {
         let mut complete = true;
         if let Some(constraints) = template
-            && mounts
-                .iter()
-                .any(|m| m["Type"] == "bind" || m["Type"] == "volume")
+            && mounts.iter().any(|m| {
+                m["Type"] == "bind"
+                    || (m["Type"] == "volume"
+                        && m["Source"].as_str().is_some_and(|s| !s.is_empty()))
+            })
             && self
                 .verify_swarm_storage_placement(constraints)
                 .await
@@ -83,6 +85,21 @@ impl DockerClient {
                 },
                 Some("tmpfs") => {}
                 Some("volume") => {
+                    if template.is_some() && (mount["Source"].is_null() || mount["Source"] == "") {
+                        // Anonymous volumes are created per task. Only the template driver
+                        // is observable, including when there are no running replicas.
+                        let driver = &mount["VolumeOptions"]["DriverConfig"];
+                        complete &= (mount["VolumeOptions"].is_null()
+                            || mount["VolumeOptions"].is_object())
+                            && (driver.is_null() || driver.is_object())
+                            && (driver["Name"].is_null()
+                                || matches!(driver["Name"].as_str(), Some("" | "local")))
+                            && (driver["Options"].is_null()
+                                || driver["Options"]
+                                    .as_object()
+                                    .is_some_and(|opts| opts.is_empty()));
+                        continue;
+                    }
                     let key = if template.is_some() { "Source" } else { "Name" };
                     let Some(name) = mount[key].as_str() else {
                         complete = false;
@@ -183,8 +200,6 @@ impl DockerClient {
         request: &WorkloadObservationRequest,
     ) -> Result<WorkloadObservation, RuntimeCapabilityError> {
         let mut policy = policy(request)?;
-        // Target verification collects every rule in Evaluate. Observation never enforces.
-        policy.mode = PolicyMode::Evaluate;
         let generation = self.daemon_generation();
         let observed_at_ms = chrono::Utc::now().timestamp_millis();
         let service = self
@@ -237,9 +252,16 @@ impl DockerClient {
             if request.project.is_some() {
                 findings.extend(citadel_stacks::StackPolicyRule::SwarmNoNewPrivileges.remedy());
             } else {
-                findings.push("The Service template lacks no-new-privileges. Check the policy mode under Platform → Security. In Enforced mode, select Apply on the Service to enable the protection on supported nodes. Evaluate mode only reports this finding.".into());
+                let message = if policy.mode == PolicyMode::Enforced {
+                    "No-new-privileges is off. Select Apply to enable it on supported nodes."
+                } else {
+                    "No-new-privileges is off in the Service template."
+                };
+                findings.push(message.into());
             }
         }
+        // Target verification collects every rule without enforcing during observation.
+        policy.mode = PolicyMode::Evaluate;
         let admission = WorkloadAdmission {
             policy,
             ..Default::default()

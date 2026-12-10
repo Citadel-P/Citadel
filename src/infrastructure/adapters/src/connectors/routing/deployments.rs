@@ -509,7 +509,9 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::HostNamespaces)
             {
-                messages.push(DeploymentAdmissionMessage::Advisory("In Evaluate mode, Docker chooses the new container's cgroup namespace. After deployment, check Platform → Security → Policy findings to see whether it shares the host namespace.".into()));
+                messages.push(DeploymentAdmissionMessage::Advisory(
+                    "The new container will use Docker's default cgroup namespace.".into(),
+                ));
             }
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::NoNewPrivileges)
