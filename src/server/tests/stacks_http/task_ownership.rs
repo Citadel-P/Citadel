@@ -869,6 +869,39 @@ async fn explicit_branch_reset_survives_an_active_branch_lookup() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn changed_path_receipt_survives_an_unrecorded_materialized_revision() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let b = "b".repeat(40);
+    branch.set_head(&"a".repeat(40));
+    branch.pause_after_selection.store(true, Ordering::SeqCst);
+    service
+        .queue_webhook(&stack, Some(&b), false)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (processed, ()) = tokio::join!(service.process_webhooks(), async {
+            branch.looked_up.notified().await;
+            branch.set_head(&b);
+            service
+                .queue_webhook(&stack, Some(&b), false)
+                .await
+                .unwrap();
+            branch.resume.notify_one();
+        });
+        processed.unwrap();
+    })
+    .await
+    .unwrap();
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(b));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn offline_webhook_jobs_do_not_fill_the_ready_batch() {
     let (pool, repository, _, service, actor, git) = webhook_worker_fixture().await;
     let branch = Arc::new(super::updates::GitSource::default());
@@ -978,8 +1011,26 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     service.queue_webhook(&stack, None, false).await.unwrap();
     branch.lookup_failures.store(3, Ordering::SeqCst);
     for attempt in 1..=3 {
+        if attempt > 1 {
+            service.queue_webhook(&stack, None, false).await.unwrap();
+            assert_eq!(
+                service.process_webhooks().await.unwrap(),
+                0,
+                "a duplicate must preserve the backoff"
+            );
+        }
         make_ready().await;
-        assert_eq!(service.process_webhooks().await.unwrap(), 1);
+        branch.pause_after_lookup.store(true, Ordering::SeqCst);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let (worked, ()) = tokio::join!(service.process_webhooks(), async {
+                branch.looked_up.notified().await;
+                service.queue_webhook(&stack, None, false).await.unwrap();
+                branch.resume.notify_one();
+            });
+            assert_eq!(worked.unwrap(), 1);
+        })
+        .await
+        .unwrap();
         let expected = if attempt < 3 {
             vec![(None, attempt)]
         } else {
@@ -990,9 +1041,26 @@ async fn failed_branch_lookup_defers_without_restarting_a_stopped_stack() {
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), before);
     assert_eq!(status().await, StackReleaseStatus::Stopped);
 
-    service.queue_webhook(&stack, None, false).await.unwrap();
+    service.queue_webhook(&stack, Some(&b), true).await.unwrap();
     branch.lookup_failures.store(1, Ordering::SeqCst);
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
+    let pending = || async {
+        sqlx::query_as::<_, (Uuid, i32, chrono::DateTime<chrono::Utc>)>(
+            "SELECT id,attempts,availableat FROM stackwebhookdeployqueue WHERE stackid=$1 AND status='Queued'")
+            .bind(stack.id).fetch_one(&pool).await.unwrap()
+    };
+    let deferred = pending().await;
+    assert_eq!(deferred.1, 1);
+    service.queue_webhook(&stack, Some(&b), true).await.unwrap();
+    assert_eq!(pending().await, deferred);
+    assert_eq!(service.process_webhooks().await.unwrap(), 0);
+    service
+        .queue_webhook(&stack, Some(&"c".repeat(40)), true)
+        .await
+        .unwrap();
+    let replaced = pending().await;
+    assert_ne!(replaced.0, deferred.0);
+    assert_eq!(replaced.1, 0);
     branch.set_head(&b);
     make_ready().await;
     drain_webhooks(&service).await;

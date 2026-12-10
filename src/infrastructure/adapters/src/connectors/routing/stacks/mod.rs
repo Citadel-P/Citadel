@@ -364,6 +364,13 @@ impl StackRuntime for StackRuntimeRouter {
             } else {
                 Err(StackError::Runtime("Edge Agent Stack mutations are not available until the inbound command transport migrates.".to_owned()))
             }?;
+            // Compose can leave owned resources after a partial up or a failed hook.
+            // Recheck the live project before failure settlement releases its pending identity.
+            if result.status != StackReleaseStatus::Healthy
+                && claim.platform_type == citadel_platforms::PlatformKind::Docker
+            {
+                self.retain_compose_project(claim, cancellation).await?;
+            }
             let mut requests = Vec::new();
             result.messages.retain_mut(|item| {
                 if let Some(mut request) = item.host_request.take() {
@@ -472,6 +479,9 @@ impl StackRuntime for StackRuntimeRouter {
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<StackRuntimeResult>, StackError>> {
         async move {
+            if claim.platform_type == citadel_platforms::PlatformKind::Docker {
+                self.retain_compose_project(claim, cancellation).await?;
+            }
             let snapshot = self
                 .snapshot(
                     claim.platform_id,

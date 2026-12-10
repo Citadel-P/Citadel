@@ -22,13 +22,37 @@ async fn confined(
         .as_str()
         .filter(|v| !v.is_empty() && !v.contains(['$', '~']) && !v.contains("://"))
         .ok_or_else(|| invalid(field))?;
-    let path = tokio::fs::canonicalize(base.join(source))
+    let supplied = base.join(source);
+    let canonical = tokio::fs::canonicalize(&supplied)
         .await
         .map_err(|_| invalid(field))?;
-    if !path.starts_with(root) {
+    if !canonical.starts_with(root) {
         return Err(invalid(field));
     }
-    Ok(path)
+    // Compose cleans ".." before opening the file. Across a symlink that can
+    // select a different file than the operating system's component-wise lookup.
+    if supplied
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        let mut cleaned = PathBuf::new();
+        for part in supplied.components() {
+            if part == std::path::Component::ParentDir {
+                cleaned.pop();
+            } else {
+                cleaned.push(part);
+            }
+        }
+        if tokio::fs::canonicalize(&cleaned)
+            .await
+            .map_err(|_| invalid(field))?
+            != canonical
+        {
+            return Err(invalid(field));
+        }
+        return Ok(cleaned);
+    }
+    Ok(supplied)
 }
 
 // Compose ignores a missing optional env file. Verify the parent even in that case,
@@ -158,28 +182,42 @@ pub(super) async fn check(
         // Includes change the base directory for relative paths in the included project.
         for include in entries(&yaml["include"]) {
             let paths = include.get("path").unwrap_or(include);
-            for name in entries(paths) {
-                let path = confined(&base, name, root, "include.path").await?;
-                let project = if let Some(dir) = include.get("project_directory") {
-                    confined(&base, dir, root, "include.project_directory").await?
-                } else {
-                    path.parent()
-                        .ok_or_else(|| invalid("include.path"))?
-                        .to_path_buf()
-                };
-                if include.get("env_file").is_none() {
-                    check_optional_file(
-                        &project,
-                        &Value::String(".env".into()),
-                        root,
-                        "include.env_file",
-                    )
-                    .await?;
+            let mut paths = entries(paths).iter();
+            let first = paths.next().ok_or_else(|| invalid("include.path"))?;
+            let first_file = confined(&base, first, root, "include.path").await?;
+            let project = if let Some(dir) = include.get("project_directory") {
+                confined(&base, dir, root, "include.project_directory").await?
+            } else {
+                // Compose uses the directory of the supplied filename, even for a symlink.
+                let directory = first_file.parent().ok_or_else(|| invalid("include.path"))?;
+                confined(
+                    directory,
+                    &Value::String(".".into()),
+                    root,
+                    "include.project_directory",
+                )
+                .await?
+            };
+            let env_files = entries(&include["env_file"]);
+            if env_files.is_empty() {
+                check_optional_file(
+                    &project,
+                    &Value::String(".env".into()),
+                    root,
+                    "include.env_file",
+                )
+                .await?;
+            } else {
+                for env in env_files {
+                    confined(&base, env, root, "include.env_file").await?;
                 }
-                for env in entries(&include["env_file"]) {
-                    confined(&project, env, root, "include.env_file").await?;
-                }
-                pending.push((path, project));
+            }
+            pending.push((first_file, project.clone()));
+            for name in paths {
+                pending.push((
+                    confined(&base, name, root, "include.path").await?,
+                    project.clone(),
+                ));
             }
         }
         for kind in ["configs", "secrets"] {
@@ -333,6 +371,43 @@ pub(super) async fn literal_review_fields(files: &[PathBuf]) -> Option<serde_jso
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn include_environment_uses_the_including_directory_and_first_override_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("repo");
+        for directory in ["child/nested", "overrides"] {
+            std::fs::create_dir_all(project.join(directory)).unwrap();
+        }
+        let main = project.join("compose.yml");
+        std::fs::write(
+            project.join("child/base.yml"),
+            "include: [nested/base.yml]\nservices: {}",
+        )
+        .unwrap();
+        std::fs::write(project.join("child/nested/base.yml"), "services: {}").unwrap();
+        std::fs::write(project.join("child/nested/.env"), "NESTED=yes").unwrap();
+        std::fs::write(project.join("child/service.env"), "SERVICE=yes").unwrap();
+        std::fs::write(
+            project.join("overrides/extra.yml"),
+            "services: {web: {env_file: service.env}}",
+        )
+        .unwrap();
+        std::fs::write(project.join("fixture.env"), "MARKER=staged").unwrap();
+        std::fs::write(temp.path().join("fixture.env"), "MARKER=adjacent").unwrap();
+        let manifest = "include:\n  - path: [child/base.yml, overrides/extra.yml]\n    env_file: fixture.env\n";
+        std::fs::write(&main, manifest).unwrap();
+        check(std::slice::from_ref(&main), &project, &project)
+            .await
+            .unwrap();
+        std::fs::write(
+            &main,
+            manifest.replace("env_file: fixture.env", "env_file: ../fixture.env"),
+        )
+        .unwrap();
+        assert!(matches!(check(&[main], &project, &project).await,
+            Err(StackError::Validation(message)) if message.contains("include.env_file")));
+    }
+
     #[tokio::test]
     async fn references_stay_inside_the_staged_project_and_includes_are_checked() {
         let root = tempfile::tempdir().unwrap();

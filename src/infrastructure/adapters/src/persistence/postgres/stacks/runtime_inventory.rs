@@ -75,6 +75,19 @@ pub(crate) async fn project_evidence(
     Ok(evidence.unwrap_or_default())
 }
 
+pub(crate) async fn retain_applied_project(
+    pool: &PgPool,
+    claim: &citadel_stacks::StackOperationClaim,
+) -> Result<(), StackError> {
+    sqlx::query("WITH owner AS (
+            SELECT id FROM stacks WHERE id=$1 AND currentstackreleaseid=$4 AND controlstate='Processing' AND rowversion=$5 FOR SHARE
+        ) UPDATE stackswarmnamespacereservations SET applyingreleaseid=NULL FROM owner
+        WHERE stackid=owner.id AND platformid=$2 AND namespace=$3 AND applyingreleaseid=$4")
+        .bind(claim.stack_id).bind(claim.platform_id).bind(&claim.project_name).bind(claim.release_id)
+        .bind(claim.row_version).execute(pool).await.map_err(|error| StackError::Runtime(format!("Could not retain the deployed Docker project: {error}")))?;
+    Ok(())
+}
+
 pub(crate) async fn remember_project_networks(
     pool: &PgPool,
     stack: Uuid,

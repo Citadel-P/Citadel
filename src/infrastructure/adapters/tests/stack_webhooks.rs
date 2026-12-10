@@ -67,7 +67,27 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     );
     let jobs = store.ready_webhooks(10).await.unwrap();
     assert_eq!(jobs.len(), 1);
+    // Rollback can leave a receipt for a different release with the same spec.
+    // Such a receipt cannot satisfy a new delivery for the current release.
+    sqlx::query("UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$2 WHERE id=$1")
+        .bind(jobs[0].id)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let replaced = jobs[0].id;
+    let jobs = store.ready_webhooks(10).await.unwrap();
+    assert_eq!(jobs.len(), 1);
     let id = jobs[0].id;
+    assert_ne!(id, replaced);
     // A configuration edit after reception must prevent execution at the claim boundary.
     let mut changed = input.spec.clone();
     if let StackSpec::Git { branch, .. } = &mut changed {
@@ -110,6 +130,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let claim = a.or(b).unwrap();
+    store
+        .record_webhook_revision(id, &claim, &commit)
+        .await
+        .unwrap();
     store
         .enqueue_webhook(&stack, Some(&commit.to_uppercase()), false)
         .await

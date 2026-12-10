@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 18,
+  "schemaVersion": 20,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "43e6a6a756f5cb40b3e777bd034508a9a3222aa6810a2542a6a2f0c52c79e548"
+    "sha256": "85fc779c36c72032626b1176ca7abdbb3c922edbbf23afa9797533d4a8c7d7ba"
   },
   "migrations": [
     {
@@ -146,6 +146,22 @@
       "name": "stack_import_identities",
       "file": "0018_stack_import_identities.sql",
       "sha256": "a5320f66af3873438f3c0944f9c40a6bc4a6687f18d30db20aaa12c714c43260",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0019",
+      "name": "stack_stale_service_identities",
+      "file": "0019_stack_stale_service_identities.sql",
+      "sha256": "40dcfa7ef36aca248d32fa5411bc1c810efdd04776662dd4320f7bb8d914abeb",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0020",
+      "name": "stack_implicit_project_names",
+      "file": "0020_stack_implicit_project_names.sql",
+      "sha256": "a69518d6981efe65e696b08e81ac9cc0e42ce5bbaf040e19bdc733c0214c2400",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

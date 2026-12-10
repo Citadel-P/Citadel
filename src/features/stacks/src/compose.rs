@@ -819,7 +819,10 @@ fn validate_reserved_labels(
             .collect(),
         _ => Vec::new(),
     };
-    for name in names.into_iter().filter(|name| is_reserved(name)) {
+    for name in names
+        .into_iter()
+        .filter(|name| is_reserved_compose_label(name))
+    {
         issues.push(error(
             "labels.reserved",
             path,
@@ -1141,12 +1144,15 @@ fn reject_reserved_labels(service: &Mapping, service_name: &str) -> Result<(), S
             continue;
         };
         let reserved = match labels {
-            Value::Mapping(values) => values.keys().filter_map(Value::as_str).any(is_reserved),
+            Value::Mapping(values) => values
+                .keys()
+                .filter_map(Value::as_str)
+                .any(is_reserved_compose_label),
             Value::Sequence(values) => values
                 .iter()
                 .filter_map(Value::as_str)
                 .filter_map(|value| value.split_once('=').map(|item| item.0))
-                .any(is_reserved),
+                .any(is_reserved_compose_label),
             _ => {
                 return Err(validation(&format!(
                     "Labels for Service '{service_name}' must be a mapping."
@@ -1162,7 +1168,7 @@ fn reject_reserved_labels(service: &Mapping, service_name: &str) -> Result<(), S
     Ok(())
 }
 
-fn is_reserved(value: &str) -> bool {
+pub fn is_reserved_compose_label(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     value.starts_with("com.citadel.") || value.starts_with("x-citadel")
 }

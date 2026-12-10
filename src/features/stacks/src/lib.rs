@@ -49,7 +49,8 @@ pub use read_models::{
 pub use compose::{
     ComposeModel, ComposeService, SwarmStackCompatibilityIssue, SwarmStackCompatibilityReport,
     SwarmStackCompatibilitySeverity, analyze_swarm_compatibility, compose_digest,
-    create_ownership_labels_override, inject_ownership_labels, parse_compose,
+    create_ownership_labels_override, inject_ownership_labels, is_reserved_compose_label,
+    parse_compose,
 };
 
 pub use service::{

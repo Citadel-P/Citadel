@@ -121,6 +121,11 @@ impl ContainerService for MutationFixture {
             return Err(Status::unimplemented("not used"));
         };
         require_signature(&request)?;
+        if let Some(container) = gate.container.lock().unwrap().clone() {
+            return Ok(Response::new(ListContainersResponse {
+                containers: [(container.id.clone(), container)].into(),
+            }));
+        }
         assert_eq!(request.get_ref().limit, Some(4097));
         gate.started.notify_one();
         gate.resume.notified().await;
@@ -989,6 +994,7 @@ async fn start_fixture(fixture: MutationFixture) -> (String, CancellationToken) 
 
 #[derive(Default)]
 struct ListGate {
+    container: std::sync::Mutex<Option<ContainerMessage>>,
     started: tokio::sync::Notify,
     resume: tokio::sync::Notify,
 }
@@ -1022,7 +1028,9 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         .unwrap();
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     let gate = Arc::new(ListGate::default());
+    let deletes = Arc::new(AtomicUsize::new(0));
     let (address, shutdown) = start_fixture(MutationFixture {
+        container_delete_calls: deletes.clone(),
         list_gate: Some(gate.clone()),
         ..Default::default()
     })
@@ -1057,6 +1065,48 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         .await
         .unwrap();
         assert_eq!(result.unwrap().is_none(), replace);
+    }
+    let claim = citadel_stacks::StackDeletionClaim {
+        stack_id: Uuid::now_v7(),
+        platform_id: platform,
+        platform_offline: false,
+        project_name: "direct-fixture".into(),
+        platform_type: citadel_platforms::PlatformKind::Docker,
+    };
+    for (managed, alias) in [
+        (None, None),
+        (Some("false"), None),
+        (Some("true"), Some("false")),
+    ] {
+        let mut container = ContainerMessage {
+            id: "container-1".into(),
+            stack_id: claim.stack_id.to_string(),
+            labels: [
+                ("com.citadel.stack-id".into(), claim.stack_id.to_string()),
+                (
+                    "com.docker.compose.project".into(),
+                    claim.project_name.clone(),
+                ),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        if let Some(value) = managed {
+            container
+                .labels
+                .insert("com.citadel.managed".into(), value.into());
+        }
+        if let Some(value) = alias {
+            container
+                .labels
+                .insert("x-citadel.managed".into(), value.into());
+        }
+        *gate.container.lock().unwrap() = Some(container);
+        assert!(matches!(
+            stacks.delete(&claim, &cancel).await,
+            Err(citadel_stacks::StackError::Conflict(_))
+        ));
+        assert_eq!(deletes.load(Ordering::Relaxed), 0);
     }
     shutdown.cancel();
 }

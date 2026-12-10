@@ -67,16 +67,16 @@ impl PostgresStackRepository {
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(
             SELECT 1 FROM stackwebhookdeployqueue
-            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND $3::text IS NOT NULL AND (
-                (status='Queued' AND attempts=0 AND comparepaths=$4 AND lower(dispatchedcommitsha)=lower($3))
-                OR (status IN ('Queued','Processing') AND lower(COALESCE(resolvedcommitsha,
-                    CASE WHEN NOT comparepaths THEN dispatchedcommitsha END))=lower($3)
-                    AND NOT (status='Queued' AND attempts=0))))",
+            WHERE stackid=$1 AND expectedspecfingerprint=$2 AND expectedstackreleaseid=$5 AND (
+                (status='Queued' AND resolvedcommitsha IS NULL AND (comparepaths=$4 OR $3::text IS NULL)
+                    AND lower(dispatchedcommitsha) IS NOT DISTINCT FROM lower($3))
+                OR (status IN ('Queued','Processing') AND lower(resolvedcommitsha)=lower($3))))",
         )
         .bind(expected.id)
         .bind(&fingerprint)
         .bind(commit)
         .bind(compare_paths)
+        .bind(expected.current_stack_release_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(storage)?;
@@ -316,6 +316,16 @@ pub(super) async fn defer(pool: &PgPool, job: Uuid, error: &str) -> Result<(), S
     // Enqueue and Apply acquire Stack/Release before editing queue rows.
     sqlx::query("SELECT s.id FROM stacks s WHERE s.id=(SELECT stackid FROM stackwebhookdeployqueue WHERE id=$1) FOR NO KEY UPDATE")
         .bind(job).fetch_optional(&mut *tx).await.map_err(storage)?;
+    // A failed lookup observed no revision. Retrying it also covers an
+    // identical follow-up that arrived while Git was responding.
+    sqlx::query("DELETE FROM stackwebhookdeployqueue pending USING stackwebhookdeployqueue checking
+        WHERE checking.id=$1 AND checking.status='Checking' AND pending.status='Queued'
+          AND pending.stackid=checking.stackid AND pending.expectedspecfingerprint=checking.expectedspecfingerprint
+          AND pending.expectedstackreleaseid=checking.expectedstackreleaseid
+          AND pending.resolvedcommitsha IS NULL
+          AND lower(pending.dispatchedcommitsha) IS NOT DISTINCT FROM lower(checking.dispatchedcommitsha)
+          AND (pending.dispatchedcommitsha IS NULL OR pending.comparepaths=checking.comparepaths)")
+        .bind(job).execute(&mut *tx).await.map_err(storage)?;
     let retried = sqlx::query(
         "UPDATE stackwebhookdeployqueue q
          SET status='Queued',attempts=attempts+1,lasterror=$2,

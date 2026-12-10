@@ -2653,13 +2653,7 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
             })
             .collect(),
     );
-    let mut labels: std::collections::BTreeMap<_, _> = value.labels.into_iter().collect();
-    if let Ok(id) = uuid::Uuid::parse_str(&value.stack_id)
-        && !id.is_nil()
-    {
-        labels.insert("com.citadel.managed".into(), "true".into());
-        labels.insert("com.citadel.stack-id".into(), id.to_string());
-    }
+    let labels = value.labels.into_iter().collect();
     let image_id = if value.image_id.is_empty() {
         value.image.clone()
     } else {
@@ -3093,6 +3087,38 @@ mod tests {
         assert_eq!(mapped.containers_running, 5);
         assert_eq!(mapped.containers_paused, 1);
         assert_eq!(mapped.containers_stopped, 1);
+    }
+
+    #[test]
+    fn local_and_agent_inventory_preserve_the_same_stack_ownership_evidence() {
+        use crate::connectors::containers::ownership::{Owner, owner};
+        use citadel_docker::client::{projection::ContainerSummary, runtime};
+        let stack = uuid::Uuid::now_v7();
+        for (managed, alias, valid) in [
+            (Some("false"), None, false),
+            (None, None, false),
+            (Some("true"), Some("false"), false),
+            (Some("true"), None, true),
+        ] {
+            let mut raw = ContainerSummary::default();
+            raw.labels
+                .insert("com.citadel.stack-id".into(), stack.to_string());
+            if let Some(value) = managed {
+                raw.labels
+                    .insert("com.citadel.managed".into(), value.into());
+            }
+            if let Some(value) = alias {
+                raw.labels.insert("x-citadel.managed".into(), value.into());
+            }
+            let agent = map_container(ContainerMessage {
+                stack_id: stack.to_string(),
+                labels: raw.labels.clone(),
+                ..Default::default()
+            });
+            let local = runtime::map_container(raw);
+            assert_eq!(local.labels, agent.labels);
+            assert_eq!(owner(&agent.labels) == Ok(Some(Owner::Stack(stack))), valid);
+        }
     }
 
     #[test]

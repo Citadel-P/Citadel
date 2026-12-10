@@ -196,19 +196,6 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
-    let renamed = format!("renamed-{suffix}");
-    store
-        .rename(actor, true, created.id, &renamed)
-        .await
-        .unwrap();
-    let deleting = store
-        .claim_delete(actor, true, &[created.id])
-        .await
-        .unwrap();
-    assert_eq!(deleting[0].project_name, first_claim.project_name);
-    let recovered = store.stale_delete_claims(i64::MAX, 100).await.unwrap();
-    assert!(recovered.iter().any(|(_, claim)| claim == &deleting[0]));
-    store.release_delete(&[created.id]).await.unwrap();
     let rolled_back = store.get_authorized(actor, true, created.id).await.unwrap();
     assert!(
         rolled_back
@@ -251,7 +238,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 drift_policy: None,
                 row_version: Some(current.row_version),
             },
-            &spec("nginx:1.27-alpine", Some(&first_claim.project_name)),
+            &spec("nginx:1.27-alpine", None),
         )
         .await
         .unwrap();
@@ -292,10 +279,37 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .contains("nginx:alpine")
     );
 
+    let renamed = format!("renamed-{suffix}");
+    store
+        .rename(actor, true, created.id, &renamed)
+        .await
+        .unwrap();
+    let deleting = store
+        .claim_delete(actor, true, &[created.id])
+        .await
+        .unwrap();
+    assert_eq!(deleting[0].project_name, first_claim.project_name);
+    let recovered = store.stale_delete_claims(i64::MAX, 100).await.unwrap();
+    assert!(recovered.iter().any(|(_, claim)| claim == &deleting[0]));
+    store.release_delete(&[created.id]).await.unwrap();
+    assert_eq!(
+        releases[0].spec.common().project_name.as_ref(),
+        Some(&first_claim.project_name)
+    );
+    // Releases recorded before project identity was pinned still use the deployed reservation.
+    let mut historical = releases[0].spec.clone();
+    historical.common_mut().project_name = None;
+    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
+        .bind(releases[0].id)
+        .bind(historical.to_storage_value().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
     let rollback = store
         .claim_apply(actor, true, created.id, Some(releases[0].id), None)
         .await
         .unwrap();
+    assert_eq!(rollback.project_name, first_claim.project_name);
     store
         .complete_apply(
             actor,

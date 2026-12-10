@@ -207,8 +207,13 @@ impl PostgresStackRepository {
             let version: String = row.try_get("version").map_err(storage)?;
             let changed_definition = old_platform != new_platform || old_spec != *spec;
             if changed_definition && old_status == StackReleaseStatus::Healthy {
-                sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,r.spec,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
-                    .bind(Uuid::now_v7()).bind(release_id).execute(&mut *tx).await.map_err(storage)?;
+                let mut snapshot = old_spec.clone();
+                snapshot
+                    .common_mut()
+                    .project_name
+                    .get_or_insert_with(|| normalize_project_name(&old_name, id));
+                sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,$3,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
+                    .bind(Uuid::now_v7()).bind(release_id).bind(snapshot.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
             }
             if old_platform != new_platform {
                 sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")

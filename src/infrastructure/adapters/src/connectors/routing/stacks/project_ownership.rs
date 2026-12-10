@@ -5,6 +5,35 @@ use citadel_platforms::{NetworkInventoryPort, PlatformKind, SwarmInventoryPort};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl StackRuntimeRouter {
+    /// Keep the original target through failure settlement or interrupted Apply
+    /// recovery. Delete still verifies every live object before removing it.
+    pub(super) async fn retain_compose_project(
+        &self,
+        claim: &StackOperationClaim,
+        cancel: &CancellationToken,
+    ) -> Result<(), StackError> {
+        match self
+            .project_targets(
+                claim.platform_id,
+                claim.stack_id,
+                &claim.project_name,
+                claim.platform_type,
+                cancel,
+            )
+            .await
+        {
+            Ok((containers, _, networks)) if containers.is_empty() && networks.is_empty() => Ok(()),
+            // Mixed ownership makes the outcome ambiguous. Keep the namespace
+            // reserved so editing the Stack cannot abandon any owned resources.
+            Ok(_) | Err(StackError::Conflict(_)) => {
+                runtime_inventory::retain_applied_project(&self.pool, claim).await
+            }
+            Err(error) => Err(StackError::Runtime(format!(
+                "Could not confirm project ownership after Apply: {error}"
+            ))),
+        }
+    }
+
     /// Capture every target before mutating Docker. Only the captured IDs may
     /// be removed. The project label scopes the lookup, while ownership authorizes it.
     pub(super) async fn project_targets(

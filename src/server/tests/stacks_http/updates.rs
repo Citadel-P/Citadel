@@ -245,6 +245,7 @@ pub(super) struct GitSource {
     pub(super) syncs: std::sync::atomic::AtomicUsize,
     pub(super) lookup_failures: std::sync::atomic::AtomicUsize,
     pub(super) materialized: Mutex<Vec<Option<String>>>,
+    pub(super) pause_after_selection: std::sync::atomic::AtomicBool,
     pub(super) pause_after_lookup: std::sync::atomic::AtomicBool,
     pub(super) looked_up: tokio::sync::Notify,
     pub(super) resume: tokio::sync::Notify,
@@ -258,6 +259,7 @@ impl Default for GitSource {
             syncs: Default::default(),
             lookup_failures: Default::default(),
             materialized: Mutex::default(),
+            pause_after_selection: Default::default(),
             pause_after_lookup: Default::default(),
             looked_up: Default::default(),
             resume: Default::default(),
@@ -301,6 +303,11 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
             if pinned.is_none() {
                 self.syncs.fetch_add(1, Ordering::SeqCst);
             }
+            let selected = pinned.unwrap_or_else(|| self.head.lock().unwrap().clone());
+            if self.pause_after_selection.swap(false, Ordering::SeqCst) {
+                self.looked_up.notify_one();
+                self.resume.notified().await;
+            }
             Ok(StackApplySource {
                 files: vec![citadel_stacks::StackSourceFile {
                     relative_path: "compose.yml".into(),
@@ -310,9 +317,7 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 env_file_paths: vec![],
                 working_directory: ".".into(),
                 labels_override_path: None,
-                resolved_commit_sha: Some(
-                    pinned.unwrap_or_else(|| self.head.lock().unwrap().clone()),
-                ),
+                resolved_commit_sha: Some(selected),
             })
         })
     }
@@ -335,6 +340,11 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
     ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
         Box::pin(async move {
             self.syncs.fetch_add(1, Ordering::SeqCst);
+            let head = self.head.lock().unwrap().clone();
+            if self.pause_after_lookup.swap(false, Ordering::SeqCst) {
+                self.looked_up.notify_one();
+                self.resume.notified().await;
+            }
             if self
                 .lookup_failures
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
@@ -343,11 +353,6 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 .is_ok()
             {
                 return Err(StackError::Runtime("Git remote is unavailable.".into()));
-            }
-            let head = self.head.lock().unwrap().clone();
-            if self.pause_after_lookup.swap(false, Ordering::SeqCst) {
-                self.looked_up.notify_one();
-                self.resume.notified().await;
             }
             Ok(Some(head))
         })
@@ -516,11 +521,22 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE stacks SET name=$2 WHERE id=$1")
-        .bind(stack.id)
-        .bind(format!("git-images-{repo}"))
-        .execute(pool)
+    let renamed = store
+        .rename(
+            admin.actor_id,
+            true,
+            stack.id,
+            &format!("git-images-{repo}"),
+        )
         .await
+        .unwrap();
+    let project = renamed
+        .spec
+        .as_ref()
+        .unwrap()
+        .common()
+        .project_name
+        .as_deref()
         .unwrap();
     runtime.apply_failure.store(0, Ordering::Relaxed);
     let registry = Uuid::from_u128(0x100);
@@ -531,7 +547,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         (2, "Notify", true, Some("StackImageUpdateAvailable")),
         (3, "StackAutoDeploy", false, Some("StackAutoUpdated")),
     ] {
-        let spec: StackSpec = serde_json::from_value(json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":behavior,"registryId":registry,
+        let spec: StackSpec = serde_json::from_value(json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":behavior,"registryId":registry,"projectName":project,
             "commitSha":pin.then(|| "c".repeat(40))})).unwrap();
         sqlx::query("UPDATE stackreleases SET status='Healthy',spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
             .bind(stack.id).bind(spec.to_storage_value().unwrap()).execute(pool).await.unwrap();

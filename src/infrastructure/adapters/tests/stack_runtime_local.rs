@@ -25,6 +25,38 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
     source.files[0]
         .content
         .extend_from_slice(b"    security_opt: [no-new-privileges:true]\n    cgroup: private\n    volumes: [data:/data]\nvolumes: { data: {} }\n");
+    let mut included = source.clone();
+    included.files[0]
+        .content
+        .extend_from_slice(b"include: [child.yml]\n");
+    included.files.push(StackSourceFile {
+        relative_path: "child.yml".into(),
+        content: format!("services:\n  helper:\n    image: {}\n", fixture.image).into_bytes(),
+    });
+    for _ in 0..2 {
+        let result = fixture
+            .runtime
+            .apply(
+                &fixture.claim(),
+                &included,
+                &[],
+                &fixture.cancellation,
+                None,
+            )
+            .await;
+        assert!(
+            matches!(result, Err(citadel_stacks::StackError::Validation(message)) if message.contains("helper"))
+        );
+    }
+    assert!(
+        fixture
+            .docker
+            .list_containers(true)
+            .await
+            .unwrap()
+            .iter()
+            .all(|c| c.labels.get("com.docker.compose.project") != Some(&fixture.project_name))
+    );
     let applied = fixture
         .runtime
         .apply(&fixture.claim(), &source, &[], &fixture.cancellation, None)
@@ -336,6 +368,136 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL and a Docker Compose daemon"]
+async fn local_compose_first_apply_failure_preserves_only_a_deployed_project() {
+    use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
+    use citadel_stacks::{StackError, StackRepository};
+    let actor = citadel_primitives::ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);
+    for (has_runtime_resources, fails_in_hook) in [(false, false), (true, true), (true, false)] {
+        let f = Fixture::new("Docker").await;
+        let mut claim = f.claim();
+        claim.actor_id = actor.value();
+        claim.spec.common_mut().post_deploy = fails_in_hook.then(|| citadel_stacks::StackCommand {
+            path: "./".into(),
+            commands: vec!["exit 1".into()],
+        });
+        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,applyingreleaseid) VALUES($1,$2,$3,now(),$4)")
+            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).bind(f.release_id).execute(&f.pool).await.unwrap();
+        let mut source = f.source();
+        source.files[0].content.extend_from_slice(
+            b"    security_opt: [no-new-privileges:true]\n    cgroup: private\n",
+        );
+        if !has_runtime_resources {
+            source.files[0]
+                .content
+                .extend_from_slice(b"    env_file: missing-required.env\n");
+        } else if !fails_in_hook {
+            source.files[0]
+                .content
+                .extend_from_slice(b"    entrypoint: [\"/missing-fixture-executable\"]\n");
+        }
+        let applied = f
+            .runtime
+            .apply(&claim, &source, &[], &f.cancellation, None)
+            .await;
+        if has_runtime_resources {
+            let result = applied.unwrap();
+            assert_eq!(
+                result.status,
+                citadel_stacks::StackReleaseStatus::Failed,
+                "{:?}",
+                result.messages
+            );
+        } else {
+            assert!(matches!(applied, Err(StackError::Validation(_))));
+        }
+        let store = PostgresStackRepository::new(f.pool.clone());
+        if has_runtime_resources && !fails_in_hook {
+            let committed: bool = sqlx::query_scalar("SELECT applyingreleaseid IS NULL FROM stackswarmnamespacereservations WHERE stackid=$1")
+                .bind(f.stack_id).fetch_one(&f.pool).await.unwrap();
+            assert!(
+                committed,
+                "a partial up with no hook must retain the project"
+            );
+            // Simulate Core exiting after Docker created the container and before
+            // it could persist the result. Recovery must preserve the same target.
+            sqlx::query(
+                "UPDATE stackswarmnamespacereservations SET applyingreleaseid=$2 WHERE stackid=$1",
+            )
+            .bind(f.stack_id)
+            .bind(f.release_id)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+            f.runtime.observe(&claim, &f.cancellation).await.unwrap();
+            store
+                .expire_apply(actor, &claim, "fixture interrupted")
+                .await
+                .unwrap();
+        } else {
+            store
+                .fail_apply(actor, &claim, "fixture failure", false)
+                .await
+                .unwrap();
+        }
+        let project_ids = || async {
+            f.docker
+                .list_containers(true)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|c| c.labels.get("com.docker.compose.project") == Some(&f.project_name))
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        };
+        let ids = project_ids().await;
+        assert_eq!(ids.len(), usize::from(has_runtime_resources));
+        let current = store.get_authorized(actor, true, f.stack_id).await.unwrap();
+        let mut next = f.spec();
+        next.common_mut().project_name = Some(format!("{}-changed", f.project_name));
+        let updated = store
+            .update(
+                actor,
+                true,
+                f.stack_id,
+                current.row_version,
+                &citadel_stacks::UpdateStack {
+                    name: None,
+                    description: None,
+                    platform_id: None,
+                    stack_source: None,
+                    spec: None,
+                    drift_policy: None,
+                    row_version: Some(current.row_version),
+                },
+                &next,
+            )
+            .await;
+        if has_runtime_resources {
+            assert!(matches!(updated, Err(StackError::ProjectIdentityChanged)));
+            let claims = store
+                .claim_delete(actor, true, &[f.stack_id])
+                .await
+                .unwrap();
+            assert_eq!(claims[0].project_name, f.project_name);
+            f.runtime.delete(&claims[0], &f.cancellation).await.unwrap();
+            assert!(project_ids().await.is_empty());
+            assert!(
+                f.docker
+                    .list_containers(true)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|c| !ids.contains(&c.id))
+            );
+        } else {
+            updated.unwrap();
+        }
+        f.dispose().await;
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires the disposable workload database fixture"]
 async fn local_compose_delete_requires_live_ownership_before_sending_mutations() {
     use axum::{Json, Router, routing::get};
@@ -500,35 +662,53 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
         project_name: fixture.project_name.clone(),
         platform_type: citadel_platforms::PlatformKind::Docker,
     };
-    let (result, ()) = tokio::join!(router.delete(&claim, &fixture.cancellation), async {
-        let envelope = tokio::time::timeout(Duration::from_secs(5), outbound.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        let Some(core_envelope::Body::Command(command)) = envelope.body else {
-            panic!("expected the ownership lookup");
-        };
-        assert_eq!(command.kind(), EdgeCommandKind::ContainerList);
-        let mut response = ListContainersResponse::default();
-        let container = response
-            .containers
-            .entry("fixture-container".into())
-            .or_default();
-        container.id = "fixture-container".into();
-        container.labels = [("com.citadel.stack-id".into(), Uuid::now_v7().to_string())].into();
-        let id = Uuid::parse_str(&envelope.command_id).unwrap();
-        session.output(id, response.encode_to_vec());
-        session.complete(id, true);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), outbound.recv())
+    for (managed, alias) in [
+        (None, None),
+        (Some("false"), None),
+        (Some("true"), Some("false")),
+    ] {
+        let (result, ()) = tokio::join!(router.delete(&claim, &fixture.cancellation), async {
+            let envelope = tokio::time::timeout(Duration::from_secs(5), outbound.recv())
                 .await
-                .is_err()
-        );
-    });
-    assert!(matches!(
-        result,
-        Err(citadel_stacks::StackError::Conflict(_))
-    ));
+                .unwrap()
+                .unwrap();
+            let Some(core_envelope::Body::Command(command)) = envelope.body else {
+                panic!("expected the ownership lookup");
+            };
+            assert_eq!(command.kind(), EdgeCommandKind::ContainerList);
+            let mut response = ListContainersResponse::default();
+            let container = response
+                .containers
+                .entry("fixture-container".into())
+                .or_default();
+            container.id = "fixture-container".into();
+            container.stack_id = fixture.stack_id.to_string();
+            container.labels =
+                [("com.citadel.stack-id".into(), fixture.stack_id.to_string())].into();
+            if let Some(value) = managed {
+                container
+                    .labels
+                    .insert("com.citadel.managed".into(), value.into());
+            }
+            if let Some(value) = alias {
+                container
+                    .labels
+                    .insert("x-citadel.managed".into(), value.into());
+            }
+            let id = Uuid::parse_str(&envelope.command_id).unwrap();
+            session.output(id, response.encode_to_vec());
+            session.complete(id, true);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), outbound.recv())
+                    .await
+                    .is_err()
+            );
+        });
+        assert!(matches!(
+            result,
+            Err(citadel_stacks::StackError::Conflict(_))
+        ));
+    }
 
     fixture.dispose().await;
 }

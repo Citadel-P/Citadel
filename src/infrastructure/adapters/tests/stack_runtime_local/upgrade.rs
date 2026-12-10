@@ -13,7 +13,7 @@ async fn compose_orphan_replaced_after_upgrade_is_rejected() {
     check_upgraded_import(true).await;
 }
 
-async fn check_upgraded_import(replace_container: bool) {
+async fn database_at(version: &str) -> (String, PgPool, String, PgPool) {
     let mut url =
         url::Url::parse(&std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap()).unwrap();
     let admin = PgPool::connect(url.as_str()).await.unwrap();
@@ -33,7 +33,7 @@ async fn check_upgraded_import(replace_container: bool) {
         .as_array()
         .unwrap()
         .iter()
-        .take_while(|m| m["id"].as_str().unwrap() <= "0016")
+        .take_while(|m| m["id"].as_str().unwrap() <= version)
     {
         let sql =
             std::fs::read_to_string(directory.join(migration["file"].as_str().unwrap())).unwrap();
@@ -50,6 +50,11 @@ async fn check_upgraded_import(replace_container: bool) {
             .unwrap();
     }
 
+    (url.to_string(), pool, database, admin)
+}
+
+async fn check_upgraded_import(replace_container: bool) {
+    let (url, pool, database, admin) = database_at("0016").await;
     let f = Fixture::with_pool("Docker", pool).await;
     let former = Uuid::now_v7();
     let directory = tempfile::tempdir().unwrap();
@@ -82,7 +87,34 @@ async fn check_upgraded_import(replace_container: bool) {
     sqlx::query("INSERT INTO containers(id,platformid,stackid,stack,dockercontainerid,dockerimageid,name,state,created,updated,ports) VALUES($1,$2,$3,$4,$5,'fixture-image','web','exited',0,0,'{}')")
         .bind(Uuid::now_v7()).bind(f.platform_id).bind(f.stack_id).bind(&f.project_name).bind(&docker_id)
         .execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE stackreleases SET spec=spec-'ProjectName' WHERE id=$1")
+        .bind(f.release_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stacks SET name=$2,healthappliedspec=r.spec,healthappliedplatformid=r.platformid FROM stackreleases r WHERE stacks.id=$1 AND r.id=stacks.currentstackreleaseid")
+        .bind(f.stack_id)
+        .bind(format!("Display {}", f.stack_id))
+        .execute(&f.pool)
+        .await
+        .unwrap();
     MigrationRunner::migrate(url.as_str()).await.unwrap();
+    let (restored, applied): (serde_json::Value, serde_json::Value) = sqlx::query_as(
+        "SELECT r.spec,s.healthappliedspec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1",
+    )
+    .bind(f.stack_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(applied, restored);
+    assert_eq!(
+        StackSpec::from_storage_value(restored)
+            .unwrap()
+            .common()
+            .project_name
+            .as_deref(),
+        Some(f.project_name.as_str())
+    );
     let held: (Option<Uuid>,Vec<String>) = sqlx::query_as("SELECT importedownerid,importedcontainers FROM stackswarmnamespacereservations WHERE stackid=$1")
         .bind(f.stack_id).fetch_one(&f.pool).await.unwrap();
     assert_eq!(held, (None, vec![docker_id.clone()]));
@@ -168,4 +200,143 @@ async fn check_upgraded_import(replace_container: bool) {
         .execute(&admin)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with CREATEDB and a Swarm manager"]
+async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgrade() {
+    for replace in [false, true] {
+        let (url, pool, database, admin) = database_at("0017").await;
+        let f = Fixture::with_pool("DockerSwarm", pool).await;
+        let name = format!("{}_web", f.project_name);
+        let namespace = format!("com.docker.stack.namespace={}", f.project_name);
+        let create = || async {
+            let result = tokio::process::Command::new("docker")
+                .env_remove("DOCKER_CONTEXT")
+                .env("DOCKER_HOST", f.docker.endpoint().docker_host().unwrap())
+                .args([
+                    "service",
+                    "create",
+                    "--detach",
+                    "--replicas",
+                    "0",
+                    "--name",
+                    &name,
+                    "--label",
+                    &namespace,
+                    &f.image,
+                ])
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            String::from_utf8(result.stdout).unwrap().trim().to_owned()
+        };
+        let remove = |id: String| {
+            let host = f.docker.endpoint().docker_host().unwrap();
+            async move {
+                let result = tokio::process::Command::new("docker")
+                    .env_remove("DOCKER_CONTEXT")
+                    .env("DOCKER_HOST", host)
+                    .args(["service", "rm", &id])
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+        };
+        let refresh = || async {
+            let snapshot = citadel_platforms::jobs::collect_swarm_snapshot(
+                &f.docker,
+                &citadel_platforms::jobs::InventoryCollectionTarget {
+                    platform_id: f.platform_id,
+                    platform_type: citadel_platforms::PlatformKind::DockerSwarm,
+                },
+                &f.cancellation,
+            )
+            .await
+            .unwrap();
+            persist_manager_snapshot(&f.pool, &snapshot).await;
+        };
+        let original = create().await;
+        refresh().await;
+        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now())")
+            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).execute(&f.pool).await.unwrap();
+        let associated = sqlx::query("UPDATE swarmserviceprojections SET ownership='CitadelStack',stackid=$1,isstale=true WHERE platformid=$2 AND dockerstacknamespace=$3 AND dockerserviceid=$4")
+            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).bind(&original).execute(&f.pool).await.unwrap();
+        assert_eq!(associated.rows_affected(), 1);
+        MigrationRunner::migrate(&url).await.unwrap();
+        let replacement = if replace {
+            remove(original.clone()).await;
+            Some(create().await)
+        } else {
+            None
+        };
+        refresh().await;
+        let frozen: Vec<String> = sqlx::query_scalar(
+            "SELECT importedservices FROM stackswarmnamespacereservations WHERE stackid=$1",
+        )
+        .bind(f.stack_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(frozen.as_slice(), std::slice::from_ref(&original));
+        let mut source = f.source();
+        source.files[0]
+            .content
+            .extend_from_slice(b"    deploy: {replicas: 0}\n");
+        let applied = f
+            .runtime
+            .apply(&f.claim(), &source, &[], &f.cancellation, None)
+            .await;
+        let deleted = f
+            .runtime
+            .delete(
+                &StackDeletionClaim {
+                    stack_id: f.stack_id,
+                    platform_id: f.platform_id,
+                    platform_offline: false,
+                    project_name: f.project_name.clone(),
+                    platform_type: citadel_platforms::PlatformKind::DockerSwarm,
+                },
+                &f.cancellation,
+            )
+            .await;
+        let live = f.docker.list_swarm_services().await.unwrap();
+        if let Some(id) = replacement {
+            assert!(matches!(
+                applied,
+                Err(citadel_stacks::StackError::Conflict(_))
+            ));
+            assert!(matches!(
+                deleted,
+                Err(citadel_stacks::StackError::Conflict(_))
+            ));
+            assert!(live.iter().any(|s| s.id == id));
+            remove(id).await;
+        } else {
+            let result = applied.unwrap();
+            assert_eq!(
+                result.status,
+                citadel_stacks::StackReleaseStatus::Healthy,
+                "{:?}",
+                result.messages
+            );
+            deleted.unwrap();
+            assert!(live.iter().all(|s| s.id != original));
+        }
+        f.dispose().await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
 }

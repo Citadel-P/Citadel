@@ -149,6 +149,18 @@ impl LocalStackApply {
                 .as_deref()
                 .map(|path| resolve_source_path(root, path))
                 .transpose()?;
+            let ownership = if let Some(path) = labels_override.as_ref() {
+                source_access::input_paths(std::slice::from_ref(path), &working_directory, root)
+                    .await?;
+                let bytes = environment::read_source(path, 12 * 1024 * 1024).await?;
+                Some(
+                    serde_yaml_ng::from_slice::<serde_json::Value>(&bytes).map_err(|_| {
+                        StackError::Validation("Invalid generated ownership labels.".into())
+                    })?,
+                )
+            } else {
+                None
+            };
             let generated_env = private.path().join("environment.env");
 
             let docker_config = if let Some(registry) = registry {
@@ -214,6 +226,7 @@ impl LocalStackApply {
                     self,
                     StackOrchestrationMode::DockerCompose,
                     &source_paths,
+                    ownership.as_ref(),
                     config,
                     &working_directory,
                     environment,
@@ -243,6 +256,7 @@ impl LocalStackApply {
                     self,
                     StackOrchestrationMode::DockerSwarm,
                     &source_paths,
+                    ownership.as_ref(),
                     config,
                     &working_directory,
                     environment,

@@ -99,8 +99,20 @@ impl PostgresStackRepository {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
-                let restored =
+                let mut restored =
                     StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                if restored.common().project_name.is_none() {
+                    // Implicit historical releases belong to the deployed project, even after Rename.
+                    restored.common_mut().project_name = sqlx::query_scalar(
+                        "SELECT namespace FROM stackswarmnamespacereservations
+                         WHERE stackid=$1 AND platformid=$2 AND applyingreleaseid IS NULL",
+                    )
+                    .bind(id)
+                    .bind(platform_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                }
                 if restored != spec || platform_id != current_platform {
                     crate::persistence::postgres::platforms::security::clear_host_requests(
                         &mut tx,

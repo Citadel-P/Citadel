@@ -68,10 +68,75 @@ pub fn swarm_volume_mount(
     })
 }
 
+// Compare only the reserved namespace. Users can supply ordinary Docker labels.
+fn ownership_labels_match(labels: &serde_json::Value, expected: &serde_json::Value) -> bool {
+    if !expected
+        .as_object()
+        .into_iter()
+        .flatten()
+        .all(|(key, value)| labels.get(key) == Some(value))
+    {
+        return false;
+    }
+    labels
+        .as_object()
+        .into_iter()
+        .flatten()
+        .all(|(key, value)| {
+            if key == "#extensions" {
+                return !value
+                    .as_str()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("citadel."));
+            }
+            !citadel_stacks::is_reserved_compose_label(key) || expected.get(key).is_some()
+        })
+}
+
+// The generated override is captured before hooks run. An include can add
+// services that were absent when Core generated that override.
+fn check_rendered_ownership(
+    document: &serde_json::Value,
+    ownership: &serde_json::Value,
+    swarm: bool,
+) -> Result<(), StackError> {
+    let services = document["services"].as_object().ok_or_else(unreadable)?;
+    let mut missing = Vec::new();
+    for (name, service) in services {
+        let expected = &ownership["services"][name]["labels"];
+        if expected["com.citadel.managed"].as_str() != Some("true")
+            || !expected["com.citadel.stack-id"].is_string()
+            || !expected["com.citadel.release-id"].is_string()
+            || !ownership_labels_match(&service["labels"], expected)
+            || (swarm && !ownership_labels_match(&service["deploy"]["labels"], expected))
+        {
+            missing.push(name.as_str());
+        }
+    }
+    if !missing.is_empty() {
+        return Err(StackError::Validation(format!(
+            "Cannot verify Stack ownership for services {}. Define each service in the configured Compose files and let Citadel set the ownership labels.",
+            missing.join(", ")
+        )));
+    }
+    for (name, network) in document["networks"].as_object().into_iter().flatten() {
+        let expected = &ownership["networks"][name]["labels"];
+        if (network["external"].as_bool() != Some(true) && expected.is_null())
+            || !ownership_labels_match(&network["labels"], expected)
+        {
+            return Err(StackError::Validation(format!(
+                "Cannot verify Stack ownership for network {name}. Define managed networks in the configured Compose files and let Citadel set their ownership labels."
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
     source_paths: &[std::path::PathBuf],
+    ownership: Option<&serde_json::Value>,
     args: Vec<String>,
     directory: &Path,
     environment: &[String],
@@ -107,6 +172,13 @@ pub(super) async fn check_rendered(
         if !steps.is_null() && !steps.as_array().is_some_and(Vec::is_empty) {
             return Err(super::source_access::unsupported_init(name));
         }
+    }
+    if let Some(ownership) = ownership {
+        check_rendered_ownership(
+            &document,
+            ownership,
+            mode == StackOrchestrationMode::DockerSwarm,
+        )?;
     }
     let mut project: Project =
         serde_json::from_value(document.clone()).map_err(|_| unreadable())?;
@@ -673,6 +745,41 @@ pub fn exposes_socket(source: &str, endpoint: &DockerEndpoint) -> Result<bool, S
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rendered_services_preserve_generated_labels_and_allow_application_labels() {
+        let ownership: serde_json::Value = serde_yaml_ng::from_str(
+            &citadel_stacks::create_ownership_labels_override(
+                &["services: {api: {image: example}}".into()],
+                uuid::Uuid::now_v7(),
+                uuid::Uuid::now_v7(),
+                true,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut rendered = ownership.clone();
+        rendered["services"]["api"]["labels"]["team"] = json!("engineering");
+        check_rendered_ownership(&rendered, &ownership, true).unwrap();
+        let mut network = rendered.clone();
+        network["networks"]["default"]["labels"]["com.citadel.stack-id"] = json!("stale");
+        assert!(check_rendered_ownership(&network, &ownership, true).is_err());
+        rendered["networks"]["shared"] = json!({"external": true});
+        check_rendered_ownership(&rendered, &ownership, true).unwrap();
+        let mut undeclared = rendered.clone();
+        undeclared["networks"]["private"] = json!({"driver": "bridge"});
+        assert!(check_rendered_ownership(&undeclared, &ownership, true).is_err());
+        for field in ["/services/api/labels", "/services/api/deploy/labels"] {
+            for (key, value) in [
+                ("com.citadel.service-hash", "stale"),
+                ("x-citadel.managed", "false"),
+            ] {
+                let mut changed = rendered.clone();
+                changed.pointer_mut(field).unwrap()[key] = json!(value);
+                assert!(check_rendered_ownership(&changed, &ownership, true).is_err());
+            }
+        }
+    }
 
     #[test]
     fn swarm_volume_evidence_identifies_the_attachment_across_task_replacement() {

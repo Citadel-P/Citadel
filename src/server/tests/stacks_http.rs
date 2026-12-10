@@ -1056,7 +1056,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .await
     .unwrap();
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
-        service_ids: Vec::new(),
+        service_ids: vec![format!("import-service-{suffix}")],
         orphaned_owner_id: None,
         platform_id: swarm_platform_id,
         platform_name: format!("swarm-platform-{suffix}"),
@@ -1093,8 +1093,10 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         "$type":"WebEditor",
         "composeFile":"services:\n  api:\n    image: nginx:alpine\n",
         "updateBehavior":"Disabled",
-        "projectName":import_namespace,
         "destroyBeforeDeploy":false
+    });
+    let mut body = json!({
+        "name":format!("imported-{suffix}"), "stackSource":"WebEditor", "spec":spec, "importKind":"SwarmStack"
     });
     let validation = response_json(
         request(
@@ -1102,35 +1104,71 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Method::POST,
             &format!("{import_path}/import-draft"),
             Some(admin.clone()),
-            Some(json!({
-                "name":format!("imported-{suffix}"),
-                "stackSource":"WebEditor",
-                "spec":spec,
-                "importKind":"SwarmStack"
-            })),
+            Some(body.clone()),
         )
         .await,
     )
     .await;
     assert_eq!(validation["issues"], json!([]));
+    body["spec"]["projectName"] = json!("wrong-project");
+    for action in ["import-draft", "import"] {
+        if action == "import" {
+            body["previewFingerprint"] = validation["previewFingerprint"].clone();
+            body["description"] = json!("Imported fixture");
+        }
+        let response = request(
+            &app,
+            Method::POST,
+            &format!("{import_path}/{action}"),
+            Some(admin.clone()),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let error = response_json(response).await;
+        assert_eq!(
+            error["errors"]["$"][0],
+            "The Stack project name must match the Docker project being imported."
+        );
+    }
+    body["spec"] = spec;
+    let service_id = format!("import-service-{suffix}");
+    let substituted = format!("replacement-{suffix}");
+    let replace_id = |old: String, new: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE swarmserviceprojections SET dockerserviceid=$3 WHERE platformid=$1 AND dockerserviceid=$2")
+            .bind(swarm_platform_id).bind(old).bind(new).execute(&pool).await.unwrap()
+        }
+    };
+    assert_eq!(
+        replace_id(service_id.clone(), substituted.clone())
+            .await
+            .rows_affected(),
+        1
+    );
+    let response = request(
+        &app,
+        Method::POST,
+        &format!("{import_path}/import"),
+        Some(admin.clone()),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    replace_id(substituted, service_id).await;
     let imported_response = request(
         &app,
         Method::POST,
         &format!("{import_path}/import"),
         Some(admin.clone()),
-        Some(json!({
-            "name":format!("imported-{suffix}"),
-            "description":"Imported fixture",
-            "stackSource":"WebEditor",
-            "spec":spec,
-            "previewFingerprint":validation["previewFingerprint"],
-            "importKind":"SwarmStack"
-        })),
+        Some(body),
     )
     .await;
     let imported_status = imported_response.status();
     let imported = response_json(imported_response).await;
     assert_eq!(imported_status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["spec"]["projectName"], import_namespace);
     let imported_id = Uuid::parse_str(imported["id"].as_str().unwrap()).unwrap();
     let activity: Value = sqlx::query_scalar(
         "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackImported'",
