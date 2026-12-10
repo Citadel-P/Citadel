@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { BackupCoverageStatus, ResourceBackupSummaryView } from '@/api/generated/api.types';
 import { backupStatusOptions } from './coverage-status-options';
-import { Shield } from 'lucide-react';
+import { DatabaseBackup } from 'lucide-react';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
 import { Button } from '@/components/ui/button';
@@ -63,7 +63,7 @@ export function BackupStatusFilter() {
         ))}
       <ResourceFilterDropdown
         label="Backup"
-        icon={Shield}
+        icon={DatabaseBackup}
         searchPlaceholder="Search backup statuses..."
         emptyMessage={available.length === 0 ? 'No more backup statuses.' : 'No backup statuses found.'}
         footer={

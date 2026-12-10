@@ -29,11 +29,13 @@ impl ContainerRepository for PostgresContainerRepository {
     fn finish_claim<'a>(
         &'a self,
         claim: &'a ContainerClaim,
+        evidence: ContainerCompletionEvidence,
     ) -> BoxFuture<'a, Result<ContainerCompletion, RuntimeCapabilityError>> {
         Box::pin(super::completion::finish(
             &self.pool,
             claim.operation_id,
             Some(claim),
+            evidence,
         ))
     }
 
@@ -44,7 +46,12 @@ impl ContainerRepository for PostgresContainerRepository {
         &self,
         claim: Uuid,
     ) -> BoxFuture<'_, Result<ContainerCompletion, RuntimeCapabilityError>> {
-        Box::pin(super::completion::finish(&self.pool, claim, None))
+        Box::pin(super::completion::finish(
+            &self.pool,
+            claim,
+            None,
+            ContainerCompletionEvidence::Reconciled,
+        ))
     }
 
     fn resolve_ids<'a>(
@@ -209,7 +216,7 @@ impl ContainerRepository for PostgresContainerRepository {
                     return Err(conflict());
                 }
             }
-            let rows = sqlx::query("SELECT c.id,c.platformid,c.dockercontainerid,c.dockernodeid,c.deploymentid,c.stackid,c.controlstate,c.issystem,c.isswarmtask,c.state,c.projectionstalesince,p.status platformstatus FROM containers c JOIN platforms p ON p.id=c.platformid WHERE c.id=ANY($1::uuid[]) ORDER BY c.id FOR UPDATE OF c")
+            let rows = sqlx::query("SELECT c.id,c.platformid,c.dockercontainerid,c.dockernodeid,c.deploymentid,c.stackid,c.controlstate,c.issystem,c.isswarmtask,c.state,c.healthstoprequestedat,c.projectionstalesince,p.status platformstatus FROM containers c JOIN platforms p ON p.id=c.platformid WHERE c.id=ANY($1::uuid[]) ORDER BY c.id FOR UPDATE OF c")
                 .bind(ids).fetch_all(&mut *tx).await.map_err(storage)?;
             if rows.len() != ids.len() {
                 return Err(error(
@@ -344,6 +351,13 @@ impl ContainerRepository for PostgresContainerRepository {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
+            let previous_stop_requests = rows
+                .iter()
+                .filter_map(|row| {
+                    row.get::<Option<i64>, _>("healthstoprequestedat")
+                        .map(|time| (row.get("id"), time))
+                })
+                .collect();
             let targets = rows.into_iter().map(target).collect();
             sqlx::query("SELECT pg_notify($1, '')")
                 .bind(citadel_runtime::RuntimeSignal::ContainerRecovery.channel())
@@ -352,6 +366,7 @@ impl ContainerRepository for PostgresContainerRepository {
                 .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             Ok(ContainerClaim {
+                previous_stop_requests,
                 operation_id,
                 started_at: chrono::Utc::now().timestamp(),
                 targets,
@@ -396,6 +411,36 @@ impl ContainerRepository for PostgresContainerRepository {
         Box::pin(async move { self.finish_committed(claim).await.map(|_| ()) })
     }
 
+    fn release_rejected<'a>(
+        &'a self,
+        claim: &'a ContainerClaim,
+        action: ContainerAction,
+        rejected_target: Option<(Uuid, &'a str)>,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            lock_claim_resources(&mut tx, claim.operation_id).await?;
+            if let Some((id, reason)) = rejected_target {
+                super::completion::record_rejection(
+                    &mut tx,
+                    claim.operation_id,
+                    id,
+                    action,
+                    reason,
+                )
+                .await?;
+            }
+            if !claim.previous_stop_requests.is_empty() {
+                let (ids, times): (Vec<_>, Vec<_>) =
+                    claim.previous_stop_requests.iter().copied().unzip();
+                sqlx::query("UPDATE containers c SET healthstoprequestedat=r.time FROM unnest($2::uuid[], $3::bigint[]) AS r(id,time) WHERE c.containeroperationid=$1 AND c.id=r.id")
+                    .bind(claim.operation_id).bind(ids).bind(times).execute(&mut *tx).await.map_err(storage)?;
+            }
+            clear_control(&mut tx, claim.operation_id).await?;
+            tx.commit().await.map_err(storage)
+        })
+    }
+
     fn abandon(&self, claim: Uuid) -> BoxFuture<'_, Result<(), RuntimeCapabilityError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -407,16 +452,7 @@ impl ContainerRepository for PostgresContainerRepository {
                 .map_err(storage)?;
             sqlx::query("UPDATE stackreleases r SET status='Unknown' FROM stacks s WHERE s.containeroperationid=$1 AND r.id=s.currentstackreleaseid").bind(claim).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("UPDATE containers SET projectionstalesince=COALESCE(projectionstalesince,$2),projectionstalereason='Container operation could not be verified on its owning node.' WHERE containeroperationid=$1").bind(claim).bind(chrono::Utc::now().timestamp()).execute(&mut *tx).await.map_err(storage)?;
-            for table in ["deployments", "stacks", "containers"] {
-                let statement = format!(
-                    "UPDATE {table} SET controlstate='Idle',containeroperationid=NULL,controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE containeroperationid=$1"
-                );
-                sqlx::query(sqlx::AssertSqlSafe(statement))
-                    .bind(claim)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-            }
+            clear_control(&mut tx, claim).await?;
             tx.commit().await.map_err(storage)?;
             Ok(())
         })
@@ -433,6 +469,7 @@ impl ContainerRepository for PostgresContainerRepository {
                 let targets = sqlx::query("SELECT id,platformid,dockercontainerid,dockernodeid FROM containers WHERE containeroperationid=$1 ORDER BY id")
                     .bind(operation_id).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(target).collect();
                 claims.push(ContainerClaim {
+                    previous_stop_requests: vec![],
                     operation_id,
                     started_at,
                     targets,
@@ -457,6 +494,23 @@ impl ContainerRepository for PostgresContainerRepository {
             Ok(claims)
         })
     }
+}
+
+async fn clear_control(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: Uuid,
+) -> Result<(), RuntimeCapabilityError> {
+    for table in ["deployments", "stacks", "containers"] {
+        let statement = format!(
+            "UPDATE {table} SET controlstate='Idle',containeroperationid=NULL,controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE containeroperationid=$1"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(claim)
+            .execute(&mut **tx)
+            .await
+            .map_err(storage)?;
+    }
+    Ok(())
 }
 
 fn target(row: sqlx::postgres::PgRow) -> ContainerTarget {

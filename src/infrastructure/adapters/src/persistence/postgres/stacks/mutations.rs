@@ -37,8 +37,9 @@ impl PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), StackError>> {
-        Box::pin(self.enqueue_stack_webhook(expected, commit))
+        compare_paths: bool,
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
+        Box::pin(self.enqueue_stack_webhook(expected, commit, compare_paths))
     }
 }
 impl PostgresStackRepository {
@@ -52,7 +53,7 @@ impl PostgresStackRepository {
 impl PostgresStackRepository {
     pub(super) fn discard_webhook_impl(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>> {
         Box::pin(async move {
-            sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status='Queued'")
+            sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE id=$1 AND status IN ('Queued','Checking')")
                 .bind(id)
                 .execute(&self.pool)
                 .await
@@ -173,10 +174,17 @@ impl PostgresStackRepository {
                 new_platform,
             )
             .await?;
+            authorize_host_commands(&mut tx, actor, administrator, spec).await?;
             spec.validate_update_behavior(platform_kind)?;
             validate_references(&mut tx, spec).await?;
             let old_name: String = row.try_get("name").map_err(storage)?;
             let next_name = input.name.as_deref().unwrap_or(&old_name);
+            let project = spec
+                .common()
+                .project_name
+                .clone()
+                .unwrap_or_else(|| normalize_project_name(next_name, id));
+            ensure_project_identity(&mut tx, id, new_platform, &project).await?;
             if !next_name.eq_ignore_ascii_case(&old_name) {
                 lock_name(&mut tx, next_name).await?;
                 ensure_name_available(&mut tx, next_name, Some(id)).await?;
@@ -199,8 +207,36 @@ impl PostgresStackRepository {
             let version: String = row.try_get("version").map_err(storage)?;
             let changed_definition = old_platform != new_platform || old_spec != *spec;
             if changed_definition && old_status == StackReleaseStatus::Healthy {
-                sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,r.spec,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
-                    .bind(Uuid::now_v7()).bind(release_id).execute(&mut *tx).await.map_err(storage)?;
+                let mut snapshot = old_spec.clone();
+                snapshot
+                    .common_mut()
+                    .project_name
+                    .get_or_insert_with(|| normalize_project_name(&old_name, id));
+                sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid) SELECT $1,r.stackid,r.platformid,r.status,r.version,$3,r.source,r.resourcebindings,r.createdat,r.createdbyactorid FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid AND snapshot.id<>r.id AND snapshot.version=r.version AND snapshot.status='Healthy')")
+                    .bind(Uuid::now_v7()).bind(release_id).bind(snapshot.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
+            }
+            if old_platform != new_platform {
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                sqlx::query("UPDATE workloadlimitexceptions SET revokedat=now() WHERE stackid=$1 AND revokedat IS NULL")
+                    .bind(id).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query("DELETE FROM workloadassessments WHERE stackid=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
+            if old_platform == new_platform && old_spec != *spec {
+                crate::persistence::postgres::platforms::security::clear_host_requests(
+                    &mut tx,
+                    citadel_primitives::ResourceType::Stack,
+                    id,
+                )
+                .await
+                .map_err(storage)?;
             }
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
@@ -357,6 +393,13 @@ impl PostgresStackRepository {
                 spec.common_mut().project_name = Some(normalize_project_name(&old_name, id));
                 sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
                     .bind(id).bind(spec.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
+                crate::persistence::postgres::platforms::security::clear_host_requests(
+                    &mut tx,
+                    citadel_primitives::ResourceType::Stack,
+                    id,
+                )
+                .await
+                .map_err(storage)?;
             }
             sqlx::query("UPDATE stacks SET name=$2,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id)
@@ -401,6 +444,7 @@ impl PostgresStackRepository {
                 .ok_or(StackError::NotFound)?;
             let platform_kind =
                 ensure_platform(&mut tx, actor, administrator, input.platform_id).await?;
+            authorize_host_commands(&mut tx, actor, administrator, &input.spec).await?;
             input.spec.validate_update_behavior(platform_kind)?;
             if claim.platform_id != input.platform_id
                 || claim.project_name != input.project_name
@@ -433,9 +477,14 @@ impl PostgresStackRepository {
                 }
             } else {
                 use crate::connectors::containers::ownership::{Owner, owner};
-                let rows = sqlx::query("SELECT labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 FOR UPDATE")
+                let rows = sqlx::query("SELECT dockerserviceid,labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 ORDER BY dockerserviceid FOR UPDATE")
                     .bind(input.platform_id).bind(&claim.project_name).fetch_all(&mut *tx).await.map_err(storage)?;
-                if rows.len() != claim.service_names.len() {
+                let ids = rows
+                    .iter()
+                    .map(|row| row.try_get::<String, _>("dockerserviceid"))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(storage)?;
+                if ids != claim.service_ids || ids.len() != claim.service_names.len() {
                     return Err(StackError::Conflict(
                         "The Docker Stack changed while it was being imported.".into(),
                     ));
@@ -479,8 +528,6 @@ impl PostgresStackRepository {
                         "The Docker Stack changed while it was being imported.".to_owned(),
                     ));
                 }
-                sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,$4)")
-                    .bind(id).bind(input.platform_id).bind(&claim.project_name).bind(now).execute(&mut *tx).await.map_err(database_error)?;
             } else {
                 let changed=sqlx::query("UPDATE containers SET stackid=$1 WHERE platformid=$2 AND stackid IS NULL AND deploymentid IS NULL AND stack=$3 AND NOT isswarmtask AND NOT issystem AND COALESCE(controlstate,'Idle') <> 'Processing'")
                     .bind(id).bind(input.platform_id).bind(&claim.project_name).execute(&mut *tx).await.map_err(storage)?.rows_affected();
@@ -490,6 +537,9 @@ impl PostgresStackRepository {
                     ));
                 }
             }
+            sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,importedownerid,importedcontainers,importedservices) VALUES($1,$2,$3,$4,$5,$6,$7)")
+                .bind(id).bind(input.platform_id).bind(&claim.project_name).bind(now)
+                .bind(claim.orphaned_owner_id).bind(&claim.container_ids).bind(&claim.service_ids).execute(&mut *tx).await.map_err(database_error)?;
             let snapshot = stack_snapshot(
                 id,
                 &input.name,
@@ -721,6 +771,7 @@ pub(crate) async fn create_in_transaction(
     input: &CreateStack,
 ) -> Result<(), StackError> {
     let platform_kind = ensure_platform(tx, actor, administrator, input.platform_id).await?;
+    authorize_host_commands(tx, actor, administrator, &input.spec).await?;
     input.spec.validate_update_behavior(platform_kind)?;
     validate_references(tx, &input.spec).await?;
     lock_name(tx, &input.name).await?;
@@ -768,5 +819,27 @@ pub(crate) async fn create_in_transaction(
         ActivityStatus::Information,
     )
     .await?;
+    Ok(())
+}
+
+pub(super) async fn ensure_project_identity(
+    tx: &mut Transaction<'_, Postgres>,
+    stack: Uuid,
+    platform: Uuid,
+    project: &str,
+) -> Result<(), StackError> {
+    let changed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM stackswarmnamespacereservations
+        WHERE stackid=$1 AND applyingreleaseid IS NULL AND (platformid,namespace)<>($2,$3))",
+    )
+    .bind(stack)
+    .bind(platform)
+    .bind(project)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if changed {
+        return Err(StackError::ProjectIdentityChanged);
+    }
     Ok(())
 }

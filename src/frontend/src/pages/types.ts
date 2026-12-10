@@ -198,6 +198,8 @@ export interface ResourceTabElement<T> {
     matches?: (pathname: string, resource: T) => boolean;
   };
   hidden?(resource: T): boolean;
+  /** Optional count shown after the label, such as open issues. */
+  Count?: React.FC<{ resource: T }>;
   /** Wether this tab is disabled */
   disabled?(resource: T): boolean;
   /** Content for tabs rendered from a single resource context */

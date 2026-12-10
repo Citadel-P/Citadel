@@ -6,6 +6,8 @@ PlatformCpuHigh,
     PlatformDiskHigh,
     PlatformUnreachable,
     PlatformVersionMismatch,
+    PlatformHostSecurityUpdatesAvailable,
+    PlatformHostUpdateChecksStale,
     UnmanagedContainerCreated,
     DeploymentImageUpdateAvailable,
     DeploymentAutoDeployFailed,
@@ -46,6 +48,8 @@ impl AlertType {
             | Self::PlatformRamHigh
             | Self::PlatformDiskHigh
             | Self::PlatformUnreachable
+            | Self::PlatformHostSecurityUpdatesAvailable
+            | Self::PlatformHostUpdateChecksStale
             | Self::PlatformVersionMismatch
             | Self::UnmanagedContainerCreated => AlertResourceType::Platform,
             Self::DeploymentImageUpdateAvailable

@@ -267,10 +267,11 @@ impl StackService {
                                 None,
                                 None,
                                 crate::StackApplyOptions {
+                                    source_commit: if images { checked.applied_commit.clone() } else { None },
+                                    caller: None,
                                     expected_version: Some(checked.row_version),
                                     service_names,
                                 },
-                                if images { checked.applied_commit.clone() } else { None },
                             )
                             .await?;
                         let mut success = false;

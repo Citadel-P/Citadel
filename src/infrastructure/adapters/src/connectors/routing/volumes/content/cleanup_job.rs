@@ -35,7 +35,7 @@ impl VolumeContentAdapter {
                 let (runtime,id,name,labels) = match self.router.resolve(&target,&cancel).await? {
                     Runtime::Local(runtime) => {
                         let value = runtime.inspect_container(&target.docker_id).await.map_err(citadel_docker::client::runtime::normalize_docker_error)?;
-                        (HelperRuntime::Local(runtime.clone()),value.id,value.name,value.config.labels.into_iter().collect::<std::collections::BTreeMap<_,_>>())
+                        (HelperRuntime::Local(Box::new(runtime.clone())),value.id,value.name,value.config.labels.into_iter().collect::<std::collections::BTreeMap<_,_>>())
                     },
                     Runtime::Agent(runtime) => {
                         let value = runtime.inspect_container(&target.docker_id,&cancel).await?;
@@ -45,7 +45,7 @@ impl VolumeContentAdapter {
                         let peer = AgentExecutionClient::Edge(runtime.session);
                         let value:citadel_contracts::citadel::shared_models::v1::InspectContainerResponse = match &peer {
                             AgentExecutionClient::Edge(session)=>crate::connectors::agent::execution::unary(session,EdgeCommandKind::ContainerInspect,
-                                citadel_contracts::citadel::containers::v1::InspectContainerRequest { container_id:target.docker_id.clone() },&cancel).await?,
+                                citadel_contracts::citadel::containers::v1::InspectContainerRequest { container_id: target.docker_id.clone(), ..Default::default() },&cancel).await?,
                             _=>unreachable!(),
                         };
                         (HelperRuntime::Agent(peer),value.id,value.name.unwrap_or_default(),value.config.map(|config|config.labels.into_iter().collect()).unwrap_or_default())

@@ -7,7 +7,7 @@ macro_rules! stack_projection {
     ($release_fields:literal, $with_activity:literal) => { concat!(
     r#"
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
-       s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,
+       s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        EXISTS(SELECT 1 FROM resourcecopies c WHERE c.destinationid=s.id AND c.status='Succeeded') has_copied_storage,
        r.platformid,r.status release_status,r.version,"#,
     $release_fields,

@@ -20,6 +20,7 @@ pub struct NodeAgentOperation {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeAgentCoverage {
+    pub host_updates: Option<crate::host_updates::HostUpdatesSummary>,
     pub docker_node_id: String,
     pub hostname: String,
     pub role: String,
@@ -70,6 +71,7 @@ pub struct SwarmNodeAgentCoverage {
 
 #[derive(Debug, Default)]
 pub struct NodeCoverageInput {
+    pub host_updates: Option<crate::host_updates::HostUpdatesSummary>,
     pub docker_node_id: String,
     pub hostname: String,
     pub role: String,
@@ -156,6 +158,7 @@ impl NodeCoverageInput {
             reasons.push("DockerRuntimeUnavailable");
         }
         NodeAgentCoverage {
+            host_updates: self.host_updates,
             docker_node_id: self.docker_node_id,
             hostname: self.hostname,
             role: self.role,

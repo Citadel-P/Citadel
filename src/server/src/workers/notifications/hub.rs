@@ -67,7 +67,13 @@ impl DatabaseNotificationHub {
                 Ok(RuntimeNotification::Signal(signal)) => {
                     self.signals[signal as usize].send_modify(|_| {})
                 }
+                Ok(RuntimeNotification::AlertEventsChanged) => self.refresh_catalog("Alert"),
                 Ok(RuntimeNotification::RecentActivityChanged) => self.refresh_catalog("Activity"),
+                Ok(RuntimeNotification::PlatformFindingsChanged(id)) => {
+                    if let Some(hub) = &self.realtime {
+                        hub.publish_resource_change("PlatformFindings", id, "assessmentChanged");
+                    }
+                }
                 Ok(RuntimeNotification::DashboardChanged(id)) => {
                     if let Some(hub) = &self.realtime {
                         hub.publish_resource_change("Dashboard", id, "resourceChanged");
@@ -91,6 +97,7 @@ impl DatabaseNotificationHub {
                         "BackupPolicy",
                         "BackupRepository",
                         "GitRepository",
+                        "Alert",
                         "Dashboard",
                         "Activity",
                     ] {

@@ -58,9 +58,17 @@ use crate::validation;
 
 /// Bounded, redacted progress shared with the HTTP stream during execution.
 pub struct StackProgress {
+    apply: Option<ApplyProgressClaim>,
     sender: mpsc::Sender<StackProgressItem>,
     secrets: Vec<String>,
     cancellation: CancellationToken,
+}
+
+struct ApplyProgressClaim {
+    store: Arc<dyn StackRepository>,
+    stack: Uuid,
+    release: Uuid,
+    version: i64,
 }
 
 pub trait StackChangeNotifier: Send + Sync {
@@ -78,7 +86,7 @@ pub struct StackService {
     update_checks: update_gate::UpdateCheckGate,
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
-    source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
+    pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
     bindings: Arc<dyn StackBindingResolverPort>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,

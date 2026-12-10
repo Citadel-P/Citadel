@@ -9,6 +9,10 @@ Docker Swarm. Use **Swarm Services** for independently managed Services; use a
 application. Connect a [Swarm Platform](/resources/platforms/docker-swarm)
 before creating a Service.
 
+If the Platform requires non-root tasks, enter a numeric non-root UID in **User**.
+Enable **Read-only root filesystem** when the application can run with only its
+explicit writable mounts. Both settings apply to every replica.
+
 ## Health
 
 The **Health** icon in the table and beside **Backup** shows the current tasks'
@@ -109,7 +113,7 @@ source preview and discovery warnings. Tmpfs, nested mounts, system/runtime path
 and writable layers remain excluded. See [Backups](/resources/backups).
 
 Use the **Backup** filter to find resources by coverage status. Open the **Backup**
-shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
+icon for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.
 

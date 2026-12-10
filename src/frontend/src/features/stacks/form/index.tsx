@@ -4,6 +4,7 @@ import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/work
 import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
+import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { requestErrorMessage } from '@/lib/request-error';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult, RequiredFormFields } from '@/pages/types';
@@ -146,6 +147,7 @@ export const StackFormComponents: RequiredFormComponents = {
         <WorkloadNetworkAction resource={resource} kind="Stack" />
         <WorkloadHealthCard resource={resource} kind="Stack" triggerVariant="icon" />
         <ResourceBackupIndicator source={{ $type: 'Stack', stackId: resource.id }} coverage={resource.backupCoverage} />
+        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="Stack" resourceId={resource.id} />
       </div>
     ),
     Tabs: [

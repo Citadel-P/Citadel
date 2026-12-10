@@ -20,7 +20,7 @@ export function PageHeader({
         {icon && (
           <span
             aria-hidden="true"
-            className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground">
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground [&_svg]:size-4.5">
             {icon}
           </span>
         )}

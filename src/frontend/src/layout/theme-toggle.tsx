@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useAppearance } from '@/lib/appearance/appearance-context';
 import { cn } from '@/lib/utils';
 
-export function ThemeToggle() {
+export function ThemeToggle({ className }: { className?: string }) {
   const { effectiveMode, setMode } = useAppearance();
   const isDark = effectiveMode === 'dark';
   const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
@@ -17,6 +17,7 @@ export function ThemeToggle() {
       size="icon-sm"
       aria-label={label}
       title={label}
+      className={className}
       onClick={() => setMode(isDark ? UserTheme.Light : UserTheme.Dark)}>
       <span className="relative size-4" aria-hidden="true">
         <Sun className={cn(iconClass, isDark ? 'rotate-90 scale-0 opacity-0' : 'rotate-0 scale-100 opacity-100')} />

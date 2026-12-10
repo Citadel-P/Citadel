@@ -133,6 +133,7 @@ pub(super) fn redact_error(mut error: DeploymentError, values: &[String]) -> Dep
     // Formatting and rewrapping a Runtime error duplicates its display prefix.
     match &mut error {
         DeploymentError::Validation(message)
+        | DeploymentError::FieldValidation { message, .. }
         | DeploymentError::Conflict(message)
         | DeploymentError::Runtime(message)
         | DeploymentError::Storage(message) => {

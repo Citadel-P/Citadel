@@ -413,12 +413,14 @@ const fn permission_name(permission: SpecificPermission) -> &'static str {
         SpecificPermission::ManageNodeAgents => "ManageNodeAgents",
         SpecificPermission::Use => "Use",
         SpecificPermission::ManageCredentials => "ManageCredentials",
+        SpecificPermission::ManagePlatformSecurity => "ManagePlatformSecurity",
     }
 }
 
 const fn specific_permission_label(permission: SpecificPermission) -> &'static str {
     match permission {
         SpecificPermission::ResourceBindings => "Resource Bindings",
+        SpecificPermission::ManagePlatformSecurity => "Manage Platform security",
         _ => permission_name(permission),
     }
 }

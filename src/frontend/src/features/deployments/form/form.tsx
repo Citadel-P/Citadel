@@ -1,3 +1,4 @@
+import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
 import { useFormDraftKey } from '@/lib/form-drafts';
@@ -890,22 +891,32 @@ export const DeploymentForm = ({
                 value?.nanoCpus == null ? null : Number(value.nanoCpus),
                 value?.memoryLimit == null ? null : Number(value.memoryLimit),
               );
+              const setLimits = (limits: { cpuCores: number | null; memoryMiB: number | null }) =>
+                set((prev) => ({
+                  spec: {
+                    ...(prev.spec as DeploymentInput['spec']),
+                    resourceSpec:
+                      limits.cpuCores == null && limits.memoryMiB == null
+                        ? null
+                        : { nanoCpus: limits.cpuCores, memoryLimit: limits.memoryMiB },
+                  },
+                }));
               return (
-                <ResourceProfileSelector
-                  value={profile}
-                  onChange={(nextProfile) => {
-                    const limits = resourceProfiles[nextProfile];
-                    set((prev) => ({
-                      spec: {
-                        ...(prev.spec as DeploymentInput['spec']),
-                        resourceSpec:
-                          limits.cpuCores == null || limits.memoryMiB == null
-                            ? null
-                            : { nanoCpus: limits.cpuCores, memoryLimit: limits.memoryMiB },
-                      },
-                    }));
-                  }}
-                />
+                <div className="space-y-3">
+                  <PlatformProtectionSummary
+                    platformId={currentPlatformId}
+                    kind="Deployment"
+                    resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+                    limits={{ cpuCores: Number(value?.nanoCpus || 0), memoryMiB: Number(value?.memoryLimit || 0) }}
+                  />
+                  <ResourceProfileSelector
+                    value={profile}
+                    disabled={disabled}
+                    limits={{ cpuCores: value?.nanoCpus ?? null, memoryMiB: value?.memoryLimit ?? null }}
+                    onLimitsChange={setLimits}
+                    onChange={(next) => setLimits(resourceProfiles[next])}
+                  />
+                </div>
               );
             },
           }),
@@ -932,6 +943,45 @@ export const DeploymentForm = ({
                             restartPolicy: policy,
                           },
                         },
+                      }))
+                    }
+                  />
+                ),
+              }),
+              defineField({
+                key: 'spec.lifeCycleSpec.runAsUid',
+                label: 'Runtime user ID',
+                description:
+                  'Leave empty to use the image user. A positive UID explicitly runs the container as non-root.',
+                render: (value, set) => (
+                  <FieldInput
+                    type="number"
+                    value={value ?? ''}
+                    onChange={(v) =>
+                      set((prev) => ({
+                        spec: {
+                          ...prev.spec!,
+                          lifeCycleSpec: {
+                            ...prev.spec?.lifeCycleSpec,
+                            runAsUid: v === '' || v == null ? null : Number(v),
+                          },
+                        },
+                      }))
+                    }
+                  />
+                ),
+              }),
+              defineField({
+                key: 'spec.lifeCycleSpec.readOnlyRoot',
+                label: 'Read-only root filesystem',
+                description: 'Allow writes only to writable mounts.',
+                render: (value, set) => (
+                  <FieldSwitch
+                    id="deployment-read-only-root"
+                    checked={!!value}
+                    onChange={(readOnlyRoot) =>
+                      set((prev) => ({
+                        spec: { ...prev.spec!, lifeCycleSpec: { ...prev.spec?.lifeCycleSpec, readOnlyRoot } },
                       }))
                     }
                   />
@@ -1036,6 +1086,7 @@ export const DeploymentForm = ({
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
       currentPlatformId,
+      original.platformId,
       currentImage,
       currentSpec.image,
       availableImageSources,

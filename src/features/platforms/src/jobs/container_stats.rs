@@ -76,6 +76,7 @@ mod tests {
             Box::pin(async {
                 Ok(vec![
                     RuntimeContainerSummary {
+                        network_ids: vec![],
                         health: None,
                         mounts: None,
                         id: "running".into(),
@@ -94,6 +95,7 @@ mod tests {
                         is_swarm_task: false,
                     },
                     RuntimeContainerSummary {
+                        network_ids: vec![],
                         health: None,
                         mounts: None,
                         id: "stopped".into(),

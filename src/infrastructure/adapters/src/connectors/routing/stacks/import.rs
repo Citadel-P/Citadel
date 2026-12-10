@@ -109,6 +109,7 @@ impl StackRuntimeRouter {
             service.states.push(container.state.clone());
         }
         Ok(StackImportClaim {
+            service_ids: Vec::new(),
             orphaned_owner_id: self.orphaned_stack_owner(&owners).await?,
             platform_id,
             platform_name: String::new(),

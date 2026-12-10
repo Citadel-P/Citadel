@@ -64,6 +64,16 @@ describe('Sidebar license link', () => {
     expect(screen.queryByRole('link', { name: 'Team' })).not.toBeInTheDocument();
   });
 
+  it('collapses from the sidebar header and expands from the logo', async () => {
+    const { user } = renderSidebar();
+
+    expect(screen.getByRole('link', { name: 'Citadel home' })).toHaveAttribute('href', '/');
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(screen.queryByRole('link', { name: 'Citadel home' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  });
+
   it('shows the license link to administrators', () => {
     mocks.isAdministrator = true;
 
@@ -72,14 +82,20 @@ describe('Sidebar license link', () => {
     expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute('href', '/license');
   });
 
-  it.each([true, false])('links the version indicator to Updates (expanded: %s)', (open) => {
+  it.each([true, false])('flags Administration and its Updates item (expanded: %s)', async (open) => {
     mocks.isAdministrator = true;
     mocks.availableUpdate = {
       version: '1.1.0',
       releaseUrl: 'https://github.com/Citadel-P/Citadel/releases/tag/v1.1.0',
     };
-    renderSidebar(open);
-    expect(screen.getByRole('link', { name: 'Citadel 1.1.0 available' })).toHaveAttribute('href', '/updates');
+    const { user } = renderSidebar(open);
+    expect(screen.queryByRole('link', { name: 'Citadel 1.1.0 available' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Administration, Citadel 1.1.0 available' }));
+    expect(screen.getByRole('menuitem', { name: /^Updates.*Citadel 1\.1\.0 available$/ })).toHaveAttribute(
+      'href',
+      '/updates',
+    );
+    expect(screen.getByRole('menuitem', { name: 'License' })).toBeInTheDocument();
   });
 
   it('hides update controls from non-administrators', () => {
@@ -89,7 +105,7 @@ describe('Sidebar license link', () => {
     };
     renderSidebar();
     renderCitadel(<UpdateNotice />);
-    expect(screen.queryByRole('link', { name: 'Citadel 1.1.0 available' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Citadel 1\.1\.0 available/ })).not.toBeInTheDocument();
     expect(screen.queryByText('New version available')).not.toBeInTheDocument();
   });
 

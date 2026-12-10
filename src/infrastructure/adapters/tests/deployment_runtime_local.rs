@@ -47,6 +47,9 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
     let cancellation = CancellationToken::new();
     let command = RuntimeDeploymentCommand {
+        admission_deadline_ms: None,
+        no_new_privileges: false,
+        private_cgroup_namespace: false,
         deployment_id,
         name: format!("citadel-rust-deployment-apply-{}", deployment_id.simple()),
         image_id: image,
@@ -56,6 +59,8 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
             },
             update_behavior: UpdateBehavior::Disabled,
             life_cycle_spec: Some(LifeCycleSpec {
+                run_as_uid: None,
+                read_only_root: false,
                 restart_policy: ContainerRestartPolicy::No,
                 stop_signal: None,
                 stop_timeout: Some(5),

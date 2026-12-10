@@ -306,7 +306,7 @@ Deployment backup policies cover explicitly named volume sources in the saved
 configuration, such as `app-data:/app/data`, and supported bind mounts discovered
 from the synchronized container on standalone Docker.
 
-The backup shield at the far right of the main tab bar is available from every
+The backup icon (a database) at the far right of the main tab bar is available from every
 tab. Hover, focus, or click it to see coverage for each volume and bind mount,
 including the most recent successful backup when available.
 Use **Configure backup** to open a prefilled policy form, or follow an existing
@@ -329,7 +329,7 @@ The protected count covers listed storage targets, not all application state.
 For backup setup and restore behavior, see [Backups](/resources/backups).
 
 Use the **Backup** filter to find resources by coverage status. Open the **Backup**
-shield for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
+icon for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
 for status meanings; a successful manual backup alone does not mean scheduled
 protection is active.
 

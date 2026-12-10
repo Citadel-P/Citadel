@@ -130,7 +130,7 @@ it('shows shared backup status labels and colors, including unavailable coverage
     'text-status-danger',
   );
   expect(screen.getByRole('button', { name: 'Backups for unprotected-data: Volumes unprotected' })).toHaveClass(
-    'text-status-warning',
+    'text-muted-foreground',
   );
   expect(screen.getByRole('button', { name: 'Backups for unknown-data: Coverage unavailable' })).toHaveClass(
     'text-muted-foreground',

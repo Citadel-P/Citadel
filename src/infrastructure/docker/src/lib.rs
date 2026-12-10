@@ -8,6 +8,7 @@ pub mod current_copy;
 pub mod host_disk_usage;
 pub mod image_metadata;
 mod image_pull;
+mod packagekit;
 mod prune;
 pub mod stacks;
 pub mod swarm;

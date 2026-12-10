@@ -9,6 +9,34 @@ use crate::StackSource;
 use crate::StackUpdateState;
 
 #[test]
+fn redaction_preserves_typed_remedies_and_independent_service_identity() {
+    let secrets = ["api".into(), "worker".into(), "true".into()];
+    let mut messages = Vec::new();
+    for service in ["api", "worker"] {
+        let rule = crate::StackPolicyRule::ReadOnly;
+        let mut item = StackProgressItem::system(rule.message(service).unwrap());
+        item.service = Some(service.into());
+        item.policy_rule = Some(rule);
+        item.event_type = crate::StackApplyEventType::PolicyFinding;
+        item.redact_message(&secrets);
+        item.redact_message(&[]); // Core receives the already redacted Agent event.
+        assert_eq!(
+            item.message.as_deref(),
+            Some(
+                "Service ********: read_only: the root filesystem is writable. Set read_only to true and mount writable storage where the service writes data."
+            )
+        );
+        assert_eq!(item.service.as_deref(), Some(service));
+        messages.push(item);
+    }
+    let result = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages,
+    };
+    assert_eq!(result.policy_findings().len(), 2);
+}
+
+#[test]
 fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
     for status in [StackReleaseStatus::Healthy, StackReleaseStatus::Failed] {
         let mut result = StackRuntimeResult {
@@ -16,6 +44,9 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
             messages: vec![
                 StackProgressItem::system("pre-deploy: secret-value"),
                 StackProgressItem {
+                    service: None,
+                    policy_rule: None,
+                    host_request: None,
                     event_type: crate::StackApplyEventType::StdErr,
                     message: Some("error: secret-value".into()),
                     exit_code: Some(1),
@@ -52,6 +83,7 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
 fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     let id = Uuid::now_v7();
     crate::Stack {
+        last_applied_git_commit: None,
         catalog_git: None,
         probe_health: Default::default(),
         id,
@@ -320,11 +352,19 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
     );
     assert_eq!(
         stable_runtime_status(&snapshot(&[("running", None), ("exited", None)])),
+        Some(StackReleaseStatus::Degraded)
+    );
+    assert_eq!(
+        stable_runtime_status(&snapshot(&[("running", None), ("Created", None)])),
+        Some(StackReleaseStatus::Degraded)
+    );
+    assert_eq!(
+        stable_runtime_status(&snapshot(&[("running", None), ("restarting", None)])),
         None
     );
     assert_eq!(
         stable_runtime_status(&snapshot(&[("running", Some("unhealthy"))])),
-        None
+        Some(StackReleaseStatus::Degraded)
     );
     assert_eq!(
         stable_runtime_status(&StackRuntimeSnapshot {
@@ -339,6 +379,7 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
 fn import_fingerprint_changes_with_authoritative_runtime_state() {
     let platform_id = Uuid::now_v7();
     let base = StackImportClaim {
+        service_ids: Vec::new(),
         orphaned_owner_id: None,
         platform_id,
         platform_name: "swarm".to_owned(),
@@ -592,4 +633,34 @@ async fn drift_pass_reuses_only_successful_identical_desired_inputs() {
         .await
         .unwrap();
     assert_eq!(reader.0.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn stack_admission_reports_the_required_service_exception_deadline() {
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance, WorkloadAdmission};
+    let checked = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+    let expiry = checked + chrono::Duration::seconds(1);
+    let mut admission = WorkloadAdmission::default();
+    admission.policy.restrict_limits = true;
+    admission.policy.max_memory_bytes = Some(1024);
+    admission.allowances.push(LimitAllowance {
+        metric: ExceptionKind::Memory,
+        maximum: Some(2048),
+        service: Some("db".into()),
+        host_request: None,
+        expires_at: Some(expiry),
+    });
+    let service = Some("db");
+    let memory = Some(2048);
+    assert!(!admission.policy.limit_bounds(None, memory).is_empty());
+    assert!(
+        admission
+            .effective_policy(service, checked)
+            .limit_bounds(None, memory)
+            .is_empty()
+    );
+    assert_eq!(
+        admission.required_grant_deadline(service, None, memory, &[]),
+        Some(expiry)
+    );
 }

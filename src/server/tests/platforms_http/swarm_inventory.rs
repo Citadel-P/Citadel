@@ -22,7 +22,7 @@ pub(super) async fn fixture_swarm() -> (Fixture, Arc<Mutex<DockerState>>) {
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(&f.docker_socket).await;
     let cluster = format!("cluster-{}", f.platform_id);
-    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE platforms SET clusterid=$2,platformdescriptor=jsonb_build_object('$type','DockerSwarm','clusterId',$2::text,'nodeID','node-1','daemonId','daemon-test','controlAvailable',true) WHERE id=$1").bind(f.platform_id).bind(&cluster).execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE swarmsecretprojections SET servicenames='[]' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)
@@ -131,7 +131,7 @@ fn reply(state: &mut DockerState, method: &str, path: &str, body: Value) -> (u16
         "info" => {
             return (
                 200,
-                json!({"ID":"daemon-test","NCPU":1,"MemTotal":1048576,"OSType":"linux","Swarm":{"NodeID":"node-1","LocalNodeState":"active","ControlAvailable":true,"Nodes":1,"Managers":1,"Cluster":{"ID":state.cluster}}}),
+                json!({"ID":"daemon-test","NCPU":1,"MemTotal":1048576,"MemoryLimit":true,"OSType":"linux","Swarm":{"NodeID":"node-1","LocalNodeState":"active","ControlAvailable":true,"Nodes":1,"Managers":1,"Cluster":{"ID":state.cluster}}}),
             );
         }
         "containers/json" | "images/json" | "networks" => return (200, json!([])),
@@ -311,7 +311,7 @@ async fn manual_swarm_refresh_requires_access_and_preserves_inventory_on_failure
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services() {
+async fn native_swarm_mutations_persist_nodes_and_materials_and_require_adoption_to_restart() {
     let (f, runtime) = fixture_swarm().await;
     let mut older_snapshot = snapshot(f.platform_id);
     older_snapshot.info.swarm.as_mut().unwrap().node_id = "node-1".into();
@@ -463,8 +463,7 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
     )
     .await;
     assert_eq!(node["runningTaskCount"], 1);
-    // Service validation rejects managed Services, not native
-    // Stack members. Their inventory Restart action remains available.
+    // Stack-owned services use the owning Stack's policy and cannot be restarted directly.
     sqlx::query("UPDATE swarmserviceprojections SET ownership='CitadelStack' WHERE platformid=$1")
         .bind(f.platform_id)
         .execute(&f.pool)
@@ -479,13 +478,30 @@ async fn native_swarm_mutations_persist_nodes_materials_and_restarted_services()
             Value::Null,
         )
         .await,
-        StatusCode::NO_CONTENT,
+        StatusCode::CONFLICT,
     )
     .await;
-    assert_eq!(
-        runtime.lock().await.services["service-1"]["Spec"]["TaskTemplate"]["ForceUpdate"],
-        1
-    );
+    sqlx::query(
+        "UPDATE swarmserviceprojections SET ownership='DockerStackExternal' WHERE platformid=$1",
+    )
+    .bind(f.platform_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let before_restart = runtime.lock().await.mutations.len();
+    assert_status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "services/service-1/restart"),
+            f.administrator.clone(),
+            Value::Null,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(runtime.lock().await.mutations.len(), before_restart);
     assert_status(
         send_json(
             &f,

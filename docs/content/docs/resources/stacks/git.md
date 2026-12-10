@@ -102,6 +102,8 @@ Path rules:
 - Absolute paths are rejected.
 - `..` path traversal is rejected.
 - Compose paths and repo env file paths must point to files.
+- For a Compose `include`, an explicit `env_file` is relative to the including project. The default `.env` belongs to the included project. For a list of included files, the first file sets their project directory unless you set `project_directory`. Keep these inputs in the staged project.
+- Define deployed services and Stack-managed networks in the configured Compose paths. If an include adds a service or managed network that Citadel cannot label, Apply identifies it before starting the project. Includes can reference external networks.
 - Watch paths may point to a file, a directory prefix, or a `path/**` subtree.
 - Empty watch paths are usually best unless the stack depends on shared files outside its compose directory.
 
@@ -315,9 +317,11 @@ For Git stacks, webhook deploy still validates:
 
 If the provider payload includes changed paths and they only touch unrelated monorepo paths, Citadel returns a no-op response without deploying or creating an activity entry.
 
-If the provider payload does not include changed paths, Citadel syncs the repository branch, diffs the running release commit against the new branch head, and applies the same watch-path decision. This keeps Git providers or proxy payloads that omit file lists usable without blindly redeploying every stack in a monorepo.
+If the payload omits changed paths, Citadel compares the branch head with the last confirmed full Apply when the saved source matches that commit. During an Apply or after an unsuccessful attempt with a different source, Citadel passes the notification to the configured update behavior. For automatic deployment, the worker checks the commit again before starting work.
 
 Webhook activities record queued work, rejected requests, and configuration skips. Routine checks with no new commit or relevant changes, filtered branches, and unsupported events stay out of activity history; their reason remains in the webhook response. Recorded activity details include the request id, provider event, delivery id, branch, commit, repository identity, and skip reason when one exists.
+
+Citadel ignores a delayed notification for the commit from the last successful full Apply, even if the Stack has since stopped. It can retry a confirmed Apply failure up to two times, with a delay between attempts. A successful full Apply of the same commit and configuration clears its pending retry. For Generic or CI webhooks that omit a commit SHA, Citadel matches the revision it checked out for the failed attempt. Deliveries without a SHA share a pending branch check. A delivery during a successful lookup schedules a follow-up to catch changes made while Git was responding. If the branch still points to the commit of the last successful full Apply with the same configuration, Citadel closes the check without deploying, so a Stack stopped since then stays stopped. Otherwise Citadel deploys exactly the commit it checked, without syncing the branch again, so the repository's On Pull hook runs once. If the branch check fails, for example because the remote is unreachable, Citadel deploys nothing and retries the check after a delay. Equivalent deliveries, including repeated branch checks without a SHA, keep the retry time and attempt count. After three failed checks Citadel closes the job. If recovery cannot confirm an interrupted Apply, it closes the webhook job. Check the workload and its Activity before retrying.
 
 ### Forgejo and Gitea
 

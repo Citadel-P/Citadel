@@ -621,7 +621,9 @@ impl PostgresEdgeStore {
         if session.is_closed() || current.is_none() {
             return Err(EdgeStoreError::Unauthorized);
         }
-        if let citadel_platforms::jobs::ResourceInventory::Platform(info) = &snapshot.inventory {
+        if let citadel_platforms::jobs::ResourceInventory::Platform(info)
+        | citadel_platforms::jobs::ResourceInventory::HostUpdates(info) = &snapshot.inventory
+        {
             let daemon: String =
                 sqlx::query_scalar("SELECT dockerdaemonid FROM edgeagentbindings WHERE agentid=$1")
                     .bind(session.agent_id)

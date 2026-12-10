@@ -23,6 +23,12 @@ pub enum StackCheckWork {
     PendingGit(GitCheckInputs, i64),
 }
 
+pub enum StackStateOutcome<'a> {
+    Completed,
+    Failed(&'a str),
+    Unconfirmed(&'a str),
+}
+
 pub trait StackRepository: Send + Sync {
     fn update_check_candidates(
         &self,
@@ -73,12 +79,40 @@ pub trait StackRepository: Send + Sync {
         &'a self,
         expected: &'a crate::Stack,
         commit: Option<&'a str>,
+        compare_paths: bool,
+    ) -> BoxFuture<'a, Result<StackWebhookOutcome, StackError>>;
+    fn record_webhook_revision<'a>(
+        &'a self,
+        job: Uuid,
+        claim: &'a StackOperationClaim,
+        commit: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn ready_webhooks(
         &self,
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<crate::StackWebhookJob>, StackError>>;
+    /// Reserve one branch lookup and return the Stack version it observes.
+    fn reserve_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<Option<i64>, StackError>>;
     fn discard_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>>;
+    /// Re-queue a commit-less job whose branch lookup failed, with backoff, and close
+    /// it after the bounded number of attempts.
+    fn defer_webhook<'a>(
+        &'a self,
+        _job: Uuid,
+        _error: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Delete an unstarted commit-less job when `head` is the last successful full
+    /// Apply of the same configuration. Returns whether the job was settled.
+    fn settle_redundant_webhook<'a>(
+        &'a self,
+        _job: Uuid,
+        _head: &'a str,
+        _expected_version: i64,
+    ) -> BoxFuture<'a, Result<bool, StackError>> {
+        Box::pin(async { Ok(false) })
+    }
     fn record_drift<'a>(
         &'a self,
         expected: &'a crate::StackDriftContext,
@@ -145,6 +179,13 @@ pub trait StackRepository: Send + Sync {
         rollback_release_id: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
     ) -> BoxFuture<'_, Result<StackOperationClaim, StackError>>;
+    fn record_apply_finding<'a>(
+        &'a self,
+        stack: Uuid,
+        release: Uuid,
+        version: i64,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
     fn record_apply_source<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -157,7 +198,7 @@ pub trait StackRepository: Send + Sync {
         result: &'a StackRuntimeResult,
         bindings: &'a [crate::ResourceBindingSnapshot],
         source: Option<&'a crate::StackReleaseSource>,
-        container_ids: Option<&'a [String]>,
+        container_ids: Option<&'a AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn fail_apply<'a>(
         &'a self,
@@ -165,6 +206,12 @@ pub trait StackRepository: Send + Sync {
         claim: &'a StackOperationClaim,
         message: &'a str,
         unknown: bool,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn expire_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn stale_apply_claims(
         &self,
@@ -201,10 +248,18 @@ pub trait StackRepository: Send + Sync {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        outcome: StackStateOutcome<'a>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn release_state<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<crate::StackStateRejection<'a>>,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn settle_repair<'a>(
+        &'a self,
+        stack: Uuid,
+        operation: Uuid,
+        outcome: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn stale_state_claims(
         &self,

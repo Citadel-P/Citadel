@@ -20,6 +20,21 @@ pub(crate) async fn record_target(
     Ok(())
 }
 
+pub(crate) async fn save_admission(
+    pool: &PgPool,
+    claim: &ServiceOperationClaim,
+    messages: &[&str],
+) -> Result<(), SwarmServiceError> {
+    let saved = sqlx::query("UPDATE swarmservices SET warnings=$3 WHERE id=$1 AND operationid=$2 AND operationstate='PendingAcceptance'")
+        .bind(claim.id).bind(claim.operation_id).bind(sqlx::types::Json(messages)).execute(pool).await.map_err(storage)?.rows_affected();
+    if saved != 1 {
+        return Err(SwarmServiceError::Conflict(
+            "The Service operation changed during evaluation.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) type ExpectedOperation = (Option<String>, Option<i64>, Option<i64>);
 pub(crate) async fn expected(
     pool: &PgPool,

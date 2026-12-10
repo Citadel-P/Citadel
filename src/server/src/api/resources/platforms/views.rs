@@ -127,6 +127,8 @@ impl From<citadel_platforms::PlatformStatSnapshot> for PlatformStatView {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_revision: Option<i64>,
     pub id: Uuid,
     pub tags: Vec<crate::api::resources::tags::views::TagSummary>,
     pub name: String,
@@ -168,6 +170,7 @@ impl TryFrom<citadel_platforms::PlatformDetails> for PlatformView {
     type Error = serde_json::Error;
     fn try_from(value: citadel_platforms::PlatformDetails) -> Result<Self, Self::Error> {
         Ok(Self {
+            policy_revision: (value.policy_revision > 0).then_some(value.policy_revision),
             id: value.id,
             tags: value.tags.into_iter().map(Into::into).collect(),
             name: value.name,

@@ -278,16 +278,6 @@ pub(super) fn prepare_admitted(
     for path in &p.source.env_file_paths {
         let content = read_text(Path::new(path), remaining)?;
         remaining -= content.len();
-        for line in content.lines().filter(|v| !v.trim_start().starts_with('#')) {
-            if line.split_once('=').is_some() {
-                remaining = remaining
-                    .checked_sub(std::mem::size_of::<String>())
-                    .ok_or_else(|| {
-                        Status::resource_exhausted("Stack environment exceeds its byte budget")
-                    })?;
-                p.environment.push(line.trim().to_owned());
-            }
-        }
     }
     for value in &r.environment_variables {
         remaining = remaining

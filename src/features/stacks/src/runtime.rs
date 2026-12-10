@@ -22,14 +22,26 @@ pub trait StackRuntime: Send + Sync {
         claim: &'a StackDeletionClaim,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), StackError>>;
+    fn prepare_state<'a>(
+        &'a self,
+        claim: &'a crate::StackStateClaim,
+        action: StackAction,
+        operation: Uuid,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<PreparedStackState, StackError>>;
     fn change_state<'a>(
         &'a self,
         platform_id: Uuid,
-        project_name: &'a str,
-        orchestration: StackOrchestrationMode,
+        prepared: &'a PreparedStackState,
         action: StackAction,
+        deadline: tokio::time::Instant,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>>;
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<AppliedStackContainers, StackError>>;
     fn runtime_snapshot<'a>(
         &'a self,
         platform_id: Uuid,
@@ -50,9 +62,13 @@ pub trait StackRuntime: Send + Sync {
     > {
         Box::pin(async { Ok(None) })
     }
+    #[allow(clippy::too_many_arguments)] // The runtime boundary carries the claim and its admission evidence.
     fn reconcile<'a>(
         &'a self,
         platform_id: Uuid,
+        stack_id: Uuid,
+        actor: uuid::Uuid,
+        operation: Uuid,
         drifts: &'a [StackDrift],
         policy: &'a crate::StackDriftPolicy,
         cancellation: &'a CancellationToken,
@@ -85,6 +101,28 @@ pub trait StackSourceMaterializerPort: Send + Sync {
         claim: &'a StackOperationClaim,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<crate::StackApplySource, StackError>>;
+
+    /// Resolve an unpinned branch head without a Stack claim; `None` when unsupported.
+    fn branch_head<'a>(
+        &'a self,
+        _repository: Uuid,
+        _branch: &'a str,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Return true only if a complete comparison proves the checked head has no
+    /// changes to this Stack's configured inputs.
+    fn no_relevant_webhook_changes<'a>(
+        &'a self,
+        _spec: &'a crate::StackSpec,
+        _source: &'a crate::StackReleaseSource,
+        _head: &'a str,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
 }
 
 pub trait StackBindingResolverPort: Send + Sync {

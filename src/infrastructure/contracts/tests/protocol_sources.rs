@@ -11,6 +11,9 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // empty/default responses never prove deletion and ordinary settlement remains unchanged.
     // Volume system classification adds field 14; existing field numbers are unchanged.
     // Image requests add opt-in identity-only reads. Volume inspect adds a read mode with Details as the default.
+    // Admission responses add the container grant deadline, Stack service and Swarm notices.
+    // Deployment Apply adds private cgroup selection (6) and Stack Apply adds optional rule details (7).
+    // Configured network IDs use repeated field 23. Missing IDs provide no ownership evidence.
     let sources = [
         (
             "script_service.proto",
@@ -20,32 +23,32 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "78a0b999195399f3fedf18ba49f86902438e718ced499c958430338719329fd1",
+            "6a74cd27a3c604bd740323cb885f9db2b4c21fb297240bea32cf4583bb7e3a61",
         ),
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "3df9c2f861431bcf7dac2c20cb4932ff100c05989dc36206b3474011ca9305b9",
+            "bb8eaf53e627807278b789c5c8f724280f5a901961dd902b29930591de603723",
         ),
         (
             "platform_service.proto",
             include_str!("../proto/platform_service.proto"),
-            "efe4795c779abb7c485aaea7b790206d380309cf2304e4b9e9976cda86d364b1",
+            "fda967113675c76d25bb5b8d2303ed130f995afb3c37bacef8248678f1ffb623",
         ),
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "57fe33f22bf8afafd764500c389cbb4e0a7284175f789279c392cc45e4d43934",
+            "503736268260c69110b734f82e3df6e4374549c0f3c47180b5eda0cf169e8251",
         ),
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "df073b4604ff9f8242535ba6661f37e3f811b36a67c9b84da2a4256bb9720cbc",
+            "e0e7fb68733cc0d2f4cb73a468806a061fb9c3aa434f86d26ead68dc95c2a44f",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "4deb6439dccc4d2e659af7be12f81c90969fa165bbc9cf7f35a5b66dca89f9de",
+            "c750f0753e5c95ff23c7cdaea96615ea7ce34a985e32b796ac12726f1fabf4c6",
         ),
         (
             "image_service.proto",
@@ -65,7 +68,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "994ef109395cfaf35d4491ab1fdd8931829fe3665dd4ba38670277285471dfbe",
+            "51eb595621919900d67734c1471a79b8cf4820d14b0744d1124d4e0737485266",
         ),
     ];
     for (name, source, expected) in sources {
@@ -80,6 +83,32 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         );
     }
     assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+}
+
+#[test]
+fn missing_platform_security_observations_do_not_imply_successful_checks() {
+    use citadel_contracts::citadel::edge::v1::EdgeCommandKind;
+    use citadel_contracts::citadel::shared_models::v1::{
+        InspectContainerResponse, PlatformInfoResponse,
+    };
+    use prost::Message;
+
+    let info = PlatformInfoResponse::decode(&[][..]).unwrap();
+    assert!(info.security.is_none());
+    assert!(info.host_updates.is_none());
+    let container = InspectContainerResponse::decode(&[][..]).unwrap();
+    assert!(!container.admission_evaluated);
+    assert!(container.admission_findings.is_empty());
+    assert_eq!(EdgeCommandKind::PlatformRefreshHostUpdates as i32, 123);
+    assert!(EdgeCommandKind::try_from(80).is_err());
+    for retired in [126, 127] {
+        assert!(EdgeCommandKind::try_from(retired).is_err());
+    }
+    assert_eq!(EdgeCommandKind::ContainerStart as i32, 14);
+    assert_eq!(EdgeCommandKind::ContainerUnpause as i32, 17);
+    assert_eq!(EdgeCommandKind::ContainerRestart as i32, 18);
+    assert_eq!(EdgeCommandKind::DeploymentApplyWithAdmission as i32, 129);
+    assert_eq!(EdgeCommandKind::DeploymentVerifyAdmission as i32, 130);
 }
 
 // The accepted additions use new field numbers and preserve old-peer defaults.
@@ -113,6 +142,7 @@ fn health_collection_is_opt_in_and_old_inventory_preserves_unknown_evidence() {
     };
     let decoded = ContainerMessage::decode(old.encode_to_vec().as_slice()).unwrap();
     assert_eq!(decoded.id, old.id);
+    assert!(decoded.network_ids.is_empty());
     assert!(decoded.health_observation.is_none());
     let mut current = ContainerMessage {
         health_observation: Some(Default::default()),
@@ -120,6 +150,7 @@ fn health_collection_is_opt_in_and_old_inventory_preserves_unknown_evidence() {
     };
     assert_eq!(current.encode_to_vec(), [0xb2, 0x01, 0]); // field 22, message
     current.id = old.id.clone();
+    current.network_ids = vec!["configured-network".into()];
     current.health_observation = Some(ContainerHealthObservation {
         configuration: "Enabled".into(),
         result: Some("Healthy".into()),

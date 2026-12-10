@@ -9,6 +9,7 @@ pub(super) fn map_stack(
     let specific: i32 = row.try_get("permission_specific").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
+            last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
             catalog_git: row
                 .try_get::<Option<Value>, _>("catalog_git")
                 .map_err(storage)?

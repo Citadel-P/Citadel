@@ -4,34 +4,16 @@ async fn applied_container_ids(
     runtime: &dyn StackRuntime,
     claim: &StackOperationClaim,
     cancellation: &CancellationToken,
-) -> Option<Vec<String>> {
-    if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-        return None;
-    }
+) -> Option<AppliedStackContainers> {
     let cancel = cancellation.child_token();
     let _guard = cancel.clone().drop_guard();
     match tokio::time::timeout(
         Duration::from_secs(10),
-        runtime.runtime_snapshot(
-            claim.platform_id,
-            &claim.project_name,
-            orchestration(&claim.platform_type),
-            &cancel,
-        ),
+        runtime.applied_containers(claim, &cancel),
     )
     .await
     {
-        Ok(Ok(snapshot)) => {
-            let mut ids: Vec<_> = snapshot
-                .containers
-                .into_iter()
-                .map(|container| container.docker_container_id)
-                .filter(|id| !id.is_empty())
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            Some(ids)
-        }
+        Ok(Ok(evidence)) => Some(evidence),
         _ => {
             tracing::warn!(stack_id=%claim.stack_id, "Stack applied, but its container IDs could not be read for the activity");
             None
@@ -80,7 +62,7 @@ pub(super) fn apply_failure_message(result: &StackRuntimeResult) -> String {
 impl StackService {
     pub async fn apply(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         input: ApplyStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
@@ -90,7 +72,7 @@ impl StackService {
 
     pub async fn rollback(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         input: RollbackStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
@@ -106,20 +88,23 @@ impl StackService {
 
     pub(crate) async fn start_apply(
         &self,
-        actor: ActorId,
+        actor: impl Into<crate::StackCaller>,
         administrator: bool,
         id: Uuid,
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+        let caller = actor.into();
         self.start_apply_versioned(
-            actor,
+            caller.actor(),
             administrator,
             id,
             rollback,
             webhook_job_id,
-            Default::default(),
-            None,
+            crate::StackApplyOptions {
+                caller: Some(caller),
+                ..Default::default()
+            },
         )
         .await
     }
@@ -136,6 +121,8 @@ impl StackService {
             administrator,
             id,
             crate::StackApplyOptions {
+                source_commit: None,
+                caller: None,
                 expected_version: Some(expected_version),
                 service_names: Vec::new(),
             },
@@ -150,12 +137,11 @@ impl StackService {
         id: Uuid,
         options: crate::StackApplyOptions,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        self.start_apply_versioned(actor, administrator, id, None, None, options, None)
+        self.start_apply_versioned(actor, administrator, id, None, None, options)
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn start_apply_versioned(
+    pub(crate) async fn start_apply_versioned(
         &self,
         actor: ActorId,
         administrator: bool,
@@ -163,11 +149,40 @@ impl StackService {
         rollback: Option<Uuid>,
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
-        image_update_commit: Option<String>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        let permit = self.operations.clone().try_acquire_owned().map_err(|_| {
+        let permit = self.reserve_apply_capacity()?;
+        self.start_apply_with_permit(
+            actor,
+            administrator,
+            id,
+            rollback,
+            webhook_job_id,
+            options,
+            permit,
+        )
+        .await
+    }
+
+    pub(crate) fn reserve_apply_capacity(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, StackError> {
+        self.operations.clone().try_acquire_owned().map_err(|_| {
             StackError::Conflict("Too many Stack operations are already running.".to_owned())
-        })?;
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_apply_with_permit(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        rollback: Option<Uuid>,
+        webhook_job_id: Option<Uuid>,
+        options: crate::StackApplyOptions,
+        permit: tokio::sync::OwnedSemaphorePermit,
+    ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+        let source_commit = options.source_commit.clone();
         let claim = self
             .store
             .claim_apply_versioned(actor, administrator, id, rollback, webhook_job_id, options)
@@ -200,7 +215,8 @@ impl StackService {
                     actor,
                     administrator,
                     claim,
-                    image_update_commit,
+                    webhook_job_id,
+                    source_commit,
                     cancellation,
                     timeout,
                     sender,
@@ -230,54 +246,18 @@ impl StackService {
             .await?;
         let mut count = 0;
         for (actor, claim) in claims {
-            if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-                // Namespace/task counts cannot prove that every Service in this
-                // release was accepted. Release the expired claim as recoverable;
-                // the authoritative Swarm snapshot owns convergence and metadata checks.
-                self.store
-                    .fail_apply(
-                        actor,
-                        &claim,
-                        "Stack deployment was interrupted before its outcome could be confirmed.",
-                        true,
-                    )
-                    .await?;
-                self.notifier.changed(claim.stack_id, "reconciled");
-                count += 1;
-                continue;
-            }
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
                 self.runtime.observe(&claim, &self.shutdown.child_token()),
             )
             .await;
             match result {
-                Ok(Ok(Some(result))) if result.status == StackReleaseStatus::Healthy => {
-                    let container_ids =
-                        applied_container_ids(self.runtime.as_ref(), &claim, &self.shutdown).await;
-                    self.store
-                        .complete_apply(actor, &claim, &result, &[], None, container_ids.as_deref())
-                        .await?;
-                    if let Err(error) = super::update_checks::refresh_applied_images(
-                        self.store.as_ref(),
-                        self.update_scanner.as_deref(),
-                        actor,
-                        true,
-                        &claim,
-                        &self.shutdown,
-                    )
-                    .await
-                    {
-                        tracing::warn!(stack_id=%claim.stack_id, %error, "Recovered Stack image update status could not be refreshed");
-                    }
-                    self.notifier.changed(claim.stack_id, "reconciled");
-                    count += 1;
-                }
                 Ok(Ok(Some(result)))
-                    if matches!(
-                        result.status,
-                        StackReleaseStatus::Failed | StackReleaseStatus::TimedOut
-                    ) =>
+                    if claim.platform_type != citadel_platforms::PlatformKind::DockerSwarm
+                        && matches!(
+                            result.status,
+                            StackReleaseStatus::Failed | StackReleaseStatus::TimedOut
+                        ) =>
                 {
                     let message = result
                         .messages
@@ -286,6 +266,15 @@ impl StackService {
                         .unwrap_or("Stack runtime reported a failed deployment.");
                     self.store.fail_apply(actor, &claim, message, false).await?;
                     self.notifier.changed(claim.stack_id, "failed");
+                    count += 1;
+                }
+                Ok(Ok(_)) => {
+                    // Observation retains the live project. Reused containers and Swarm
+                    // task counts cannot prove that the interrupted Apply completed.
+                    self.store
+                        .expire_apply(actor, &claim, "Stack Apply was interrupted and completion could not be confirmed. Verify the workload before retrying.")
+                        .await?;
+                    self.notifier.changed(claim.stack_id, "reconciled");
                     count += 1;
                 }
                 _ => {}
@@ -312,8 +301,18 @@ impl StackService {
                         .iter()
                         .map(|container| container.docker_container_id.clone())
                         .collect::<Vec<_>>();
+                    let outcome = format!(
+                        "Recovery observed {}. Command completion was not confirmed.",
+                        status.as_str()
+                    );
                     self.store
-                        .complete_state(actor, &claim, status, &container_ids)
+                        .complete_state(
+                            actor,
+                            &claim,
+                            status,
+                            &container_ids,
+                            crate::StackStateOutcome::Unconfirmed(&outcome),
+                        )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateReconciled");
                     count += 1;
@@ -373,7 +372,8 @@ pub(super) async fn execute_apply(
     actor: ActorId,
     administrator: bool,
     mut claim: StackOperationClaim,
-    image_update_commit: Option<String>,
+    webhook_job_id: Option<Uuid>,
+    source_commit: Option<String>,
     cancellation: CancellationToken,
     timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
@@ -409,7 +409,7 @@ pub(super) async fn execute_apply(
             // Pin only the materialization request. Keep the user's branch-following
             // specification intact when the release is persisted.
             let mut source_claim = claim.clone();
-            if let Some(commit) = image_update_commit
+            if let Some(commit) = source_commit
                 && let StackSpec::Git { commit_sha, .. } = &mut source_claim.spec
             {
                 *commit_sha = Some(commit);
@@ -429,6 +429,11 @@ pub(super) async fn execute_apply(
             }
         }
     };
+    if let (Some(job), Some(commit)) = (webhook_job_id, source.resolved_commit_sha.as_deref())
+        && let Err(error) = store.record_webhook_revision(job, &claim, commit).await
+    {
+        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+    }
     let compose_files = match source.compose_contents() {
         Ok(files) => files,
         Err(error) => {
@@ -647,7 +652,15 @@ pub(super) async fn execute_apply(
     {
         return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
     }
-    let progress = StackProgress::new(sender.clone(), redactions.clone(), cancellation.clone());
+    let progress = StackProgress {
+        apply: Some(ApplyProgressClaim {
+            store: store.clone(),
+            stack: claim.stack_id,
+            release: claim.release_id,
+            version: claim.row_version,
+        }),
+        ..StackProgress::new(sender.clone(), redactions.clone(), cancellation.clone())
+    };
     let outcome = tokio::time::timeout(
         timeout,
         runtime.apply(
@@ -667,10 +680,23 @@ pub(super) async fn execute_apply(
     match outcome {
         Ok(Ok(mut result)) => {
             redact_runtime_messages(&mut result, &redactions);
+            let findings = result.policy_findings();
             let outcome_message = if result.status == StackReleaseStatus::Healthy {
-                "Stack deployment completed.".to_owned()
+                let action = if claim.operation == "Rollback" {
+                    "Stack rolled back"
+                } else {
+                    "Stack applied"
+                };
+                match findings.len() {
+                    0 => format!("{action} successfully."),
+                    1 => format!("{action} with 1 policy finding."),
+                    n => format!("{action} with {n} policy findings."),
+                }
             } else {
-                apply_failure_message(&result)
+                std::iter::once(apply_failure_message(&result))
+                    .chain(findings)
+                    .collect::<Vec<_>>()
+                    .join("\n")
             };
             let persistence = if result.status == StackReleaseStatus::Healthy {
                 let container_ids =
@@ -703,7 +729,7 @@ pub(super) async fn execute_apply(
                             &result,
                             &snapshots,
                             release_source.as_ref(),
-                            container_ids.as_deref(),
+                            container_ids.as_ref(),
                         )
                         .await
                     {

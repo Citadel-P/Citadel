@@ -24,6 +24,8 @@ pub struct SwarmServiceSpecView {
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub user: Option<String>,
+    #[serde(default)]
+    pub read_only_root: bool,
     pub working_directory: Option<String>,
     #[schema(value_type = Option<crate::api::resources::schema_models::swarm_services::SwarmServiceHealthCheckSchema>)]
     pub health_check: Option<SwarmServiceHealthCheck>,
@@ -68,6 +70,7 @@ impl TryFrom<citadel_swarm_services::SwarmServiceSpec> for SwarmServiceSpecView 
             environment: value.environment,
             labels: value.labels,
             user: value.user,
+            read_only_root: value.read_only_root,
             working_directory: value.working_directory,
             health_check: value.health_check,
             stop_grace_period_nanoseconds: value.stop_grace_period_nanoseconds,

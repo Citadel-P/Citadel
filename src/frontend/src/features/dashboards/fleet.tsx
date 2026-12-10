@@ -17,6 +17,7 @@ import {
   DashboardAttentionTab,
   ResourceType,
   DashboardStateKind,
+  type DashboardFleetReason,
   type DashboardFleetRow,
   type DashboardFleetPage,
   type ActivityResourceType,
@@ -37,7 +38,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
-import { PaginationControls, TargetCell } from '@/components/custom/common';
+import { PaginationControls, targetPath } from '@/components/custom/common';
 import { StateBadge } from '@/components/custom/state-badge';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
@@ -63,15 +64,6 @@ type Filter = {
 type TileType = DashboardWidget & {
   settings: Extract<DashboardWidget['settings'], { kind: 'NeedsAttention' | 'ResourceState' | 'FleetSummary' }>;
 };
-function owner(row: DashboardFleetRow, label: string) {
-  return row.kind === 'Container' ? (
-    <Link className="table-link" to={sourcePath('Container', row)}>
-      {label}
-    </Link>
-  ) : (
-    <TargetCell resourceId={row.id} resourceType={row.kind as ActivityResourceType} resourceName={label} />
-  );
-}
 function Reason({ code }: { code: string }) {
   if (code.startsWith('Backup '))
     return (
@@ -86,12 +78,102 @@ function Reason({ code }: { code: string }) {
     return <StateBadge kind="activity" value="Information" label={code} />;
   return <StateBadge value={code} />;
 }
+const updateCodes = ['Image update', 'New Git commit'];
+
+function groupReasons(reasons: DashboardFleetReason[]) {
+  const groups = new Map<string, DashboardFleetReason[]>();
+  reasons.forEach((reason, index) => {
+    const key = updateCodes.includes(reason.code) ? reason.code : reason.code + index;
+    groups.set(key, [...(groups.get(key) ?? []), reason]);
+  });
+  return [...groups.values()];
+}
+
+const shortHash = (value: string) => {
+  const separator = value.indexOf(':');
+  return separator < 0 ? value.slice(0, 12) : value.slice(0, separator + 13);
+};
+
+function Observed({ reason, checked }: { reason: DashboardFleetReason; checked?: boolean }) {
+  const format = useProfileDateTimeFormatter();
+  if (!reason.observedAt && reason.occurrences <= 1) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+      <Clock3 aria-hidden="true" className="size-3.5" />
+      {reason.observedAt && (
+        <>
+          {checked ? 'Checked' : reason.occurrences > 1 ? 'First observed' : 'Observed'}
+          <Timestamp value={reason.observedAt} formatDateTime={format} className="text-xs text-inherit" />
+        </>
+      )}
+      {reason.occurrences > 1 && (
+        <span>
+          {reason.observedAt && '· '}
+          {reason.occurrences} observations
+        </span>
+      )}
+    </p>
+  );
+}
+
+function Revision({ label, value }: { label: string; value?: string | null }) {
+  if (!value) return null;
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0">
+        <CopyToClipboard
+          textToCopy={value}
+          transform={shortHash}
+          textClassName="font-mono text-xs"
+          groupClassName="gap-1.5 [&_button]:visible"
+        />
+      </dd>
+    </>
+  );
+}
+
+function UpdateReasons({ reasons }: { reasons: DashboardFleetReason[] }) {
+  const image = reasons[0].code === 'Image update';
+  return (
+    <ul className="divide-y">
+      {reasons.map((reason) => (
+        <li
+          key={(reason.service ?? '') + (reason.image ?? '') + reason.evidence}
+          className="space-y-2 py-3 first:pt-0 last:pb-0">
+          {(reason.service || reason.image) && (
+            <p className="flex min-w-0 items-baseline gap-1.5 text-sm">
+              {reason.service && <span className="shrink-0 font-medium">{reason.service}</span>}
+              {reason.image && (
+                <span
+                  title={reason.image}
+                  className={cn('truncate font-mono text-xs', reason.service && 'text-muted-foreground')}>
+                  {reason.image}
+                </span>
+              )}
+            </p>
+          )}
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1 text-xs">
+            <Revision label={image ? 'Running' : 'Deployed'} value={reason.currentEvidence} />
+            <Revision label={image ? 'Available' : 'Latest'} value={reason.evidence} />
+          </dl>
+          <Observed reason={reason} checked />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function AttentionRow({ row }: { row: DashboardFleetRow }) {
   const openAlert = useOpenAlertEventSheet();
-  const format = useProfileDateTimeFormatter();
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
+  const kind = formatActivityEvent(row.kind);
+  const href =
+    row.kind === 'Container'
+      ? sourcePath('Container', row)
+      : targetPath({ resourceType: row.kind as ActivityResourceType, resourceId: row.id, resourceName: row.name });
   const first = row.reasons[0];
-  const second = row.reasons.find((r) => r.code !== first.code && ['Image update', 'New Git commit'].includes(r.code));
+  const second = row.reasons.find((r) => r.code !== first.code && updateCodes.includes(r.code));
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -118,64 +200,77 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
           <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
             <Icon aria-hidden="true" className="size-5" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <SheetTitle className="break-words">{row.name}</SheetTitle>
-            <SheetDescription>{formatActivityEvent(row.kind)} · Needs attention</SheetDescription>
+            <SheetDescription className="truncate">
+              {[kind, row.platformName].filter(Boolean).join(' · ')}
+            </SheetDescription>
           </div>
+          {href && (
+            <Button asChild variant="outline" size="sm" className="shrink-0 font-normal">
+              <Link to={href}>
+                Open {kind.toLowerCase()} <ArrowUpRight aria-hidden="true" />
+              </Link>
+            </Button>
+          )}
         </SheetHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          {row.reasons.map((reason) => {
+          {groupReasons(row.reasons).map((reasons) => {
+            const reason = reasons[0];
             const image = reason.code === 'Image update';
             const commit = reason.code === 'New Git commit';
             const alert = reason.code.endsWith(' alert');
             const backup = reason.code.startsWith('Backup ');
-            const target = reason.target;
+            const target = reasons.find((r) => r.target)?.target;
             const title =
-              alert && reason.evidence ? formatActivityEvent(reason.evidence) : formatActivityEvent(reason.code);
+              alert && reason.evidence
+                ? formatActivityEvent(reason.evidence)
+                : image && reasons.length > 1
+                  ? 'Image updates'
+                  : formatActivityEvent(reason.code);
             return (
               <DetailSection
-                key={reason.code}
+                key={reason.code + (reason.target ?? '')}
                 title={title}
                 icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
-                actions={alert && reason.evidence ? <Reason code={reason.code} /> : undefined}>
-                {reason.evidence && !alert && (
-                  <div className="min-w-0">
-                    <p className="mb-1 text-xs text-muted-foreground">
-                      {image ? 'Image digest' : commit ? 'Commit' : 'Evidence'}
-                    </p>
-                    <CopyToClipboard
-                      textToCopy={reason.evidence}
-                      textClassName="font-mono text-xs"
-                      groupClassName="justify-between [&_button]:visible"
-                    />
-                  </div>
-                )}
-                {(reason.observedAt || reason.occurrences > 1) && (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                    <Clock3 aria-hidden="true" className="size-3.5" />
-                    {reason.observedAt && (
-                      <>
-                        {reason.occurrences > 1 ? 'First observed' : 'Observed'}
-                        <Timestamp value={reason.observedAt} formatDateTime={format} className="text-xs text-inherit" />
-                      </>
+                actions={
+                  alert && reason.evidence ? (
+                    <Reason code={reason.code} />
+                  ) : image && reasons.length > 1 ? (
+                    <span className="text-xs text-muted-foreground tabular-nums">{reasons.length} images</span>
+                  ) : undefined
+                }>
+                {image || commit ? (
+                  <UpdateReasons reasons={reasons} />
+                ) : (
+                  <>
+                    {reason.evidence && !alert && (
+                      <div className="min-w-0">
+                        <p className="mb-1 text-xs text-muted-foreground">Evidence</p>
+                        <CopyToClipboard
+                          textToCopy={reason.evidence}
+                          textClassName="font-mono text-xs"
+                          groupClassName="justify-between [&_button]:visible"
+                        />
+                      </div>
                     )}
-                    {reason.occurrences > 1 && (
-                      <span>
-                        {reason.observedAt && '· '}
-                        {reason.occurrences} observations
-                      </span>
-                    )}
-                  </div>
+                    <Observed reason={reason} />
+                  </>
                 )}
                 {target &&
                   (backup ? (
-                    <Button asChild variant="outline" size="sm">
+                    <Button asChild variant="outline" size="sm" className="font-normal">
                       <Link to={'/backup-policies/edit/' + row.id + '?runId=' + target + '#runs'}>
                         Open backup run <ArrowUpRight aria-hidden="true" />
                       </Link>
                     </Button>
                   ) : (
-                    <Button type="button" variant="outline" size="sm" onClick={() => openAlert(target)}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="font-normal"
+                      onClick={() => openAlert(target)}>
                       Open alert <ChevronRight aria-hidden="true" />
                     </Button>
                   ))}
@@ -183,9 +278,6 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
             );
           })}
         </div>
-        <SheetFooter className="shrink-0 border-t bg-muted/15 text-sm">
-          {owner(row, 'Open ' + formatActivityEvent(row.kind).toLowerCase())}
-        </SheetFooter>
       </SheetContent>
     </Sheet>
   );
@@ -332,12 +424,12 @@ function FleetSummary({ data, measures, tags }: { data: DashboardFleetPage; meas
     const content = (
       <>
         <span className="dashboard-measure-icon" data-measure={m}>
-          <Icon className="size-5 shrink-0" />
+          <Icon className="size-4 shrink-0" />
         </span>
         <span className="dashboard-measure-reading">
           <span className="dashboard-measure-label">{label}</span>
           <span className="dashboard-measure-figures">
-            <strong className="dashboard-measure-value tabular-nums">
+            <strong className="dashboard-measure-value font-medium tabular-nums">
               {m === 'Platforms'
                 ? online.toLocaleString() + ' / ' + totalPlatforms.toLocaleString()
                 : m === 'Alerts'
@@ -373,7 +465,7 @@ function FleetSummary({ data, measures, tags }: { data: DashboardFleetPage; meas
                   <Drill key={k} title={kindLabel(k)} query={{ read: 'Members', kinds: k, tags }}>
                     <Icon aria-hidden="true" className="text-muted-foreground" />
                     {kindLabel(k)}
-                    <strong className="ms-auto tabular-nums">
+                    <strong className="ms-auto font-medium tabular-nums">
                       {sum(workloads.filter((g) => g.kind === k)).toLocaleString()}
                     </strong>
                     <ChevronRight />
@@ -443,7 +535,7 @@ function ResourceStateDonut({
         ))}
       </div>
       <div className="flex max-w-[63%] flex-col items-center text-center">
-        <strong className="text-lg font-semibold leading-none tabular-nums">{total.toLocaleString()}</strong>
+        <strong className="text-lg font-medium leading-none tabular-nums">{total.toLocaleString()}</strong>
         <span className="mt-1 text-3xs leading-tight text-muted-foreground">{label}</span>
       </div>
     </div>
@@ -532,7 +624,7 @@ export function FleetTile({
               title={g.state + ' · ' + kindLabel(kind)}
               query={{ ...query, read: 'Members', state: g.state }}>
               <StateIndicator decorative kind={statusKind} value={g.state} />
-              {g.state} <strong className="ms-auto tabular-nums">{g.count.toLocaleString()}</strong>{' '}
+              {g.state} <strong className="ms-auto font-medium tabular-nums">{g.count.toLocaleString()}</strong>{' '}
               <span className="dashboard-state-share">
                 {new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(
                   g.count / total,

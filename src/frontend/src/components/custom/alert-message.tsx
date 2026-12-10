@@ -13,6 +13,7 @@ interface AlertMessageProps {
   onDismiss?: () => void;
   className?: string;
   action?: ReactNode;
+  defaultExpanded?: boolean;
 }
 
 export const AlertMessage = ({
@@ -24,9 +25,10 @@ export const AlertMessage = ({
   className,
   date,
   action,
+  defaultExpanded = false,
 }: AlertMessageProps): JSX.Element | null => {
   const [dismissed, setDismissed] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
 
   if (dismissed) return null;
 

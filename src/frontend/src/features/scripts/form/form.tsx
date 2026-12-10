@@ -22,7 +22,6 @@ import { ResourceSelectorField } from '@/components/custom/common';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { configureScriptEditor, MonacoEditor } from '@/lib/monaco';
@@ -34,6 +33,7 @@ import { useParams, useSearchParams } from 'react-router';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { LicensedFeatureLabel } from '@/components/custom/license-feature-indicator';
+import { DescribedSelect } from '@/components/custom/described-select';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 
 type ScriptFormValue = Omit<ScriptInput, 'runAsActorId'> & {
@@ -333,7 +333,7 @@ export function ScriptForm({
                 },
                 render: (value, set) => (
                   <div className="flex flex-col gap-2">
-                    <Select
+                    <DescribedSelect
                       value={value?.kind ?? 'Core'}
                       disabled={disabled}
                       onValueChange={(kind) =>
@@ -343,38 +343,22 @@ export function ScriptForm({
                               ? { kind: 'Agent', agentId: '' }
                               : { kind: kind === 'Automatic' ? 'Automatic' : 'Core' },
                         })
-                      }>
-                      <SelectTrigger aria-label="Run on" className="w-full max-w-lg">
-                        <SelectValue>
-                          <LicensedFeatureLabel
-                            requiredLicense={
-                              value?.kind === 'Automatic' && !automatedOperationsEnabled ? 'Team' : undefined
-                            }>
-                            {executorOptions.find((option) => option.value === (value?.kind ?? 'Core'))?.label}
-                          </LicensedFeatureLabel>
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {executorOptions.map((option) => (
-                          <SelectItem
-                            key={option.value}
-                            value={option.value}
-                            textValue={option.label}
-                            disabled={option.value === 'Automatic' && !automatedOperationsEnabled}>
-                            <div className="flex w-full min-w-0 flex-col">
-                              <LicensedFeatureLabel
-                                className="font-medium"
-                                requiredLicense={
-                                  option.value === 'Automatic' && !automatedOperationsEnabled ? 'Team' : undefined
-                                }>
-                                {option.label}
-                              </LicensedFeatureLabel>
-                              <span className="text-xs text-muted-foreground">{option.description}</span>
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      }
+                      options={executorOptions.map((option) => {
+                        const locked = option.value === 'Automatic' && !automatedOperationsEnabled;
+                        return {
+                          ...option,
+                          disabled: locked,
+                          label: (
+                            <LicensedFeatureLabel requiredLicense={locked ? 'Team' : undefined}>
+                              {option.label}
+                            </LicensedFeatureLabel>
+                          ),
+                        };
+                      })}
+                      aria-label="Run on"
+                      className="w-full max-w-lg"
+                    />
                     {value?.kind === 'Automatic' && !automatedOperationsEnabled && (
                       <p className="text-sm text-muted-foreground">
                         Automatic requires Team. Choose Core or a specific agent to run this script.

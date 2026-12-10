@@ -73,6 +73,8 @@ impl StaticInfo {
                 containers_paused: 0,
                 containers_stopped: 0,
                 api_version: "1.49".into(),
+                security: Default::default(),
+                host_updates: None,
                 minimum_api_version: "1.41".into(),
                 agent_version: Some("test-agent".into()),
                 swarm: None,
@@ -243,6 +245,7 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
         registries: Arc::new(
             citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone()),
         ),
+        security: Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),
         platform_metadata: Arc::new(
             citadel_adapters::persistence::postgres::platforms::PostgresPlatformMetadataRepository::new(
                 pool.clone(),
@@ -953,6 +956,7 @@ async fn harness(inventory: StaticInfo) -> TestHarness {
         registries: Arc::new(
             citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone()),
         ),
+        security: Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),
         platform_metadata: Arc::new(
             citadel_adapters::persistence::postgres::platforms::PostgresPlatformMetadataRepository::new(
                 pool.clone(),

@@ -3655,3 +3655,232 @@ CREATE INDEX ix_swarmtasks_running_service ON swarmtaskprojections (platformid, 
     WHERE NOT isstale AND lower(state) = 'running' AND lower(desiredstate) = 'running';
 
 ALTER TABLE userpreferences ALTER COLUMN radius SET DEFAULT 'Small';
+
+ALTER TABLE platforms
+    ADD COLUMN workloadpolicy jsonb NOT NULL DEFAULT '{"mode":"Evaluate","protections":["Privileged","EngineControlMount","HostNamespaces","HostDevices","HostStorage","AdditionalCapabilities","ConfinementOverride","NoNewPrivileges","UnsafeSysctls"],"restrictLimits":false}'::jsonb,
+    ADD COLUMN policyrevision bigint NOT NULL DEFAULT 0,
+    ADD COLUMN policychangedat timestamptz,
+    ADD COLUMN policychangedby uuid;
+ALTER TABLE platforms ALTER COLUMN workloadpolicy SET DEFAULT '{"mode":"Enforced","protections":["Privileged","EngineControlMount","HostNamespaces","HostDevices","HostStorage","AdditionalCapabilities","ConfinementOverride","NoNewPrivileges","UnsafeSysctls"],"restrictLimits":false}'::jsonb;
+
+CREATE TABLE workloadassessments (
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    deploymentid uuid UNIQUE REFERENCES deployments(id) ON DELETE CASCADE,
+    stackid uuid UNIQUE REFERENCES stacks(id) ON DELETE CASCADE,
+    swarmserviceid uuid UNIQUE REFERENCES swarmservices(id) ON DELETE CASCADE,
+    policyrevision bigint NOT NULL,
+    evaluatedat timestamptz NOT NULL,
+    findings text[] NOT NULL CHECK (cardinality(findings) <= 64),
+    CHECK (num_nonnulls(deploymentid, stackid, swarmserviceid) = 1)
+);
+CREATE INDEX ix_workloadassessments_platform ON workloadassessments(platformid);
+ALTER TABLE swarmnoderuntimeprojectionstates ADD COLUMN hostupdates jsonb;
+
+CREATE TABLE workloadlimitexceptions (
+    id uuid PRIMARY KEY,
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    deploymentid uuid REFERENCES deployments(id) ON DELETE CASCADE,
+    stackid uuid REFERENCES stacks(id) ON DELETE CASCADE,
+    swarmserviceid uuid REFERENCES swarmservices(id) ON DELETE CASCADE,
+    servicename text,
+    metric text NOT NULL CHECK (metric IN ('Cpu','Memory')),
+    maximum bigint NOT NULL CHECK (maximum > 0),
+    principalid uuid REFERENCES actors(id) ON DELETE CASCADE,
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+    createdby uuid NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now(),
+    expiresat timestamptz,
+    revokedat timestamptz,
+    CHECK (num_nonnulls(deploymentid, stackid, swarmserviceid) = 1),
+    CHECK ((stackid IS NULL) = (servicename IS NULL))
+);
+CREATE INDEX ix_workloadlimitexceptions_target ON workloadlimitexceptions
+    (platformid, (COALESCE(deploymentid, stackid, swarmserviceid)), createdat DESC);
+
+-- Only hosts with a successful PackageKit observation have an evaluation deadline.
+CREATE TABLE hostupdatealertstates (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    nodeid text NOT NULL,
+    queriedat timestamptz NOT NULL,
+    refreshedat timestamptz NOT NULL,
+    securitycount bigint CHECK (securitycount >= 0),
+    dueat timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (platformid, nodeid)
+);
+CREATE INDEX ix_hostupdatealertstates_due ON hostupdatealertstates(dueat, id);
+
+INSERT INTO alertrules(id,name,type,severity,status,createdbyactorid,limitedto,quiethours,createdat)
+VALUES
+('019d0000-0001-7000-8001-000000000027', 'Host security updates available', 'PlatformHostSecurityUpdatesAvailable', 'Warning', 'Enabled', '00000000-0000-0000-0000-000000000001', '[]', '[]', TIMESTAMPTZ '2026-01-01T00:00:00Z'),
+('019d0000-0001-7000-8001-000000000028', 'Host update checks stale', 'PlatformHostUpdateChecksStale', 'Warning', 'Disabled', '00000000-0000-0000-0000-000000000001', '[]', '[]', TIMESTAMPTZ '2026-01-01T00:00:00Z');
+
+ALTER TABLE platforms ADD COLUMN policyreviewkey uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE workloadassessments ADD COLUMN hostrequests jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE workloadlimitexceptions
+    DROP CONSTRAINT workloadlimitexceptions_metric_check,
+    ALTER COLUMN maximum DROP NOT NULL,
+    ADD COLUMN hostrequest jsonb,
+    ADD CHECK (
+        (metric IN ('Cpu','Memory') AND maximum IS NOT NULL AND hostrequest IS NULL)
+        OR (metric IN ('HostNetwork','HostDevice') AND maximum IS NULL AND hostrequest IS NOT NULL)
+    );
+
+ALTER TABLE workloadassessments ADD COLUMN complete boolean NOT NULL DEFAULT true;
+UPDATE workloadassessments SET complete=false WHERE stackid IS NOT NULL;
+ALTER TABLE stacks ADD COLUMN lastappliedcontainers text[] NOT NULL DEFAULT '{}';
+
+UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}',(workloadpolicy->'protections')-'NoNewPrivileges')
+WHERE platformdescriptor->>'$type'='DockerSwarm' AND policyrevision=0 AND workloadpolicy->>'mode'='Evaluate';
+
+CREATE FUNCTION retained_host_updates(previous jsonb, incoming jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE
+        WHEN previous->>'queriedAt' IS NULL THEN incoming
+        WHEN (incoming->>'queriedAt')::timestamptz < (previous->>'queriedAt')::timestamptz THEN previous
+        WHEN incoming->>'queriedAt' IS NULL OR (incoming->>'unavailable')::boolean THEN
+            previous || jsonb_build_object('checking', COALESCE((incoming->>'checking')::boolean,false),
+                'unavailable',COALESCE((incoming->>'unavailable')::boolean,true))
+        ELSE incoming END
+$$;
+
+ALTER TABLE workloadlimitexceptions
+    DROP CONSTRAINT workloadlimitexceptions_check2,
+    ADD CONSTRAINT workloadlimitexceptions_metric_evidence CHECK (
+        (metric IN ('Cpu','Memory') AND maximum IS NOT NULL AND hostrequest IS NULL)
+        OR (metric IN ('HostNetwork','HostDevice','HostPath') AND maximum IS NULL AND hostrequest IS NOT NULL)
+    );
+
+CREATE TABLE containerpolicyfindings (
+    containerid uuid PRIMARY KEY REFERENCES containers(id) ON DELETE CASCADE,
+    dockercontainerid text NOT NULL,
+    platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
+    deploymentid uuid REFERENCES deployments(id) ON DELETE CASCADE,
+    stackid uuid REFERENCES stacks(id) ON DELETE CASCADE,
+    operationid uuid NOT NULL,
+    policyrevision bigint NOT NULL,
+    evaluatedat timestamptz NOT NULL,
+    findings text[] NOT NULL CHECK (cardinality(findings) <= 64),
+    CHECK (num_nonnulls(deploymentid, stackid) = 1)
+);
+CREATE INDEX ix_containerpolicyfindings_platform ON containerpolicyfindings(platformid);
+
+ALTER TABLE workloadassessments ADD COLUMN findingservices jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE stacks ADD COLUMN applyfindings text[] NOT NULL DEFAULT '{}' CHECK (cardinality(applyfindings) <= 64);
+
+ALTER TABLE deployments ADD COLUMN applyfindings jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE UNIQUE INDEX ux_activityevents_policy_evaluation
+ON activityevents(resourceid,eventtype,((info::jsonb)->>'operation_id'))
+WHERE eventtype IN ('DeploymentPolicyEvaluated','StackPolicyEvaluated');
+
+ALTER TABLE stacks ADD COLUMN stateoperationid uuid;
+ALTER TABLE stacks ADD COLUMN appliedservicemounts jsonb NOT NULL DEFAULT '[]';
+
+ALTER TABLE stacks ADD COLUMN lastappliedgitcommitsha text;
+
+-- A recorded applied definition identifies the source of a completed full Apply.
+UPDATE stacks s
+SET lastappliedgitcommitsha = COALESCE(r.source->>'ResolvedCommitSha', r.source->>'resolvedCommitSha')
+FROM stackreleases r
+WHERE s.currentstackreleaseid = r.id
+  AND s.healthappliedplatformid = r.platformid
+  AND s.healthappliedspec IS NOT NULL
+  AND s.stacksource = 'Git';
+
+-- The requested Stack state command, kept with stateoperationid for recovery and Activity.
+ALTER TABLE stacks ADD COLUMN stateaction text
+    CHECK (stateaction IN ('Start','Stop','Pause','Resume','Restart'));
+
+-- Revision materialized for this webhook attempt; the incoming SHA is optional.
+ALTER TABLE stackwebhookdeployqueue ADD COLUMN resolvedcommitsha text;
+
+-- A replacement holds its new namespace alongside the deployed one until it finishes.
+ALTER TABLE stackswarmnamespacereservations
+    DROP CONSTRAINT pk_stackswarmnamespacereservations,
+    ADD PRIMARY KEY USING INDEX ix_stackswarmnamespacereservations_platform_namespace,
+    ADD COLUMN applyingreleaseid uuid,
+    ADD COLUMN importedownerid uuid,
+    ADD COLUMN importedcontainers text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN verifiednetworks text[] NOT NULL DEFAULT '{}';
+CREATE INDEX ix_stack_project_reservations_stack ON stackswarmnamespacereservations (stackid);
+
+-- Older Compose imports only linked container inventory. Preserve an unambiguous
+-- project before a failed replacement can remove its last attached container.
+INSERT INTO stackswarmnamespacereservations(stackid, platformid, namespace, createdat)
+SELECT DISTINCT c.stackid, c.platformid, c.stack, now()
+FROM containers c
+WHERE c.stackid IS NOT NULL AND c.stack IS NOT NULL AND NOT c.isswarmtask AND NOT c.issystem
+  AND NOT EXISTS (SELECT 1 FROM stackswarmnamespacereservations r WHERE r.stackid=c.stackid)
+  AND NOT EXISTS (SELECT 1 FROM containers other WHERE other.stackid=c.stackid
+      AND other.stack IS NOT NULL AND NOT other.isswarmtask
+      AND (other.platformid,other.stack)<>(c.platformid,c.stack))
+  AND NOT EXISTS (SELECT 1 FROM containers other WHERE other.platformid=c.platformid
+      AND other.stack=c.stack AND NOT other.isswarmtask AND other.stackid IS DISTINCT FROM c.stackid)
+ON CONFLICT(platformid,namespace) DO NOTHING;
+
+ALTER TABLE stackwebhookdeployqueue ADD COLUMN comparepaths boolean NOT NULL DEFAULT false;
+
+-- Freeze the Docker identities linked at upgrade time. Runtime can then
+-- verify an imported workload's former owner even after inventory refreshes.
+ALTER TABLE stackswarmnamespacereservations
+    ADD COLUMN importedservices text[] NOT NULL DEFAULT '{}';
+
+UPDATE stackswarmnamespacereservations r
+SET importedcontainers = ARRAY(
+    SELECT c.dockercontainerid FROM containers c
+    WHERE c.platformid=r.platformid AND c.stack=r.namespace AND c.stackid=r.stackid
+      AND c.deploymentid IS NULL AND NOT c.isswarmtask AND NOT c.issystem
+    ORDER BY c.dockercontainerid)
+WHERE cardinality(r.importedcontainers)=0 AND r.importedownerid IS NULL;
+
+UPDATE stackswarmnamespacereservations r
+SET importedservices = ARRAY(
+    SELECT s.dockerserviceid FROM swarmserviceprojections s
+    WHERE s.platformid=r.platformid AND s.dockerstacknamespace=r.namespace
+      AND s.stackid=r.stackid AND s.swarmserviceid IS NULL
+      AND s.ownership='CitadelStack' AND NOT s.isstale
+    ORDER BY s.dockerserviceid);
+
+-- An unavailable Swarm manager retains the last service-to-Stack association.
+-- These IDs are candidates only. Runtime verifies live IDs, namespace and ownership.
+UPDATE stackswarmnamespacereservations r
+SET importedservices = ARRAY(
+    SELECT DISTINCT service_id FROM (
+        SELECT unnest(r.importedservices) AS service_id
+        UNION ALL
+        SELECT s.dockerserviceid FROM swarmserviceprojections s
+        WHERE s.platformid=r.platformid AND s.dockerstacknamespace=r.namespace
+          AND s.stackid=r.stackid AND s.swarmserviceid IS NULL AND s.ownership='CitadelStack'
+    ) candidates ORDER BY service_id)
+WHERE EXISTS (SELECT 1 FROM swarmserviceprojections s
+    WHERE s.platformid=r.platformid AND s.dockerstacknamespace=r.namespace AND s.stackid=r.stackid
+      AND s.swarmserviceid IS NULL AND s.ownership='CitadelStack'
+      AND NOT (s.dockerserviceid=ANY(r.importedservices)));
+
+-- Older imports could store only the display name in Citadel and the actual
+-- Docker project in the reservation. Repair the active and applied specs only when that
+-- reservation proves a unique deployed identity on the same platform.
+WITH repaired AS (
+    UPDATE stackreleases release
+    SET spec = jsonb_set(release.spec - 'projectName', '{ProjectName}', to_jsonb(r.namespace))
+    FROM stacks s
+    JOIN stackswarmnamespacereservations r ON r.stackid = s.id
+    WHERE release.id = s.currentstackreleaseid AND release.stackid = s.id
+      AND r.platformid = release.platformid AND r.applyingreleaseid IS NULL
+      AND jsonb_typeof(release.spec) = 'object'
+      AND r.namespace COLLATE "C" ~ '^[a-z0-9][a-z0-9_-]{0,62}$'
+      AND COALESCE(release.spec->>'ProjectName', release.spec->>'projectName') IS NULL
+      AND r.namespace <> COALESCE(NULLIF(trim(both '-' from regexp_replace(
+          lower(s.name COLLATE "C"), '[^a-z0-9_-]', '-', 'g')), ''), 'stack-' || replace(s.id::text, '-', ''))
+      AND NOT EXISTS (SELECT 1 FROM stackswarmnamespacereservations other
+          WHERE other.stackid = s.id AND (other.platformid, other.namespace) <> (r.platformid, r.namespace))
+    RETURNING release.stackid, release.platformid, r.namespace
+)
+UPDATE stacks s
+SET healthappliedspec = jsonb_set(s.healthappliedspec - 'projectName', '{ProjectName}', to_jsonb(repaired.namespace))
+FROM repaired
+WHERE s.id = repaired.stackid AND s.healthappliedplatformid = repaired.platformid
+  AND jsonb_typeof(s.healthappliedspec) = 'object'
+  AND COALESCE(s.healthappliedspec->>'ProjectName', s.healthappliedspec->>'projectName') IS NULL;

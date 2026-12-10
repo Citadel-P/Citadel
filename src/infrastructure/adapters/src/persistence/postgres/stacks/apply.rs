@@ -42,8 +42,24 @@ impl PostgresStackRepository {
                 },
             )
             .await?;
+            let platforms: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT p.id FROM platforms p WHERE p.id IN (
+                SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.stackid=s.id
+                WHERE s.id=$1 AND (r.id=s.currentstackreleaseid OR r.id=$2))
+                ORDER BY p.id FOR SHARE",
+            )
+            .bind(id)
+            .bind(rollback_release_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
             let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
+            if !platforms.contains(&row.try_get::<Uuid, _>("platformid").map_err(storage)?) {
+                return Err(StackError::Conflict(
+                    "The Stack Platform changed before Apply. Retry the operation.".into(),
+                ));
+            }
             ensure_idle(&row)?;
             if options
                 .expected_version
@@ -69,9 +85,25 @@ impl PostgresStackRepository {
                 if rollback_release_id.is_some() {
                     return Err(StackError::NotFound);
                 }
-                webhooks::claim(&mut tx, job_id, id, current_release, &spec).await?;
+                let applied_commit: Option<String> =
+                    row.try_get("lastappliedgitcommitsha").map_err(storage)?;
+                let applied_matches = webhooks::matches_applied(
+                    &row,
+                    &citadel_stacks::stack_webhook_fingerprint(&spec)?,
+                )?;
+                webhooks::claim(
+                    &mut tx,
+                    job_id,
+                    id,
+                    current_release,
+                    &spec,
+                    applied_commit.as_deref().filter(|_| applied_matches),
+                    options.source_commit.as_deref(),
+                )
+                .await?;
             }
-            let mut platform_id: Uuid = row.try_get("platformid").map_err(storage)?;
+            let current_platform: Uuid = row.try_get("platformid").map_err(storage)?;
+            let mut platform_id = current_platform;
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
             let status = row
@@ -88,11 +120,45 @@ impl PostgresStackRepository {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
-                spec = StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                if !platforms.contains(&platform_id) {
+                    return Err(StackError::Conflict(
+                        "The rollback Platform changed before Apply. Retry the operation.".into(),
+                    ));
+                }
+                let mut restored =
+                    StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                if restored.common().project_name.is_none() {
+                    // Implicit historical releases belong to the deployed project, even after Rename.
+                    restored.common_mut().project_name = sqlx::query_scalar(
+                        "SELECT namespace FROM stackswarmnamespacereservations
+                         WHERE stackid=$1 AND platformid=$2 AND applyingreleaseid IS NULL",
+                    )
+                    .bind(id)
+                    .bind(platform_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                }
+                if restored != spec || platform_id != current_platform {
+                    crate::persistence::postgres::platforms::security::clear_host_requests(
+                        &mut tx,
+                        citadel_primitives::ResourceType::Stack,
+                        id,
+                    )
+                    .await
+                    .map_err(storage)?;
+                }
+                spec = restored;
                 "Rollback"
             } else {
                 "Apply"
             };
+            options
+                .caller
+                .filter(|caller| caller.actor() == actor)
+                .unwrap_or_else(|| actor.into())
+                .authorize_commands(&spec)?;
+            authorize_host_commands(&mut tx, actor, administrator, &spec).await?;
             if rollback_release_id.is_some() || create_next {
                 // The preserved snapshot is the deployed definition. The edited
                 // row must never become a healthy historical release itself.
@@ -121,6 +187,21 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
+            if release_id != current_release && rollback_release_id.is_none() {
+                sqlx::query(
+                    "UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$3
+                     WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$4
+                       AND (status IN ('Queued','Checking') OR id=$5)",
+                )
+                .bind(id)
+                .bind(current_release)
+                .bind(release_id)
+                .bind(citadel_stacks::stack_webhook_fingerprint(&spec)?)
+                .bind(webhook_job_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            }
             let platform = sqlx::query("SELECT platformdescriptor FROM platforms WHERE id=$1")
                 .bind(platform_id)
                 .fetch_one(&mut *tx)
@@ -144,10 +225,23 @@ impl PostgresStackRepository {
                     id,
                 )
             });
-            if platform_type == citadel_platforms::PlatformKind::DockerSwarm {
-                sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now()) ON CONFLICT(stackid) DO UPDATE SET platformid=EXCLUDED.platformid,namespace=EXCLUDED.namespace")
-                    .bind(id).bind(platform_id).bind(&project_name)
-                    .execute(&mut *tx).await.map_err(database_error)?;
+            ensure_project_identity(&mut tx, id, platform_id, &project_name).await?;
+            // Imported projects can predate namespace reservations. Their inventory
+            // still owns the project. The unique key serializes new claims and imports.
+            let foreign_owner: bool = sqlx::query_scalar("SELECT EXISTS(
+                SELECT 1 FROM containers WHERE platformid=$1 AND stack=$2 AND stackid<>$3 AND NOT isswarmtask
+                UNION ALL SELECT 1 FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 AND stackid<>$3)")
+                .bind(platform_id).bind(&project_name).bind(id).fetch_one(&mut *tx).await.map_err(storage)?;
+            if foreign_owner {
+                return Err(StackError::ProjectInUse);
+            }
+            let reserved = sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat,applyingreleaseid)
+                VALUES($1,$2,$3,now(),$4) ON CONFLICT(platformid,namespace) DO UPDATE SET stackid=EXCLUDED.stackid
+                WHERE stackswarmnamespacereservations.stackid=EXCLUDED.stackid")
+                .bind(id).bind(platform_id).bind(&project_name).bind(release_id)
+                .execute(&mut *tx).await.map_err(database_error)?;
+            if reserved.rows_affected() != 1 {
+                return Err(StackError::ProjectInUse);
             }
             if !options.service_names.is_empty() {
                 if platform_type != citadel_platforms::PlatformKind::Docker
@@ -172,8 +266,16 @@ impl PostgresStackRepository {
                 options.service_names.sort_unstable();
                 options.service_names.dedup();
             }
+            // Rollback can change the platform without passing through the Stack edit path.
+            if platform_id != current_platform {
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
             let now = Utc::now().timestamp();
-            sqlx::query("UPDATE stacks SET healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,rowversion=rowversion+1 WHERE id=$1")
+            sqlx::query("UPDATE stacks SET applyfindings='{}',healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(now).bind(actor.value()).bind(&options.service_names).execute(&mut *tx).await.map_err(storage)?;
             let claim = StackOperationClaim {
                 stack_id: id,
@@ -224,12 +326,12 @@ impl PostgresStackRepository {
         result: &'a StackRuntimeResult,
         bindings: &'a [ResourceBindingSnapshot],
         source: Option<&'a StackReleaseSource>,
-        container_ids: Option<&'a [String]>,
+        container_ids: Option<&'a citadel_stacks::AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let source = source.filter(|_| claim.service_names.is_empty());
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,r.spec,r.version FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,s.applyfindings,r.spec,r.version FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
                 .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(row) = row else {
                 // A committed completion can be retried after its acknowledgement
@@ -272,6 +374,9 @@ impl PostgresStackRepository {
             } else {
                 None
             };
+            let applied_git_commit = source
+                .filter(|source| source.source_type == StackSource::Git)
+                .map(|source| source.resolved_commit_sha.as_str());
             let source = source
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
@@ -285,15 +390,50 @@ impl PostgresStackRepository {
             }
             sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,applyservices='{}',stackupdatestate=COALESCE($3::json,stackupdatestate),rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing'")
                 .bind(claim.stack_id).bind(claim.release_id).bind(update_state).execute(&mut *tx).await.map_err(storage)?;
+            if result.status == StackReleaseStatus::Healthy {
+                sqlx::query("DELETE FROM stackswarmnamespacereservations WHERE stackid=$1 AND (platformid,namespace)<>($2,$3)")
+                    .bind(claim.stack_id).bind(claim.platform_id).bind(&claim.project_name)
+                    .execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query("UPDATE stackswarmnamespacereservations SET applyingreleaseid=NULL WHERE stackid=$1 AND applyingreleaseid=$2")
+                    .bind(claim.stack_id).bind(claim.release_id).execute(&mut *tx).await.map_err(storage)?;
+            } else {
+                release_pending_namespace(&mut tx, claim).await?;
+            }
             // Only an acknowledged full Apply establishes effective membership. A
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3 WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6 WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(claim.spec.to_storage_value()?)
                 .bind(claim.platform_id)
+                .bind(container_ids.map(|c| c.applied.as_slice()))
+                .bind(container_ids.map(|c| sqlx::types::Json(&c.service_mounts)))
+                .bind(applied_git_commit)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+                if let Some(commit) = applied_git_commit {
+                    sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$3 AND lower(COALESCE(resolvedcommitsha,CASE WHEN NOT comparepaths THEN dispatchedcommitsha END))=lower($4) AND status='Queued' AND attempts>0")
+                        .bind(claim.stack_id).bind(claim.release_id)
+                        .bind(citadel_stacks::stack_webhook_fingerprint(&claim.spec)?).bind(commit)
+                        .execute(&mut *tx).await.map_err(storage)?;
+                }
+            }
+            if !claim.service_names.is_empty()
+                && result.status == StackReleaseStatus::Healthy
+                && let Some(ids) = container_ids
+            {
+                // A scoped apply can renew evidence for its own services only.
+                sqlx::query(
+                    "UPDATE stacks SET lastappliedcontainers=ARRAY(
+                    SELECT id FROM unnest(lastappliedcontainers) id WHERE id=ANY($2)
+                    UNION SELECT unnest($3::text[]) ORDER BY 1) WHERE id=$1",
+                )
+                .bind(claim.stack_id)
+                .bind(&ids.observed)
+                .bind(&ids.applied)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -309,24 +449,48 @@ impl PostgresStackRepository {
                 actor,
                 row.try_get("version").map_err(storage)?,
             );
+            let action = if claim.operation == "Rollback" {
+                "rollback"
+            } else {
+                "deployment"
+            };
+            let mut findings: std::collections::BTreeSet<_> = row
+                .try_get::<Vec<String>, _>("applyfindings")
+                .map_err(storage)?
+                .into_iter()
+                .collect();
+            findings.extend(result.policy_findings());
+            let mut notices = Vec::new();
+            for notice in result.messages.iter().filter_map(|m| {
+                (m.event_type == citadel_stacks::StackApplyEventType::SystemMessage)
+                    .then_some(m.message.as_deref())
+                    .flatten()
+                    .filter(|text| citadel_platforms::security::is_admission_notice(text))
+            }) {
+                if !notices.iter().any(|known| known == notice) {
+                    notices.push(notice.to_owned());
+                }
+            }
+            let has_findings = !findings.is_empty();
+            let result = StackResultActivitySnapshot::new(
+                container_ids.map(|ids| ids.observed.clone()),
+                Some(format!("Stack {action} completed.")),
+                serde_json::to_value(bindings).ok(),
+                AdmissionMessages {
+                    warnings: findings.into_iter().collect(),
+                    notices,
+                },
+            );
             let info = if claim.operation == "Rollback" {
                 ActivityEventInfo::StackRollback {
                     old_stack: None,
                     new_stack: Some(snapshot),
-                    result: StackResultActivitySnapshot {
-                        container_ids: container_ids.map(<[String]>::to_vec),
-                        message: Some("Stack rollback completed.".to_owned()),
-                        resource_bindings: serde_json::to_value(bindings).ok(),
-                    },
+                    result,
                 }
             } else {
                 ActivityEventInfo::StackApplied {
                     stack: Some(snapshot),
-                    result: StackResultActivitySnapshot {
-                        container_ids: container_ids.map(<[String]>::to_vec),
-                        message: Some("Stack deployment completed.".to_owned()),
-                        resource_bindings: serde_json::to_value(bindings).ok(),
-                    },
+                    result,
                 }
             };
             insert_stack_activity(
@@ -336,7 +500,11 @@ impl PostgresStackRepository {
                 claim.platform_id,
                 actor,
                 info,
-                ActivityStatus::Success,
+                if has_findings {
+                    ActivityStatus::Warning
+                } else {
+                    ActivityStatus::Success
+                },
             )
             .await?;
             webhooks::settle(&mut tx, claim, None).await?;
@@ -351,25 +519,28 @@ impl PostgresStackRepository {
         actor: ActorId,
         claim: &'a StackOperationClaim,
         message: &'a str,
-        unknown: bool,
+        status: StackReleaseStatus,
+        webhook_failure: Option<&'static str>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
-            let status = if unknown { "Applying" } else { "Failed" };
-            let control = if unknown { "Processing" } else { "Idle" };
+            let keep_claim = status == StackReleaseStatus::Applying;
+            let status = status.as_str();
+            let control = if keep_claim { "Processing" } else { "Idle" };
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT s.description,s.stacksource,s.driftpolicy,r.version FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Processing' FOR NO KEY UPDATE OF s")
+            let row = sqlx::query("SELECT s.description,s.stacksource,s.driftpolicy,s.applyfindings,r.version FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Processing' FOR NO KEY UPDATE OF s")
                 .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or_else(|| StackError::Conflict("The Stack operation was superseded.".into()))?;
             let release_changed=sqlx::query("UPDATE stackreleases SET status=$3 WHERE id=$1 AND stackid=$2 AND status='Applying'").bind(claim.release_id).bind(claim.stack_id).bind(status).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             let stack_changed=sqlx::query("UPDATE stacks SET controlstate=$3,controlstartedat=CASE WHEN $4 THEN controlstartedat ELSE NULL END,controltriggeredby=CASE WHEN $4 THEN controltriggeredby ELSE NULL END,applyservices=CASE WHEN $4 THEN applyservices ELSE '{}'::text[] END,rowversion=rowversion+1 WHERE id=$1 AND currentstackreleaseid=$2 AND controlstate='Processing'")
-                .bind(claim.stack_id).bind(claim.release_id).bind(control).bind(unknown).execute(&mut *tx).await.map_err(storage)?.rows_affected();
+                .bind(claim.stack_id).bind(claim.release_id).bind(control).bind(keep_claim).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if release_changed != 1 || stack_changed != 1 {
                 return Err(StackError::Conflict(
                     "The Stack operation was superseded.".to_owned(),
                 ));
             }
-            if !unknown {
-                webhooks::settle(&mut tx, claim, Some("Stack webhook Apply failed.")).await?;
+            if !keep_claim {
+                release_pending_namespace(&mut tx, claim).await?;
+                webhooks::settle(&mut tx, claim, webhook_failure).await?;
                 let snapshot = stack_snapshot(
                     claim.stack_id,
                     &claim.name,
@@ -383,11 +554,22 @@ impl PostgresStackRepository {
                     actor,
                     row.try_get("version").map_err(storage)?,
                 );
-                let result = StackResultActivitySnapshot {
-                    container_ids: None,
-                    message: Some(message.to_owned()),
-                    resource_bindings: None,
-                };
+                let recorded = row
+                    .try_get::<Vec<String>, _>("applyfindings")
+                    .map_err(storage)?;
+                let warnings = recorded
+                    .into_iter()
+                    .filter(|finding| !message.lines().any(|line| line == finding))
+                    .collect();
+                let result = StackResultActivitySnapshot::new(
+                    None,
+                    Some(message.to_owned()),
+                    None,
+                    AdmissionMessages {
+                        warnings,
+                        notices: Vec::new(),
+                    },
+                );
                 let info = if claim.operation == "Rollback" {
                     ActivityEventInfo::StackRollback {
                         old_stack: None,
@@ -435,4 +617,19 @@ impl PostgresStackRepository {
                 }).collect()
         })
     }
+}
+
+async fn release_pending_namespace(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StackOperationClaim,
+) -> Result<(), StackError> {
+    sqlx::query(
+        "DELETE FROM stackswarmnamespacereservations WHERE stackid=$1 AND applyingreleaseid=$2",
+    )
+    .bind(claim.stack_id)
+    .bind(claim.release_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(())
 }

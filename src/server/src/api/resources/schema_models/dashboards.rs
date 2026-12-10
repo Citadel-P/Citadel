@@ -241,7 +241,14 @@ pub code: String,
     pub occurrences:i64,
 pub target: Option<Uuid>,
 pub observed_at: Option<String>,
+/// The newer value that raised the reason, such as an available image digest or remote commit.
 pub evidence: Option<String>,
+/// The value currently deployed, such as the running image digest or current commit.
+pub current_evidence: Option<String>,
+/// The image reference that an image update concerns.
+pub image: Option<String>,
+/// The Stack service that uses the image.
+pub service: Option<String>,
 }}
 schema_model! { domain::FleetRow => #[derive(serde::Serialize,utoipa::ToSchema)] #[serde(rename_all="camelCase")] #[schema(as=DashboardFleetRow)] pub struct DashboardFleetRowSchema {
 pub kind: String,

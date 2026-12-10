@@ -30,6 +30,7 @@ message ContainerMessage {
     bool mountsObserved = 21;
     // Missing on older Agents. Summary only; commands/output require Inspect.
     ContainerHealthObservation healthObservation = 22;
+    repeated string networkIds = 23;
 }
 
 message ContainerHealthObservation {
@@ -92,6 +93,9 @@ message InspectContainerResponse {
     ContainerConfig config = 24;
     NetworkSettings networkSettings = 25;
     bool healthMetadataObserved = 26;
+    bool admission_evaluated = 27;
+    optional bool terminal_requires_administrator = 29;
+    repeated string admission_findings = 28;
 }
 
 message NetworkSettings {
@@ -517,7 +521,21 @@ message PlatformInfoResponse {
     optional int64 volumeUsedBytes = 19;
     string apiVersion = 20;
     string minimumApiVersion = 21;
+    DockerSecurityInfo security = 22;
+    HostUpdatesObservation host_updates = 23;
 }
+
+message DockerSecurityInfo {
+    optional string kernel_version = 1;
+    optional string cgroup_version = 2;
+    optional string cgroup_driver = 3;
+    optional bool cpu_cfs_quota = 4;
+    optional bool memory_limit = 5;
+    ReportedNames security_options = 6;
+    ReportedNames authorization_plugins = 7;
+}
+
+message ReportedNames { repeated string names = 1; }
 
 message SwarmInfoMessage {
     string nodeID = 1;
@@ -551,4 +569,22 @@ message PlatformStatMessage {
     optional int64 diskUsedBytes = 9;
     optional int64 diskTotalBytes = 10;
     optional double diskUsage = 11;
+}
+
+
+message HostUpdatesObservation {
+    bool checking = 1;
+    bool unavailable = 2;
+    optional int64 queried_at = 3;
+    optional int64 refreshed_at = 4;
+    uint32 total = 5;
+    repeated HostPackageInfo packages = 6;
+    optional uint32 security_count = 7;
+}
+
+message HostPackageInfo {
+    string name = 1;
+    string version = 2;
+    string architecture = 3;
+    optional string classification = 4;
 }

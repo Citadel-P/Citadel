@@ -1,4 +1,5 @@
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
+import { hostUpdateStatus } from './host-updates';
 import { Timestamp } from '@/components/custom/timestamp';
 import { SwarmNodeAgentCoverage } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -179,6 +180,10 @@ export const SwarmNodeAgentCoveragePanel = ({
               <span className="text-muted-foreground">{node.role}</span>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-muted-foreground">
+              <span>
+                Host updates ·{' '}
+                {hostUpdateStatus(node.hostUpdates, node.dockerReachable && !node.projectionStale && node.compatible)}
+              </span>
               <span>{node.architecture}</span>
               <span>{node.dataSource === 'ManagerConnector' ? 'Manager connector' : node.agentConnectionState}</span>
               {node.reasons.length > 0 && (

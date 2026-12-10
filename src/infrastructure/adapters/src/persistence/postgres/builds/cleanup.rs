@@ -38,8 +38,14 @@ impl BuildCleanupStore for PostgresBuildRepository {
             )
             .await
             .map_err(storage)?;
-            let authorized: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN actors a ON a.id=u.actorid WHERE a.id=$1 AND a.isenabled AND a.type='User' AND EXISTS(SELECT 1 FROM actorroles ar WHERE ar.roleid=$2 AND (ar.actorid=a.id OR EXISTS(SELECT 1 FROM actorteammemberships m JOIN teams t ON t.id=m.teamid JOIN actors ta ON ta.id=t.actorid WHERE m.memberactorid=a.id AND t.actorid=ar.actorid AND ta.isenabled))))")
-                .bind(actor.value()).bind(citadel_identity::ADMIN_ROLE_ID).fetch_one(&mut *tx).await.map_err(storage)?;
+            let authorized: bool = sqlx::query_scalar(
+                crate::persistence::postgres::authorization::ENABLED_HUMAN_ADMINISTRATOR,
+            )
+            .bind(actor.value())
+            .bind(citadel_identity::ADMIN_ROLE_ID)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
             if !authorized {
                 return Err(BuildError::Forbidden);
             }

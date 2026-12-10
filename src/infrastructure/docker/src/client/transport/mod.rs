@@ -158,6 +158,7 @@ type NegotiatedConfiguration = (
 
 #[derive(Clone)]
 pub struct DockerClient {
+    pub(crate) packages: std::sync::Arc<crate::packagekit::PackageMonitor>,
     terminal_tasks: std::sync::Arc<citadel_runtime::DynamicTasks>,
     pub(crate) host_disk: std::sync::Arc<crate::host_disk_usage::HostDiskUsageProvider>,
     pub(super) client: Client,
@@ -219,6 +220,7 @@ impl DockerClient {
         let client = builder.build()?;
         let base_url = endpoint.http_origin();
         Ok(Self {
+            packages: Default::default(),
             terminal_tasks: std::sync::Arc::new(citadel_runtime::DynamicTasks::new(
                 tokio_util::sync::CancellationToken::new(),
             )),

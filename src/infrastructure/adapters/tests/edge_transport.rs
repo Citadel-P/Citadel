@@ -874,6 +874,30 @@ async fn verify_node_local_resources(
             .bind(platform).fetch_one(pool).await.unwrap()
     };
     assert!(stale().await);
+    let package_result = |seconds: i64, count| {
+        let observed_at = started + chrono::Duration::seconds(seconds);
+        let mut info = snapshot.info.clone();
+        info.host_updates = Some(citadel_platforms::host_updates::HostUpdates {
+            queried_at: Some(observed_at),
+            refreshed_at: Some(observed_at),
+            total: count,
+            ..Default::default()
+        });
+        citadel_platforms::jobs::ResourceSnapshot {
+            platform_id: platform,
+            observed_at,
+            inventory: citadel_platforms::jobs::ResourceInventory::HostUpdates(Box::new(info)),
+        }
+    };
+    store
+        .persist_resource(session, &package_result(1, 2))
+        .await
+        .unwrap();
+    assert!(
+        stale().await,
+        "package data cannot finish inventory recovery"
+    );
+
     assert_eq!(
         store
             .complete_resource_recovery(session, old.observed_at)
@@ -900,6 +924,40 @@ async fn verify_node_local_resources(
         citadel_platforms::jobs::ProjectionChange::Unchanged
     );
     assert!(!stale().await);
+    store
+        .persist_resource(session, &package_result(2, 1))
+        .await
+        .unwrap();
+    assert!(
+        !stale().await,
+        "package data cannot restart inventory recovery"
+    );
+    let (generation_started, total): (chrono::DateTime<chrono::Utc>, String) = sqlx::query_as(
+        "SELECT reconciliationstartedat,hostupdates->>'total' FROM swarmnoderuntimeprojectionstates WHERE platformid=$1 AND dockernodeid='worker'",
+    )
+    .bind(platform)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        generation_started.timestamp_micros(),
+        started.timestamp_micros()
+    );
+    assert_eq!(total, "1");
+    sqlx::query("UPDATE swarmnodeprojections SET isstale=true WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).execute(pool).await.unwrap();
+    store
+        .persist_resource(session, &package_result(4, 3))
+        .await
+        .unwrap();
+    let total: String = sqlx::query_scalar("SELECT hostupdates->>'total' FROM swarmnoderuntimeprojectionstates WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).fetch_one(pool).await.unwrap();
+    assert_eq!(
+        total, "3",
+        "a transient manager outage cannot drop a worker's package sample"
+    );
+    sqlx::query("UPDATE swarmnodeprojections SET isstale=false WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).execute(pool).await.unwrap();
 }
 
 #[tokio::test]
@@ -927,7 +985,10 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     )
     .with_edge(registry.clone());
     let command = RuntimeDeploymentCommand {
-        deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
+        admission_deadline_ms: None,
+            no_new_privileges: false,
+            private_cgroup_namespace: true,
+            deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],
         spec: serde_json::from_value(serde_json::json!({"image":{"$type":"External","registryId":Uuid::nil(),"imageTag":"nginx"},"networks":["bridge"]})).unwrap(),
     };
     let cancellation = CancellationToken::new();
@@ -942,8 +1003,12 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
             let Some(core_envelope::Body::Command(request)) = envelope.body else {
                 panic!("expected command")
             };
-            assert_eq!(request.kind, EdgeCommandKind::DeploymentApply as i32);
+            assert_eq!(
+                request.kind,
+                EdgeCommandKind::DeploymentApplyWithAdmission as i32
+            );
             let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
+            assert!(request.private_cgroup_namespace);
             let spec = request.spec.unwrap();
             assert_eq!(
                 spec.labels["com.citadel.deployment-id"],

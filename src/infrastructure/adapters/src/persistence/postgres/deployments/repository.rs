@@ -157,6 +157,23 @@ impl DeploymentRepository for PostgresDeploymentRepository {
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
         self.claim_apply_versioned_impl(actor_id, administrator, id, expected_version)
     }
+    fn save_apply_findings<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a ApplyClaim,
+    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+        Box::pin(async move {
+            let saved = sqlx::query("UPDATE deployments SET applyfindings=$4 WHERE id=$1 AND rowversion=$2 AND controltriggeredby=$3 AND status='Applying' AND controlstate='Processing'")
+                .bind(claim.id).bind(claim.row_version).bind(actor.value()).bind(sqlx::types::Json(&claim.admission_messages))
+                .execute(&self.pool).await.map_err(storage)?.rows_affected();
+            if saved != 1 {
+                return Err(DeploymentError::Conflict(
+                    "The Deployment Apply claim changed during evaluation.".into(),
+                ));
+            }
+            Ok(())
+        })
+    }
     fn complete_apply<'a>(
         &'a self,
         actor_id: ActorId,

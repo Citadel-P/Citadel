@@ -14,6 +14,36 @@ use futures_util::StreamExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn deployment_preflight_fails_closed_when_an_edge_agent_does_not_recognize_admission() {
+    let registry = EdgeRegistry::default();
+    let (session, mut receiver) = registry
+        .register(EdgeTarget::platform(Uuid::now_v7()), Uuid::now_v7())
+        .unwrap();
+    let client = AgentExecutionClient::Edge(session.clone());
+    let cancellation = CancellationToken::new();
+    let (result, ()) = tokio::join!(
+        client.verify_deployment_admission(Vec::new(), &cancellation),
+        async {
+            let envelope = receiver.recv().await.unwrap();
+            let Some(core_envelope::Body::Command(command)) = envelope.body else {
+                panic!("expected an admission preflight");
+            };
+            assert_eq!(
+                command.kind,
+                EdgeCommandKind::DeploymentVerifyAdmission as i32
+            );
+            let id = Uuid::parse_str(&envelope.command_id).unwrap();
+            session.fail(id, "invalid_argument");
+        }
+    );
+    assert_eq!(
+        result.unwrap_err().kind,
+        citadel_platforms::RuntimeErrorKind::InvalidRequest
+    );
+    assert!(receiver.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn edge_failures_preserve_types_for_unary_and_streaming_commands() {
     use citadel_platforms::RuntimeErrorKind::*;
     let registry = EdgeRegistry::default();
@@ -103,6 +133,9 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
         .unwrap();
     let client = AgentExecutionClient::Edge(session.clone());
     let command = citadel_deployments::RuntimeDeploymentCommand {
+        admission_deadline_ms: None,
+        no_new_privileges: false,
+        private_cgroup_namespace: false,
         deployment_id: Uuid::now_v7(),
         name: "nginx".into(),
         image_id: "sha256:abc".into(),
@@ -120,7 +153,10 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
         let Some(core_envelope::Body::Command(request)) = envelope.body else {
             panic!("expected command")
         };
-        assert_eq!(request.kind, EdgeCommandKind::DeploymentApply as i32);
+        assert_eq!(
+            request.kind,
+            EdgeCommandKind::DeploymentApplyWithAdmission as i32
+        );
         let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
         assert_eq!(
             request,

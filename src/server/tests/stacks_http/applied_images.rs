@@ -134,7 +134,7 @@ async fn successful_apply_refreshes_images_without_masking_failures_or_overwriti
         CancellationToken::new(),
     )
     .with_update_scanner(scanner.clone())
-    .with_source_materializer(Arc::new(updates::GitSource));
+    .with_source_materializer(Arc::new(updates::GitSource::default()));
 
     for platform_type in ["DockerStandalone", "DockerSwarm"] {
         let platform = Uuid::now_v7();

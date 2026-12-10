@@ -63,8 +63,8 @@ const TYPE_SCALE = [
   ['text-md', '15px', 'Card titles and key figures'],
   ['text-base', '16px', 'Emphasized body'],
   ['text-lg', '18px', 'Section titles'],
-  ['text-xl', '20px', 'Panel titles'],
-  ['text-2xl', '24px', 'Page titles'],
+  ['text-xl', '20px', 'Page and panel titles'],
+  ['text-2xl', '24px', 'Large figures'],
 ] as const;
 
 const COMPONENT_STATES = {

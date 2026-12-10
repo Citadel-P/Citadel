@@ -12,4 +12,12 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0010", name: "image_update_schedule", file: "0010_image_update_schedule.sql", sql: include_str!("0010_image_update_schedule.sql"), transactional: true },
     EmbeddedMigration { id: "0011", name: "dashboards", file: "0011_dashboards.sql", sql: include_str!("0011_dashboards.sql"), transactional: true },
     EmbeddedMigration { id: "0012", name: "default_ui_radius", file: "0012_default_ui_radius.sql", sql: include_str!("0012_default_ui_radius.sql"), transactional: true },
+    EmbeddedMigration { id: "0013", name: "platform_security", file: "0013_platform_security.sql", sql: include_str!("0013_platform_security.sql"), transactional: true },
+    EmbeddedMigration { id: "0014", name: "stack_applied_git_commit", file: "0014_stack_applied_git_commit.sql", sql: include_str!("0014_stack_applied_git_commit.sql"), transactional: true },
+    EmbeddedMigration { id: "0015", name: "stack_state_action", file: "0015_stack_state_action.sql", sql: include_str!("0015_stack_state_action.sql"), transactional: true },
+    EmbeddedMigration { id: "0016", name: "stack_webhook_revision", file: "0016_stack_webhook_revision.sql", sql: include_str!("0016_stack_webhook_revision.sql"), transactional: true },
+    EmbeddedMigration { id: "0017", name: "stack_project_ownership", file: "0017_stack_project_ownership.sql", sql: include_str!("0017_stack_project_ownership.sql"), transactional: true },
+    EmbeddedMigration { id: "0018", name: "stack_import_identities", file: "0018_stack_import_identities.sql", sql: include_str!("0018_stack_import_identities.sql"), transactional: true },
+    EmbeddedMigration { id: "0019", name: "stack_stale_service_identities", file: "0019_stack_stale_service_identities.sql", sql: include_str!("0019_stack_stale_service_identities.sql"), transactional: true },
+    EmbeddedMigration { id: "0020", name: "stack_implicit_project_names", file: "0020_stack_implicit_project_names.sql", sql: include_str!("0020_stack_implicit_project_names.sql"), transactional: true },
 ];

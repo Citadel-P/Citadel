@@ -37,7 +37,6 @@ import {
   Bot,
   Boxes,
   Cable,
-  CalendarClock,
   Check,
   ChevronDown,
   CircleCheck,
@@ -890,17 +889,14 @@ export const ActorCell = ({ type, name }: { type: ActorType; name: string | unde
   );
 };
 
-export const TargetCell = ({
-  resourceType,
-  resourceId,
-  resourceName,
-  dockerNodeId,
-}: {
+type TargetReference = {
   resourceType: ActivityResourceType | AlertResourceType;
   resourceId: string | undefined;
   resourceName: string | undefined;
   dockerNodeId?: string | null;
-}) => {
+};
+
+const targetConfig = ({ resourceType, resourceId, resourceName, dockerNodeId }: TargetReference) => {
   const resourceConfig: Partial<Record<string, { Icon: any; path: string }>> = {
     [ActivityResourceType.Dashboard]: { Icon: CitadelIcons.Dashboard, path: `/dashboards/${resourceId}` },
     [ActivityResourceType.AlertRule]: { Icon: Megaphone, path: `/alert-rules/edit/${resourceId}` },
@@ -913,7 +909,10 @@ export const TargetCell = ({
     [ActivityResourceType.Script]: { Icon: FileBraces, path: `/scripts/edit/${resourceId}` },
     [ActivityResourceType.Build]: { Icon: Hammer, path: `/builds/edit/${resourceId}` },
     [ActivityResourceType.BuildAgentPool]: { Icon: ServerPlus, path: `/build-pools/edit/${resourceId}` },
-    [ActivityResourceType.BackupPolicy]: { Icon: CalendarClock, path: `/backup-policies/edit/${resourceId}` },
+    [ActivityResourceType.BackupPolicy]: {
+      Icon: CitadelIcons.BackupPolicy,
+      path: `/backup-policies/edit/${resourceId}`,
+    },
     [ActivityResourceType.User]: { Icon: User, path: `/access/users/edit/${resourceId}` },
     [ActivityResourceType.Team]: { Icon: Users, path: `/access/teams/edit/${resourceId}` },
     [ActivityResourceType.Updates]: { Icon: Server, path: '/updates' },
@@ -931,15 +930,22 @@ export const TargetCell = ({
     },
   };
 
-  const config = resourceConfig[resourceType];
+  return resourceConfig[resourceType];
+};
+
+export const targetPath = (target: TargetReference) => targetConfig(target)?.path;
+
+export const TargetCell = ({ resourcePath, ...target }: TargetReference & { resourcePath?: string | null }) => {
+  const config = targetConfig(target);
   if (!config) return null;
   const { Icon, path } = config;
+  const href = resourcePath?.startsWith(`${path}#`) || resourcePath?.startsWith(`${path}?`) ? resourcePath : path;
 
   return (
     <div className="flex flex-row items-center gap-2">
       <Icon width={13} height={13} className="text-foreground/80" />
-      <Link to={path} className="table-link">
-        {resourceName}
+      <Link to={href} className="table-link">
+        {target.resourceName}
       </Link>
     </div>
   );

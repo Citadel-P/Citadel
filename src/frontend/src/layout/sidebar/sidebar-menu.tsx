@@ -22,8 +22,8 @@ export const SidebarMenu = () => {
   return (
     <>
       {MenuItems.map((menu) => (
-        <SidebarGroup key={menu.group} className="py-0.5">
-          {menu.group && <SidebarGroupLabel className="h-5 tracking-normal">{menu.group}</SidebarGroupLabel>}
+        <SidebarGroup key={menu.group} className={clsx('py-0.5', !sidebarMinimized && 'not-first:pt-2')}>
+          {menu.group && <SidebarGroupLabel className="h-5 tracking-[0.04em]">{menu.group}</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenuList>
               {menu.items.map((item) => (
@@ -49,9 +49,7 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
   const icon = (
     <span
       data-sidebar-icon
-      className={clsx(
-        'relative flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5 [&>svg]:stroke-[1.75]',
-      )}>
+      className={clsx('relative flex size-4 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg]:stroke-[1.5]')}>
       {item.icon}
       {hasBadge && minimized && (
         <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-background" />

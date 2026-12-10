@@ -7,12 +7,15 @@ pub use spec::{
     StackReleaseSource, StackReleaseStatus, StackSource, StackSpec, StackSpecCommon,
     StackUpdateBehavior, StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
+mod policy;
+pub use policy::{LimitViolation, StackPolicyRule};
 mod operations;
 pub use operations::{
-    ResolvedStackBindings, ResolvedStackBuildImageBinding, StackApplyEventType, StackApplySource,
-    StackBinding, StackDeletionClaim, StackImportClaim, StackOperationClaim, StackProgressItem,
+    AppliedStackContainers, PreparedStackState, ResolvedStackBindings,
+    ResolvedStackBuildImageBinding, StackApplyEventType, StackApplySource, StackBinding,
+    StackDeletionClaim, StackImportClaim, StackOperationClaim, StackProgressItem,
     StackRuntimeContainer, StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot,
-    StackSourceFile, StackStateClaim,
+    StackSourceFile, StackStateClaim, StackStateRejection,
 };
 mod drift;
 pub use drift::{

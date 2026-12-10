@@ -1,4 +1,5 @@
 use super::*;
+use citadel_stacks::StackRepository;
 
 pub(super) async fn verify(app: &Router, admin: &ActorPrincipal, id: Uuid) {
     let metadata = format!("/api/v1/stacks/{id}/_metadata");
@@ -99,4 +100,56 @@ pub(super) async fn verify(app: &Router, admin: &ActorPrincipal, id: Uuid) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+pub(super) async fn host_commands(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+    id: Uuid,
+) {
+    let writer = super::import_authorization::actor(pool, admin, true, Some(platform), false).await;
+    let path = format!("/api/v1/stacks/{id}");
+    let hook = json!({"spec":{"preDeploy":{"path":".","commands":["true"]}}});
+    for (actor, status) in [(&writer, StatusCode::FORBIDDEN), (admin, StatusCode::OK)] {
+        let response = request(
+            app,
+            Method::PATCH,
+            &path,
+            Some(actor.clone()),
+            Some(hook.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), status);
+    }
+    let store = PostgresStackRepository::new(pool.clone());
+    assert!(matches!(
+        store
+            .claim_apply(ActorId::new(SYSTEM_ACTOR_ID), true, id, None, None)
+            .await,
+        Err(StackError::Forbidden)
+    ));
+    let automation = super::import_authorization::actor(pool, admin, false, None, true).await;
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+        .bind(automation.actor_id.value())
+        .bind(ADMIN_ROLE_ID)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .claim_apply(automation.actor_id, true, id, None, None)
+            .await,
+        Err(StackError::Forbidden)
+    ));
+    let response = request(
+        app,
+        Method::PATCH,
+        &path,
+        Some(writer),
+        Some(json!({"spec":{"preDeploy":null}})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
 }

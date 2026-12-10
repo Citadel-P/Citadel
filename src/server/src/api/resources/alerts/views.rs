@@ -255,6 +255,14 @@ pub(crate) fn alert_resource_path(event: &citadel_alerts::AlertEvent) -> Option<
         _ => return None,
     };
     let mut path = format!("/{prefix}/edit/{id}");
+    if event.resource_type == "Platform"
+        && matches!(
+            event.alert_type.as_str(),
+            "PlatformHostSecurityUpdatesAvailable" | "PlatformHostUpdateChecksStale"
+        )
+    {
+        path.push_str("#security");
+    }
     if event.alert_type == "BackupRunFailed"
         && event.resource_type == "BackupPolicy"
         && let Some(run) = event

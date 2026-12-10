@@ -3,7 +3,7 @@ syntax = "proto3";
 package citadel.stacks.v1;
 
 service StackService {
-    rpc Apply (StackApplyRequest) returns (stream StackApplyResponse);
+    rpc ApplyWithAdmission (StackApplyRequest) returns (stream StackApplyResponse);
 }
 
 message StackApplyRequest {
@@ -32,6 +32,7 @@ message StackApplyRequest {
     repeated StackRetainedSwarmSecret retained_swarm_secrets = 23;
     repeated StackRetainedSwarmConfig retained_swarm_configs = 24;
     bool convert_compose_project_to_swarm = 25;
+    string workload_admission_json = 26;
 }
 
 enum StackOrchestrationMode {
@@ -82,6 +83,9 @@ message StackApplyResponse {
     optional string message = 2;
     optional int32 exit_code = 3;
     optional string stack_status = 4;
+    optional string host_request_json = 5;
+    optional string policy_service = 6;
+    optional string policy_rule_json = 7;
 }
 
 enum StackApplyEventType {
@@ -90,4 +94,5 @@ enum StackApplyEventType {
     StdErr = 2;
     SystemMessage = 3;
     CommandCompleted = 4;
+    PolicyFinding = 5;
 }

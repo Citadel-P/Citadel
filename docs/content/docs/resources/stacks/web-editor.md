@@ -203,7 +203,17 @@ The command path is relative to the run directory. Keep commands idempotent; the
 
 ## Destroy Before Deploy
 
-The **Destroy** option runs `docker compose down` before redeploying the stack.
+The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks. Citadel labels the default network and other project-managed networks so you can retry a failed replacement or delete the Stack after its last container has gone. When a network’s `external` setting uses an environment variable, the rendered value determines ownership. External networks remain under their existing owner.
+
+After a Stack has deployed or imported a Docker project, its project name and Platform are fixed. Use **Rename** to change the display name. To deploy under a different project identity, create a separate Stack. The same check applies to scoped Apply and rollback. An imported Stack can have a different display name from its Docker project. If the first Apply creates containers, Swarm services or networks and then fails during startup, convergence or a post-deploy command, Citadel keeps the original project identity for retry and Delete.
+
+On upgrade, Citadel can recover an older import's missing project name from a single committed reservation on the same Platform. A Git webhook queued against the old configuration may need a fresh delivery after repair. If the recorded names conflict, verify the original project in Docker Resources before editing the Stack.
+
+Citadel records the Docker IDs of imported containers and Swarm services. After a manager outage, an imported service must still match its recorded ID and Docker namespace for Apply or Delete. A stopped Compose container can verify its network through the configured network ID. A reimported workload with a former Stack label must match the recorded Docker ID, and the former Stack must still be absent.
+
+If an older, empty network blocks a retry because Citadel cannot verify ownership, open **Platform → Docker Resources → Networks**. Verify the network ID, Compose labels and attachments against the original Stack. An administrator can remove the confirmed unused network there and retry Apply. A project name alone is insufficient to identify its owner.
+
+Citadel rejects Compose `pre_start` init containers in every policy mode. Remove those steps before applying the Stack. Their separate container permissions cannot currently be assessed.
 
 This option is available only for Docker Standalone Stacks. Enable it when the
 application requires a full shutdown before deployment and you accept the

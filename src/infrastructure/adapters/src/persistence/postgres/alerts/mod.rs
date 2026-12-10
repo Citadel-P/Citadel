@@ -46,6 +46,7 @@ mod metric_matches;
 mod metric_resets;
 pub mod platform_metrics;
 
+pub(crate) mod host_updates;
 mod instance_updates;
 
 mod rule_evaluation;

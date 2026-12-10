@@ -106,7 +106,7 @@ it('saves installation choices separately and clears the cached update notice wh
   queryClient.setQueryData(['getApplicationInfo', {}], { data: { availableUpdate: { version: '1.2.0' } } });
   const updateSwitch = await screen.findByRole('switch', { name: 'Check automatically' });
   expect(updateSwitch).toBeChecked();
-  expect(screen.getByText(/MFA is optional/)).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Two-factor authentication policy' })).toHaveTextContent('Optional');
   await user.click(updateSwitch);
   await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -118,7 +118,11 @@ it('saves installation choices separately and clears the cached update notice wh
   expect(queryClient.getQueryData(['getApplicationInfo', {}])).toEqual({ data: { availableUpdate: undefined } });
   await user.click(screen.getByRole('combobox', { name: 'Two-factor authentication policy' }));
   await user.click(screen.getByRole('option', { name: 'Required for administrators' }));
-  await screen.findByText(/Administrators using a local password/);
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: 'Two-factor authentication policy' })).toHaveTextContent(
+      'Required for administrators',
+    ),
+  );
   await user.click(
     within(screen.getByRole('region', { name: 'Instance' })).getAllByRole('button', { name: 'Save' })[0],
   );
@@ -339,7 +343,11 @@ it('identifies the failed setting when another setting saves successfully', asyn
   ).toBeInTheDocument();
   await user.click(screen.getByRole('combobox', { name: 'Two-factor authentication policy' }));
   await user.click(screen.getByRole('option', { name: 'Required for administrators' }));
-  await screen.findByText(/Administrators using a local password/);
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: 'Two-factor authentication policy' })).toHaveTextContent(
+      'Required for administrators',
+    ),
+  );
   await user.click(
     within(screen.getByRole('region', { name: 'Instance' })).getAllByRole('button', { name: 'Save' })[0],
   );

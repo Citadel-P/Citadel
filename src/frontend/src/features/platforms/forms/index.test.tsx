@@ -103,6 +103,7 @@ describe('Platform inventory tabs', () => {
       'Config',
       'Docker Resources',
       'Stats',
+      'Security',
       'Activity',
     ]);
 

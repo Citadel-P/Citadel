@@ -1,0 +1,95 @@
+---
+title: "Platform security"
+description: "Set workload protections, review denied operations, approve workload exceptions, and check host updates."
+---
+
+Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. Workload editors can see the rules and their applicable allowances under **Platform protections**.
+
+Platform readers can view the Security tab. Administrators can change the policy and grant exceptions. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
+
+## Choose a policy mode
+
+| Mode | What happens when a workload violates a rule |
+| --- | --- |
+| **Evaluate** | Citadel warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation. Existing Platforms start here after upgrade. |
+| **Enforced** | Citadel blocks the operation and identifies the setting to change. New Platforms start here. |
+| **Disabled** | Citadel skips configurable rules. Engine-control sockets and protected Citadel storage remain restricted. |
+
+To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows results recorded during workload operations. Opening the page or changing the policy does not trigger a scan. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
+
+To see what changed, open **Platform Protections Changed** in the Platform’s **Activity** tab and compare the policy before and after the edit.
+
+## Workload protections
+
+Under **Workload protections**, choose which Docker privileges workloads may request. The rules cover privileged execution, host namespaces and devices, host storage, added Linux capabilities, confinement overrides, and unsafe sysctls. You can also require a non-root user or a read-only root filesystem. The rules are grouped under **Host access** and **Container privileges**. Each group shows how many of its rules are on; expand it to review or change them.
+
+**Standard** selects the default rules for a new Platform. **Strict** also requires a verifiable non-root user and a read-only root filesystem. On Swarm, both presets leave **Require no-new-privileges** off so Stack applies can proceed. A preset changes the draft rules. Select **Save protections** to apply them.
+
+If an operation is denied, check the setting named in the message. For a Stack, change the named service in its Compose source, including the Git repository for a Git-backed Stack. For a Deployment or Swarm Service, edit its workload settings and retry.
+
+Deployment, Stack, and Swarm Service pages show the protections that apply to the workload as an icon at the far right of the main tab bar, after the backup icon. The icon shape shows the policy mode and stays gray like the other tab icons. Hover, focus, or click it to open a card with the policy mode, the active protections grouped by host access and container privileges, resource limits, and approved exceptions for that workload. While you create a workload, or move one to another Platform, the form shows the target Platform's protections instead.
+
+To restart an externally managed Swarm Service through Citadel, adopt it first or import its Docker Stack. The managed operation evaluates the live Platform policy and the initiating user’s storage permissions.
+
+If a protection blocks a Deployment or Stack command, or a Swarm Service apply, scale, or task restart, open the workload’s **Activities** tab. The failed entry shows the requested command, who requested it, and the reason as an error. In a bulk request, the entry belongs to the workload that triggered the rejection.
+
+Some operations also require permission to use the underlying host resource:
+
+- **Host bind mount** — execution requires an administrator and a Platform policy that permits the mount.
+- **Existing named volume** — the caller needs Platform Read and Volume Download. Writable attachments also require Volume Write.
+- **Automatic Compose Stack updates** — Git and image updates can reattach the same project-owned volume to the same service and destination after a successful full apply. For Stacks created before this evidence was recorded, run one full apply with a user who has the volume permissions above.
+- **External Docker secret or config** — attaching one to a Stack or Swarm Service requires Platform Execute.
+
+Starting or restarting an adopted container checks its existing Docker settings. If a namespace is shared, the message identifies the setting. For example, `CgroupnsMode` refers to cgroup isolation and `NetworkMode` refers to networking. Recreate the container with the reported changes to apply them.
+
+These controls apply to operations performed through Citadel. Restrict direct access to the Docker socket and remote daemon separately. The Docker and host configuration shown on the Security tab reflects the daemon’s observations. An unknown value means Citadel could not verify the setting.
+
+With **Isolate host namespaces** enforced, Citadel requests a private cgroup namespace for managed Deployments and verifies it before starting the new container. Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
+
+### Reading Evaluate results
+
+- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message for each remedy. Recreating the container with private cgroups and no-new-privileges changes the settings Docker checks on its next start.
+- **Stack** — use the apply or rollback progress sheet to identify the Compose service and its setting. For a Git-backed Stack, make the correction in its source repository. Checking one service covers only that service. The apply or rollback Activity lists each policy finding as a warning and shows informational notices, such as a used workload exception, separately.
+- **Swarm Service** — a scale or update request can be accepted while replicas are still converging. Read the acceptance message for findings, then check the Service’s Activities for the rollout outcome. The Activity shows policy findings and Docker warnings as warnings, and informational notices, such as a used workload exception, separately.
+
+Open **Platform → Security → Policy findings** and expand a workload to see what Citadel found. A finding can identify a policy violation or explain what Docker could not verify. Each workload lists up to 64 distinct messages. For example, two replicas of the same service that report the same problem produce one entry here.
+
+**Latest check** gives the time associated with the saved result. An individual finding can be older when the most recent operation checked a different Stack service. A policy revision label identifies older evidence. Checking one Stack service preserves findings and approval requests for its siblings. A workload can have findings and still lack a complete check under the current policy. A later clean check can clear the finding. The workload’s **Activities** tab keeps the original operation details.
+
+## Workload resource exceptions
+
+CPU and memory restrictions start off. To enable them, turn on **Restrict resource limits** and enter at least one maximum. A new or changed maximum must be at least 0.01 CPU or 6 MiB. On standalone Docker, it cannot exceed the host's CPU count or memory. A saved maximum that is now out of range, for example after the host shrank, stays as it is, so you can still change the mode or other protections. Each configured maximum applies per container or Swarm replica. For example, with a 2 GiB ceiling, a workload with a 512 MiB hard limit can run. A workload with only a memory reservation still needs a hard limit. If a limit exceeds the effective ceiling, the finding shows the ceiling. Stack findings omit the rendered value because it can come from an environment binding. If Citadel cannot verify limit support on the target, check the daemon and, for Swarm, the service’s placement.
+
+To allow a higher limit for one workload:
+
+1. Under **Workload resource exceptions**, select **Add exception** and choose a workload. To manage existing grants, select **Edit** beside its name. For a Stack, enter the exact Compose service name.
+2. Choose CPU or memory, enter the approved maximum and a reason, and optionally set an expiry.
+3. Choose who may use it. Administrators can grant it for all authorized executions, including scheduled runs. Team also supports grants scoped to a user or team.
+
+The workload still needs an explicit limit and its usual execution permissions. The operation records when it uses a higher ceiling. Expiry or revocation affects subsequent executions. Running containers keep the limits they started with. While a Stack apply is in progress, wait for it to finish before changing its exceptions or Platform policy.
+
+The list shows workloads with at least one active grant you can manage. Open the dialog to see individual grants, their reasons, scopes and expiry dates, or to revoke one.
+
+For a Deployment or a standalone Compose Stack, you can also approve an explicit **Host networking** request recorded during a workload check. An administrator can also approve an exact host bind mount after Citadel verifies its canonical source on the owning daemon. The approval includes the destination and read/write mode. Host bind mounts still require administrator access. Terminal access to containers with a host bind mount, host networking or host devices requires an administrator, even after the grant expires. A Compose service can request a single video, render or USB/ACM serial device. Review the image, device mapping and permissions before granting access. The approval is tied to the exact workload, service and checked configuration with an immutable image. Deployments and Compose services that mount a named volume are ineligible for host approvals because another writer can change its contents. This also applies to read-only attachments. Compose services that build images, inherit volumes, or attach configs or secrets are also ineligible. After a configuration change, review the new request. Other host namespaces, engine-control mounts and privileged execution remain subject to their own protections. Existing-container start and restart operations perform a separate check. Swarm Services and Swarm Stacks support CPU and memory exceptions.
+
+A Deployment request stays available when Apply records build metadata or a resolved registry digest. Changing the command or selecting a different image requires a fresh check. For Compose approvals, specify the service’s image digest and requested host access literally. If Citadel cannot verify those values, the finding names the service and explains what to change.
+
+## Swarm considerations
+
+- **No new privileges** starts off on Swarm Platforms. Docker’s Stack CLI cannot apply this setting. Requiring it in **Enforced** mode blocks Swarm Stack applies. Native Swarm Services use the Docker API and can apply it on supported nodes.
+- **Resource limits** require verified kernel support on the target. In a multi-node Swarm, an exact manager node ID placement constraint lets Citadel verify support. Unverified placement produces a finding in Evaluate and blocks execution in Enforced.
+- **Node-local storage** requires access to the owning Docker host. In a multi-node Swarm Stack, pin a stateful service with an exact `node.id` constraint. For a worker, connect its node Agent and pre-create a dedicated local named volume without driver options. Use literal node IDs and volume names in the Compose file so Core can inspect the volume on that worker. Bind mounts and node-local storage for standalone Swarm Service resources require verified manager placement. Citadel rejects unpinned node-local storage because Swarm can move the task to another host.
+
+Deployment and Stack approvals require a current workload check. Editing the definition clears pending requests. For Git-backed Stacks, use the checked commit listed with the request to review the configuration. For Compose approvals, set the image and the requested host access directly in the definition. Citadel withholds a request when those fields depend on interpolation.
+
+## Host updates
+
+**Host updates** shows available packages from the last successful PackageKit check. Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. A failed refresh retains the last successful result and marks its status. On Swarm, expand a node to see its packages. Only reachable nodes with fresh results count as checked.
+
+Follow [Set up host update monitoring](/operations/host-package-updates) to install PackageKit on the Docker host, connect Core or an Agent through a filtered D-Bus socket, and verify the first check.
+
+For managed Swarm node Agents, set `CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED=true` on Core and install or repair the node Agent service. On each worker you want to monitor, expose the authorized host PackageKit proxy as a Unix socket named `bus` in the Agent’s local volume ending in `_packagekit`. Workers without the socket can still run their Agent.
+
+Under **Configuration → Alert Rules**, **Host security updates available** raises one warning per host when PackageKit identifies security updates. It clears after a fresh check reports zero. To also receive a warning when a previously monitored host goes 12 hours without a successful metadata refresh and package check, enable **Host update checks stale**. An unavailable check leaves pending security warnings open. When a successful manager inventory confirms that a node has left the Swarm, Citadel closes its host-update alerts and stops scheduling stale checks for it.
+
+Citadel refreshes package metadata every six hours and listens for package changes. Install updates through your host’s normal package management process.

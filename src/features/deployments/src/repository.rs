@@ -154,6 +154,12 @@ pub trait DeploymentRepository: Send + Sync {
         })
     }
 
+    fn save_apply_findings<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a ApplyClaim,
+    ) -> BoxFuture<'a, Result<(), DeploymentError>>;
+
     fn complete_apply<'a>(
         &'a self,
         actor_id: ActorId,

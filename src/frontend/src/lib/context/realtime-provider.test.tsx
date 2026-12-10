@@ -619,6 +619,36 @@ describe('RealtimeProvider', () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
   });
 
+  it('refreshes open workload approval requests when platform findings change', async () => {
+    const fake = new FakeRealtimeConnection();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce('empty')
+      .mockResolvedValueOnce('first request')
+      .mockResolvedValueOnce('updated request')
+      .mockResolvedValueOnce('cleared');
+    function OpenRequests() {
+      const { data } = useQuery({
+        queryKey: ['listWorkloadLimitExceptions', { id: 'p1', kind: 'Stack', resourceId: 's1' }],
+        queryFn: read,
+      });
+      return <span>{data as string}</span>;
+    }
+    render(
+      <RealtimeTestRoot fake={fake} queryClient={client}>
+        <OpenRequests />
+      </RealtimeTestRoot>,
+    );
+    expect(await screen.findByText('empty')).toBeVisible();
+    act(() => fake.emit('PlatformFindingsChanged', 'another-platform'));
+    for (const result of ['first request', 'updated request', 'cleared']) {
+      act(() => fake.emit('PlatformFindingsChanged', 'p1'));
+      expect(await screen.findByText(result)).toBeVisible();
+    }
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it('refreshes application info on connection, release changes, and reconnect', async () => {
     const fake = new FakeRealtimeConnection();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

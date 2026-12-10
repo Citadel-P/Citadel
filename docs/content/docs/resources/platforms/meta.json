@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "docker-standalone",
-    "docker-swarm"
+    "docker-swarm",
+    "security"
   ]
 }

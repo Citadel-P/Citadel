@@ -117,6 +117,7 @@ pub fn inspect_service_message(
             arguments: strings(&container["Args"]),
             environment: strings(&container["Env"]),
             user: text(container, "User"),
+            read_only_root: container["ReadOnly"].as_bool().unwrap_or(false),
             working_directory: text(container, "Dir"),
             health_check: health.is_object().then(|| SwarmHealthCheckSpecMessage {
                 test: strings(&health["Test"]),
@@ -262,7 +263,7 @@ mod tests {
     fn inspection_preserves_definition_and_counts_only_current_tasks() {
         let service: SwarmService = serde_json::from_value(json!({
             "ID":"service","Version":{"Index":12},"Spec":{"Name":"redis","Mode":{"Replicated":{"Replicas":1}},
-            "TaskTemplate":{"ContainerSpec":{"Image":"redis:latest","Env":["TOKEN=secret"],
+            "TaskTemplate":{"ContainerSpec":{"Image":"redis:latest","Env":["TOKEN=secret"],"ReadOnly":true,
             "Healthcheck":{"Test":["CMD","redis-cli","ping"],"Interval":1000},
             "Secrets":[{"SecretID":"secret","SecretName":"password","File":{"Name":"password.txt"}}],
             "Configs":[{"ConfigID":"config","ConfigName":"settings","File":{"Name":"config.yml"}}]},
@@ -279,6 +280,7 @@ mod tests {
         assert_eq!(result.desired_task_count, 1);
         assert_eq!(result.runtime_hash, hash);
         let spec = result.definition.unwrap();
+        assert!(spec.read_only_root);
         assert_eq!(spec.environment, ["TOKEN=secret"]);
         assert_eq!(spec.health_check.unwrap().interval_nanoseconds, Some(1000));
         assert_eq!(spec.resources.unwrap().limit_memory_bytes, Some(268435456));

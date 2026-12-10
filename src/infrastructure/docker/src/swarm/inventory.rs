@@ -74,34 +74,12 @@ impl LocalSwarmInventory<'_> {
     }
     pub async fn restart_service(
         &self,
-        id: &str,
+        _id: &str,
         _cancel: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
-        let docker = self.0;
-
-        let mut live = docker
-            .inspect_swarm_service(id)
-            .await
-            .map_err(normalize_docker_error)?;
-        if live.id != id {
-            return Err(conflict("Docker returned a different Service."));
-        }
-        let force = live.spec["TaskTemplate"]["ForceUpdate"]
-            .as_u64()
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| conflict("Service restart counter overflow."))?;
-        live.spec["TaskTemplate"]["ForceUpdate"] = serde_json::json!(force);
-        docker
-            .update_swarm_service(
-                id,
-                i64::try_from(live.version.index)
-                    .map_err(|_| conflict("Invalid Service version."))?,
-                &live.spec,
-            )
-            .await
-            .map(|_| ())
-            .map_err(normalize_docker_error)
+        Err(conflict(
+            citadel_platforms::swarm_mutations::ADOPT_BEFORE_RESTART,
+        ))
     }
     pub async fn delete_service(
         &self,

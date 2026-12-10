@@ -89,9 +89,9 @@ export function Tile({
         } as CSSProperties
       }>
       <div className="dashboard-card-head flex shrink-0 flex-wrap items-center justify-between gap-1 px-4 pt-3">
-        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+        <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium">
           <span className="dashboard-card-symbol">
-            <Icon aria-hidden="true" className="size-4" />
+            <Icon aria-hidden="true" className="size-3.5" />
           </span>
           <span className="truncate" title={tile.title}>
             {tile.title}

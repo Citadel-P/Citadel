@@ -20,7 +20,7 @@ import {
 import { Constants } from '@/lib/constants';
 import { useState, useMemo } from 'react';
 import { useSaveResource } from '@/lib/hooks';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DescribedSelect } from '@/components/custom/described-select';
 import { Badge } from '@/components/ui/badge';
 import { useParams } from 'react-router';
 import { Globe, MoveUpRight } from 'lucide-react';
@@ -62,40 +62,18 @@ const registry_status = {
   },
 };
 
-const RegistryKindSelector = ({ value, onChange, disabled }: any) => {
-  const selected = registryInfo[value as keyof typeof registryInfo];
+const registryOptions = Object.entries(registryInfo).map(([value, info]) => ({ value, ...info }));
 
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="w-full max-w-lg">
-        <SelectValue>
-          {selected ? (
-            <div className="flex items-center gap-2">
-              <selected.icon className="w-4 h-4" />
-              <span>{selected.label}</span>
-            </div>
-          ) : (
-            'Select registry type'
-          )}
-        </SelectValue>
-      </SelectTrigger>
-
-      <SelectContent>
-        {Object.entries(registryInfo).map(([key, info]) => (
-          <SelectItem key={key} value={key}>
-            <div className="flex items-center gap-2">
-              <info.icon className="w-4 h-4" />
-              <div className="flex flex-col">
-                <span className="font-medium">{info.label}</span>
-                <span className="text-xs text-muted-foreground">{info.description}</span>
-              </div>
-            </div>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-};
+const RegistryKindSelector = ({ value, onChange, disabled }: any) => (
+  <DescribedSelect
+    value={value}
+    onValueChange={onChange}
+    options={registryOptions}
+    placeholder="Select registry type"
+    disabled={disabled}
+    className="w-full max-w-lg"
+  />
+);
 
 const HelperLink = ({ href, info }: { href: string; info: string }) => (
   <a className="underline decoration-dotted hover:text-primary" href={href} target="_blank" rel="noreferrer">

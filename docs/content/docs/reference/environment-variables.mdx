@@ -268,6 +268,15 @@ generates replacement keys.
 | `CITADEL_EDGE_AGENT_NODE_AGENT_LIMIT_NANO_CPUS` | `500000000` nanocpus |
 | `CITADEL_EDGE_AGENT_NODE_AGENT_LIMIT_MEMORY_BYTES` / `CITADEL_EDGE_AGENT_NODE_AGENT_PIDS_LIMIT` | `536870912` bytes / `256` processes |
 
+## Optional host package observations
+
+| Variable | Set on | Purpose |
+| --- | --- | --- |
+| `CITADEL_PACKAGEKIT_DBUS_ADDRESS` | Core or Agent beside the managed Docker daemon | Address of the authorized PackageKit bus for that host. |
+| `CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED` | Core | Set to `true` to configure the optional node-local bus volume during managed Swarm Agent installation or repair. |
+
+See [Platform host updates](/resources/platforms/security#host-updates) for the socket and node setup.
+
 ## Direct Agent settings
 
 A Direct Agent is the **Agent** connector in the Platform form, also called a

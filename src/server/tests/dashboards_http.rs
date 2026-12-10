@@ -1166,6 +1166,46 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
             .iter()
             .any(|r| r["name"] == "web-stack" && r["reasons"][0]["target"].is_string())
     );
+    let stack = last["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "web-stack")
+        .unwrap();
+    let images: Vec<_> = stack["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["code"] == "Image update")
+        .map(|r| {
+            (
+                r["service"].as_str().unwrap(),
+                r["image"].as_str().unwrap(),
+                r["currentEvidence"].as_str().unwrap(),
+                r["evidence"].as_str().unwrap(),
+                r["occurrences"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        images,
+        [
+            ("cache", "redis:7", "old-cache", "new-cache", 1),
+            ("web", "nginx:1.27", "old", "new", 1)
+        ]
+    );
+    let deployment = &rows[1];
+    assert_eq!(deployment["platformName"], "Scale fixture");
+    let update = deployment["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["code"] == "Image update")
+        .unwrap();
+    assert_eq!(
+        (&update["currentEvidence"], &update["evidence"]),
+        (&json!("current"), &json!("remote"))
+    );
     let tags: Vec<String> = sqlx::query_scalar(
         "SELECT t.name FROM tags t JOIN resourcetags rt ON rt.tagid=t.id WHERE rt.resourceid=$1",
     )
@@ -1186,6 +1226,7 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     )
     .await;
     assert_eq!(scoped["total"], 1);
+    assert!(scoped["rows"][0].get("platformName").is_none());
     assert_eq!(scoped["rows"][0]["reasons"].as_array().unwrap().len(), 2);
     sqlx::query("INSERT INTO backupruns(id,backuppolicyid,backuprepositoryid,policynamesnapshot,repositorytypesnapshot,snapshotavailability,sourcesnapshot,status,trigger,triggeredbyactorid,completedat) SELECT gen_random_uuid(),id,backuprepositoryid,name,'Local','Available','{}','Succeeded','Scheduled',runasactorid,now() FROM backuppolicies WHERE normalizedname='r4-payments-daily'").execute(&pool).await.unwrap();
     assert_eq!(

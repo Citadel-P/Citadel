@@ -427,10 +427,35 @@ pub fn create_ownership_labels_override(
     include_swarm_service_labels: bool,
 ) -> Result<String, StackError> {
     validate_input_limits(compose_files)?;
+    let mut network_ownership = BTreeMap::new();
+    let mut explicit_service_networks = BTreeSet::new();
     let mut compose_version = None;
     let mut definitions = BTreeMap::<String, Vec<String>>::new();
     for content in compose_files {
-        let document = parse_document(content)?;
+        let mut document = parse_document(content)?;
+        document
+            .apply_merge()
+            .map_err(|_| validation("Invalid Compose YAML merge."))?;
+        for (name, network) in mapping_at(&document, "networks").into_iter().flatten() {
+            let name = name
+                .as_str()
+                .ok_or_else(|| validation("Invalid network name."))?;
+            if let Some(definition) = network.as_mapping() {
+                reject_reserved_labels(definition, name)?;
+            }
+            // Compose cannot add labels to an externally managed network.
+            let owned = network_ownership
+                .entry(name.to_owned())
+                .or_insert(Some(true));
+            if let Some(external) = network.get("external") {
+                *owned = match external {
+                    Value::String(flag) if flag.eq_ignore_ascii_case("false") => Some(true),
+                    Value::String(flag) if flag.eq_ignore_ascii_case("true") => Some(false),
+                    Value::String(_) => None,
+                    value => Some(value.as_bool() == Some(false)),
+                };
+            }
+        }
         if include_swarm_service_labels && compose_version.is_none() {
             compose_version = document.get("version").cloned();
         }
@@ -445,6 +470,9 @@ pub fn create_ownership_labels_override(
             let service = service
                 .as_mapping()
                 .ok_or_else(|| validation("Service definitions must be mappings."))?;
+            if service.contains_key("networks") || service.contains_key("network_mode") {
+                explicit_service_networks.insert(name.to_owned());
+            }
             reject_reserved_labels(service, name)?;
             definitions.entry(name.to_owned()).or_default().push(
                 serde_yaml_ng::to_string(&Value::Mapping(service.clone())).map_err(|error| {
@@ -495,6 +523,38 @@ pub fn create_ownership_labels_override(
         services.insert(Value::String(name), Value::Mapping(service));
     }
     let mut root = Mapping::new();
+    // Compose drops unused networks from its resolved model. It also synthesizes
+    // "default" for an explicit service attachment without a top-level declaration.
+    if !include_swarm_service_labels || explicit_service_networks.len() < service_count {
+        network_ownership
+            .entry("default".into())
+            .or_insert(Some(true));
+    }
+    let mut networks = Mapping::new();
+    let mut conditional = Mapping::new();
+    for (name, owned) in network_ownership {
+        if owned == Some(false) {
+            continue;
+        }
+        let ownership = serde_yaml_ng::to_value(
+            serde_json::json!({"labels": {"com.citadel.stack-id": stack_id}}),
+        )
+        .map_err(|_| validation("Could not label the Stack network."))?;
+        if owned.is_some() {
+            networks.insert(Value::String(name), ownership);
+        } else {
+            conditional.insert(Value::String(name), ownership);
+        }
+    }
+    if !conditional.is_empty() {
+        root.insert(
+            Value::String("x-citadel-conditional-networks".into()),
+            Value::Mapping(conditional),
+        );
+    }
+    if !networks.is_empty() {
+        root.insert(Value::String("networks".into()), Value::Mapping(networks));
+    }
     // Docker stack deploy requires every input file, including generated
     // overrides, to use the same Compose version as the user's source.
     if let Some(version) = compose_version {
@@ -782,7 +842,10 @@ fn validate_reserved_labels(
             .collect(),
         _ => Vec::new(),
     };
-    for name in names.into_iter().filter(|name| is_reserved(name)) {
+    for name in names
+        .into_iter()
+        .filter(|name| is_reserved_compose_label(name))
+    {
         issues.push(error(
             "labels.reserved",
             path,
@@ -1104,12 +1167,15 @@ fn reject_reserved_labels(service: &Mapping, service_name: &str) -> Result<(), S
             continue;
         };
         let reserved = match labels {
-            Value::Mapping(values) => values.keys().filter_map(Value::as_str).any(is_reserved),
+            Value::Mapping(values) => values
+                .keys()
+                .filter_map(Value::as_str)
+                .any(is_reserved_compose_label),
             Value::Sequence(values) => values
                 .iter()
                 .filter_map(Value::as_str)
                 .filter_map(|value| value.split_once('=').map(|item| item.0))
-                .any(is_reserved),
+                .any(is_reserved_compose_label),
             _ => {
                 return Err(validation(&format!(
                     "Labels for Service '{service_name}' must be a mapping."
@@ -1125,7 +1191,7 @@ fn reject_reserved_labels(service: &Mapping, service_name: &str) -> Result<(), S
     Ok(())
 }
 
-fn is_reserved(value: &str) -> bool {
+pub fn is_reserved_compose_label(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     value.starts_with("com.citadel.") || value.starts_with("x-citadel")
 }
@@ -1254,6 +1320,35 @@ mod tests {
                     .is_some()
             );
         }
+    }
+
+    #[test]
+    fn only_project_networks_receive_stack_ownership() {
+        let id = Uuid::now_v7();
+        let compose =
+            "services: {web: {image: app}}\nnetworks: {internal: {}, shared: {external: true}}";
+        let result =
+            create_ownership_labels_override(&[compose.into()], id, Uuid::now_v7(), false).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&result).unwrap();
+        for name in ["default", "internal"] {
+            assert_eq!(
+                doc["networks"][name]["labels"]["com.citadel.stack-id"].as_str(),
+                Some(id.to_string().as_str())
+            );
+        }
+        assert!(doc["networks"].get("shared").is_none());
+        let override_file = create_ownership_labels_override(
+            &["services: {web: {image: app, networks: [default]}}".into()],
+            id,
+            Uuid::now_v7(),
+            false,
+        )
+        .unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&override_file).unwrap();
+        assert_eq!(
+            doc["networks"]["default"]["labels"]["com.citadel.stack-id"].as_str(),
+            Some(id.to_string().as_str())
+        );
     }
 
     #[test]

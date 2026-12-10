@@ -362,7 +362,7 @@ function SidebarMenuButton({
       data-sidebar="menu-button"
       data-active={isActive}
       className={cn(
-        'peer/menu-button flex h-(--control-height) w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm font-normal text-foreground/80 outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-primary/3 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 active:bg-primary/10 disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-primary/5 data-[active=true]:text-foreground [&>svg]:shrink-0',
+        'peer/menu-button flex h-(--control-height) w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm font-normal text-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-foreground/[0.04] dark:hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 active:bg-foreground/10 disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-foreground/[0.07] dark:data-[active=true]:bg-foreground/[0.09] [&>svg]:shrink-0 [&_[data-sidebar-icon]]:text-muted-foreground [&_[data-sidebar-icon]]:transition-colors hover:[&_[data-sidebar-icon]]:text-foreground data-[active=true]:[&_[data-sidebar-icon]]:text-foreground',
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
       )}
@@ -463,7 +463,7 @@ function SidebarMenuSubButton({
       data-slot="sidebar-menu-sub-button"
       data-active={isActive}
       className={cn(
-        'flex h-(--control-height) min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-xs font-normal text-foreground/70 outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-primary/3 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 data-[active=true]:bg-primary/5 data-[active=true]:text-foreground [&>svg]:shrink-0',
+        'flex h-(--control-height) min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-xs font-normal text-foreground/70 outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-foreground/[0.04] dark:hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 data-[active=true]:bg-foreground/[0.07] dark:data-[active=true]:bg-foreground/[0.09] data-[active=true]:text-foreground [&>svg]:shrink-0',
         className,
       )}
       {...props}

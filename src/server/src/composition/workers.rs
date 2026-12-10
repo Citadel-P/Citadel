@@ -93,6 +93,8 @@ pub async fn register(
         "citadel_backup_coverage",
         "citadel_resource_recovery",
         "citadel_dashboard_changes",
+        "citadel_alert_changes",
+        "citadel_platform_findings",
         "citadel_resource_copies",
         "citadel_stack_drift",
         "citadel_schedules",

@@ -15,8 +15,27 @@ pub struct ImagePullProgress {
     pub units: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DeploymentAdmissionMessage {
+    Violation(String),
+    Advisory(String),
+    Grant(String),
+}
+
+impl DeploymentAdmissionMessage {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Violation(message) | Self::Advisory(message) | Self::Grant(message) => message,
+        }
+    }
+    pub fn is_violation(&self) -> bool {
+        matches!(self, Self::Violation(_))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeploymentProgress {
+    pub policy_violation: bool,
     pub id: Option<String>,
     pub status: Option<String>,
     pub stream: Option<String>,
@@ -58,8 +77,11 @@ pub struct DeletionClaim {
     pub spec: DeploymentSpec,
 }
 
+pub const APPLY_VERSION_LABEL: &str = "com.citadel.apply-version";
+
 #[derive(Debug, Clone)]
 pub struct ApplyClaim {
+    pub admission_messages: Vec<DeploymentAdmissionMessage>,
     pub id: Uuid,
     pub platform_id: Uuid,
     pub platform_address: String,
@@ -87,11 +109,23 @@ pub struct ResolvedDeploymentBuild {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeDeploymentCommand {
+    pub admission_deadline_ms: Option<i64>,
+    pub no_new_privileges: bool,
+    pub private_cgroup_namespace: bool,
     pub deployment_id: Uuid,
     pub name: String,
     pub image_id: String,
     pub spec: DeploymentSpec,
     pub environment_variables: Vec<String>,
+}
+
+pub fn check_deployment_admission_deadline(
+    deadline_ms: Option<i64>,
+) -> Result<(), crate::DeploymentError> {
+    if deadline_ms.is_some_and(|end| end <= chrono::Utc::now().timestamp_millis()) {
+        return Err(crate::DeploymentError::Conflict("A required workload exception expired. Review the Platform protections and retry Apply.".into()));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

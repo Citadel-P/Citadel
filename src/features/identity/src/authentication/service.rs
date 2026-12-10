@@ -611,6 +611,35 @@ impl IdentityService {
         self.store.authorization_changes(actor_id)
     }
 
+    pub async fn platform_security_delegation_enabled(&self) -> Result<bool, IdentityError> {
+        self.entitlements.custom_access_control_enabled().await
+    }
+
+    pub async fn can_manage_platform_security(
+        &self,
+        principal: &ActorPrincipal,
+        platform: Uuid,
+    ) -> Result<bool, IdentityError> {
+        if principal.is_administrator() {
+            return Ok(true);
+        }
+        if !principal.is_human() {
+            return Ok(false);
+        }
+        let granted = self
+            .store
+            .resource_permission(principal.actor_id, ResourceType::Platform, platform)
+            .await?
+            .is_some_and(|grant| {
+                grant.level.grants(PermissionLevel::Write)
+                    && grant.has_specific(SpecificPermission::ManagePlatformSecurity)
+            });
+        if !granted {
+            return Ok(false);
+        }
+        self.entitlements.custom_access_control_enabled().await
+    }
+
     pub async fn permissions_for_resources(
         &self,
         principal: &ActorPrincipal,

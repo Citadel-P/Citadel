@@ -57,8 +57,9 @@ impl PlatformRegistrationRepository for PostgresPlatformRegistrationRepository {
             let address = format!("edge://{id}");
             let descriptor =
                 serde_json::json!({"$type": input.platform_type.as_str(), "daemonId": ""});
-            sqlx::query("INSERT INTO platforms(id,name,address,description,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,prunehistoricalswarmtaskcontainers) VALUES($1,$2,$3,$4,'EdgeAgent',0,0,0,0,$5,'Offline',0,$6)")
-                .bind(id).bind(&input.name).bind(&address).bind(&input.description).bind(&descriptor).bind(input.prune_historical_swarm_task_containers).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query("INSERT INTO platforms(id,name,address,description,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,prunehistoricalswarmtaskcontainers,workloadpolicy) VALUES($1,$2,$3,$4,'EdgeAgent',0,0,0,0,$5,'Offline',0,$6,$7)")
+                .bind(id).bind(&input.name).bind(&address).bind(&input.description).bind(&descriptor).bind(input.prune_historical_swarm_task_containers)
+                .bind(sqlx::types::Json(citadel_platforms::security::WorkloadPolicy::for_new_platform(input.platform_type == citadel_platforms::PlatformType::DockerSwarm))).execute(&mut *tx).await.map_err(database_error)?;
             crate::persistence::postgres::tags::links::insert(
                 &mut tx,
                 "Platform",
@@ -237,9 +238,9 @@ async fn insert_platform(
 INSERT INTO platforms (
     id, address, agentversion, clusterid, connectortype, cpucount, description,
     imagecount, memtotal, name, networkcount, platformdescriptor,
-    prunehistoricalswarmtaskcontainers, serverversion, status, volumecount
+    prunehistoricalswarmtaskcontainers, serverversion, status, volumecount, workloadpolicy
 )
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Online',$15)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Online',$15,$16)
 "#,
     )
     .bind(registration.id)
@@ -257,6 +258,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Online',$15)
     .bind(registration.prune_historical_swarm_task_containers)
     .bind(&registration.snapshot.info.server_version)
     .bind(bounded_i32(registration.snapshot.volumes.len()))
+    .bind(sqlx::types::Json(
+        citadel_platforms::security::WorkloadPolicy::for_new_platform(
+            registration.descriptor["$type"] == "DockerSwarm",
+        ),
+    ))
     .execute(&mut **transaction)
     .await
     .map_err(database_error)?;

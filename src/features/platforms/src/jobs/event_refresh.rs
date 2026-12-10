@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EventRefresh {
     Platform,
+    HostUpdates,
     Resource(ReconciliationScope),
     Swarm,
 }
@@ -15,6 +16,7 @@ pub enum EventRefresh {
 #[derive(Debug, Clone)]
 pub enum ResourceInventory {
     Platform(Box<RuntimePlatformInfo>),
+    HostUpdates(Box<RuntimePlatformInfo>),
     Containers(Vec<RuntimeContainerSummary>),
     Images(Vec<RuntimeImageSummary>),
     Networks(Vec<RuntimeNetworkSummary>),
@@ -36,6 +38,7 @@ pub struct ResourceSnapshot {
 /// also receives networks to maintain task/service network relationships.
 pub enum ResourceCollector<'a> {
     Platform(&'a dyn PlatformInfoPort),
+    HostUpdates(&'a dyn PlatformInfoPort),
     Containers(&'a dyn ContainerInventoryPort),
     Images(&'a dyn ImageInventoryPort),
     Networks(&'a dyn NetworkInventoryPort),
@@ -50,6 +53,7 @@ impl<'a> ResourceCollector<'a> {
     pub fn for_scope(runtime: &'a dyn PlatformInventoryPort, scope: EventRefresh) -> Self {
         match scope {
             EventRefresh::Platform => Self::Platform(runtime),
+            EventRefresh::HostUpdates => Self::HostUpdates(runtime),
             EventRefresh::Resource(ReconciliationScope::Containers) => Self::Containers(runtime),
             EventRefresh::Resource(ReconciliationScope::Images) => Self::Images(runtime),
             EventRefresh::Resource(ReconciliationScope::Networks) => Self::Networks(runtime),
@@ -70,6 +74,9 @@ pub async fn collect_event_scope(
     let observed_at = Utc::now();
     let inventory = match source {
         ResourceCollector::Platform(runtime) => ResourceInventory::Platform(Box::new(
+            super::PlatformReconciler::collect(runtime, cancellation).await?,
+        )),
+        ResourceCollector::HostUpdates(runtime) => ResourceInventory::HostUpdates(Box::new(
             super::PlatformReconciler::collect(runtime, cancellation).await?,
         )),
         ResourceCollector::Containers(runtime) => ResourceInventory::Containers(

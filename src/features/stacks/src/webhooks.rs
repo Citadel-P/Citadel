@@ -16,10 +16,27 @@ pub trait StackEntitlements: Send + Sync {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackWebhookOutcome {
+    Queued,
+    AlreadyApplied,
+}
+
+enum WebhookRevision {
+    /// Redundant, or deferred after a failed lookup.
+    Settled,
+    Pinned(String),
+    /// The materializer cannot resolve a head separately and resolves it during Apply.
+    Unpinned,
+}
+
 #[derive(Debug, Clone)]
 pub struct StackWebhookJob {
     pub id: Uuid,
     pub stack_id: Uuid,
+    /// Repository and branch of a delivery that names no commit and has not yet
+    /// checked out a revision.
+    pub unresolved_branch: Option<(Uuid, String)>,
 }
 
 /// Ignore Apply's generated Build provenance, but fence every user-configured field.
@@ -42,7 +59,8 @@ pub fn stack_webhook_fingerprint(spec: &StackSpec) -> Result<String, StackError>
 }
 
 pub fn can_queue_stack_webhook(spec: &StackSpec) -> bool {
-    matches!(spec, StackSpec::Git { commit_sha, update_behavior: StackUpdateBehavior::StackAutoDeploy,
+    !spec.has_host_commands()
+        && matches!(spec, StackSpec::Git { commit_sha, update_behavior: StackUpdateBehavior::StackAutoDeploy,
         webhook: Some(webhook), .. } if commit_sha.as_deref().is_none_or(|sha|sha.trim().is_empty()) && webhook.config.enabled)
 }
 
@@ -138,15 +156,91 @@ impl StackService {
         }
     }
 
+    /// Resolve a commit-less delivery's branch once, before any Stack claim. An
+    /// unchanged head settles the job without touching the operator's chosen state;
+    /// otherwise the Apply materializes exactly this revision without a second sync.
+    async fn resolve_webhook(
+        &self,
+        job: &StackWebhookJob,
+        expected_version: i64,
+    ) -> Result<WebhookRevision, StackError> {
+        let (Some((repository, branch)), Some(materializer)) =
+            (&job.unresolved_branch, &self.source_materializer)
+        else {
+            return Ok(WebhookRevision::Unpinned);
+        };
+        match materializer
+            .branch_head(*repository, branch, &self.shutdown)
+            .await
+        {
+            Ok(Some(head)) => {
+                if self
+                    .store
+                    .settle_redundant_webhook(job.id, &head, expected_version)
+                    .await?
+                {
+                    return Ok(WebhookRevision::Settled);
+                }
+                let actor = ActorId::new(Uuid::from_u128(1));
+                let stack = match self.store.get_authorized(actor, true, job.stack_id).await {
+                    Ok(stack) => stack,
+                    Err(StackError::NotFound) => {
+                        self.store.discard_webhook(job.id).await?;
+                        return Ok(WebhookRevision::Settled);
+                    }
+                    Err(error) => return Err(error),
+                };
+                if stack.row_version == expected_version
+                    && let (
+                        Some(
+                            spec @ StackSpec::Git {
+                                webhook: Some(config),
+                                ..
+                            },
+                        ),
+                        Some(source),
+                        Some(applied),
+                    ) = (
+                        stack.spec.as_ref(),
+                        stack.source.as_ref(),
+                        stack.last_applied_git_commit.as_deref(),
+                    )
+                    && !config.force_deploy
+                    && source.git_repository_id == Some(*repository)
+                    && source.branch.as_deref() == Some(branch.as_str())
+                    && source.resolved_commit_sha.eq_ignore_ascii_case(applied)
+                    && materializer
+                        .no_relevant_webhook_changes(spec, source, &head, &self.shutdown)
+                        .await
+                    && self
+                        .store
+                        .settle_redundant_webhook(job.id, applied, expected_version)
+                        .await?
+                {
+                    return Ok(WebhookRevision::Settled);
+                }
+                Ok(WebhookRevision::Pinned(head))
+            }
+            Ok(None) => Ok(WebhookRevision::Unpinned),
+            Err(error) => {
+                self.store.defer_webhook(job.id, &error.to_string()).await?;
+                Ok(WebhookRevision::Settled)
+            }
+        }
+    }
+
     pub async fn queue_webhook(
         &self,
         expected: &crate::Stack,
         commit: Option<&str>,
-    ) -> Result<(), StackError> {
+        compare_paths: bool,
+    ) -> Result<StackWebhookOutcome, StackError> {
         if !self.automated_operations_enabled().await? {
             return Err(StackError::LicenseRequired("AutomatedOperations"));
         }
-        self.store.enqueue_webhook(expected, commit).await
+        self.store
+            .enqueue_webhook(expected, commit, compare_paths)
+            .await
     }
 
     /// One bounded batch; returns jobs consumed (including discarded jobs).
@@ -163,13 +257,45 @@ impl StackService {
                 processed += 1;
                 continue;
             }
+            let Ok(permit) = self.reserve_apply_capacity() else {
+                break;
+            };
+            let expected_version = match self.store.reserve_webhook(job.id).await {
+                Ok(Some(version)) => version,
+                Ok(None) => continue,
+                Err(StackError::NotFound) => {
+                    self.store.discard_webhook(job.id).await?;
+                    processed += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let revision = match self.resolve_webhook(&job, expected_version).await? {
+                WebhookRevision::Settled => {
+                    processed += 1;
+                    continue;
+                }
+                WebhookRevision::Pinned(head) => Some(head),
+                WebhookRevision::Unpinned => None,
+            };
+            if self.shutdown.is_cancelled() {
+                break;
+            }
+            let actor = ActorId::new(Uuid::from_u128(1));
             match self
-                .start_apply(
-                    ActorId::new(Uuid::from_u128(1)),
+                .start_apply_with_permit(
+                    actor,
                     true,
                     job.stack_id,
                     None,
                     Some(job.id),
+                    crate::StackApplyOptions {
+                        caller: Some(actor.into()),
+                        source_commit: revision,
+                        expected_version: Some(expected_version),
+                        ..Default::default()
+                    },
+                    permit,
                 )
                 .await
             {
@@ -179,7 +305,11 @@ impl StackService {
                     while output.recv().await.is_some() {}
                     processed += 1;
                 }
-                Err(StackError::NotFound) => {
+                Err(
+                    StackError::NotFound
+                    | StackError::ProjectInUse
+                    | StackError::ProjectIdentityChanged,
+                ) => {
                     self.store.discard_webhook(job.id).await?;
                     processed += 1;
                 }
@@ -230,6 +360,56 @@ mod tests {
         }
         assert!(!can_queue_stack_webhook(&spec));
     }
+    #[test]
+    fn host_command_authority_follows_the_credential_even_for_the_same_administrator() {
+        use crate::StackCaller;
+        let actor = citadel_primitives::ActorId::new(uuid::Uuid::now_v7());
+        let mut workload = spec();
+        let action = StackCaller::Action {
+            actor,
+            run: uuid::Uuid::now_v7(),
+        };
+        assert!(action.authorize_commands(&workload).is_ok());
+        workload.common_mut().pre_deploy = Some(crate::StackCommand {
+            path: ".".into(),
+            commands: vec!["true".into()],
+        });
+        assert!(matches!(
+            action.authorize_commands(&workload),
+            Err(crate::StackError::Forbidden)
+        ));
+        assert!(
+            StackCaller::Principal(actor)
+                .authorize_commands(&workload)
+                .is_err()
+        );
+        assert!(
+            StackCaller::InteractiveAdministrator(actor)
+                .authorize_commands(&workload)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn webhook_cannot_dispatch_host_commands() {
+        let mut spec = spec();
+        for post in [false, true] {
+            let hook = if post {
+                &mut spec.common_mut().post_deploy
+            } else {
+                &mut spec.common_mut().pre_deploy
+            };
+            *hook = Some(crate::StackCommand {
+                path: ".".into(),
+                commands: vec!["true".into()],
+            });
+            assert!(!can_queue_stack_webhook(&spec));
+            spec.common_mut().pre_deploy = None;
+            spec.common_mut().post_deploy = None;
+        }
+        assert!(can_queue_stack_webhook(&spec));
+    }
+
     #[test]
     fn git_watch_paths_match_dotnet_without_sibling_prefixes() {
         let mut spec = spec();

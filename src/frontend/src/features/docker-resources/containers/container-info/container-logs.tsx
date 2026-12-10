@@ -73,7 +73,6 @@ const Logs = memo(
           onClear={clearLogs}
           containerFilters={containerFilters}
           enableContainerFilter={enableContainerFilter}
-          className="pb-[20vh]"
         />
       </div>
     );

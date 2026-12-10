@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 12,
+  "schemaVersion": 20,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "31344fc3c5ba9ddb9698ecaa960bc29428e8b2fc172d6c526049faee57d72d0b"
+    "sha256": "85fc779c36c72032626b1176ca7abdbb3c922edbbf23afa9797533d4a8c7d7ba"
   },
   "migrations": [
     {
@@ -98,6 +98,70 @@
       "name": "default_ui_radius",
       "file": "0012_default_ui_radius.sql",
       "sha256": "d8101e384b0318780d62b8884eddb42d0405a1c08563b1e007cc697ed5f6f8f0",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0013",
+      "name": "platform_security",
+      "file": "0013_platform_security.sql",
+      "sha256": "3b29f7d73054c14cc57243e1ec616b3305fafc05e583f71e07088b42f2baec84",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0014",
+      "name": "stack_applied_git_commit",
+      "file": "0014_stack_applied_git_commit.sql",
+      "sha256": "91b84c3b8d1be0759ad10d4a2bc5546364c5322a34b94b73c9a91c4b40481355",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0015",
+      "name": "stack_state_action",
+      "file": "0015_stack_state_action.sql",
+      "sha256": "23ea136b6b2a3d29b7f02126a2687c66a4d3e100f3215555b9ee78d6ad609a56",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0016",
+      "name": "stack_webhook_revision",
+      "file": "0016_stack_webhook_revision.sql",
+      "sha256": "02901c3552105ae75a38034d99a303da75f5bfee97a2341f381eef9b241b0606",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0017",
+      "name": "stack_project_ownership",
+      "file": "0017_stack_project_ownership.sql",
+      "sha256": "7b96ef3e7ab6e623b68c50c852e3bdb8f49888506857eb33e994ac594367a57e",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0018",
+      "name": "stack_import_identities",
+      "file": "0018_stack_import_identities.sql",
+      "sha256": "a5320f66af3873438f3c0944f9c40a6bc4a6687f18d30db20aaa12c714c43260",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0019",
+      "name": "stack_stale_service_identities",
+      "file": "0019_stack_stale_service_identities.sql",
+      "sha256": "40dcfa7ef36aca248d32fa5411bc1c810efdd04776662dd4320f7bb8d914abeb",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0020",
+      "name": "stack_implicit_project_names",
+      "file": "0020_stack_implicit_project_names.sql",
+      "sha256": "a69518d6981efe65e696b08e81ac9cc0e42ce5bbaf040e19bdc733c0214c2400",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

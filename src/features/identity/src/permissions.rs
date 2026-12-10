@@ -70,6 +70,10 @@ const SERVICE_ACCOUNT: &[(SpecificPermission, PermissionLevel)] = &[
 ];
 
 const PLATFORM: &[(SpecificPermission, PermissionLevel)] = &[
+    (
+        SpecificPermission::ManagePlatformSecurity,
+        PermissionLevel::Write,
+    ),
     (SpecificPermission::Logs, PermissionLevel::Read),
     (SpecificPermission::Pull, PermissionLevel::Read),
     (SpecificPermission::Terminal, PermissionLevel::Read),

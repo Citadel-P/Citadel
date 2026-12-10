@@ -4,7 +4,10 @@ use citadel_activities::ActivityEventInfo;
 use citadel_deployments::DeploymentStatus;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
-    containers::{ContainerClaim, ContainerCompletion, ContainerStatePatch},
+    containers::{
+        ContainerAction, ContainerClaim, ContainerCompletion, ContainerCompletionEvidence,
+        ContainerStatePatch,
+    },
 };
 use citadel_stacks::StackReleaseStatus;
 use sqlx::{PgPool, Row};
@@ -14,6 +17,7 @@ pub(super) async fn finish(
     pool: &PgPool,
     claim: Uuid,
     selection: Option<&ContainerClaim>,
+    evidence: ContainerCompletionEvidence,
 ) -> Result<ContainerCompletion, RuntimeCapabilityError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     if let Some(selection) =
@@ -50,6 +54,23 @@ pub(super) async fn finish(
     };
     let deployment_ids: Vec<Uuid> = deployments.iter().map(|r| r.get("id")).collect();
     let stack_ids: Vec<Uuid> = stacks.iter().map(|r| r.get("id")).collect();
+    let outcome = match evidence {
+        ContainerCompletionEvidence::Clean => None,
+        ContainerCompletionEvidence::AcknowledgedWithFindings => Some("Command completed"),
+        ContainerCompletionEvidence::Reconciled => {
+            Some("Runtime state reconciled after interruption")
+        }
+    };
+    if let Some(outcome) = outcome {
+        let owners: Vec<_> = deployment_ids.iter().chain(&stack_ids).copied().collect();
+        if !owners.is_empty() {
+            crate::persistence::postgres::activities::store::record_policy_outcome(
+                &mut tx, &owners, claim, outcome,
+            )
+            .await
+            .map_err(storage)?;
+        }
+    }
     // Include unselected siblings when deriving a parent's final status. Match
     // event reconciliation's preference for the latest surviving Deployment row.
     let containers = if deployment_ids.is_empty() && stack_ids.is_empty() {
@@ -102,16 +123,9 @@ pub(super) async fn finish(
             _ => None,
         };
         if let Some(info) = info {
-            status::activity(
-                &mut tx,
-                row,
-                row.get("platformid"),
-                info,
-                next == DeploymentStatus::Degraded,
-                false,
-            )
-            .await
-            .map_err(storage)?;
+            status::activity(&mut tx, row, row.get("platformid"), info, false)
+                .await
+                .map_err(storage)?;
         }
     }
     for row in &stacks {
@@ -168,16 +182,9 @@ pub(super) async fn finish(
             _ => None,
         };
         if let Some(info) = info {
-            status::activity(
-                &mut tx,
-                row,
-                row.get("platformid"),
-                info,
-                next == StackReleaseStatus::Degraded,
-                true,
-            )
-            .await
-            .map_err(storage)?;
+            status::activity(&mut tx, row, row.get("platformid"), info, true)
+                .await
+                .map_err(storage)?;
         }
     }
     let mut completion = ContainerCompletion::default();
@@ -219,6 +226,55 @@ pub(super) async fn finish(
     .collect();
     tx.commit().await.map_err(storage)?;
     Ok(completion)
+}
+pub(super) async fn record_rejection(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    operation: Uuid,
+    target: Uuid,
+    action: ContainerAction,
+    reason: &str,
+) -> Result<(), RuntimeCapabilityError> {
+    let action = match action {
+        ContainerAction::Start => "Start",
+        ContainerAction::Restart => "Restart",
+        ContainerAction::Unpause => "Resume",
+        ContainerAction::Stop => "Stop",
+        ContainerAction::Pause => "Pause",
+        ContainerAction::Delete(_) => "Delete",
+    };
+    // Only the rejected container and parents still owned by this claim can produce an event.
+    let parents = sqlx::query(
+        "SELECT d.id,d.name,d.controltriggeredby,c.platformid,false AS stack
+         FROM containers c JOIN deployments d ON d.id=c.deploymentid AND d.containeroperationid=$1
+         WHERE c.id=$2 AND c.containeroperationid=$1
+         UNION ALL
+         SELECT s.id,s.name,s.controltriggeredby,c.platformid,true AS stack
+         FROM containers c JOIN stacks s ON s.id=c.stackid AND s.containeroperationid=$1
+         WHERE c.id=$2 AND c.containeroperationid=$1",
+    )
+    .bind(operation)
+    .bind(target)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(storage)?;
+    for parent in parents {
+        let stack = parent.get("stack");
+        let info = if stack {
+            ActivityEventInfo::StackOperationRejected {
+                action: action.to_owned(),
+                reason: reason.to_owned(),
+            }
+        } else {
+            ActivityEventInfo::DeploymentOperationRejected {
+                action: action.to_owned(),
+                reason: reason.to_owned(),
+            }
+        };
+        status::activity(tx, &parent, parent.get("platformid"), info, stack)
+            .await
+            .map_err(storage)?;
+    }
+    Ok(())
 }
 fn storage(error: impl std::fmt::Display) -> RuntimeCapabilityError {
     RuntimeCapabilityError::new(RuntimeErrorKind::Remote, error.to_string(), false)

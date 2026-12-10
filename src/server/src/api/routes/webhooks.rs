@@ -911,7 +911,7 @@ async fn receive_stack_webhook(
     {
         return Ok(WebhookDispatch::noop("Branch mismatch"));
     }
-    let mut commit = payload
+    let commit = payload
         .get("after")
         .or_else(|| payload.get("checkout_sha"))
         .or_else(|| payload.get("commitSha"))
@@ -926,53 +926,17 @@ async fn receive_stack_webhook(
             "Webhook commit must be a full commit ID.",
         ));
     }
+    let paths = changed_paths(&payload);
     if !config.force_deploy
-        && let Some(applied) = &stack.source
+        && let Some(source) = &stack.source
+        && source.git_repository_id == Some(*git_repo_id)
+        && source.branch.as_deref() == Some(branch)
+        && !paths.is_empty()
+        && !paths
+            .iter()
+            .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), source, path))
     {
-        let paths = crate::api::routes::webhooks::changed_paths(&payload);
-        if !paths.is_empty() {
-            if !paths
-                .iter()
-                .any(|path| stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, path))
-            {
-                return Ok(WebhookDispatch::noop("No relevant path changes"));
-            }
-        } else if !applied.resolved_commit_sha.is_empty() {
-            let cancellation = CancellationToken::new();
-            let head = state
-                .git
-                .synchronize_commit(SYSTEM_ACTOR_ID, *git_repo_id, branch, &cancellation)
-                .await
-                .map_err(|_| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Repository synchronization failed.",
-                    )
-                })?;
-            if head.eq_ignore_ascii_case(&applied.resolved_commit_sha) {
-                return Ok(WebhookDispatch::noop("No new commit"));
-            }
-            if let Ok(changes) = state
-                .git
-                .compare(
-                    *git_repo_id,
-                    &applied.resolved_commit_sha,
-                    &head,
-                    &cancellation,
-                )
-                .await
-                && !changes.is_truncated
-                && !changes.files.iter().any(|file| {
-                    stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, &file.path)
-                        || file.previous_path.as_deref().is_some_and(|path| {
-                            stack_git_path_matches(stack.spec.as_ref().unwrap(), applied, path)
-                        })
-                })
-            {
-                return Ok(WebhookDispatch::noop("No relevant path changes"));
-            }
-            commit = Some(head);
-        }
+        return Ok(WebhookDispatch::noop("No relevant path changes"));
     }
     if *update_behavior == StackUpdateBehavior::Notify {
         state
@@ -987,8 +951,20 @@ async fn receive_stack_webhook(
             })?;
         return Ok(WebhookDispatch::noop("Stack update notification queued."));
     }
-    match stacks.queue_webhook(&stack, commit.as_deref()).await {
-        Ok(()) => Ok(WebhookDispatch::queued(branch, commit.as_deref())),
+    match stacks
+        .queue_webhook(
+            &stack,
+            commit.as_deref(),
+            !config.force_deploy && paths.is_empty(),
+        )
+        .await
+    {
+        Ok(citadel_stacks::StackWebhookOutcome::AlreadyApplied) => {
+            Ok(WebhookDispatch::noop("No new commit"))
+        }
+        Ok(citadel_stacks::StackWebhookOutcome::Queued) => {
+            Ok(WebhookDispatch::queued(branch, commit.as_deref()))
+        }
         Err(StackError::LicenseRequired(_)) => Ok(WebhookDispatch::noop(
             "Automated operations require an active license entitlement.",
         )),

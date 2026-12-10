@@ -40,6 +40,7 @@ impl ContainerRepository for Store {
         Box::pin(async move {
             self.claimed.fetch_add(1, Ordering::SeqCst);
             let claim = ContainerClaim {
+                previous_stop_requests: vec![],
                 operation_id: Uuid::now_v7(),
                 started_at: chrono::Utc::now().timestamp(),
                 targets: ids
@@ -99,6 +100,14 @@ impl ContainerRepository for Store {
             Ok(())
         })
     }
+    fn release_rejected<'a>(
+        &'a self,
+        _: &'a ContainerClaim,
+        _: ContainerAction,
+        _: Option<(Uuid, &'a str)>,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async { panic!("unexpected pre-dispatch release") })
+    }
     fn abandon(&self, _: Uuid) -> BoxFuture<'_, Result<(), RuntimeCapabilityError>> {
         Box::pin(async { panic!("unexpected abandon") })
     }
@@ -121,6 +130,7 @@ impl Runtime {
 impl ContainerMutationRuntime for Runtime {
     fn mutate<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
         _: &'a ContainerTarget,
         _: ContainerAction,
         _: &'a CancellationToken,
@@ -218,6 +228,7 @@ struct BatchRuntime {
 impl ContainerMutationRuntime for BatchRuntime {
     fn mutate<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
         _: &'a ContainerTarget,
         _: ContainerAction,
         _: &'a CancellationToken,
@@ -226,21 +237,23 @@ impl ContainerMutationRuntime for BatchRuntime {
     }
     fn mutate_batch<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
+        _: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         _: ContainerAction,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             assert_eq!(targets.len(), 6);
             self.batches.fetch_add(1, Ordering::SeqCst);
             if self.fail {
-                Err(RuntimeCapabilityError::new(
+                Err(ContainerBatchError::Uncertain(RuntimeCapabilityError::new(
                     RuntimeErrorKind::Remote,
                     "partial remote failure",
                     false,
-                ))
+                )))
             } else {
-                Ok(())
+                Ok(Vec::new())
             }
         })
     }
@@ -367,6 +380,7 @@ struct ConfirmingRuntime {
 impl ContainerMutationRuntime for ConfirmingRuntime {
     fn mutate<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
         _: &'a ContainerTarget,
         _: ContainerAction,
         _: &'a CancellationToken,
@@ -375,10 +389,12 @@ impl ContainerMutationRuntime for ConfirmingRuntime {
     }
     fn mutate_batch<'a>(
         &'a self,
+        _: citadel_primitives::ActorId,
+        _: Option<uuid::Uuid>,
         targets: &'a [ContainerTarget],
         action: ContainerAction,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+    ) -> BoxFuture<'a, Result<Vec<ContainerPolicyFindings>, ContainerBatchError>> {
         Box::pin(async move {
             let claim = self.store.active_claim.lock().unwrap().clone().unwrap();
             let state = match action {
@@ -394,7 +410,7 @@ impl ContainerMutationRuntime for ConfirmingRuntime {
                     chrono::Utc::now().timestamp_millis(),
                 );
             }
-            Ok(())
+            Ok(Vec::new())
         })
     }
     fn observe<'a>(

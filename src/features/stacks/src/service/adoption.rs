@@ -149,6 +149,9 @@ impl StackService {
                 "Stack source and specification type must match.",
             ));
         }
+        let mut normalized = spec.clone();
+        set_import_project(&mut normalized, project_name)?;
+        let spec = &normalized;
         spec.validate()?;
         let claim = self
             .runtime
@@ -245,12 +248,16 @@ impl StackService {
 
     pub async fn import(
         &self,
-        actor: ActorId,
+        caller: impl Into<crate::StackCaller>,
         administrator: bool,
         mut input: ImportComposeProject,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        let caller = caller.into();
+        let actor = caller.actor();
         normalize_name(&mut input.name)?;
         normalize_description(&mut input.description)?;
+        caller.authorize_commands(&input.spec)?;
+        set_import_project(&mut input.spec, &input.project_name)?;
         input.spec.validate()?;
         let claim = self
             .runtime
@@ -374,4 +381,15 @@ impl StackService {
             }
         }
     }
+}
+
+fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackError> {
+    let name = &mut spec.common_mut().project_name;
+    if name.as_deref().is_some_and(|name| name != project) {
+        return Err(validation(
+            "The Stack project name must match the Docker project being imported.",
+        ));
+    }
+    *name = Some(project.to_owned());
+    Ok(())
 }

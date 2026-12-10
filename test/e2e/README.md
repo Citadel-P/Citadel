@@ -20,6 +20,9 @@ npm ci
 npm run install:chromium
 ```
 
+To check the shared log viewer in Chromium, install the frontend dependencies and run
+`npm run test:log-viewer` from this directory. This check starts its own Vite server.
+
 Start the isolated environment and run the smoke suite:
 
 ```powershell

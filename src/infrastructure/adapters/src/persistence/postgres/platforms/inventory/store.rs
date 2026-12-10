@@ -418,6 +418,9 @@ async fn persist_platform(
         "architecture": snapshot.info.architecture,
         "apiVersion": snapshot.info.api_version,
         "minimumApiVersion": snapshot.info.minimum_api_version,
+        "security": snapshot.info.security,
+        "securityObservedAt": snapshot.observed_at,
+        "hostUpdates": snapshot.info.host_updates,
         // Refresh (or clear) the connected daemon identity on every inventory
         // commit. Legacy manager Containers have no explicit node column.
         "nodeID": snapshot.info.swarm.as_ref()
@@ -459,7 +462,9 @@ SET cpucount = $2,
     volumecount = $6,
     serverversion = $7,
     agentversion = $8,
-    platformdescriptor = (platformdescriptor::jsonb || $9::jsonb)::json
+    platformdescriptor = (platformdescriptor::jsonb || $9::jsonb || jsonb_build_object('hostUpdates',
+        retained_host_updates(CASE WHEN platformdescriptor->>'daemonId'=$9::jsonb->>'daemonId'
+            THEN platformdescriptor::jsonb->'hostUpdates' END, $9::jsonb->'hostUpdates')))::json
 WHERE id = $1
 "#,
     )
@@ -473,6 +478,14 @@ WHERE id = $1
     .bind(&snapshot.info.agent_version)
     .bind(descriptor)
     .execute(&mut **transaction)
+    .await
+    .map_err(storage)?;
+    crate::persistence::postgres::alerts::host_updates::record(
+        transaction,
+        snapshot.platform_id,
+        crate::persistence::postgres::alerts::host_updates::manager_node(&snapshot.info),
+        snapshot.info.host_updates.as_ref(),
+    )
     .await
     .map_err(storage)?;
     Ok(())
@@ -1315,6 +1328,12 @@ async fn remove_absent_swarm_resources(
             .await
             .map_err(storage)?;
     }
+    crate::persistence::postgres::alerts::host_updates::retire_departed_nodes(
+        transaction,
+        platform_id,
+    )
+    .await
+    .map_err(storage)?;
     Ok(())
 }
 

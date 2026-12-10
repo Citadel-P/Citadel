@@ -118,6 +118,8 @@ pub struct CreateDeploymentInputView {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentStreamItem {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub policy_violation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,6 +259,7 @@ impl From<citadel_deployments::DeploymentProgress> for DeploymentStreamItem {
             id: value.id,
             status: value.status,
             stream: value.stream,
+            policy_violation: value.policy_violation,
             progress_message: value.progress_message,
             error_message: value.error_message,
             progress: value.progress.map(Into::into),

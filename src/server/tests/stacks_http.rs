@@ -26,9 +26,9 @@ use citadel_primitives::ActorId;
 use citadel_server::api::routes::{stacks as stacks_http, stacks::StacksHttpState};
 use citadel_stacks::{
     ComposeProjectRuntimeService, NoopStackChangeNotifier, ResolvedStackBindings, StackApplySource,
-    StackBindingResolverPort, StackDeletionClaim, StackError, StackImportClaim, StackImportKind,
-    StackOperationClaim, StackOrchestrationMode, StackReleaseStatus, StackRuntime,
-    StackRuntimeResult, StackRuntimeSnapshot, StackService,
+    StackBindingResolverPort, StackChangeNotifier, StackDeletionClaim, StackError,
+    StackImportClaim, StackImportKind, StackOperationClaim, StackOrchestrationMode,
+    StackReleaseStatus, StackRuntime, StackRuntimeResult, StackRuntimeSnapshot, StackService,
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -82,9 +82,12 @@ struct CompletingStackRuntime {
     import_claim: Mutex<Option<StackImportClaim>>,
     import_reads: std::sync::atomic::AtomicUsize,
     state_failure: AtomicU8,
+    denied_start: Mutex<Option<Uuid>>,
+    state_commands: AtomicU8,
     apply_failure: AtomicU8,
     hold_apply: AtomicU8,
     runtime_state: AtomicU8,
+    observation_calls: AtomicU8,
     reconcile_calls: AtomicU8,
     delete_calls: AtomicU8,
     reconcile_policies: Mutex<Vec<citadel_stacks::StackDriftPolicy>>,
@@ -120,6 +123,9 @@ impl StackRuntime for CompletingStackRuntime {
                         prefixed,
                         error,
                         citadel_stacks::StackProgressItem {
+                            service: None,
+                            policy_rule: None,
+                            host_request: None,
                             event_type: citadel_stacks::StackApplyEventType::CommandCompleted,
                             message: None,
                             exit_code: Some(1),
@@ -181,6 +187,7 @@ impl StackRuntime for CompletingStackRuntime {
         _claim: &'a StackOperationClaim,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Option<StackRuntimeResult>, StackError>> {
+        self.observation_calls.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(Some(healthy())) })
     }
 
@@ -195,20 +202,42 @@ impl StackRuntime for CompletingStackRuntime {
         })
     }
 
+    fn prepare_state<'a>(
+        &'a self,
+        claim: &'a citadel_stacks::StackStateClaim,
+        _action: citadel_stacks::StackAction,
+        _operation: Uuid,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::PreparedStackState, StackError>> {
+        Box::pin(async move {
+            if *self.denied_start.lock().unwrap() == Some(claim.stack_id) {
+                return Err(StackError::RuntimeRejected(
+                    "Platform protections denied this start.".into(),
+                ));
+            }
+            Ok(citadel_stacks::PreparedStackState {
+                ids: vec!["container-1".into()],
+                ..Default::default()
+            })
+        })
+    }
+
     fn change_state<'a>(
         &'a self,
         _platform_id: Uuid,
-        _project_name: &'a str,
-        _orchestration: StackOrchestrationMode,
+        _prepared: &'a citadel_stacks::PreparedStackState,
         _action: citadel_stacks::StackAction,
+        _deadline: tokio::time::Instant,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         Box::pin(async move {
+            self.state_commands.fetch_add(1, Ordering::Relaxed);
             match self.state_failure.load(Ordering::Relaxed) {
                 1 => Err(StackError::RuntimeRejected(
                     "state command rejected".to_owned(),
                 )),
                 2 => Err(StackError::Runtime("transport lost".to_owned())),
+                3 => Err(StackError::PartialState("1 of 2 commands completed".into())),
                 _ => Ok(vec!["container-1".to_owned()]),
             }
         })
@@ -247,6 +276,33 @@ impl StackRuntime for CompletingStackRuntime {
             Ok(Some(out))
         })
     }
+    fn applied_containers<'a>(
+        &'a self,
+        claim: &'a StackOperationClaim,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::AppliedStackContainers, StackError>> {
+        Box::pin(async move {
+            let snapshot = self
+                .runtime_snapshot(
+                    claim.platform_id,
+                    &claim.project_name,
+                    StackOrchestrationMode::DockerCompose,
+                    cancellation,
+                )
+                .await?;
+            let observed: Vec<_> = snapshot
+                .containers
+                .into_iter()
+                .map(|c| c.docker_container_id)
+                .collect();
+            Ok(citadel_stacks::AppliedStackContainers {
+                service_mounts: vec![],
+                applied: observed.clone(),
+                observed,
+            })
+        })
+    }
+
     fn runtime_snapshot<'a>(
         &'a self,
         _platform_id: Uuid,
@@ -278,6 +334,15 @@ impl StackRuntime for CompletingStackRuntime {
                         .into(),
                         health: None,
                     }],
+                    3 => [("web", "Running"), ("db", "Created")]
+                        .into_iter()
+                        .map(|(name, state)| citadel_stacks::StackRuntimeContainer {
+                            docker_container_id: format!("docker-{name}"),
+                            service_name: name.into(),
+                            state: state.into(),
+                            health: None,
+                        })
+                        .collect(),
                     _ => vec![],
                 },
                 services: Vec::new(),
@@ -288,6 +353,9 @@ impl StackRuntime for CompletingStackRuntime {
     fn reconcile<'a>(
         &'a self,
         _platform_id: Uuid,
+        _stack_id: Uuid,
+        _actor: Uuid,
+        _operation: Uuid,
         _drifts: &'a [citadel_stacks::StackDrift],
         policy: &'a citadel_stacks::StackDriftPolicy,
         _cancellation: &'a CancellationToken,
@@ -392,6 +460,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         Duration::days(30),
     ));
     let runtime = Arc::new(CompletingStackRuntime::default());
+    let notifications = Arc::new(preflight::StateNotifications::default());
     let materializer = Arc::new(import_authorization::Source::default());
     let scanner = Arc::new(updates::Scanner::new(pool.clone()));
     let stacks = Arc::new(
@@ -402,7 +471,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Arc::new(PostgresStackRepository::new(pool.clone())),
             runtime.clone(),
             Arc::new(FixtureBindings),
-            Arc::new(NoopStackChangeNotifier),
+            notifications.clone(),
             CancellationToken::new(),
         )
         .with_source_materializer(materializer.clone())
@@ -555,6 +624,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .await;
     assert_eq!(cleared["description"], Value::Null);
     contracts::verify(&app, &admin, id).await;
+    contracts::host_commands(&app, &pool, &admin, platform_id, id).await;
 
     runtime.runtime_state.store(2, Ordering::Relaxed);
     runtime.hold_apply.store(1, Ordering::Relaxed);
@@ -685,6 +755,16 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             .unwrap()
             .contains("Invalid Stack specification")
     );
+    preflight::denied_batch_releases_claims(
+        &app,
+        &pool,
+        &admin,
+        platform_id,
+        id,
+        &runtime,
+        &notifications,
+    )
+    .await;
     capabilities::verify_runtime(&app, &pool, &admin, id).await;
     capabilities::verify_releases(&app, &pool, &admin, id).await;
     drift::verify(&app, &pool, &stacks, &admin, id, &runtime).await;
@@ -811,18 +891,31 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             >= 2
     );
 
+    let swarm_starter = include_str!("../../frontend/src/features/stacks/form/swarm-starter.yaml");
+    let swarm_input = json!({
+        "name":format!("swarm-stack-{suffix}"),
+        "platformId":swarm_platform_id,
+        "stackSource":"WebEditor",
+        "spec":{"$type":"WebEditor","composeFile":swarm_starter,"updateBehavior":"Disabled","destroyBeforeDeploy":false}
+    });
+    let preflight = request(
+        &app,
+        Method::POST,
+        "/api/v1/stacks/preflight/swarm",
+        Some(admin.clone()),
+        Some(swarm_input.clone()),
+    )
+    .await;
+    assert_eq!(preflight.status(), StatusCode::OK);
+    let assessment = response_json(preflight).await;
+    assert_eq!(assessment["isCompatible"], true, "{assessment}");
     let swarm_created = response_json(
         request(
             &app,
             Method::POST,
             "/api/v1/stacks",
             Some(admin.clone()),
-            Some(json!({
-                "name":format!("swarm-stack-{suffix}"),
-                "platformId":swarm_platform_id,
-                "stackSource":"WebEditor",
-                "spec":{"$type":"WebEditor","composeFile":"services:\n  api:\n    image: nginx:alpine\n","updateBehavior":"Disabled","destroyBeforeDeploy":false}
-            })),
+            Some(swarm_input),
         )
         .await,
     )
@@ -978,6 +1071,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .await
     .unwrap();
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
+        service_ids: vec![format!("import-service-{suffix}")],
         orphaned_owner_id: None,
         platform_id: swarm_platform_id,
         platform_name: format!("swarm-platform-{suffix}"),
@@ -1014,8 +1108,10 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         "$type":"WebEditor",
         "composeFile":"services:\n  api:\n    image: nginx:alpine\n",
         "updateBehavior":"Disabled",
-        "projectName":import_namespace,
         "destroyBeforeDeploy":false
+    });
+    let mut body = json!({
+        "name":format!("imported-{suffix}"), "stackSource":"WebEditor", "spec":spec, "importKind":"SwarmStack"
     });
     let validation = response_json(
         request(
@@ -1023,35 +1119,71 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Method::POST,
             &format!("{import_path}/import-draft"),
             Some(admin.clone()),
-            Some(json!({
-                "name":format!("imported-{suffix}"),
-                "stackSource":"WebEditor",
-                "spec":spec,
-                "importKind":"SwarmStack"
-            })),
+            Some(body.clone()),
         )
         .await,
     )
     .await;
     assert_eq!(validation["issues"], json!([]));
+    body["spec"]["projectName"] = json!("wrong-project");
+    for action in ["import-draft", "import"] {
+        if action == "import" {
+            body["previewFingerprint"] = validation["previewFingerprint"].clone();
+            body["description"] = json!("Imported fixture");
+        }
+        let response = request(
+            &app,
+            Method::POST,
+            &format!("{import_path}/{action}"),
+            Some(admin.clone()),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let error = response_json(response).await;
+        assert_eq!(
+            error["errors"]["$"][0],
+            "The Stack project name must match the Docker project being imported."
+        );
+    }
+    body["spec"] = spec;
+    let service_id = format!("import-service-{suffix}");
+    let substituted = format!("replacement-{suffix}");
+    let replace_id = |old: String, new: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE swarmserviceprojections SET dockerserviceid=$3 WHERE platformid=$1 AND dockerserviceid=$2")
+            .bind(swarm_platform_id).bind(old).bind(new).execute(&pool).await.unwrap()
+        }
+    };
+    assert_eq!(
+        replace_id(service_id.clone(), substituted.clone())
+            .await
+            .rows_affected(),
+        1
+    );
+    let response = request(
+        &app,
+        Method::POST,
+        &format!("{import_path}/import"),
+        Some(admin.clone()),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    replace_id(substituted, service_id).await;
     let imported_response = request(
         &app,
         Method::POST,
         &format!("{import_path}/import"),
         Some(admin.clone()),
-        Some(json!({
-            "name":format!("imported-{suffix}"),
-            "description":"Imported fixture",
-            "stackSource":"WebEditor",
-            "spec":spec,
-            "previewFingerprint":validation["previewFingerprint"],
-            "importKind":"SwarmStack"
-        })),
+        Some(body),
     )
     .await;
     let imported_status = imported_response.status();
     let imported = response_json(imported_response).await;
     assert_eq!(imported_status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["spec"]["projectName"], import_namespace);
     let imported_id = Uuid::parse_str(imported["id"].as_str().unwrap()).unwrap();
     let activity: Value = sqlx::query_scalar(
         "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackImported'",
@@ -1153,6 +1285,13 @@ async fn request(
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
         .unwrap();
     if let Some(principal) = principal {
+        // This fixture injects the authenticated extensions normally set by the bearer middleware.
+        let caller = if principal.is_administrator() && principal.credential_id.is_none() {
+            citadel_stacks::StackCaller::InteractiveAdministrator(principal.actor_id)
+        } else {
+            principal.actor_id.into()
+        };
+        request.extensions_mut().insert(caller);
         request.extensions_mut().insert(principal);
     }
     app.clone().oneshot(request).await.unwrap()

@@ -52,6 +52,8 @@ impl BuildConsumerRuntime for BuildConsumers {
                             true,
                             claim.resource_id,
                             citadel_stacks::StackApplyOptions {
+                                source_commit: None,
+                                caller: None,
                                 expected_version: Some(version),
                                 service_names: claim.service_names.clone(),
                             },

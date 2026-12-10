@@ -178,6 +178,7 @@ pub(super) async fn read(
                 })
                 .bind(f.limit)
                 .bind(f.offset)
+                .bind(ResourceType::Platform as i32)
         }
         _ => {}
     }

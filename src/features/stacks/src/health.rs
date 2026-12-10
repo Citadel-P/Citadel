@@ -4,13 +4,15 @@ use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 
 /// Only an immutable applied Web Editor definition can establish Compose membership.
-/// Git source text/interpolation that was not retained must remain unknown on reads.
+/// Git source text that was not retained must remain unknown on reads. Compose interpolates
+/// scalar values only, so variables elsewhere (ports, images) cannot change membership.
 pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthRequirement>> {
     let text = applied?.compose_file()?;
-    if text.contains("${") || text.len() > 2 * 1024 * 1024 {
+    if text.len() > 2 * 1024 * 1024 {
         return None;
     }
-    let doc: Value = serde_yaml_ng::from_str(text).ok()?;
+    let mut doc: Value = serde_yaml_ng::from_str(text).ok()?;
+    resolve_merges(&mut doc)?;
     if doc.get("include").is_some() {
         return None;
     }
@@ -22,11 +24,20 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
     }
     let mut jobs = BTreeSet::new();
     for service in services.values() {
+        if service
+            .get("profiles")
+            .and_then(Value::as_sequence)
+            .is_some_and(|p| p.iter().any(|p| p.as_str().is_none_or(|p| p.contains('$'))))
+        {
+            return None;
+        }
         if let Some(dependencies) = service.get("depends_on").and_then(Value::as_mapping) {
             for (name, condition) in dependencies {
-                if condition.get("condition").and_then(Value::as_str)
-                    == Some("service_completed_successfully")
-                {
+                let condition = condition.get("condition").and_then(Value::as_str);
+                if condition.is_some_and(|c| c.contains('$')) {
+                    return None;
+                }
+                if condition == Some("service_completed_successfully") {
                     jobs.insert(name.as_str()?.to_owned());
                 }
             }
@@ -41,7 +52,7 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
                 .is_none_or(|p| p.is_empty())
         })
         .map(|(name, service)| {
-            if service.get("extends").is_some() || service.get("<<").is_some() {
+            if service.get("extends").is_some() {
                 return None;
             }
             let name = name.as_str()?;
@@ -60,6 +71,55 @@ pub fn compose_requirements(applied: Option<&StackSpec>) -> Option<Vec<HealthReq
             })
         })
         .collect()
+}
+
+/// Resolve YAML merge keys the way Compose does: every merge source is resolved
+/// before it is merged, the node's own keys win, and earlier sources in a merge
+/// sequence win over later ones. An unsupported merge value leaves membership unknown.
+fn resolve_merges(value: &mut Value) -> Option<()> {
+    resolve_merges_at(value, 0)
+}
+
+fn resolve_merges_at(value: &mut Value, depth: usize) -> Option<()> {
+    if depth > 64 {
+        return None;
+    }
+    match value {
+        Value::Mapping(map) => {
+            for (_, child) in map.iter_mut() {
+                resolve_merges_at(child, depth + 1)?;
+            }
+            let Some(sources) = map.remove("<<") else {
+                return Some(());
+            };
+            let sources = match sources {
+                Value::Mapping(source) => vec![source],
+                Value::Sequence(items) => items
+                    .into_iter()
+                    .map(|item| match item {
+                        Value::Mapping(source) => Some(source),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+                _ => return None,
+            };
+            for source in sources {
+                for (key, value) in source {
+                    if !map.contains_key(&key) {
+                        map.insert(key, value);
+                    }
+                }
+            }
+        }
+        Value::Sequence(items) => {
+            for item in items {
+                resolve_merges_at(item, depth + 1)?;
+            }
+        }
+        Value::Tagged(tagged) => resolve_merges_at(&mut tagged.value, depth + 1)?,
+        _ => {}
+    }
+    Some(())
 }
 
 pub fn assess(
@@ -181,11 +241,152 @@ mod tests {
     #[test]
     fn unresolved_or_unretained_topology_stays_unknown() {
         assert!(compose_requirements(None).is_none());
-        assert!(
-            compose_requirements(Some(&spec("services: {api: {image: '${IMAGE}'}}"))).is_none()
-        );
         assert!(compose_requirements(Some(&spec("services: {api: {extends: base}}"))).is_none());
+        for membership in [
+            "services: {api: {image: api, deploy: {replicas: '${REPLICAS}'}}}",
+            "services: {api: {image: api, scale: '${SCALE:-2}'}}",
+            "services: {api: {image: api, profiles: ['${PROFILE}']}}",
+            "services: {api: {image: api, depends_on: {db: {condition: '${CONDITION}'}}}, db: {image: db}}",
+        ] {
+            assert!(
+                compose_requirements(Some(&spec(membership))).is_none(),
+                "{membership}"
+            );
+        }
     }
+    #[test]
+    fn interpolated_values_outside_membership_keep_known_topology() {
+        let applied = spec(
+            "services:\n  api:\n    image: '${IMAGE:-api}'\n    ports: ['127.0.0.1:${PORT:-8000}:8000']\n    depends_on: {db: {condition: service_healthy}}\n  db: {image: db}\n",
+        );
+        let requirements = compose_requirements(Some(&applied)).unwrap();
+        assert_eq!(requirements.len(), 2);
+        assert!(
+            requirements
+                .iter()
+                .all(|r| r.replicas == 1 && !r.completed_job)
+        );
+    }
+    fn observed_member(service: &str, probe: HealthStatus) -> HealthMember {
+        HealthMember {
+            stop_requested_at: None,
+            status: HealthStatus::Unknown,
+            container_id: None,
+            docker_container_id: Some("counter-1".into()),
+            task_id: None,
+            platform_id: uuid::Uuid::nil(),
+            node_id: None,
+            name: "counter-1".into(),
+            service: service.into(),
+            state: "Running".into(),
+            available: true,
+            completed_job: false,
+            observation: Some(ContainerHealthObservation {
+                configuration: CheckConfiguration::Enabled,
+                result: Some(probe),
+                observed_at: 1_000,
+                last_check_at: None,
+                failing_streak: None,
+                exit_code: None,
+                oom_killed: None,
+                restart_count: None,
+                started_at: None,
+                finished_at: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn merged_replicas_determine_standalone_health_coverage() {
+        for (capacity, expected, missing) in [
+            ("{replicas: 3}", Some(3), Some(2)),
+            ("{replicas: '${REPLICAS:-3}'}", None, None),
+            ("invalid-merge", None, None),
+        ] {
+            let applied = spec(&format!(
+                "x-capacity: &capacity {capacity}\nservices:\n  api:\n    image: '${{IMAGE:-nginx}}'\n    deploy:\n      <<: *capacity\n"
+            ));
+            assert_eq!(
+                compose_requirements(Some(&applied)).map(|r| r[0].replicas),
+                expected
+            );
+            let health = assess(
+                vec![observed_member("api", HealthStatus::Healthy)],
+                Some(&applied),
+                None,
+                crate::StackReleaseStatus::Healthy,
+                true,
+                false,
+                1_000,
+            );
+            assert_eq!(health.expected, expected);
+            assert_eq!(health.missing, missing);
+            assert!(!health.coverage_complete);
+        }
+    }
+
+    #[test]
+    fn chained_merge_fragments_resolve_replicas() {
+        let applied = spec(
+            "x-size: &size\n  deploy: {replicas: 3}\nx-app: &app\n  <<: *size\n  image: nginx\nservices:\n  api:\n    <<: *app\n    image: nginx\n",
+        );
+        assert_eq!(
+            compose_requirements(Some(&applied)).map(|r| r[0].replicas),
+            Some(3)
+        );
+        let health = assess(
+            vec![observed_member("api", HealthStatus::Healthy)],
+            Some(&applied),
+            None,
+            crate::StackReleaseStatus::Healthy,
+            true,
+            false,
+            1_000,
+        );
+        assert_eq!(health.expected, Some(3));
+        assert_eq!(health.missing, Some(2));
+        assert!(!health.coverage_complete);
+
+        let overridden = spec(
+            "x-size: &size\n  deploy: {replicas: 3}\nx-app: &app\n  <<: *size\n  deploy: {replicas: 2}\nservices:\n  api:\n    <<: *app\n    image: nginx\n",
+        );
+        assert_eq!(
+            compose_requirements(Some(&overridden)).map(|r| r[0].replicas),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn merge_sequences_resolve_each_source_before_precedence() {
+        let assess_one = |order: &str| {
+            let applied = spec(&format!(
+                "x-base: &base {{replicas: 3}}\nx-first: &first {{<<: *base}}\nx-second: &second {{replicas: 1}}\nservices:\n  api:\n    image: nginx\n    deploy: {{<<: [{order}]}}\n"
+            ));
+            assess(
+                vec![observed_member("api", HealthStatus::Healthy)],
+                Some(&applied),
+                None,
+                crate::StackReleaseStatus::Healthy,
+                true,
+                false,
+                1_000,
+            )
+        };
+        let first = assess_one("*first, *second");
+        assert_eq!(first.expected, Some(3));
+        assert_eq!(first.missing, Some(2));
+        assert!(!first.coverage_complete);
+        let second = assess_one("*second, *first");
+        assert_eq!(second.expected, Some(1));
+        assert_eq!(second.missing, Some(0));
+        for invalid in ["<<: replicas", "<<: [*base, replicas]"] {
+            let applied = spec(&format!(
+                "x-base: &base {{replicas: 3}}\nservices:\n  api:\n    image: nginx\n    deploy: {{{invalid}}}\n"
+            ));
+            assert!(compose_requirements(Some(&applied)).is_none(), "{invalid}");
+        }
+    }
+
     #[test]
     fn successful_apply_does_not_override_observed_container_health() {
         let applied = spec("services: {counter: {image: 'python:3.13-alpine'}}");
@@ -194,32 +395,7 @@ mod tests {
             (HealthStatus::Unhealthy, WorkloadHealthStatus::Unhealthy),
             (HealthStatus::Healthy, WorkloadHealthStatus::Healthy),
         ] {
-            let member = HealthMember {
-                stop_requested_at: None,
-                status: HealthStatus::Unknown,
-                container_id: None,
-                docker_container_id: Some("counter-1".into()),
-                task_id: None,
-                platform_id: uuid::Uuid::nil(),
-                node_id: None,
-                name: "counter-1".into(),
-                service: "counter".into(),
-                state: "Running".into(),
-                available: true,
-                completed_job: false,
-                observation: Some(ContainerHealthObservation {
-                    configuration: CheckConfiguration::Enabled,
-                    result: Some(probe),
-                    observed_at: 1_000,
-                    last_check_at: None,
-                    failing_streak: None,
-                    exit_code: None,
-                    oom_killed: None,
-                    restart_count: None,
-                    started_at: None,
-                    finished_at: None,
-                }),
-            };
+            let member = observed_member("counter", probe);
             let health = assess(
                 vec![member],
                 Some(&applied),

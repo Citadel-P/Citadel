@@ -420,23 +420,25 @@ successful backup. Inspect completed runs to verify snapshots.
 
 ### Coverage on resource pages
 
-The **Container overview** shows a shield beside each Docker-managed volume and
-bind mount. Hover over the shield or focus it with the keyboard to see backup
+The **Container overview** shows a backup icon (a database) beside each Docker-managed volume and
+bind mount. Hover over the icon or focus it with the keyboard to see backup
 status and the last successful backup when available. An unprotected storage
 target has no matching policy visible to you; unsupported paths and unavailable
 coverage are shown separately.
 
-Deployment, stack, and managed Swarm Service pages show a backup shield at the
+Deployment, stack, and managed Swarm Service pages show a backup icon at the
 far right of the main tab bar, available from every tab. Hover, focus, or click
-the shield to open a card with status for each storage target, a count of protected targets, and the most recent successful backup when available. Press **Escape** to
-close the card; keyboard users can press **Tab** or **Down Arrow** from the shield
+the icon to open a card with status for each storage target, a count of protected targets, and the most recent successful backup when available. Press **Escape** to
+close the card; keyboard users can press **Tab** or **Down Arrow** from the icon
 to enter it.
 
-The shield is green when every eligible storage target has an enabled scheduled
+The backup icon is green when every eligible storage target has an enabled scheduled
 policy, a ready repository, and a successful available backup. It is amber for
 manual-only policies, disabled policies, no successful backup, partial coverage,
-or other warnings. A successful manual backup retains its last-success date but
-does not turn the shield green without a schedule. Failed, timed-out, interrupted,
+or other warnings. A resource with no backup policy at all shows the icon in gray
+in tables and on the resource page. Open the card to see each unprotected volume or
+bind mount marked in amber, and use the **Backup** filter to find **Unprotected** resources. A successful manual backup retains its last-success date but
+does not turn the icon green without a schedule. Failed, timed-out, interrupted,
 and rejected runs show red. Unavailable coverage and no eligible storage show gray. The card explains the status;
 color alone is not the only indication. When multiple policies cover the same
 storage, warnings and failures remain visible even if another policy has succeeded.
@@ -452,7 +454,7 @@ and a **Backup** filter dropdown at the right of the resource header. Select mul
 statuses to show resources matching any selected status. These combine with the
 platform, tag, search, and update filters. Remove individual status chips or
 clear the selection to show all backup statuses.
-The column uses the same shield and card as the resource page. Resources without
+The column uses the same icon and card as the resource page. Resources without
 eligible storage show a dash. **Edit schedule** in the card opens the policy's
 Schedule section when you have write access.
 
@@ -488,7 +490,7 @@ Supported bind mounts are included in workload policies; an individual
 **Host file or directory** policy can also protect one path. A policy for the same path
 on another Swarm Node does not provide coverage. Unsupported system paths show
 **Not covered**. Tmpfs, nested mounts, and container writable layers remain
-excluded; a green shield does not mean all application state is backed up.
+excluded; a green backup icon does not mean all application state is backed up.
 
 Workload backups include supported bind mounts discovered from synchronized, owned containers, using the actual absolute host path and exact Swarm Node. Citadel does not guess where a relative Compose path resolves. Creating or updating a workload policy with bind paths requires Platform write access, which is checked again for the run-as identity before execution. Discovery failures, stale owned containers or current Tasks, and missing container inventory block execution; previews report incomplete discovery while retaining known paths. Unsupported system paths are excluded with warnings. Tmpfs and the container writable layer remain excluded.
 

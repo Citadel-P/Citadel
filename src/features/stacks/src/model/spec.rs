@@ -319,6 +319,14 @@ impl StackSpec {
         }
     }
 
+    pub fn has_host_commands(&self) -> bool {
+        let common = self.common();
+        [common.pre_deploy.as_ref(), common.post_deploy.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|hook| hook.commands.iter().any(|line| !line.trim().is_empty()))
+    }
+
     pub fn supports_service_auto_deploy(&self, platform: citadel_platforms::PlatformKind) -> bool {
         platform == citadel_platforms::PlatformKind::Docker
             && matches!(self, Self::WebEditor { .. })
@@ -698,10 +706,20 @@ pub enum StackError {
     LicenseRequired(&'static str),
     #[error("{0}")]
     Conflict(String),
+    #[error(
+        "The Docker project is already owned by another Stack. Choose a different project name."
+    )]
+    ProjectInUse,
+    #[error(
+        "This Stack already owns a Docker project. Keep its project name and Platform, or create a separate Stack."
+    )]
+    ProjectIdentityChanged,
     #[error("Stack runtime is unavailable: {0}")]
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]
     RuntimeRejected(String),
+    #[error("Stack state command did not complete for every container: {0}")]
+    PartialState(String),
     #[error("Stack persistence failed: {0}")]
     Storage(String),
     #[error("Stack operation was cancelled.")]
@@ -776,13 +794,14 @@ pub(crate) fn normalize_description(value: &mut Option<String>) -> Result<(), St
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StackAction {
-    Start,
-    Stop,
-    Pause,
-    Resume,
-    Restart,
+citadel_primitives::status_enum! {
+    pub enum StackAction {
+        Start,
+        Stop,
+        Pause,
+        Resume,
+        Restart,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

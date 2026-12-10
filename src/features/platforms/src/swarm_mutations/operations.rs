@@ -139,7 +139,11 @@ impl SwarmOperations<'_> {
                 SwarmOperation::UpdateAvailability(_) => {
                     update_nodes(runtime.as_ref(), &updates, &cancel).await
                 }
-                SwarmOperation::RestartService(id) => runtime.restart_service(id, &cancel).await,
+                SwarmOperation::RestartService(_) => Err(RuntimeCapabilityError::new(
+                    RuntimeErrorKind::Conflict,
+                    super::ADOPT_BEFORE_RESTART,
+                    false,
+                )),
                 SwarmOperation::CreateMaterial { secret, input } => {
                     runtime.create_material(*secret, input, &cancel).await
                 }

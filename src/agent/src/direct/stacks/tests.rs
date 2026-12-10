@@ -27,7 +27,24 @@ impl Fixture {
             std::env::temp_dir().join(format!("citadel-stack-apply-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         let cli = root.join("docker");
-        std::fs::write(&cli, "#!/bin/sh\ncase \" $* \" in\n*' up -d '*) echo 'Container counter-1 Started'; exit \"${FIXTURE_EXIT:-0}\" ;;\n*) exit 99 ;;\nesac\n").unwrap();
+        std::fs::write(
+            &cli,
+            r#"#!/bin/sh
+case " $* " in
+  *' config --format json '*)
+    if [ -f "$(dirname "$0")/rendered.json" ]; then
+      cat "$(dirname "$0")/rendered.json"
+    else
+      echo '{"services":{}}'
+    fi ;;
+  *' up -d '*)
+    if [ -f "$(dirname "$0")/fail-up" ]; then exit 7; fi
+    echo 'Container counter-1 Started' ;;
+  *) exit 99 ;;
+esac
+"#,
+        )
+        .unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let docker = DockerClient::with_endpoint(
@@ -59,6 +76,16 @@ impl Fixture {
 
     fn request(&self) -> StackApplyRequest {
         StackApplyRequest {
+            workload_admission_json: serde_json::to_string(
+                &citadel_platforms::security::WorkloadAdmission {
+                    policy: citadel_platforms::security::WorkloadPolicy {
+                        mode: citadel_platforms::security::PolicyMode::Evaluate,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
             stack_name: "counter".into(),
             compose_file_content: Some(
                 "services:\n  counter:\n    image: python:3.13-alpine\n".into(),
@@ -77,7 +104,7 @@ impl Fixture {
     async fn apply(&self, request: StackApplyRequest) -> Vec<Result<StackApplyResponse, Status>> {
         tokio::time::timeout(Duration::from_secs(10), async {
             self.runtime
-                .apply(Request::new(request))
+                .apply_with_admission(Request::new(request))
                 .await
                 .unwrap()
                 .into_inner()
@@ -120,7 +147,7 @@ async fn compose_and_post_deploy_failures_remain_failed() {
                 path: ".".into(),
             });
         } else {
-            request.environment_variables.push("FIXTURE_EXIT=7".into());
+            std::fs::write(fixture.root.join("fail-up"), []).unwrap();
         }
         let responses = fixture.apply(request).await;
         assert!(responses.iter().all(Result::is_ok));
@@ -151,7 +178,7 @@ async fn cancelled_apply_does_not_report_completion() {
     });
     let mut stream = fixture
         .runtime
-        .apply(Request::new(request))
+        .apply_with_admission(Request::new(request))
         .await
         .unwrap()
         .into_inner();
@@ -175,4 +202,29 @@ async fn cancelled_apply_does_not_report_completion() {
         r.as_ref()
             .is_ok_and(|r| r.stack_status.as_deref() == Some("Healthy"))
     }));
+}
+
+#[tokio::test]
+async fn socket_denial_reaches_the_agent_stream_as_a_terminal_failure() {
+    let fixture = Fixture::new("healthy").await;
+    std::fs::write(fixture.root.join("rendered.json"),
+        r#"{"services":{"counter":{"use_api_socket":true,"environment":{"TOKEN":"fixture-secret"}}}}"#).unwrap();
+    let responses = fixture.apply(fixture.request()).await;
+    let frames: Vec<_> = responses.into_iter().collect::<Result<_, _>>().unwrap();
+    assert!(
+        frames
+            .iter()
+            .filter_map(|f| f.message.as_deref())
+            .any(|m| m.contains("counter grants engine control through use_api_socket"))
+    );
+    assert!(
+        frames
+            .iter()
+            .filter_map(|f| f.message.as_deref())
+            .all(|m| !m.contains("fixture-secret") && !m.contains("Started"))
+    );
+    assert_eq!(
+        frames.last().unwrap().stack_status.as_deref(),
+        Some("Failed")
+    );
 }

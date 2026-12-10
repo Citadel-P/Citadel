@@ -19,24 +19,25 @@ mod commands;
 mod read_models;
 
 pub use model::{
-    ComposeProjectImportValidation, ComposeProjectRuntimeService, ComposeProjectServiceComparison,
-    ImageUpdateState, RecreateStackOnNewCommitState, RecreateStackOnNewImageState,
-    ResolvedStackBindings, ResolvedStackBuildImageBinding, ResourceBindingSnapshot, Stack,
-    StackAction, StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,
+    AppliedStackContainers, ComposeProjectImportValidation, ComposeProjectRuntimeService,
+    ComposeProjectServiceComparison, ImageUpdateState, LimitViolation, PreparedStackState,
+    RecreateStackOnNewCommitState, RecreateStackOnNewImageState, ResolvedStackBindings,
+    ResolvedStackBuildImageBinding, ResourceBindingSnapshot, Stack, StackAction,
+    StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,
     StackBuildImageBinding, StackCommand, StackDeletionClaim, StackDrift, StackDriftContext,
     StackDriftMode, StackDriftMonitorFailure, StackDriftMonitorResult, StackDriftPolicy,
     StackDriftReport, StackError, StackImportClaim, StackImportKind, StackOperationClaim,
-    StackOrchestrationMode, StackProgressItem, StackReconciliationAction,
+    StackOrchestrationMode, StackPolicyRule, StackProgressItem, StackReconciliationAction,
     StackReconciliationActionType, StackReconciliationResult, StackReconciliationStatus,
     StackRelease, StackReleaseSource, StackReleaseStatus, StackRuntimeContainer,
     StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot, StackSource, StackSourceFile,
-    StackSpec, StackSpecCommon, StackStateClaim, StackUpdateBehavior, StackUpdateState,
-    StackWebhookConfig, normalize_project_name,
+    StackSpec, StackSpecCommon, StackStateClaim, StackStateRejection, StackUpdateBehavior,
+    StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
 
 pub use commands::{
     ApplyStack, CreateStack, DuplicateStackSource, ImportComposeProject, RenameStack,
-    RollbackStack, StackApplyOptions, UpdateStack,
+    RollbackStack, StackApplyOptions, StackCaller, UpdateStack,
 };
 
 pub use read_models::{
@@ -48,7 +49,8 @@ pub use read_models::{
 pub use compose::{
     ComposeModel, ComposeService, SwarmStackCompatibilityIssue, SwarmStackCompatibilityReport,
     SwarmStackCompatibilitySeverity, analyze_swarm_compatibility, compose_digest,
-    create_ownership_labels_override, inject_ownership_labels, parse_compose,
+    create_ownership_labels_override, inject_ownership_labels, is_reserved_compose_label,
+    parse_compose,
 };
 
 pub use service::{
@@ -56,7 +58,9 @@ pub use service::{
     StackUpdateScanner, calculate_drift, import_runtime_fingerprint,
 };
 
-pub use repository::{GitCheckInputs, StackCheckCandidate, StackCheckWork, StackRepository};
+pub use repository::{
+    GitCheckInputs, StackCheckCandidate, StackCheckWork, StackRepository, StackStateOutcome,
+};
 
 pub use runtime::{
     StackBindingResolverPort, StackBuildImageResolverPort, StackRuntime,
@@ -70,8 +74,8 @@ pub use updates::{
 };
 
 pub use webhooks::{
-    StackEntitlements, StackWebhookJob, can_queue_stack_webhook, stack_git_path_matches,
-    stack_webhook_fingerprint,
+    StackEntitlements, StackWebhookJob, StackWebhookOutcome, can_queue_stack_webhook,
+    stack_git_path_matches, stack_webhook_fingerprint,
 };
 
 use model::*;

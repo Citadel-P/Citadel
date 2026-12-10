@@ -1,7 +1,7 @@
 use chrono::Utc;
 use citadel_activities::{
     ActivityEvent, ActivityEventInfo, ActivityResourceType, ActivitySourceResource, ActivityStatus,
-    StackActivitySnapshot, StackResultActivitySnapshot,
+    AdmissionMessages, StackActivitySnapshot, StackResultActivitySnapshot,
 };
 use citadel_primitives::ActorId;
 use citadel_primitives::{EffectivePermission, PermissionPolicy, PermissionRequirement};

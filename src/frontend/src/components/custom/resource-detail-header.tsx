@@ -28,7 +28,7 @@ export function ResourceDetailHeader({
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <span
             aria-hidden="true"
-            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground">
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground [&_svg]:size-4.5">
             {icon}
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1 [&_[data-slot=button]]:flex-none [&_span:has(>[data-slot=button])]:flex-none">
@@ -45,7 +45,7 @@ export function ResourceDetailHeader({
           {actions}
         </div>
       </div>
-      {footer && <div className="rounded-b-lg border-t bg-muted/25 px-(--surface-padding) py-2">{footer}</div>}
+      {footer && <div className="rounded-b-lg border-t px-(--surface-padding) py-2">{footer}</div>}
     </header>
   );
 }

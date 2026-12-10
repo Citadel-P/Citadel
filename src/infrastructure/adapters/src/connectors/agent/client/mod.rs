@@ -162,8 +162,9 @@ const STOP_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/St
 const PAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Pause";
 const UNPAUSE_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Unpause";
 const RESTART_CONTAINERS_METHOD: &str = "/citadel.containers.v1.ContainerService/Restart";
-const APPLY_DEPLOYMENT_METHOD: &str = "/citadel.deployments.v1.DeploymentService/Apply";
-const APPLY_STACK_METHOD: &str = "/citadel.stacks.v1.StackService/Apply";
+const APPLY_DEPLOYMENT_METHOD: &str =
+    "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission";
+const APPLY_STACK_METHOD: &str = "/citadel.stacks.v1.StackService/ApplyWithAdmission";
 const STREAM_CONTAINERS_STATS_METHOD: &str =
     "/citadel.containers.v1.ContainerService/StreamContainersStats";
 const LIST_IMAGES_METHOD: &str = "/citadel.images.v1.ImageService/List";
@@ -184,8 +185,8 @@ const LIST_SWARM_TASKS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListTasks"
 const LIST_SWARM_CONFIGS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListConfigs";
 const LIST_SWARM_SECRETS_METHOD: &str = "/citadel.swarm.v1.SwarmService/ListSecrets";
 const INSPECT_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/InspectService";
-const CREATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/CreateService";
-const UPDATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/UpdateService";
+const CREATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/PrepareOrCreateService";
+const UPDATE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/PrepareOrUpdateService";
 const DELETE_SWARM_SERVICE_METHOD: &str = "/citadel.swarm.v1.SwarmService/DeleteService";
 const STREAM_PLATFORM_STATS_METHOD: &str =
     "/citadel.platforms.v1.PlatformService/StreamPlatformStats";
@@ -1038,6 +1039,16 @@ impl AgentClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
+        self.change_containers_state_before(ids, action, Default::default(), cancellation)
+            .await
+    }
+    pub async fn change_containers_state_before(
+        &self,
+        ids: &[String],
+        action: AgentContainerAction,
+        grant_deadlines_ms: std::collections::HashMap<String, i64>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
         if ids.is_empty()
             || ids.len() > 1_000
             || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
@@ -1066,9 +1077,14 @@ impl AgentClient {
         let timeout = self
             .operation_timeout
             .saturating_add(Duration::from_secs(grace_seconds * ids.len() as u64));
-        let request =
-            self.signer
-                .sign(ContainerIds { ids: ids.to_vec() }, method, Some(timeout))?;
+        let request = self.signer.sign(
+            ContainerIds {
+                ids: ids.to_vec(),
+                grant_deadlines_ms,
+            },
+            method,
+            Some(timeout),
+        )?;
         let mut client = self.container_client();
         tokio::select! {
             biased;
@@ -1204,8 +1220,10 @@ impl AgentClient {
     }
 
     /// Stack Apply is a mutation and is deliberately dispatched at most once.
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_stack(
         &self,
+        admission: &citadel_platforms::security::WorkloadAdmission,
         claim: &citadel_stacks::StackOperationClaim,
         source: &citadel_stacks::StackApplySource,
         environment: &[String],
@@ -1214,7 +1232,7 @@ impl AgentClient {
         progress: Option<&citadel_stacks::StackProgress>,
     ) -> Result<citadel_stacks::StackRuntimeResult, RuntimeCapabilityError> {
         let request = self.signer.sign(
-            workloads::stack_request(claim, source, environment, registry),
+            workloads::stack_request(admission, claim, source, environment, registry),
             APPLY_STACK_METHOD,
             None,
         )?;
@@ -1222,7 +1240,7 @@ impl AgentClient {
         let response = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.apply(request)) => {
+            result = tokio::time::timeout(self.operation_timeout, client.apply_with_admission(request)) => {
                 result.map_err(|_| timeout_error("opening the Agent Stack Apply stream"))?
                     .map_err(normalize_status)?
             }
@@ -1301,6 +1319,24 @@ impl AgentClient {
     }
 
     /// Apply is deliberately not retried for the same mutation-safety reason as Pull.
+    pub async fn verify_deployment_admission(
+        &self,
+        req: citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
+        let req = self.signer.sign(
+            req,
+            "/citadel.deployments.v1.DeploymentService/VerifyDeploymentAdmission",
+            Some(self.operation_timeout),
+        )?;
+        let mut client = self.deployment_client();
+        tokio::select! {
+            biased;
+            ()=cancellation.cancelled()=>Err(cancelled_error()),
+            result=tokio::time::timeout(self.operation_timeout,client.verify_deployment_admission(req))=>result.map_err(|_|timeout_error("verifying Deployment bind mounts"))?.map(|_|()).map_err(normalize_status)
+        }
+    }
+
     pub async fn apply_deployment(
         &self,
         command: &RuntimeDeploymentCommand,
@@ -1317,7 +1353,7 @@ impl AgentClient {
             () = cancellation.cancelled() => return Err(cancelled_error()),
             result = tokio::time::timeout(
                 self.operation_timeout,
-                client.apply(request),
+                client.apply_with_admission(request),
             ) => result
                 .map_err(|_| timeout_error("applying a Deployment through the Agent"))?
                 .map_err(normalize_status)?,
@@ -1369,11 +1405,16 @@ impl AgentClient {
 
     /// Mutations are deliberately dispatched once. A lost response is ambiguous and
     /// the durable Citadel operation is reconciled by its operation label.
-    pub async fn create_managed_swarm_service(
+    pub async fn prepare_or_create_swarm_service(
         &self,
         request: CreateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
     ) -> Result<SwarmServiceMutationResponse, RuntimeCapabilityError> {
+        let operation = if request.prepared.is_some() {
+            "creating a Swarm Service through the Agent"
+        } else {
+            "preparing a Swarm Service create through the Agent"
+        };
         let request = self.signer.sign(
             request,
             CREATE_SWARM_SERVICE_METHOD,
@@ -1383,19 +1424,24 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.create_service(request)) => {
-                result.map_err(|_| timeout_error("creating a Swarm Service through the Agent"))?
+            result = tokio::time::timeout(self.operation_timeout, client.prepare_or_create_service(request)) => {
+                result.map_err(|_| timeout_error(operation))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
             }
         }
     }
 
-    pub async fn update_managed_swarm_service(
+    pub async fn prepare_or_update_swarm_service(
         &self,
         request: UpdateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
     ) -> Result<SwarmServiceMutationResponse, RuntimeCapabilityError> {
+        let operation = if request.prepared.is_some() {
+            "updating a Swarm Service through the Agent"
+        } else {
+            "preparing a Swarm Service update through the Agent"
+        };
         let request = self.signer.sign(
             request,
             UPDATE_SWARM_SERVICE_METHOD,
@@ -1405,8 +1451,8 @@ impl AgentClient {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, client.update_service(request)) => {
-                result.map_err(|_| timeout_error("updating a Swarm Service through the Agent"))?
+            result = tokio::time::timeout(self.operation_timeout, client.prepare_or_update_service(request)) => {
+                result.map_err(|_| timeout_error(operation))?
                     .map(|value| value.into_inner())
                     .map_err(normalize_status)
             }
@@ -1845,6 +1891,21 @@ impl citadel_platforms::PlatformHealthPort for AgentClient {
 }
 
 impl citadel_platforms::PlatformInfoPort for AgentClient {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), citadel_platforms::RuntimeCapabilityError>> {
+        Box::pin(async move {
+            let request = self.signer.sign(
+                (),
+                "/citadel.platforms.v1.PlatformService/RefreshHostUpdates",
+                Some(self.operation_timeout),
+            )?;
+            tokio::select! {biased; ()=cancel.cancelled()=>Err(RuntimeCapabilityError::new(citadel_platforms::RuntimeErrorKind::Cancelled,"Request cancelled.",false)),
+            result=async {self.platform_client().refresh_host_updates(request).await}=>result.map(|_|()).map_err(normalize_status)}
+        })
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,
@@ -2529,6 +2590,43 @@ pub(crate) fn map_platform_info(value: PlatformInfoResponse) -> RuntimePlatformI
         containers_stopped: i64::from(stats.containers_stopped),
         api_version: value.api_version,
         minimum_api_version: value.minimum_api_version,
+        host_updates: value
+            .host_updates
+            .map(|v| citadel_platforms::host_updates::HostUpdates {
+                checking: v.checking,
+                unavailable: v.unavailable,
+                queried_at: v
+                    .queried_at
+                    .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+                refreshed_at: v
+                    .refreshed_at
+                    .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+                total: v.total,
+                security_count: v.security_count.filter(|count| *count <= v.total),
+                packages: v
+                    .packages
+                    .into_iter()
+                    .take(100)
+                    .map(|p| citadel_platforms::host_updates::HostPackage {
+                        name: p.name,
+                        version: p.version,
+                        architecture: p.architecture,
+                        classification: p.classification,
+                    })
+                    .collect(),
+            }),
+        security: value
+            .security
+            .map(|s| citadel_platforms::DockerSecurityObservation {
+                kernel_version: s.kernel_version,
+                cgroup_version: s.cgroup_version,
+                cgroup_driver: s.cgroup_driver,
+                cpu_cfs_quota: s.cpu_cfs_quota,
+                memory_limit: s.memory_limit,
+                security_options: s.security_options.map(|v| v.names),
+                authorization_plugins: s.authorization_plugins.map(|v| v.names),
+            })
+            .unwrap_or_default(),
         agent_version: Some(value.agent_version),
         swarm,
     }
@@ -2555,21 +2653,16 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
             })
             .collect(),
     );
-    let mut labels: std::collections::BTreeMap<_, _> = value.labels.into_iter().collect();
-    if let Ok(id) = uuid::Uuid::parse_str(&value.stack_id)
-        && !id.is_nil()
-    {
-        labels.insert("com.citadel.managed".into(), "true".into());
-        labels.insert("com.citadel.stack-id".into(), id.to_string());
-    }
+    let labels = value.labels.into_iter().collect();
     let image_id = if value.image_id.is_empty() {
         value.image.clone()
     } else {
         value.image_id.clone()
     };
     RuntimeContainerSummary {
+        network_ids: value.network_ids,
         health: value.health_observation.map(citadel_docker::container_health_wire::from_wire),
-        mounts: value.mounts_observed.then(|| serde_json::json!(value.mounts.iter().map(|m| serde_json::json!({"type":m.r#type,"name":m.name,"source":m.source,"destination":m.destination})).collect::<Vec<_>>())),
+        mounts: value.mounts_observed.then(|| serde_json::json!(value.mounts.iter().map(|m| serde_json::json!({"type":m.r#type,"name":m.name,"source":m.source,"destination":m.destination,"rw":m.r_w})).collect::<Vec<_>>())),
         id: value.id,
         name: value.name.trim_start_matches('/').to_owned(),
         image: value.image,
@@ -2994,6 +3087,38 @@ mod tests {
         assert_eq!(mapped.containers_running, 5);
         assert_eq!(mapped.containers_paused, 1);
         assert_eq!(mapped.containers_stopped, 1);
+    }
+
+    #[test]
+    fn local_and_agent_inventory_preserve_the_same_stack_ownership_evidence() {
+        use crate::connectors::containers::ownership::{Owner, owner};
+        use citadel_docker::client::{projection::ContainerSummary, runtime};
+        let stack = uuid::Uuid::now_v7();
+        for (managed, alias, valid) in [
+            (Some("false"), None, false),
+            (None, None, false),
+            (Some("true"), Some("false"), false),
+            (Some("true"), None, true),
+        ] {
+            let mut raw = ContainerSummary::default();
+            raw.labels
+                .insert("com.citadel.stack-id".into(), stack.to_string());
+            if let Some(value) = managed {
+                raw.labels
+                    .insert("com.citadel.managed".into(), value.into());
+            }
+            if let Some(value) = alias {
+                raw.labels.insert("x-citadel.managed".into(), value.into());
+            }
+            let agent = map_container(ContainerMessage {
+                stack_id: stack.to_string(),
+                labels: raw.labels.clone(),
+                ..Default::default()
+            });
+            let local = runtime::map_container(raw);
+            assert_eq!(local.labels, agent.labels);
+            assert_eq!(owner(&agent.labels) == Ok(Some(Owner::Stack(stack))), valid);
+        }
     }
 
     #[test]

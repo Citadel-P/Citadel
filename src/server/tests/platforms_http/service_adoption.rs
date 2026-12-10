@@ -409,3 +409,190 @@ async fn service_adoption_rejects_unauthorized_stale_tampered_and_conflicting_so
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(f.docker_socket).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn policy_denied_operations_release_an_adopted_swarm_service() {
+    let (f, runtime) = setup().await;
+    runtime.lock().await.services.get_mut("service-1").unwrap()["Spec"]["TaskTemplate"]["ContainerSpec"]
+        ["User"] = json!("0");
+    let admin = f.administrator.clone();
+    let draft = json_body(send(&f, &url(&f, "adoption-draft"), Some(admin.clone())).await).await;
+    let adopted = json_body(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "adopt"),
+            admin.clone(),
+            input(&draft),
+        )
+        .await,
+    )
+    .await;
+    let path = format!("/api/v1/swarmServices/{}", adopted["id"].as_str().unwrap());
+    sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}',workloadpolicy->'protections' || '\"NonRoot\"'::jsonb) WHERE id=$1")
+        .bind(f.platform_id).execute(&f.pool).await.unwrap();
+    for (action, body) in [
+        ("apply", Value::Null),
+        ("scale", json!({"replicas":2})),
+        ("force-update", Value::Null),
+    ] {
+        let progress = json_body(
+            send_json(
+                &f,
+                Method::POST,
+                &format!("{path}/{action}"),
+                admin.clone(),
+                body,
+            )
+            .await,
+        )
+        .await;
+        assert!(
+            progress.as_array().unwrap().last().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("The UID must be greater than zero."),
+            "{action}: {progress}"
+        );
+        let saved = json_body(send(&f, &path, Some(admin.clone())).await).await;
+        assert_eq!(saved["controlState"], "Idle");
+        assert_eq!(saved["currentOperation"]["state"], "Rejected");
+        let failures: Vec<(Uuid, String, Value)> = sqlx::query_as(
+            "SELECT createdbyactorid, status, info::jsonb FROM activityevents
+             WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'
+             AND info::jsonb->>'OperationId'=$2",
+        )
+        .bind(Uuid::parse_str(adopted["id"].as_str().unwrap()).unwrap())
+        .bind(saved["currentOperation"]["id"].as_str().unwrap())
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(failures.len(), 1);
+        let (actor_id, status, info) = &failures[0];
+        assert_eq!(*actor_id, admin.actor_id.value());
+        assert_eq!(status, "Failure");
+        assert_eq!(info["Kind"], saved["currentOperation"]["kind"]);
+        assert!(
+            info["Reason"]
+                .as_str()
+                .unwrap()
+                .contains("The UID must be greater than zero.")
+        );
+        assert!(runtime.lock().await.mutations.is_empty());
+    }
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn local_swarm_dispatch_rechecks_grant_expiry_after_persistence() {
+    use citadel_swarm_services::{
+        ServiceOperationKind, ServiceOperationRequest, SwarmServiceRepository, SwarmServiceRuntime,
+    };
+
+    let (f, daemon) = setup().await;
+    let store = PostgresSwarmServiceRepository::new(f.pool.clone());
+    let router = SwarmServiceRuntimeRouter::new(f.pool.clone(), f.docker.clone(), None);
+    let cancel = CancellationToken::new();
+    let draft = status(
+        send(
+            &f,
+            &url(&f, "adoption-draft"),
+            Some(f.administrator.clone()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut body = input(&draft);
+    body["spec"]["resources"] = json!({"limitMemoryBytes": 128 << 20});
+    let policy = citadel_platforms::security::WorkloadPolicy {
+        protections: Default::default(),
+        restrict_limits: true,
+        max_memory_bytes: Some(64 << 20),
+        ..Default::default()
+    };
+    sqlx::query("UPDATE platforms SET workloadpolicy=$2 WHERE id=$1")
+        .bind(f.platform_id)
+        .bind(sqlx::types::Json(policy))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    for existing in [false, true] {
+        let (endpoint, request) = if existing {
+            (url(&f, "adopt"), body.clone())
+        } else {
+            (
+                "/api/v1/swarmServices".to_owned(),
+                json!({"name":"grant-check","platformId":f.platform_id,"spec":body["spec"]}),
+            )
+        };
+        let resource = status(
+            send_json(
+                &f,
+                Method::POST,
+                &endpoint,
+                f.administrator.clone(),
+                request,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let id = Uuid::parse_str(resource["id"].as_str().unwrap()).unwrap();
+        let claim = store
+            .claim_operation(
+                f.administrator.actor_id,
+                true,
+                ServiceOperationRequest {
+                    id,
+                    kind: ServiceOperationKind::Apply,
+                    replicas: None,
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(claim.docker_service_id.is_some(), existing);
+        store.mark_attempted(&claim).await.unwrap();
+
+        // Block the assessment write after Docker admission, then release it
+        // after the only covering grant expires.
+        let mut gate = f.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE workloadassessments IN SHARE MODE")
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *gate)
+            .await
+            .unwrap();
+        let expiry = Utc::now() + Duration::seconds(3);
+        sqlx::query("INSERT INTO workloadlimitexceptions(id,platformid,swarmserviceid,metric,maximum,reason,createdby,expiresat) VALUES($1,$2,$3,'Memory',$4,'Fixture limit',$5,$6)")
+            .bind(Uuid::now_v7()).bind(f.platform_id).bind(id).bind(128_i64 << 20).bind(f.administrator.actor_id.value()).bind(expiry).execute(&f.pool).await.unwrap();
+        let (result, ()) = tokio::join!(router.apply(&claim, &cancel), async {
+            tokio::time::timeout(StdDuration::from_secs(8), async {
+                loop {
+                    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))")
+                        .bind(pid).fetch_one(&mut *gate).await.unwrap();
+                    if blocked { break; }
+                    tokio::time::sleep(StdDuration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+            tokio::time::sleep(
+                (expiry - Utc::now()).to_std().unwrap_or_default() + StdDuration::from_millis(1),
+            )
+            .await;
+            gate.commit().await.unwrap();
+        });
+        assert!(
+            matches!(result, Err(citadel_swarm_services::SwarmServiceError::Validation(ref reason)) if reason.contains("expired")),
+            "{result:?}"
+        );
+        assert!(daemon.lock().await.mutations.is_empty());
+    }
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}

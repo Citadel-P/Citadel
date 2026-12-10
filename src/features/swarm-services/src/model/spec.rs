@@ -221,6 +221,8 @@ pub struct SwarmServiceSpec {
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub user: Option<String>,
+    #[serde(default)]
+    pub read_only_root: bool,
     pub working_directory: Option<String>,
     pub health_check: Option<SwarmServiceHealthCheck>,
     pub stop_grace_period_nanoseconds: Option<i64>,

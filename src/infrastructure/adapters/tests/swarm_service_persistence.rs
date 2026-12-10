@@ -163,7 +163,17 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         .listen(citadel_runtime::RuntimeSignal::SwarmServiceOperations.channel())
         .await
         .unwrap();
+    // Recovery can confirm manager acceptance without seeing the original admission response.
+    sqlx::query("UPDATE swarmservices SET warnings=$3 WHERE id=$1 AND operationid=$2")
+        .bind(created.id)
+        .bind(claim.operation_id)
+        .bind(serde_json::json!(["Recorded before dispatch"]))
+        .execute(&pool)
+        .await
+        .unwrap();
     let accepted = RuntimeServiceResult {
+        policy_violations: Vec::new(),
+        admission_notices: Vec::new(),
         docker_service_id: format!("docker-{suffix}"),
         version_index: 4,
         accepted: true,
@@ -171,7 +181,7 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         rollout_error: None,
         runtime_hash: claim.desired_hash.clone(),
         applied_digest: Some("sha256:fixture".to_owned()),
-        warnings: Vec::new(),
+        warnings: vec!["Admission finding at acceptance".into()],
     };
     store.mark_accepted(&claim, &accepted).await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
@@ -199,12 +209,26 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
 
     let completed = RuntimeServiceResult {
         rollout_complete: true,
+        warnings: vec![],
         ..accepted
     };
     store
         .complete_operation(actor, &claim, &completed)
         .await
         .unwrap();
+    let retained: serde_json::Value =
+        sqlx::query_scalar("SELECT warnings FROM swarmservices WHERE id=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        retained,
+        serde_json::json!([
+            "Recorded before dispatch",
+            "Admission finding at acceptance"
+        ])
+    );
     assert!(
         store
             .active_operation_claims(None, 25)
@@ -300,6 +324,7 @@ fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
         environment: Vec::new(),
         labels: BTreeMap::new(),
         user: None,
+        read_only_root: false,
         working_directory: None,
         health_check: None,
         stop_grace_period_nanoseconds: None,
@@ -369,7 +394,9 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .await
         .unwrap();
     store.mark_attempted(&claim).await.unwrap();
-    sqlx::query("UPDATE swarmservices SET targetruntimehash='target',preparedat=now()-interval '3 minutes',attemptedat=now()-interval '3 minutes' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE swarmservices SET warnings=$2,targetruntimehash='target',preparedat=now()-interval '3 minutes',attemptedat=now()-interval '3 minutes' WHERE id=$1").bind(created.id)
+        .bind(serde_json::json!(["Set a memory ceiling.", citadel_platforms::security::LIMIT_EXCEPTION_NOTICE]))
+        .execute(&pool).await.unwrap();
     let service = RuntimeSwarmService {
         id: "runtime-service".into(),
         version_index: 4,
@@ -433,6 +460,13 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    let (warnings, notices): (serde_json::Value, serde_json::Value) = sqlx::query_as("SELECT info::jsonb->'Warnings',info::jsonb->'Notices' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'")
+        .bind(created.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
+    assert_eq!(
+        notices,
+        serde_json::json!([citadel_platforms::security::LIMIT_EXCEPTION_NOTICE])
+    );
     inventory.persist(&snapshot).await.unwrap();
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(
@@ -452,9 +486,19 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         )
         .await
         .unwrap();
+    sqlx::query("UPDATE platforms SET connectortype='EdgeAgent',workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Evaluate'::text)) WHERE id=$1")
+        .bind(platform).execute(&pool).await.unwrap();
     store.mark_attempted(&next).await.unwrap();
+    let failure = failed_edge_update(&pool, &next, EdgeUpdate::LostReply).await;
+    assert!(
+        matches!(
+            failure,
+            citadel_swarm_services::SwarmServiceError::Runtime(_)
+        ),
+        "{failure}"
+    );
     store
-        .fail_operation(actor, &next, "transport disconnected", true)
+        .fail_operation(actor, &next, &failure.to_string(), true)
         .await
         .unwrap();
     sqlx::query("UPDATE swarmservices SET preparedat=now()-interval '4 minutes',attemptedat=now()-interval '4 minutes',completedat=now()-interval '1 minute' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
@@ -467,6 +511,122 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    let (reason, warnings, notices): (String, serde_json::Value, serde_json::Value) = sqlx::query_as("SELECT info::jsonb->>'Reason',info::jsonb->'Warnings',info::jsonb->'Notices' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'")
+        .bind(created.id).fetch_one(&pool).await.unwrap();
+    assert!(!reason.contains("Set a memory ceiling."), "{reason}");
+    assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
+    assert_eq!(notices, serde_json::json!([]));
+
+    let denied = store
+        .claim_operation(
+            actor,
+            true,
+            citadel_swarm_services::ServiceOperationRequest {
+                id: created.id,
+                kind: ServiceOperationKind::Apply,
+                replicas: None,
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    store.mark_attempted(&denied).await.unwrap();
+    let error = failed_edge_update(&pool, &denied, EdgeUpdate::AuthorizationDenied).await;
+    assert!(
+        matches!(
+            error,
+            citadel_swarm_services::SwarmServiceError::RuntimeRejected(_)
+        ),
+        "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("Host bind mounts require an administrator")
+    );
+    store
+        .fail_operation(actor, &denied, &error.to_string(), false)
+        .await
+        .unwrap();
+    let findings: Vec<String> =
+        sqlx::query_scalar("SELECT findings FROM workloadassessments WHERE swarmserviceid=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(findings, ["Set a memory ceiling."]);
+    for outcome in [
+        EdgeUpdate::LostInspection,
+        EdgeUpdate::DispatchDenied,
+        EdgeUpdate::AssessmentWriteFailed,
+    ] {
+        if matches!(
+            outcome,
+            EdgeUpdate::DispatchDenied | EdgeUpdate::AssessmentWriteFailed
+        ) {
+            sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Enforced'::text)),policyrevision=policyrevision+1 WHERE id=$1")
+                .bind(platform).execute(&pool).await.unwrap();
+        }
+        let checked_again = store
+            .claim_operation(
+                actor,
+                true,
+                citadel_swarm_services::ServiceOperationRequest {
+                    id: created.id,
+                    kind: ServiceOperationKind::Apply,
+                    replicas: None,
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap();
+        store.mark_attempted(&checked_again).await.unwrap();
+        if matches!(outcome, EdgeUpdate::AssessmentWriteFailed) {
+            // Fail only the post-dispatch diagnostic write for this disposable service.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE workloadassessments ADD CONSTRAINT fixture_deny_assessment CHECK (swarmserviceid <> '{}' OR NOT ('Could not verify network isolation.' = ANY(findings))) NOT VALID", created.id
+            ))).execute(&pool).await.unwrap();
+        }
+        let error = failed_edge_update(&pool, &checked_again, outcome).await;
+        match outcome {
+            EdgeUpdate::LostInspection => assert!(matches!(
+                error,
+                citadel_swarm_services::SwarmServiceError::Runtime(_)
+            )),
+            EdgeUpdate::DispatchDenied | EdgeUpdate::AssessmentWriteFailed => assert!(matches!(
+                error,
+                citadel_swarm_services::SwarmServiceError::RuntimeRejected(ref message) if message.contains("Could not verify network isolation")
+            )),
+            _ => unreachable!(),
+        }
+        let findings: Vec<String> =
+            sqlx::query_scalar("SELECT findings FROM workloadassessments WHERE swarmserviceid=$1")
+                .bind(created.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if matches!(outcome, EdgeUpdate::AssessmentWriteFailed) {
+            assert!(
+                findings.is_empty(),
+                "the last successful check was pre-dispatch"
+            );
+            sqlx::query("ALTER TABLE workloadassessments DROP CONSTRAINT fixture_deny_assessment")
+                .execute(&pool)
+                .await
+                .unwrap();
+        } else {
+            assert_eq!(findings, ["Could not verify network isolation."]);
+        }
+        store
+            .fail_operation(
+                actor,
+                &checked_again,
+                "Test fixture did not observe a rollout",
+                false,
+            )
+            .await
+            .unwrap();
+    }
     use citadel_adapters::persistence::postgres::{
         notifications::PostgresNotifications,
         tags::{PostgresTagRepository, links::USAGE_CHANGED_CHANNEL},
@@ -550,6 +710,169 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceDeleted'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
     pool.close().await;
+}
+
+#[derive(Clone, Copy)]
+enum EdgeUpdate {
+    LostReply,
+    AuthorizationDenied,
+    LostInspection,
+    DispatchDenied,
+    AssessmentWriteFailed,
+}
+
+// A manager only receives permission to mutate after Core has persisted the exact admission reply.
+async fn failed_edge_update(
+    pool: &sqlx::PgPool,
+    claim: &citadel_swarm_services::ServiceOperationClaim,
+    outcome: EdgeUpdate,
+) -> citadel_swarm_services::SwarmServiceError {
+    use citadel_adapters::connectors::{
+        edge::{EdgeRegistry, EdgeTarget},
+        routing::swarm_services::SwarmServiceRuntimeRouter,
+    };
+    use citadel_contracts::citadel::{
+        edge::v1::{EdgeCommandKind, core_envelope},
+        swarm::v1::{
+            PreparedSwarmAdmission, SwarmServiceMutationResponse, UpdateManagedSwarmServiceRequest,
+        },
+    };
+    use citadel_swarm_services::SwarmServiceRuntime;
+    use prost::Message;
+    use std::time::Duration;
+    let edge = EdgeRegistry::default();
+    let (session, mut commands) = edge
+        .register(EdgeTarget::platform(claim.platform_id), Uuid::now_v7())
+        .unwrap();
+    let docker =
+        citadel_docker::client::DockerClient::new("/unused", Duration::from_secs(2)).unwrap();
+    let router = SwarmServiceRuntimeRouter::new(pool.clone(), docker, None).with_edge(edge);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let peer = async {
+        let prepared = PreparedSwarmAdmission {
+            target_hash: "new-target".into(),
+            findings: if matches!(
+                outcome,
+                EdgeUpdate::DispatchDenied | EdgeUpdate::AssessmentWriteFailed
+            ) {
+                vec![]
+            } else {
+                vec!["Set a memory ceiling.".into()]
+            },
+            ..Default::default()
+        };
+        for commit in [false, true] {
+            let envelope = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let id = Uuid::parse_str(&envelope.command_id).unwrap();
+            let Some(core_envelope::Body::Command(command)) = envelope.body else {
+                panic!("expected command")
+            };
+            assert_eq!(
+                command.kind,
+                EdgeCommandKind::SwarmServicePrepareOrUpdate as i32
+            );
+            let request =
+                UpdateManagedSwarmServiceRequest::decode(command.payload.as_slice()).unwrap();
+            assert_eq!(request.operation_id, claim.operation_id.to_string());
+            assert_eq!(request.prepared.as_ref(), commit.then_some(&prepared));
+            if matches!(outcome, EdgeUpdate::AuthorizationDenied) {
+                session.output(
+                    id,
+                    SwarmServiceMutationResponse {
+                        authorization_denial: Some("Host bind mounts require an administrator to execute this Swarm service.".into()),
+                        ..Default::default()
+                    }.encode_to_vec(),
+                );
+                session.complete(id, true);
+                break;
+            }
+            if commit {
+                let saved: (String, Option<serde_json::Value>) = sqlx::query_as(
+                    "SELECT targetruntimehash,warnings FROM swarmservices WHERE id=$1 AND operationid=$2",
+                )
+                .bind(claim.id)
+                .bind(claim.operation_id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                assert_eq!(
+                    saved,
+                    (
+                        "new-target".into(),
+                        (!prepared.findings.is_empty())
+                            .then(|| serde_json::json!(prepared.findings))
+                    )
+                );
+                if matches!(
+                    outcome,
+                    EdgeUpdate::DispatchDenied | EdgeUpdate::AssessmentWriteFailed
+                ) {
+                    session.output(
+                        id,
+                        SwarmServiceMutationResponse {
+                            policy_denial: Some("Could not verify network isolation.".into()),
+                            ..Default::default()
+                        }
+                        .encode_to_vec(),
+                    );
+                    session.complete(id, true);
+                    break;
+                }
+                if matches!(outcome, EdgeUpdate::LostInspection) {
+                    let mut latest = prepared.clone();
+                    latest.findings = vec!["Could not verify network isolation.".into()];
+                    session.output(
+                        id,
+                        SwarmServiceMutationResponse {
+                            service_id: "service".into(),
+                            prepared: Some(latest),
+                            ..Default::default()
+                        }
+                        .encode_to_vec(),
+                    );
+                    session.complete(id, true);
+                    let envelope = commands.recv().await.unwrap();
+                    assert!(matches!(
+                        envelope.body,
+                        Some(core_envelope::Body::Command(command))
+                            if command.kind == EdgeCommandKind::SwarmServiceInspect as i32
+                    ));
+                    let warnings: serde_json::Value = sqlx::query_scalar(
+                        "SELECT warnings FROM swarmservices WHERE id=$1 AND operationid=$2",
+                    )
+                    .bind(claim.id)
+                    .bind(claim.operation_id)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        warnings,
+                        serde_json::json!([
+                            "Set a memory ceiling.",
+                            "Could not verify network isolation."
+                        ])
+                    );
+                }
+                session.close();
+            } else {
+                session.output(
+                    id,
+                    SwarmServiceMutationResponse {
+                        prepared: Some(prepared.clone()),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                );
+                session.complete(id, true);
+            }
+        }
+    };
+    let (result, ()) = tokio::join!(router.apply(claim, &cancel), peer);
+    assert!(commands.try_recv().is_err());
+    result.unwrap_err()
 }
 
 #[tokio::test]

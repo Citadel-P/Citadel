@@ -5,6 +5,36 @@ use serde_json::Value;
 use crate::*;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackCaller {
+    Principal(citadel_primitives::ActorId),
+    Action {
+        actor: citadel_primitives::ActorId,
+        run: Uuid,
+    },
+    InteractiveAdministrator(citadel_primitives::ActorId),
+}
+impl From<citadel_primitives::ActorId> for StackCaller {
+    fn from(actor: citadel_primitives::ActorId) -> Self {
+        Self::Principal(actor)
+    }
+}
+impl StackCaller {
+    pub fn actor(self) -> citadel_primitives::ActorId {
+        match self {
+            Self::Principal(actor)
+            | Self::InteractiveAdministrator(actor)
+            | Self::Action { actor, .. } => actor,
+        }
+    }
+    pub fn authorize_commands(self, spec: &StackSpec) -> Result<(), StackError> {
+        if spec.has_host_commands() && !matches!(self, Self::InteractiveAdministrator(_)) {
+            return Err(StackError::Forbidden);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CreateStack {
     pub name: String,
@@ -48,6 +78,8 @@ pub struct RollbackStack {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StackApplyOptions {
+    pub source_commit: Option<String>,
+    pub caller: Option<StackCaller>,
     pub expected_version: Option<i64>,
     pub service_names: Vec<String>,
 }

@@ -38,6 +38,7 @@ pub(super) fn map_platform(row: PgRow) -> Result<PlatformDetails, AuthorizedRead
         .transpose()?
         .map(|stat| vec![stat]);
     Ok(PlatformDetails {
+        policy_revision: row.try_get("policyrevision").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
         tags: json(row.try_get("resource_tags").map_err(storage)?)?,
         name: row.try_get("name").map_err(storage)?,

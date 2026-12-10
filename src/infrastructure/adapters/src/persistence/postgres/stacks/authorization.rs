@@ -24,6 +24,36 @@ pub(super) async fn ensure_access(
     Ok(())
 }
 
+/// Check the actual principal because background workers can claim Apply with elevated access.
+pub(super) async fn authorize_host_commands(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    administrator: bool,
+    spec: &StackSpec,
+) -> Result<(), StackError> {
+    if !spec.has_host_commands() {
+        return Ok(());
+    }
+    if !administrator {
+        return Err(StackError::Forbidden);
+    }
+    crate::persistence::postgres::identity::users::repository::lock_identity_mutations(tx)
+        .await
+        .map_err(storage)?;
+    let allowed: bool = sqlx::query_scalar(
+        crate::persistence::postgres::authorization::ENABLED_HUMAN_ADMINISTRATOR,
+    )
+    .bind(actor.value())
+    .bind(citadel_identity::ADMIN_ROLE_ID)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if !allowed {
+        return Err(StackError::Forbidden);
+    }
+    Ok(())
+}
+
 pub(super) async fn ensure_platform(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,

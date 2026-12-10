@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
@@ -5,6 +6,7 @@ import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/work
 import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
+import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import {
@@ -38,7 +40,7 @@ import {
 } from '@/api/generated/api.types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
-import { resourceTabCardContentClassName } from '@/components/custom/resource-tabs';
+import { resourceTabBarClassName, resourceTabCardContentClassName } from '@/components/custom/resource-tabs';
 import { DeploymentInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
 import { formatId, normalizeDockerId } from '@/lib/utils';
 import { DeploymentContainerInfoTable } from '@/features/docker-resources/containers/container-info/container-info-table';
@@ -112,6 +114,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           source={{ $type: 'Deployment', deploymentId: resource.id }}
           coverage={resource.backupCoverage}
         />
+        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="Deployment" resourceId={resource.id} />
       </div>
     ),
     Tabs: [
@@ -461,11 +464,20 @@ const RuntimeDiagnostics = ({
   const defaultView = views.find((view) => !view.disabled)?.value ?? 'stats';
   const [selected, setSelected] = useState(() => initialRuntimeTab(defaultView, canViewLogs));
   const activeView = views.some((view) => view.value === selected && !view.disabled) ? selected : defaultView;
+  const statsView = activeView === 'stats';
 
   return (
     <TabActionsScope>
-      <div className="scrollbar-transparent-track min-w-0 rounded-lg border bg-sidebar shadow-xs">
-        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+      <div
+        className={cn(
+          'scrollbar-transparent-track min-w-0',
+          statsView ? 'flex flex-col gap-3' : 'rounded-lg border bg-sidebar shadow-xs',
+        )}>
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-2 px-3 py-2',
+            statsView ? resourceTabBarClassName : 'border-b',
+          )}>
           <Select value={activeView} onValueChange={setSelected}>
             <SelectTrigger aria-label="Container view" className="h-8 w-32 text-xs shadow-none">
               <SelectValue />
@@ -481,7 +493,7 @@ const RuntimeDiagnostics = ({
           </Select>
           <TabActionsSlot />
         </div>
-        <div className={resourceTabCardContentClassName}>
+        <div className={statsView ? 'min-w-0' : resourceTabCardContentClassName}>
           {activeView === 'logs' && (
             <DeploymentLogs key={`${deploymentId}:${nid}`} containerId={nid} deploymentId={deploymentId} />
           )}

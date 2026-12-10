@@ -18,7 +18,7 @@ impl citadel_stacks::StackSourceMaterializerPort for Source {
     }
 }
 
-async fn actor(
+pub(super) async fn actor(
     pool: &sqlx::PgPool,
     admin: &ActorPrincipal,
     write: bool,
@@ -86,6 +86,7 @@ pub(super) async fn verify(
 ) {
     let project = "authorization-source";
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
+        service_ids: Vec::new(),
         orphaned_owner_id: None,
         platform_id: platform,
         platform_name: "fixture".into(),

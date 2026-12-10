@@ -90,7 +90,12 @@ impl DeploymentService {
             let cancellation = self.shutdown.child_token();
             let observed = self
                 .runtime
-                .observe_deployment(claim.platform_id, claim.id, &cancellation)
+                .observe_deployment(
+                    claim.platform_id,
+                    claim.id,
+                    claim.row_version,
+                    &cancellation,
+                )
                 .await;
             cancellation.cancel();
             match observed {
@@ -210,17 +215,6 @@ impl ApplyOperation {
         };
         apply_resolved_build(&mut self.claim.spec.image, &image)?;
 
-        if self.recreate
-            && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
-        {
-            self.runtime
-                .delete_container(self.claim.platform_id, container_id, cancellation)
-                .await?;
-            self.send(DeploymentProgress::info(format!(
-                "Container deleted: {container_id}"
-            )));
-        }
-
         self.send(DeploymentProgress::info(
             "Resolving deployment variables and secrets...",
         ));
@@ -261,18 +255,71 @@ impl ApplyOperation {
             self.claim.platform_address
         )));
 
-        let command = RuntimeDeploymentCommand {
+        let mut command = RuntimeDeploymentCommand {
+            admission_deadline_ms: None,
+            no_new_privileges: false,
+            private_cgroup_namespace: false,
             deployment_id: self.claim.id,
             name: self.claim.name.clone(),
             image_id: image.docker_image_id.clone(),
             spec: self.claim.spec.clone(),
             environment_variables: environment.values,
         };
+        let messages = self
+            .runtime
+            .admit_container(
+                self.claim.platform_id,
+                self.actor_id.value(),
+                &mut command,
+                cancellation,
+            )
+            .await?;
+        self.report_admission(messages).await?;
+        if self.recreate
+            && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
+        {
+            crate::check_deployment_admission_deadline(command.admission_deadline_ms)?;
+            self.runtime
+                .delete_container(self.claim.platform_id, container_id, cancellation)
+                .await?;
+            self.send(DeploymentProgress::info(format!(
+                "Container deleted: {container_id}"
+            )));
+            let messages = self.runtime
+                .admit_container(self.claim.platform_id, self.actor_id.value(), &mut command, cancellation)
+                .await
+                .map_err(|error| match error {
+                    DeploymentError::Cancelled => DeploymentError::Cancelled,
+                    error => DeploymentError::Conflict(format!(
+                        "The previous container was removed. The replacement could not be admitted: {error}. Review the Platform protections and retry Apply."
+                    )),
+                })?;
+            self.report_admission(messages).await?;
+        }
+
+        command
+            .spec
+            .labels
+            .get_or_insert_with(Default::default)
+            .insert(
+                crate::APPLY_VERSION_LABEL.into(),
+                self.claim.row_version.to_string(),
+            );
         let runtime_result = self
             .runtime
             .apply_container(self.claim.platform_id, &command, cancellation)
             .await
-            .map_err(|error| redact_error(error, &environment.redaction_values))?;
+            .map_err(|error| {
+                let mut error = redact_error(error, &environment.redaction_values);
+                if self.recreate
+                    && self.claim.existing_docker_container_id.is_some()
+                    && let DeploymentError::Runtime(message) | DeploymentError::Conflict(message) =
+                        &mut error
+                {
+                    message.insert_str(0, "The previous container was removed. ");
+                }
+                error
+            })?;
         self.send(DeploymentProgress::info(format!(
             "Container created: {}",
             runtime_result.docker_container_id
@@ -318,7 +365,21 @@ impl ApplyOperation {
             }
         }
         self.notifier.changed(self.claim.id, "updated");
-        self.send(DeploymentProgress::info("Deployment is now running."));
+        let summary = match self
+            .claim
+            .admission_messages
+            .iter()
+            .filter(|item| item.is_violation())
+            .count()
+        {
+            0 => "Deployment is now running.".into(),
+            1 => "Deployment applied with 1 policy finding.".into(),
+            n => format!("Deployment applied with {n} policy findings."),
+        };
+        self.send(DeploymentProgress {
+            status: Some("Completed".into()),
+            ..DeploymentProgress::info(summary)
+        });
         Ok(())
     }
 
@@ -341,6 +402,28 @@ impl ApplyOperation {
             matched: true,
         };
         let _ = alerts.observe(&observation).await;
+    }
+
+    async fn report_admission(
+        &mut self,
+        messages: Vec<crate::DeploymentAdmissionMessage>,
+    ) -> Result<(), DeploymentError> {
+        let before = self.claim.admission_messages.len();
+        for message in messages {
+            if !self.claim.admission_messages.contains(&message) {
+                self.send(DeploymentProgress {
+                    policy_violation: message.is_violation(),
+                    ..DeploymentProgress::info(message.text())
+                });
+                self.claim.admission_messages.push(message);
+            }
+        }
+        if self.claim.admission_messages.len() > before {
+            self.store
+                .save_apply_findings(self.actor_id, &self.claim)
+                .await?;
+        }
+        Ok(())
     }
 
     fn send(&self, item: DeploymentProgress) {
@@ -386,7 +469,7 @@ pub(super) fn apply_resolved_build(
 
 pub(super) fn deployment_error_code(error: &DeploymentError) -> i64 {
     match error {
-        DeploymentError::Validation(_) => 400,
+        DeploymentError::Validation(_) | DeploymentError::FieldValidation { .. } => 400,
         DeploymentError::NotFound => 404,
         DeploymentError::Forbidden => 403,
         DeploymentError::Conflict(_) => 409,

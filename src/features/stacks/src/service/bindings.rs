@@ -1,5 +1,28 @@
 use super::*;
 
+impl StackProgressItem {
+    /// Only a remedy rendered from a known rule may bypass free-text redaction.
+    /// The prefix includes the service name and may already be masked by an Agent.
+    pub fn redact_message(&mut self, secrets: &[String]) {
+        self.message = self.message.take().map(|message| {
+            if matches!(
+                self.event_type,
+                StackApplyEventType::PolicyFinding | StackApplyEventType::CommandCompleted
+            ) && let Some(remedy) = self
+                .policy_rule
+                .as_ref()
+                .and_then(crate::StackPolicyRule::remedy)
+            {
+                let suffix = format!(": {}.", remedy.trim_end_matches('.'));
+                if let Some(prefix) = message.strip_suffix(&suffix) {
+                    return format!("{}{suffix}", redact(prefix.to_owned(), secrets));
+                }
+            }
+            redact(message, secrets)
+        });
+    }
+}
+
 impl StackProgress {
     pub fn new(
         sender: mpsc::Sender<StackProgressItem>,
@@ -7,6 +30,7 @@ impl StackProgress {
         cancellation: CancellationToken,
     ) -> Self {
         Self {
+            apply: None,
             sender,
             secrets,
             cancellation,
@@ -14,10 +38,20 @@ impl StackProgress {
     }
 
     pub async fn send(&self, mut item: StackProgressItem) {
-        item.message = item
-            .message
-            .take()
-            .map(|message| redact(message, &self.secrets));
+        // Core sends its own terminal receipt after saving the release outcome.
+        if self.apply.is_some() && item.event_type == StackApplyEventType::CommandCompleted {
+            return;
+        }
+        item.redact_message(&self.secrets);
+        if item.event_type == StackApplyEventType::PolicyFinding
+            && let (Some(claim), Some(reason)) = (&self.apply, item.message.as_deref())
+            && let Err(error) = claim
+                .store
+                .record_apply_finding(claim.stack, claim.release, claim.version, reason)
+                .await
+        {
+            tracing::warn!(stack_id=%claim.stack, %error, "Could not checkpoint Stack policy finding");
+        }
         tokio::select! {
             biased;
             () = self.cancellation.cancelled() => {},
@@ -72,7 +106,7 @@ pub(super) fn redact(mut message: String, secrets: &[String]) -> String {
 
 pub(super) fn redact_runtime_messages(result: &mut StackRuntimeResult, secrets: &[String]) {
     for item in &mut result.messages {
-        item.message = item.message.take().map(|message| redact(message, secrets));
+        item.redact_message(secrets);
         item.severity = item
             .severity
             .take()

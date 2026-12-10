@@ -42,7 +42,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .listen(citadel_runtime::RuntimeSignal::StackWebhooks.channel())
         .await
         .unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
         .await
         .unwrap()
@@ -52,7 +55,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         1,
         "the wakeup must expose committed queue work"
     );
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()), false)
+        .await
+        .unwrap();
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), listener.recv())
             .await
@@ -61,7 +67,27 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     );
     let jobs = store.ready_webhooks(10).await.unwrap();
     assert_eq!(jobs.len(), 1);
+    // Rollback can leave a receipt for a different release with the same spec.
+    // Such a receipt cannot satisfy a new delivery for the current release.
+    sqlx::query("UPDATE stackwebhookdeployqueue SET expectedstackreleaseid=$2 WHERE id=$1")
+        .bind(jobs[0].id)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let replaced = jobs[0].id;
+    let jobs = store.ready_webhooks(10).await.unwrap();
+    assert_eq!(jobs.len(), 1);
     let id = jobs[0].id;
+    assert_ne!(id, replaced);
     // A configuration edit after reception must prevent execution at the claim boundary.
     let mut changed = input.spec.clone();
     if let StackSpec::Git { branch, .. } = &mut changed {
@@ -79,7 +105,12 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
             .await,
         Err(StackError::NotFound)
     ));
-    assert!(store.enqueue_webhook(&stack, Some(&commit)).await.is_err());
+    assert!(
+        store
+            .enqueue_webhook(&stack, Some(&commit), false)
+            .await
+            .is_err()
+    );
     let state: String = sqlx::query_scalar("SELECT controlstate FROM stacks WHERE id=$1")
         .bind(stack.id)
         .fetch_one(&pool)
@@ -99,7 +130,14 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let claim = a.or(b).unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
+    store
+        .record_webhook_revision(id, &claim, &commit)
+        .await
+        .unwrap();
+    store
+        .enqueue_webhook(&stack, Some(&commit.to_uppercase()), false)
+        .await
+        .unwrap();
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), listener.recv())
             .await
@@ -168,13 +206,24 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     .await
     .unwrap();
     assert!(activities >= 3);
-    let stack = store.get_authorized(actor, true, stack.id).await.unwrap();
-    store.enqueue_webhook(&stack, Some(&commit)).await.unwrap();
-    let job = store.ready_webhooks(10).await.unwrap().remove(0);
     let claim = store
-        .claim_apply(actor, true, stack.id, None, Some(job.id))
+        .claim_apply(actor, true, stack.id, None, None)
         .await
         .unwrap();
+    let stack = store.get_authorized(actor, true, stack.id).await.unwrap();
+    // This notification arrives before the Apply commits, so the worker must
+    // check the evidence again when it claims the already queued notification.
+    store
+        .enqueue_webhook(&stack, Some(&commit), false)
+        .await
+        .unwrap();
+    let source = StackReleaseSource::from_storage_value(json!({
+        "SourceType":"Git",
+        "GitRepositoryId":repository,
+        "Branch":"main",
+        "ResolvedCommitSha":commit,
+    }))
+    .unwrap();
     store
         .complete_apply(
             actor,
@@ -184,18 +233,222 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
                 messages: vec![],
             },
             &[],
-            None,
+            Some(&source),
             None,
         )
         .await
         .unwrap();
-    assert!(store.ready_webhooks(10).await.unwrap().is_empty());
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM stackwebhookdeployqueue WHERE stackid=$1")
-            .bind(stack.id)
-            .fetch_one(&pool)
+    let duplicate = store.ready_webhooks(10).await.unwrap().remove(0);
+    assert!(matches!(
+        store
+            .claim_apply(actor, true, stack.id, None, Some(duplicate.id))
+            .await,
+        Err(StackError::NotFound)
+    ));
+    store.discard_webhook(duplicate.id).await.unwrap();
+    for status in [StackReleaseStatus::Healthy, StackReleaseStatus::Stopped] {
+        if status == StackReleaseStatus::Stopped {
+            let state = store
+                .claim_state(actor, true, &[stack.id], StackAction::Stop)
+                .await
+                .unwrap()
+                .remove(0);
+            store
+                .complete_state(
+                    actor,
+                    &state,
+                    status,
+                    &[],
+                    citadel_stacks::StackStateOutcome::Completed,
+                )
+                .await
+                .unwrap();
+        }
+        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+        assert_eq!(current.status, status);
+        assert_eq!(
+            store
+                .enqueue_webhook(&current, Some(&commit), false)
+                .await
+                .unwrap(),
+            StackWebhookOutcome::AlreadyApplied,
+        );
+        assert!(store.ready_webhooks(10).await.unwrap().is_empty());
+    }
+    // A later failure can record a new source on the same release. It must not
+    // erase the commit that a full Apply actually installed.
+    let failed_commit = "b".repeat(40);
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&failed_commit), false)
+        .await
+        .unwrap();
+    let new_job = store.ready_webhooks(10).await.unwrap().remove(0);
+    let claim = store
+        .claim_apply(actor, true, stack.id, None, Some(new_job.id))
+        .await
+        .unwrap();
+    let mut attempted_source = source.clone();
+    attempted_source.resolved_commit_sha = failed_commit;
+    store
+        .record_apply_source(&claim, &attempted_source)
+        .await
+        .unwrap();
+    store
+        .fail_apply(actor, &claim, "rollout failed", false)
+        .await
+        .unwrap();
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&commit.to_uppercase()), false)
+        .await
+        .unwrap();
+    let waiting: Uuid = sqlx::query_scalar(
+        "SELECT id FROM stackwebhookdeployqueue WHERE stackid=$1 AND status='Queued'",
+    )
+    .bind(stack.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        waiting, new_job.id,
+        "a delayed duplicate must preserve the newer retry"
+    );
+    store.discard_webhook(new_job.id).await.unwrap();
+    assert_eq!(
+        store
+            .enqueue_webhook(&current, Some(&commit), false)
+            .await
+            .unwrap(),
+        StackWebhookOutcome::Queued
+    );
+    let repair = store.ready_webhooks(10).await.unwrap().remove(0);
+    let admitted = store
+        .claim_apply(actor, true, stack.id, None, Some(repair.id))
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &admitted,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            Some(&source),
+            None,
+        )
+        .await
+        .unwrap();
+    // A push back to A while another Apply is installing B is decided after B settles.
+    let installing = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    store
+        .enqueue_webhook(&current, Some(&commit), false)
+        .await
+        .unwrap();
+    store
+        .complete_apply(
+            actor,
+            &installing,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Healthy,
+                messages: vec![],
+            },
+            &[],
+            Some(&attempted_source),
+            None,
+        )
+        .await
+        .unwrap();
+    // First exercise the queued SHA-bearing delivery above. Generic deliveries below
+    // have no requested SHA; only the revision observed by that attempt is evidence.
+    for (first, resolved, manual_source, should_retry) in [
+        (true, None, &source, false),
+        (false, Some(&attempted_source), &source, true),
+        (false, Some(&attempted_source), &attempted_source, false),
+        (false, None, &attempted_source, true),
+    ] {
+        if !first {
+            let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+            store.enqueue_webhook(&current, None, false).await.unwrap();
+        }
+        let rollback = store.ready_webhooks(10).await.unwrap().remove(0);
+        let webhook = store
+            .claim_apply(actor, true, stack.id, None, Some(rollback.id))
             .await
             .unwrap();
-    assert_eq!(count, 0);
+        if let Some(resolved) = resolved {
+            store
+                .record_webhook_revision(rollback.id, &webhook, &resolved.resolved_commit_sha)
+                .await
+                .unwrap();
+        }
+        store
+            .fail_apply(actor, &webhook, "rollout failed", false)
+            .await
+            .unwrap();
+        let manual = store
+            .claim_apply(actor, true, stack.id, None, None)
+            .await
+            .unwrap();
+        store
+            .complete_apply(
+                actor,
+                &manual,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                Some(manual_source),
+                None,
+            )
+            .await
+            .unwrap();
+        let stopped = store
+            .claim_state(actor, true, &[stack.id], StackAction::Stop)
+            .await
+            .unwrap()
+            .remove(0);
+        store
+            .complete_state(
+                actor,
+                &stopped,
+                StackReleaseStatus::Stopped,
+                &[],
+                StackStateOutcome::Completed,
+            )
+            .await
+            .unwrap();
+        sqlx::query("UPDATE stackwebhookdeployqueue SET availableat=now() WHERE id=$1")
+            .bind(rollback.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let remaining = store.ready_webhooks(10).await.unwrap();
+        if should_retry {
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].id, rollback.id);
+            store.discard_webhook(rollback.id).await.unwrap();
+        } else {
+            assert!(
+                remaining.is_empty(),
+                "a superseded retry must leave the Stack stopped"
+            );
+        }
+        assert_eq!(
+            store
+                .get_authorized(actor, true, stack.id)
+                .await
+                .unwrap()
+                .status,
+            StackReleaseStatus::Stopped
+        );
+    }
     pool.close().await;
 }

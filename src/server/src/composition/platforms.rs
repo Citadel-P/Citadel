@@ -171,6 +171,7 @@ pub(super) fn build(
         platforms: Arc::clone(&platform_reads),
         registrations: platform_registrations,
         registries: Arc::clone(registries),
+        security: Arc::new(citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity(pool.clone())),
         platform_metadata: Arc::new(
             citadel_adapters::persistence::postgres::platforms::PostgresPlatformMetadataRepository::new(
                 pool.clone(),

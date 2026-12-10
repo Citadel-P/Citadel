@@ -14,7 +14,7 @@ use citadel_contracts::citadel::{
     },
     edge::v1::EdgeCommandKind,
 };
-use citadel_platforms::{ImageInventoryPort, NetworkInventoryPort, NetworkMutationPort};
+use citadel_platforms::{ImageInventoryPort, NetworkMutationPort};
 use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind};
 use prost::Message;
 use std::{sync::Arc, time::Duration};
@@ -128,6 +128,28 @@ impl AgentExecutionClient {
         Ok(info.agent_runtime_image)
     }
 
+    pub async fn verify_deployment_admission(
+        &self,
+        sources: Vec<String>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
+        let req = citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest {
+            sources,
+        };
+        match self {
+            Self::Direct(client) => client.verify_deployment_admission(req, cancellation).await,
+            Self::Edge(session) => {
+                unary(
+                    session,
+                    EdgeCommandKind::DeploymentVerifyAdmission,
+                    req,
+                    cancellation,
+                )
+                .await
+            }
+        }
+    }
+
     pub async fn apply_deployment(
         &self,
         command: &citadel_deployments::RuntimeDeploymentCommand,
@@ -138,7 +160,7 @@ impl AgentExecutionClient {
             Self::Edge(session) => {
                 let response = unary(
                     session,
-                    EdgeCommandKind::DeploymentApply,
+                    EdgeCommandKind::DeploymentApplyWithAdmission,
                     crate::connectors::agent::client::workloads::deployment_request(command),
                     cancellation,
                 )
@@ -152,8 +174,10 @@ impl AgentExecutionClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_stack(
         &self,
+        admission: &citadel_platforms::security::WorkloadAdmission,
         claim: &citadel_stacks::StackOperationClaim,
         source: &citadel_stacks::StackApplySource,
         environment: &[String],
@@ -164,14 +188,23 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .apply_stack(claim, source, environment, registry, cancellation, progress)
+                    .apply_stack(
+                        admission,
+                        claim,
+                        source,
+                        environment,
+                        registry,
+                        cancellation,
+                        progress,
+                    )
                     .await
             }
             Self::Edge(session) => {
                 let frames = stream::<_, citadel_contracts::citadel::stacks::v1::StackApplyResponse>(
                     session,
-                    EdgeCommandKind::StackApplyStream,
+                    EdgeCommandKind::StackApplyWithAdmissionStream,
                     crate::connectors::agent::client::workloads::stack_request(
+                        admission,
                         claim,
                         source,
                         environment,
@@ -318,22 +351,6 @@ impl AgentExecutionClient {
         }
     }
 
-    pub async fn list_networks(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<Vec<citadel_platforms::RuntimeNetworkSummary>, RuntimeCapabilityError> {
-        match self {
-            Self::Direct(client) => client.list_networks(cancellation).await,
-            Self::Edge(session) => {
-                crate::connectors::edge::EdgeRuntime {
-                    session: session.clone(),
-                }
-                .list_networks(cancellation)
-                .await
-            }
-        }
-    }
-
     pub async fn delete_network(
         &self,
         id: &str,
@@ -377,7 +394,7 @@ impl AgentExecutionClient {
         }
     }
 
-    pub async fn create_managed_swarm_service(
+    pub async fn prepare_or_create_swarm_service(
         &self,
         request: citadel_contracts::citadel::swarm::v1::CreateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
@@ -388,13 +405,13 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .create_managed_swarm_service(request, cancellation)
+                    .prepare_or_create_swarm_service(request, cancellation)
                     .await
             }
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceCreate,
+                    EdgeCommandKind::SwarmServicePrepareOrCreate,
                     request,
                     cancellation,
                 )
@@ -403,7 +420,7 @@ impl AgentExecutionClient {
         }
     }
 
-    pub async fn update_managed_swarm_service(
+    pub async fn prepare_or_update_swarm_service(
         &self,
         request: citadel_contracts::citadel::swarm::v1::UpdateManagedSwarmServiceRequest,
         cancellation: &CancellationToken,
@@ -414,13 +431,13 @@ impl AgentExecutionClient {
         match self {
             Self::Direct(client) => {
                 client
-                    .update_managed_swarm_service(request, cancellation)
+                    .prepare_or_update_swarm_service(request, cancellation)
                     .await
             }
             Self::Edge(session) => {
                 unary(
                     session,
-                    EdgeCommandKind::SwarmServiceUpdate,
+                    EdgeCommandKind::SwarmServicePrepareOrUpdate,
                     request,
                     cancellation,
                 )
@@ -690,10 +707,20 @@ impl AgentExecutionClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
+        self.change_containers_state_before(ids, action, Default::default(), cancellation)
+            .await
+    }
+    pub async fn change_containers_state_before(
+        &self,
+        ids: &[String],
+        action: AgentContainerAction,
+        grant_deadlines_ms: std::collections::HashMap<String, i64>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
         match self {
             Self::Direct(client) => {
                 client
-                    .change_containers_state(ids, action, cancellation)
+                    .change_containers_state_before(ids, action, grant_deadlines_ms, cancellation)
                     .await
             }
             Self::Edge(session) => {
@@ -707,7 +734,10 @@ impl AgentExecutionClient {
                 unary(
                     session,
                     kind,
-                    ContainerIds { ids: ids.to_vec() },
+                    ContainerIds {
+                        ids: ids.to_vec(),
+                        grant_deadlines_ms,
+                    },
                     cancellation,
                 )
                 .await

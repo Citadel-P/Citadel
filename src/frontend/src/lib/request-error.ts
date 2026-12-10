@@ -18,10 +18,15 @@ export function canShowCachedResource(error: unknown): boolean {
 export function requestErrorMessage(error: unknown): string {
   const status = requestErrorStatus(error);
   if (status === 401) return 'Your session has expired. Sign in again to continue.';
-  if (status === 403) return 'You do not have permission to access this resource.';
+  const problem = (error as { error?: ProblemBody } | null)?.error;
+  if (status === 403) {
+    if (problem?.type === 'https://citadel.dev/problems/forbidden' && typeof problem.detail === 'string') {
+      const detail = problem.detail.trim();
+      if (detail) return detail;
+    }
+    return 'You do not have permission to access this resource.';
+  }
   if (status === 404) return 'This resource could not be found. It may have been removed.';
-  const problem = (error as { error?: { detail?: string; title?: string; errors?: Record<string, string[]> } } | null)
-    ?.error;
   if (status === 400 && problem?.errors) return getValidationErrors(problem) || 'Check the form for validation errors.';
   if (problem?.detail) return problem.detail;
   if (problem?.title) return problem.title;
@@ -56,6 +61,11 @@ export function notifyRequestError(error: unknown, options?: { title?: string; i
     reported.add(error);
     setTimeout(() => reported.delete(error), 0);
   }
-  toast.error(options?.title ?? 'Request failed', { id: options?.id, description: requestErrorMessage(error) });
+  const feedback = { id: options?.id, description: requestErrorMessage(error) };
+  if (isMaintenanceError(error)) {
+    toast.info('Update maintenance', feedback);
+  } else {
+    toast.error(options?.title ?? 'Request failed', feedback);
+  }
   return true;
 }

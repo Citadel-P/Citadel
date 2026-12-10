@@ -62,7 +62,7 @@ impl StackService {
         administrator: bool,
         ids: &[Uuid],
         action: StackAction,
-    ) -> Result<(), StackError> {
+    ) -> Result<citadel_platforms::containers::ContainerActionOutcome, StackError> {
         let ids = ids
             .iter()
             .copied()
@@ -80,14 +80,48 @@ impl StackService {
             .claim_state(actor, administrator, &ids, action)
             .await?;
         let cancellation = self.shutdown.child_token();
-        for (index, claim) in claims.iter().enumerate() {
-            let outcome = tokio::time::timeout(
+        let operation_id = claims
+            .first()
+            .and_then(|claim| claim.operation_id)
+            .ok_or_else(|| StackError::Conflict("The Stack operation claim is missing.".into()))?;
+        let mut members = Vec::with_capacity(claims.len());
+        for claim in &claims {
+            let result = tokio::time::timeout(
                 self.timeout.min(Duration::from_secs(120)),
+                self.runtime
+                    .prepare_state(claim, action, operation_id, &cancellation),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(StackError::RuntimeRejected(
+                    "Stack preflight timed out.".into(),
+                ))
+            });
+            match result {
+                Ok(ids) => members.push(ids),
+                Err(error) => {
+                    let rejection = match &error {
+                        StackError::RuntimeRejected(reason) => Some(crate::StackStateRejection {
+                            stack_id: claim.stack_id,
+                            action,
+                            reason,
+                        }),
+                        _ => None,
+                    };
+                    self.release_state(&claims, rejection).await?;
+                    return Err(error);
+                }
+            }
+        }
+        for (index, claim) in claims.iter().enumerate() {
+            let deadline = tokio::time::Instant::now() + self.timeout.min(Duration::from_secs(120));
+            let outcome = tokio::time::timeout_at(
+                deadline,
                 self.runtime.change_state(
                     claim.platform_id,
-                    &claim.project_name,
-                    orchestration(&claim.platform_type),
+                    &members[index],
                     action,
+                    deadline,
                     &cancellation,
                 ),
             )
@@ -95,29 +129,129 @@ impl StackService {
             match outcome {
                 Ok(Ok(container_ids)) => {
                     self.store
-                        .complete_state(actor, claim, state_action_status(action), &container_ids)
+                        .complete_state(
+                            actor,
+                            claim,
+                            state_action_status(action),
+                            &container_ids,
+                            crate::StackStateOutcome::Completed,
+                        )
                         .await?;
                     self.notifier.changed(claim.stack_id, "stateChanged");
+                }
+                Ok(Err(StackError::PartialState(reason))) => {
+                    self.release_state(&claims[index + 1..], None).await?;
+                    let observed = tokio::time::timeout_at(
+                        deadline,
+                        self.runtime.runtime_snapshot(
+                            claim.platform_id,
+                            &claim.project_name,
+                            orchestration(&claim.platform_type),
+                            &cancellation,
+                        ),
+                    )
+                    .await;
+                    let status = observed
+                        .ok()
+                        .and_then(Result::ok)
+                        .and_then(|snapshot| stable_runtime_status(&snapshot))
+                        .unwrap_or(StackReleaseStatus::Unknown);
+                    let outcome = format!(
+                        "{reason} Workload status after the command: {}.",
+                        status.as_str()
+                    );
+                    self.store
+                        .complete_state(
+                            actor,
+                            claim,
+                            status,
+                            &[],
+                            crate::StackStateOutcome::Failed(&outcome),
+                        )
+                        .await?;
+                    self.notifier.changed(claim.stack_id, "stateReconciled");
+                    return Err(batch_state_error(
+                        StackError::PartialState(reason),
+                        &claims,
+                        index,
+                        false,
+                    ));
                 }
                 Ok(Err(error)) => {
                     let ambiguous = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
                     let release_from = if ambiguous { index + 1 } else { index };
                     if release_from < claims.len() {
-                        self.store.release_state(&claims[release_from..]).await?;
+                        let rejection = match &error {
+                            StackError::RuntimeRejected(reason) => {
+                                Some(crate::StackStateRejection {
+                                    stack_id: claim.stack_id,
+                                    action,
+                                    reason,
+                                })
+                            }
+                            _ => None,
+                        };
+                        self.release_state(&claims[release_from..], rejection)
+                            .await?;
                     }
-                    return Err(error);
+                    return Err(batch_state_error(error, &claims, index, ambiguous));
                 }
                 Err(_) => {
                     if index + 1 < claims.len() {
-                        self.store.release_state(&claims[index + 1..]).await?;
+                        self.release_state(&claims[index + 1..], None).await?;
                     }
-                    return Err(StackError::Runtime(
+                    return Err(batch_state_error(StackError::Runtime(
                         "The Stack state operation timed out. Citadel will reconcile its runtime outcome."
                             .to_owned(),
-                    ));
+                    ), &claims, index, true));
                 }
             }
         }
+        Ok(citadel_platforms::containers::ContainerActionOutcome {
+            operation_id,
+            findings: members
+                .into_iter()
+                .flat_map(|member| member.findings)
+                .collect(),
+        })
+    }
+
+    async fn release_state(
+        &self,
+        claims: &[crate::StackStateClaim],
+        rejection: Option<crate::StackStateRejection<'_>>,
+    ) -> Result<(), StackError> {
+        self.store.release_state(claims, rejection).await?;
+        for claim in claims {
+            self.notifier.changed(claim.stack_id, "stateChanged");
+        }
         Ok(())
     }
+}
+
+fn batch_state_error(
+    error: StackError,
+    claims: &[crate::StackStateClaim],
+    index: usize,
+    ambiguous: bool,
+) -> StackError {
+    if claims.len() == 1 {
+        return error;
+    }
+    let status = if ambiguous {
+        "has an unconfirmed outcome. Citadel will reconcile it"
+    } else {
+        "failed"
+    };
+    let mut message = format!(
+        "{index} of {} Stack commands completed. The command for Stack {} {status}. Remaining commands skipped: {}.",
+        claims.len(),
+        claims[index].name,
+        claims.len() - index - 1
+    );
+    if let StackError::RuntimeRejected(reason) | StackError::PartialState(reason) = error {
+        message.push(' ');
+        message.push_str(&reason);
+    }
+    StackError::Conflict(message)
 }

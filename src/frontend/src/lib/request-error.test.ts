@@ -2,6 +2,19 @@ import { toast } from 'sonner';
 import { canShowCachedResource, notifyRequestError, requestErrorMessage, responseError } from './request-error';
 
 describe('request failure feedback', () => {
+  it('shows update maintenance as information and other unavailable responses as errors', () => {
+    const info = vi.spyOn(toast, 'info');
+    const failure = vi.spyOn(toast, 'error');
+    const detail = 'Citadel is preparing an update. New work is temporarily unavailable.';
+    notifyRequestError({ status: 503, error: { type: 'maintenance', detail } }, { id: 'action', title: 'Run failed' });
+    expect(info).toHaveBeenCalledWith('Update maintenance', { id: 'action', description: detail });
+    expect(failure).not.toHaveBeenCalled();
+
+    notifyRequestError({ status: 503, error: { type: 'unavailable', detail: 'Agent unreachable.' } });
+    expect(failure).toHaveBeenCalledWith('Request failed', { description: 'Agent unreachable.' });
+    expect(info).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores deliberate cancellation without hiding timeouts or network failures', () => {
     const notice = vi.spyOn(toast, 'error');
     notifyRequestError(new DOMException('Request cancelled', 'AbortError'));
@@ -19,6 +32,25 @@ describe('request failure feedback', () => {
     expect(requestErrorMessage(new TypeError('Failed to fetch'))).toContain('Check your connection');
     expect(canShowCachedResource({ status: 403 })).toBe(false);
     expect(canShowCachedResource({ status: 503 })).toBe(true);
+  });
+
+  it('explains runtime permission denials and keeps the fallback for other 403 responses', async () => {
+    const type = 'https://citadel.dev/problems/forbidden';
+    const detail = 'Host bind mounts require an administrator to start this container.';
+    const denied = await responseError(new Response(JSON.stringify({ type, detail }), { status: 403 }));
+    expect(denied.message).toBe(detail);
+    const notice = vi.spyOn(toast, 'error');
+    notifyRequestError(denied);
+    expect(notice).toHaveBeenCalledWith('Request failed', { description: detail });
+    for (const problem of [
+      { type: 'forbidden', detail: 'Ordinary authorization failure' },
+      { type, detail: '  ' },
+      {},
+    ]) {
+      expect(requestErrorMessage({ status: 403, error: problem })).toBe(
+        'You do not have permission to access this resource.',
+      );
+    }
   });
 
   it('deduplicates the same rejection but reports a later failed attempt', () => {

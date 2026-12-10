@@ -238,7 +238,40 @@ async fn verify_single_flight(stacks: &StackService, actor: ActorId, id: Uuid, s
         .unwrap();
 }
 
-pub(super) struct GitSource;
+pub(super) struct GitSource {
+    pub(super) head: Mutex<String>,
+    /// Branch synchronizations, each of which runs the repository's On Pull hook.
+    pub(super) unrelated_changes: std::sync::atomic::AtomicBool,
+    pub(super) syncs: std::sync::atomic::AtomicUsize,
+    pub(super) lookup_failures: std::sync::atomic::AtomicUsize,
+    pub(super) materialized: Mutex<Vec<Option<String>>>,
+    pub(super) pause_after_selection: std::sync::atomic::AtomicBool,
+    pub(super) pause_after_lookup: std::sync::atomic::AtomicBool,
+    pub(super) looked_up: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
+}
+
+impl Default for GitSource {
+    fn default() -> Self {
+        Self {
+            head: Mutex::new("c".repeat(40)),
+            unrelated_changes: Default::default(),
+            syncs: Default::default(),
+            lookup_failures: Default::default(),
+            materialized: Mutex::default(),
+            pause_after_selection: Default::default(),
+            pause_after_lookup: Default::default(),
+            looked_up: Default::default(),
+            resume: Default::default(),
+        }
+    }
+}
+
+impl GitSource {
+    pub(super) fn set_head(&self, head: &str) {
+        *self.head.lock().unwrap() = head.into();
+    }
+}
 impl citadel_stacks::StackSourceMaterializerPort for GitSource {
     fn materialize<'a>(
         &'a self,
@@ -262,6 +295,19 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 };
                 assert_eq!(commit_sha.as_deref(), Some("c".repeat(40).as_str()));
             }
+            let pinned = match &claim.spec {
+                citadel_stacks::StackSpec::Git { commit_sha, .. } => commit_sha.clone(),
+                _ => None,
+            };
+            self.materialized.lock().unwrap().push(pinned.clone());
+            if pinned.is_none() {
+                self.syncs.fetch_add(1, Ordering::SeqCst);
+            }
+            let selected = pinned.unwrap_or_else(|| self.head.lock().unwrap().clone());
+            if self.pause_after_selection.swap(false, Ordering::SeqCst) {
+                self.looked_up.notify_one();
+                self.resume.notified().await;
+            }
             Ok(StackApplySource {
                 files: vec![citadel_stacks::StackSourceFile {
                     relative_path: "compose.yml".into(),
@@ -271,8 +317,44 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 env_file_paths: vec![],
                 working_directory: ".".into(),
                 labels_override_path: None,
-                resolved_commit_sha: Some("c".repeat(40)),
+                resolved_commit_sha: Some(selected),
             })
+        })
+    }
+
+    fn no_relevant_webhook_changes<'a>(
+        &'a self,
+        _: &'a citadel_stacks::StackSpec,
+        _: &'a citadel_stacks::StackReleaseSource,
+        _: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { self.unrelated_changes.load(Ordering::SeqCst) })
+    }
+
+    fn branch_head<'a>(
+        &'a self,
+        _: Uuid,
+        _: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<String>, StackError>> {
+        Box::pin(async move {
+            self.syncs.fetch_add(1, Ordering::SeqCst);
+            let head = self.head.lock().unwrap().clone();
+            if self.pause_after_lookup.swap(false, Ordering::SeqCst) {
+                self.looked_up.notify_one();
+                self.resume.notified().await;
+            }
+            if self
+                .lookup_failures
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+            {
+                return Err(StackError::Runtime("Git remote is unavailable.".into()));
+            }
+            Ok(Some(head))
         })
     }
 }
@@ -305,10 +387,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let scanner = Arc::new(Scanner::new(pool.clone()));
     let changes = Arc::new(GitChanges::default());
-    let entitlements = Arc::new(Entitlements {
-        automatic: true.into(),
-        guardrails: true.into(),
-    });
+    let entitlements = Arc::new(Entitlements::enabled());
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
             citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
@@ -320,7 +399,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         CancellationToken::new(),
     )
     .with_update_scanner(scanner.clone())
-    .with_source_materializer(Arc::new(GitSource))
+    .with_source_materializer(Arc::new(GitSource::default()))
     .with_entitlements(entitlements.clone())
     .with_alerts(alerts.clone());
     for (behavior, failed, kind) in [
@@ -442,11 +521,22 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE stacks SET name=$2 WHERE id=$1")
-        .bind(stack.id)
-        .bind(format!("git-images-{repo}"))
-        .execute(pool)
+    let renamed = store
+        .rename(
+            admin.actor_id,
+            true,
+            stack.id,
+            &format!("git-images-{repo}"),
+        )
         .await
+        .unwrap();
+    let project = renamed
+        .spec
+        .as_ref()
+        .unwrap()
+        .common()
+        .project_name
+        .as_deref()
         .unwrap();
     runtime.apply_failure.store(0, Ordering::Relaxed);
     let registry = Uuid::from_u128(0x100);
@@ -457,7 +547,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         (2, "Notify", true, Some("StackImageUpdateAvailable")),
         (3, "StackAutoDeploy", false, Some("StackAutoUpdated")),
     ] {
-        let spec: StackSpec = serde_json::from_value(json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":behavior,"registryId":registry,
+        let spec: StackSpec = serde_json::from_value(json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":behavior,"registryId":registry,"projectName":project,
             "commitSha":pin.then(|| "c".repeat(40))})).unwrap();
         sqlx::query("UPDATE stackreleases SET status='Healthy',spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
             .bind(stack.id).bind(spec.to_storage_value().unwrap()).execute(pool).await.unwrap();
@@ -520,10 +610,19 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         .unwrap();
 }
 
-struct Entitlements {
+pub(super) struct Entitlements {
     automatic: std::sync::atomic::AtomicBool,
     guardrails: std::sync::atomic::AtomicBool,
 }
+impl Entitlements {
+    pub(super) fn enabled() -> Self {
+        Self {
+            automatic: true.into(),
+            guardrails: true.into(),
+        }
+    }
+}
+
 impl citadel_stacks::StackEntitlements for Entitlements {
     fn automated_operations(&self) -> BoxFuture<'_, Result<bool, StackError>> {
         Box::pin(async { Ok(self.automatic.load(Ordering::Relaxed)) })
@@ -538,10 +637,7 @@ pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm
         .bind(id).bind("00000000-0000-0000-0000-000000000100").execute(pool).await.unwrap();
     let runtime = Arc::new(CompletingStackRuntime::default());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
-    let entitlements = Arc::new(Entitlements {
-        automatic: std::sync::atomic::AtomicBool::new(true),
-        guardrails: std::sync::atomic::AtomicBool::new(true),
-    });
+    let entitlements = Arc::new(Entitlements::enabled());
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
             citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
@@ -652,6 +748,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    source_commit: None,
+                    caller: None,
                     expected_version: Some(before.row_version),
                     service_names: vec!["missing".into()]
                 }
@@ -665,6 +763,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                source_commit: None,
+                caller: None,
                 expected_version: Some(before.row_version),
                 service_names: vec!["web".into()],
             },
@@ -692,6 +792,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                source_commit: None,
+                caller: None,
                 expected_version: Some(snapshot.row_version),
                 service_names: vec!["web".into()],
             },

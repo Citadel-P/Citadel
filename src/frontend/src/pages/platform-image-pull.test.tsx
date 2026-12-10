@@ -45,13 +45,17 @@ it('starts pulling from image details immediately and keeps one stream when navi
     capabilities,
   };
   const requests: unknown[] = [];
-  const listed = vi.fn();
+  let markListed!: () => void;
+  const listed = new Promise<void>((resolve) => {
+    markListed = resolve;
+  });
   let aborted = false;
   let finish!: () => void;
   const completed = new Promise<void>((resolve) => {
     finish = resolve;
   });
   server.use(
+    http.get('*/api/v1/platforms/platform-1/security/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get('*/api/v1/platforms/platform-1', () => HttpResponse.json(platform)),
     http.get('*/api/v1/backupPolicies/platform-summaries', () => HttpResponse.json({ platforms: [] })),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
@@ -62,7 +66,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
       HttpResponse.json({ entries: [], limitations: [], coverageComplete: true }),
     ),
     http.get('*/api/v1/images/platform-1', () => {
-      listed();
+      markListed();
       return HttpResponse.json({ images: [], capabilities });
     }),
     http.post('*/api/v1/images/pull', async ({ request }) => {
@@ -103,7 +107,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
       // React starts the list import when it renders the new route.
       await vi.dynamicImportSettled();
     });
-    await waitFor(() => expect(listed).toHaveBeenCalled());
+    await listed;
     expect(screen.getByRole('dialog', { name: 'Pull Image' })).toBe(sheet);
     expect(requests).toHaveLength(1);
     expect(aborted).toBe(false);

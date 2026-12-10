@@ -1,3 +1,6 @@
+import standaloneStarter from './standalone-starter.yaml?raw';
+import swarmStarter from './swarm-starter.yaml?raw';
+import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
@@ -852,7 +855,6 @@ export const StackForm = ({
       ),
     [importedPlatformId, original],
   );
-  const formUpdate = useMemo(() => normalizeDisabledWebhook(update), [update]);
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const requiresImageRegistry =
     currentStackSource === StackSource.WebEditor &&
@@ -888,6 +890,20 @@ export const StackForm = ({
   const currentPlatformType =
     stackPlatforms.find((platform) => platform.id === currentPlatformId)?.type ?? lockedPlatformType;
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
+  const composeEdited = useRef(false);
+  const starter = isSwarmStack ? swarmStarter : standaloneStarter;
+  const formUpdate = useMemo(() => {
+    const draft = normalizeDisabledWebhook(update);
+    if (
+      mode === 'add' &&
+      currentStackSource === StackSource.WebEditor &&
+      draft.spec?.$type !== 'Git' &&
+      draft.spec?.composeFile == null
+    ) {
+      return { ...draft, spec: { ...draft.spec, $type: 'WebEditor' as const, composeFile: starter } };
+    }
+    return draft;
+  }, [update, mode, currentStackSource, starter]);
   const boundBuildServices = useMemo(
     () =>
       (
@@ -1264,22 +1280,30 @@ export const StackForm = ({
                       </span>
                     </span>
                   )}
-                  onSelect={(platform) =>
-                    set((previous) => ({
-                      platformId: platform?.id,
-                      ...(platform?.type === PlatformType.DockerSwarm
-                        ? {
-                            driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
-                            spec: {
-                              ...previous.spec,
-                              destroyBeforeDeploy: false,
-                              preDeploy: null,
-                              postDeploy: null,
-                            } as StackSpec,
-                          }
-                        : {}),
-                    }))
-                  }
+                  onSelect={(platform) => {
+                    const swarm = platform?.type === PlatformType.DockerSwarm;
+                    set((previous) => {
+                      const spec = previous.spec;
+                      const replaceStarter =
+                        mode === 'add' &&
+                        !duplicateFrom &&
+                        !isComposeImport &&
+                        !composeEdited.current &&
+                        spec?.$type === 'WebEditor' &&
+                        spec.composeFile === starter;
+                      return {
+                        platformId: platform?.id,
+                        ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
+                        ...((swarm || replaceStarter) && {
+                          spec: {
+                            ...spec,
+                            ...(replaceStarter && { composeFile: swarm ? swarmStarter : standaloneStarter }),
+                            ...(swarm && { destroyBeforeDeploy: false, preDeploy: null, postDeploy: null }),
+                          } as StackSpec,
+                        }),
+                      };
+                    });
+                  }}
                   placeholder="Select Platform"
                   allowClear={false}
                 />
@@ -1553,28 +1577,24 @@ export const StackForm = ({
                           <MonacoEditor
                             language="yaml"
                             filename={isSwarmStack ? 'swarm-compose.yaml' : 'compose.yaml'}
-                            value={value ?? DEFAULT_STACK_FILE_CONTENTS}
+                            value={value ?? ''}
                             diagnostics={[
-                              ...getComposeVariableDiagnostics(
-                                value ?? DEFAULT_STACK_FILE_CONTENTS,
-                                effectiveConfigurationNames,
-                              ),
-                              ...(isSwarmStack
-                                ? getSwarmComposeDiagnostics(value ?? DEFAULT_STACK_FILE_CONTENTS, boundBuildServices)
-                                : []),
+                              ...getComposeVariableDiagnostics(value ?? '', effectiveConfigurationNames),
+                              ...(isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []),
                             ]}
                             completionItems={effectiveConfigurationNames}
                             completionItemDetail="Citadel variable or secret"
                             completionMode="variable"
-                            onValueChange={(v) =>
+                            onValueChange={(v) => {
+                              composeEdited.current = true;
                               set((prev) => ({
                                 spec: {
                                   ...(prev.spec as any),
                                   $type: 'WebEditor',
                                   composeFile: v,
                                 } as any,
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         ),
                       }),
@@ -1940,7 +1960,7 @@ export const StackForm = ({
                         label: 'Pre Deploy',
                         title: 'Pre Deploy',
                         description:
-                          "Execute a shell command before running docker compose up. The 'path' is relative to the Run Directory",
+                          'Run commands on the Core or Agent before Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
                         items: [
                           defineField<StackInput, 'spec.preDeploy.path'>({
                             key: 'spec.preDeploy.path',
@@ -1996,7 +2016,7 @@ export const StackForm = ({
                         label: 'Post Deploy',
                         title: 'Post Deploy',
                         description:
-                          "Execute a shell command after running docker compose up. The 'path' is relative to the Run Directory",
+                          'Run commands on the Core or Agent after Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
                         items: [
                           defineField<StackInput, 'spec.postDeploy.path'>({
                             key: 'spec.postDeploy.path',
@@ -2115,6 +2135,7 @@ export const StackForm = ({
       lockedPlatformType,
       selectablePlatforms,
       importedPlatformSelection,
+      starter,
     ],
   );
 
@@ -2207,12 +2228,21 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
+      <PlatformProtectionSummary
+        platformId={currentPlatformId}
+        kind="Stack"
+        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+      />
       <FormShell
         mode={mode}
         schema={schema}
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
+        onReset={() => {
+          composeEdited.current = false;
+          setFormUpdate({});
+        }}
         onSave={handleSave}
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}
@@ -2265,21 +2295,3 @@ export const StackForm = ({
     </div>
   );
 };
-
-const DEFAULT_STACK_FILE_CONTENTS = `## Add your compose file here
-services:
-  hello_world:
-    image: hello-world
-    # networks:
-    #   - default
-    # ports:
-    #   - 3000:3000
-    # volumes:
-    #   - data:/data
-
-# networks:
-#   default: {}
-
-# volumes:
-#   data:
-`;

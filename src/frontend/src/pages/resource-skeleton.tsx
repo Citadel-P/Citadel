@@ -91,7 +91,7 @@ function HeaderSkeleton({
 
   if (bordered) {
     return (
-      <ResourceDetailHeader icon={<Skeleton className="size-5 bg-primary/15" />} actions={actions}>
+      <ResourceDetailHeader icon={<Skeleton className="size-4.5 bg-primary/15" />} actions={actions}>
         {title}
         {description}
         {withTags && (
@@ -106,8 +106,8 @@ function HeaderSkeleton({
   return (
     <div className="flex min-w-0 flex-col gap-(--section-gap) sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-start gap-3">
-        <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5">
-          <Skeleton className="size-5 bg-primary/15" />
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5">
+          <Skeleton className="size-4.5 bg-primary/15" />
         </div>
         <div className="min-w-0 space-y-2">
           {title}

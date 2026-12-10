@@ -1,5 +1,9 @@
+#[path = "platform_inventory_persistence/host_updates.rs"]
+mod host_updates;
 #[path = "platform_inventory_persistence/overhead.rs"]
 mod overhead;
+#[path = "platform_inventory_persistence/security_exceptions.rs"]
+mod security_exceptions;
 use std::collections::BTreeMap;
 
 use chrono::Utc;
@@ -466,6 +470,7 @@ fn snapshot(platform_id: Uuid, include_task: bool) -> RuntimeInventorySnapshot {
     RuntimeInventorySnapshot {
         platform_id,
         info: RuntimePlatformInfo {
+            host_updates: None,
             daemon_id: format!("daemon-{platform_id}"),
             server_version: "28.0.0".into(),
             operating_system: "Linux".into(),
@@ -478,6 +483,7 @@ fn snapshot(platform_id: Uuid, include_task: bool) -> RuntimeInventorySnapshot {
             containers_paused: 0,
             containers_stopped: 0,
             api_version: "1.49".into(),
+            security: Default::default(),
             minimum_api_version: "1.24".into(),
             agent_version: None,
             swarm: Some(citadel_platforms::RuntimeSwarmInfo {
@@ -489,6 +495,7 @@ fn snapshot(platform_id: Uuid, include_task: bool) -> RuntimeInventorySnapshot {
             }),
         },
         containers: vec![RuntimeContainerSummary {
+            network_ids: vec![],
             health: None,
             mounts: None,
             id: "container-1".into(),

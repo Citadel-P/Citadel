@@ -161,6 +161,17 @@ impl VolumeMutationPort for Runtime<'_> {
 }
 
 impl PlatformInfoPort for Runtime<'_> {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), citadel_platforms::RuntimeCapabilityError>> {
+        match self {
+            Runtime::Local(r) => PlatformInfoPort::refresh_host_updates(*r, cancel),
+            Runtime::Agent(r) => PlatformInfoPort::refresh_host_updates(r, cancel),
+            Runtime::Edge(r) => PlatformInfoPort::refresh_host_updates(r, cancel),
+        }
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,

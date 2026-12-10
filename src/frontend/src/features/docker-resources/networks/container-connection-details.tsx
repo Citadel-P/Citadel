@@ -4,7 +4,7 @@ import type { NetworkUsageEntry } from '@/api/generated/api.types';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { canShowCachedResource } from '@/lib/request-error';
 import { useNetworkWorkloads } from './hooks/useNetworkWorkloads';
-import { networkModeLabel } from './workload-details';
+import { networkModeLabel, PublishedPorts } from './workload-details';
 
 // Mounted for one selected endpoint only, in either List or Map.
 export function ContainerConnectionDetails({ entry, platformId }: { entry: NetworkUsageEntry; platformId: string }) {
@@ -34,16 +34,7 @@ export function ContainerConnectionDetails({ entry, platformId }: { entry: Netwo
                 {!!endpoint.aliases.length && <p className="break-all">Aliases: {endpoint.aliases.join(', ')}</p>}
               </div>
             ))}
-          {!!details.publishedPorts.length && (
-            <div>
-              <p className="font-medium text-foreground">Published ports</p>
-              {details.publishedPorts.map((port, index) => (
-                <p key={index} className="break-all font-mono">
-                  {port.hostIp || '*'}:{port.hostPort} → {port.containerPort}
-                </p>
-              ))}
-            </div>
-          )}
+          <PublishedPorts ports={details.publishedPorts} />
           <p>
             Observed{' '}
             <Timestamp value={details.observedAt * 1000} formatDateTime={formatDateTime} className="text-inherit" />

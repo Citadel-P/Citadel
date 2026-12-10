@@ -481,7 +481,39 @@ pub enum ActivityEventInfo {
         #[serde(rename = "ContainerIds")]
         container_ids: Vec<String>,
     },
+    DeploymentPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
+    DeploymentOperationRejected {
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
     DeploymentDegraded {
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
+    StackPolicyEvaluated {
+        outcome: Option<String>,
+        operation_id: Uuid,
+        action: String,
+        revision: i64,
+        findings: Vec<String>,
+    },
+    StackOperationUnconfirmed {
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "Reason")]
+        reason: String,
+    },
+    StackOperationRejected {
+        #[serde(rename = "Action")]
+        action: String,
         #[serde(rename = "Reason")]
         reason: String,
     },
@@ -602,6 +634,8 @@ pub enum ActivityEventInfo {
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(rename = "Notices")]
+        notices: Vec<String>,
     },
     SwarmServiceScaled {
         #[serde(rename = "OperationId")]
@@ -610,12 +644,16 @@ pub enum ActivityEventInfo {
         replicas: i32,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(rename = "Notices")]
+        notices: Vec<String>,
     },
     SwarmServiceForceUpdated {
         #[serde(rename = "OperationId")]
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
         warnings: Vec<String>,
+        #[serde(rename = "Notices")]
+        notices: Vec<String>,
     },
     SwarmServiceOperationFailed {
         #[serde(rename = "OperationId")]
@@ -624,6 +662,10 @@ pub enum ActivityEventInfo {
         kind: String,
         #[serde(rename = "Reason")]
         reason: String,
+        #[serde(rename = "Warnings")]
+        warnings: Vec<String>,
+        #[serde(rename = "Notices")]
+        notices: Vec<String>,
     },
     PlatformConnected {
         #[serde(rename = "Platform")]
@@ -640,6 +682,14 @@ pub enum ActivityEventInfo {
     PlatformCreated {
         #[serde(rename = "Platform")]
         platform: PlatformActivitySnapshot,
+    },
+    PlatformLimitExceptionChanged {
+        exception_id: uuid::Uuid,
+        revoked: bool,
+    },
+    PlatformProtectionsChanged {
+        previous: serde_json::Value,
+        policy: serde_json::Value,
     },
     PlatformRenamed {
         #[serde(rename = "OldName")]
@@ -1318,21 +1368,25 @@ impl ActivityEventInfo {
         kind: &str,
         operation_id: Uuid,
         replicas: Option<i32>,
-        warnings: Vec<String>,
+        messages: AdmissionMessages,
     ) -> Self {
+        let AdmissionMessages { warnings, notices } = messages;
         match kind {
             "Scale" => Self::SwarmServiceScaled {
                 operation_id,
                 replicas: replicas.unwrap_or_default(),
                 warnings,
+                notices,
             },
             "ForceUpdate" => Self::SwarmServiceForceUpdated {
                 operation_id,
                 warnings,
+                notices,
             },
             _ => Self::SwarmServiceApplied {
                 operation_id,
                 warnings,
+                notices,
             },
         }
     }
@@ -1342,11 +1396,15 @@ impl ActivityEventInfo {
         operation_id: Uuid,
         kind: String,
         reason: String,
+        messages: AdmissionMessages,
     ) -> Self {
+        let AdmissionMessages { warnings, notices } = messages;
         Self::SwarmServiceOperationFailed {
             operation_id,
             kind,
             reason,
+            warnings,
+            notices,
         }
     }
 
@@ -1504,7 +1562,14 @@ impl ActivityEventInfo {
             Self::DeploymentStarted { .. } => ActivityEventType::DeploymentStarted,
             Self::DeploymentStopped { .. } => ActivityEventType::DeploymentStopped,
             Self::DeploymentPaused { .. } => ActivityEventType::DeploymentPaused,
+            Self::DeploymentPolicyEvaluated { .. } => ActivityEventType::DeploymentPolicyEvaluated,
+            Self::DeploymentOperationRejected { .. } => {
+                ActivityEventType::DeploymentOperationRejected
+            }
             Self::DeploymentDegraded { .. } => ActivityEventType::DeploymentDegraded,
+            Self::StackPolicyEvaluated { .. } => ActivityEventType::StackPolicyEvaluated,
+            Self::StackOperationUnconfirmed { .. } => ActivityEventType::StackOperationUnconfirmed,
+            Self::StackOperationRejected { .. } => ActivityEventType::StackOperationRejected,
             Self::StackDegraded { .. } => ActivityEventType::StackDegraded,
             Self::DeploymentApplied { .. } => ActivityEventType::DeploymentApplied,
             Self::StackCreated { .. } => ActivityEventType::StackCreated,
@@ -1535,6 +1600,12 @@ impl ActivityEventInfo {
             Self::PlatformCreated { .. } => ActivityEventType::PlatformCreated,
             Self::PlatformConnected { .. } => ActivityEventType::PlatformConnected,
             Self::PlatformDisconnected { .. } => ActivityEventType::PlatformDisconnected,
+            Self::PlatformLimitExceptionChanged { .. } => {
+                ActivityEventType::PlatformLimitExceptionChanged
+            }
+            Self::PlatformProtectionsChanged { .. } => {
+                ActivityEventType::PlatformProtectionsChanged
+            }
             Self::PlatformRenamed { .. } => ActivityEventType::PlatformRenamed,
             Self::PlatformDeleted { .. } => ActivityEventType::PlatformDeleted,
             Self::PlatformNodeAgentLifecycle { .. } => {

@@ -67,7 +67,7 @@ Tmpfs, nested mounts, system/runtime paths, and writable layers remain excluded.
 [Bind-mount backups and restores](/resources/backups#bind-mount-backups-and-restores).
 
 Use the **Backup** filter to filter by backup status.
-The resource table displays a **Backup** column. Hover over its shield to see
+The resource table displays a **Backup** column. Hover over its icon to see
 the same coverage card as on the resource page. Managed stack rows show the full
 stack's coverage, matching the Stacks page, and update through realtime.
 Unmanaged groups summarize storage used by the containers shown in the group,

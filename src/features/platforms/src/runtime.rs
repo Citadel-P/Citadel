@@ -42,8 +42,22 @@ pub struct RuntimePlatformInfo {
     pub containers_stopped: i64,
     pub api_version: String,
     pub minimum_api_version: String,
+    pub security: DockerSecurityObservation,
+    pub host_updates: Option<crate::host_updates::HostUpdates>,
     pub agent_version: Option<String>,
     pub swarm: Option<RuntimeSwarmInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerSecurityObservation {
+    pub kernel_version: Option<String>,
+    pub cgroup_version: Option<String>,
+    pub cgroup_driver: Option<String>,
+    pub cpu_cfs_quota: Option<bool>,
+    pub memory_limit: Option<bool>,
+    pub security_options: Option<Vec<String>>,
+    pub authorization_plugins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -71,6 +85,8 @@ pub struct RuntimeSwarmPeer {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeContainerSummary {
+    #[serde(skip)]
+    pub network_ids: Vec<String>,
     pub health: Option<crate::container_health::ContainerHealthObservation>,
     /// Mounts observed by the owning daemon; None means not yet observed.
     pub mounts: Option<serde_json::Value>,

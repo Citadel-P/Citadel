@@ -42,6 +42,48 @@ async fn respond(socket: &mut TcpStream, body: &str) {
 }
 
 #[tokio::test]
+async fn deployment_apply_checks_the_created_namespace_before_start() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("tcp://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let server = tokio::spawn(async move {
+        for step in 0..4 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = request_details(&mut socket).await;
+            let response = match step {
+                0 => r#"{"ApiVersion":"1.49","MinAPIVersion":"1.41"}"#,
+                1 => {
+                    assert!(headers.contains("/containers/create"));
+                    r#"{"Id":"created"}"#
+                }
+                2 => {
+                    assert!(headers.contains("/containers/created/json"));
+                    r#"{"HostConfig":{"CgroupnsMode":"host"}}"#
+                }
+                _ => {
+                    assert!(headers.starts_with("DELETE /v1.49/containers/created"));
+                    "{}"
+                }
+            };
+            respond(&mut socket, response).await;
+        }
+    });
+    let docker = DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
+    let error = docker
+        .apply_container_config(
+            "test",
+            "image-id",
+            &serde_json::json!({"HostConfig":{"CgroupnsMode":"private"}}),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("private cgroup namespace"));
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("tcp://{}", listener.local_addr().unwrap())

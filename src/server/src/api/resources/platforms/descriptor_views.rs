@@ -32,6 +32,12 @@ pub enum PlatformConnectorType {
 #[serde(rename_all = "camelCase")]
 pub struct DockerPlatformDescriptor {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<DockerSecurityView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_updates: Option<HostUpdatesSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub api_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub architecture: Option<String>,
@@ -59,6 +65,18 @@ pub struct DockerPlatformDescriptor {
     pub os_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume_used_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerSecurityView {
+    pub kernel_version: Option<String>,
+    pub cgroup_version: Option<String>,
+    pub cgroup_driver: Option<String>,
+    pub cpu_cfs_quota: Option<bool>,
+    pub memory_limit: Option<bool>,
+    pub security_options: Option<Vec<String>>,
+    pub authorization_plugins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -252,4 +270,14 @@ impl From<citadel_platforms::containers::ContainerProcesses> for ContainerProces
             truncated: value.truncated,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostUpdatesSummary {
+    pub checking: bool,
+    pub unavailable: bool,
+    pub queried_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub refreshed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub total: u32,
 }

@@ -31,6 +31,7 @@ pub(crate) async fn event_source(
         .map(str::to_owned)
         .collect(),
     )]);
+    let mut host_updates = docker.host_update_changes();
     let mut connected_once = false;
     loop {
         if connected_once {
@@ -90,6 +91,16 @@ pub(crate) async fn event_source(
             }
             let event = tokio::select! {
                 () = cancellation.cancelled() => return Ok(()),
+                _ = host_updates.changed() => {
+                    let event = InventoryEvent {
+                        kind: RuntimeEventKind::HostUpdatesChanged, source: ReconciliationTrigger::LocalEvent,
+                        action: "hostUpdatesChanged".into(), platform_id: None, resource: None,
+                        stream_recovered: false, swarm_scope: false, container_id: None,
+                        container_state: None, container_name: None, container: None, event_time_millis: None,
+                    };
+                    if sender.send(event, &cancellation).await.is_err() { return Ok(()); }
+                    continue;
+                }
                 event = stream.next() => event,
             };
             if cancellation.is_cancelled() {
@@ -932,6 +943,7 @@ async fn request_event_refresh(
             outcome,
         );
         let refresh = match decision {
+            ReconciliationDecision::RefreshHostUpdates => EventRefresh::HostUpdates,
             ReconciliationDecision::Reconcile(scope) => EventRefresh::Resource(scope),
             ReconciliationDecision::SwarmDirty => EventRefresh::Swarm,
             ReconciliationDecision::None | ReconciliationDecision::ApplyDelta => continue,

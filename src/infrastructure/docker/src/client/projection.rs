@@ -36,6 +36,8 @@ pub struct DockerVersion {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct DockerInfo {
+    #[serde(default)]
+    pub security: citadel_platforms::DockerSecurityObservation,
     #[serde(rename = "Name", default)]
     pub hostname: String,
     #[serde(rename = "ServerVersion", default)]
@@ -116,6 +118,8 @@ pub struct DockerClusterInfo {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ContainerSummary {
+    #[serde(default)]
+    pub network_ids: Vec<String>,
     #[serde(rename = "Mounts", default)]
     pub mounts: Option<Value>,
     #[serde(rename = "Id", default)]

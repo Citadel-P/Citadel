@@ -28,6 +28,8 @@ enum_schema!(
         PlatformDiskHigh,
         PlatformUnreachable,
         PlatformVersionMismatch,
+        PlatformHostSecurityUpdatesAvailable,
+        PlatformHostUpdateChecksStale,
         UnmanagedContainerCreated,
         DeploymentImageUpdateAvailable,
         DeploymentAutoDeployFailed,

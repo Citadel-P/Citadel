@@ -250,6 +250,7 @@ export enum StackApplyEventType {
   StdOut = "StdOut",
   StdErr = "StdErr",
   SystemMessage = "SystemMessage",
+  PolicyFinding = "PolicyFinding",
   CommandCompleted = "CommandCompleted",
 }
 
@@ -267,6 +268,7 @@ export enum SpecificPermission {
   ManageNodeAgents = "ManageNodeAgents",
   Use = "Use",
   ManageCredentials = "ManageCredentials",
+  ManagePlatformSecurity = "ManagePlatformSecurity",
 }
 
 export enum SecretProviderType {
@@ -447,6 +449,26 @@ export enum PlatformType {
 export enum PlatformStatus {
   Offline = "Offline",
   Online = "Online",
+}
+
+export enum PlatformProtection {
+  Privileged = "Privileged",
+  EngineControlMount = "EngineControlMount",
+  HostNamespaces = "HostNamespaces",
+  HostDevices = "HostDevices",
+  HostStorage = "HostStorage",
+  AdditionalCapabilities = "AdditionalCapabilities",
+  ConfinementOverride = "ConfinementOverride",
+  NoNewPrivileges = "NoNewPrivileges",
+  NonRoot = "NonRoot",
+  ReadOnlyRoot = "ReadOnlyRoot",
+  UnsafeSysctls = "UnsafeSysctls",
+}
+
+export enum PlatformPolicyMode {
+  Enforced = "Enforced",
+  Evaluate = "Evaluate",
+  Disabled = "Disabled",
 }
 
 export enum PlatformConnectorType {
@@ -708,6 +730,19 @@ export enum GitAuthType {
   Basic = "Basic",
   Token = "Token",
   SshKey = "SshKey",
+}
+
+export enum ExceptionScope {
+  AuthorizedWorkloadExecutions = "AuthorizedWorkloadExecutions",
+  SelectedPrincipal = "SelectedPrincipal",
+}
+
+export enum ExceptionMetric {
+  Cpu = "Cpu",
+  Memory = "Memory",
+  HostNetwork = "HostNetwork",
+  HostDevice = "HostDevice",
+  HostPath = "HostPath",
 }
 
 export enum DeploymentStatus {
@@ -1017,6 +1052,8 @@ export enum AlertType {
   PlatformDiskHigh = "PlatformDiskHigh",
   PlatformUnreachable = "PlatformUnreachable",
   PlatformVersionMismatch = "PlatformVersionMismatch",
+  PlatformHostSecurityUpdatesAvailable = "PlatformHostSecurityUpdatesAvailable",
+  PlatformHostUpdateChecksStale = "PlatformHostUpdateChecksStale",
   UnmanagedContainerCreated = "UnmanagedContainerCreated",
   DeploymentImageUpdateAvailable = "DeploymentImageUpdateAvailable",
   DeploymentAutoDeployFailed = "DeploymentAutoDeployFailed",
@@ -1177,6 +1214,8 @@ export enum ActivityEventType {
   DeploymentStopped = "DeploymentStopped",
   DeploymentPaused = "DeploymentPaused",
   DeploymentApplied = "DeploymentApplied",
+  DeploymentPolicyEvaluated = "DeploymentPolicyEvaluated",
+  DeploymentOperationRejected = "DeploymentOperationRejected",
   DeploymentDegraded = "DeploymentDegraded",
   DeploymentAdopted = "DeploymentAdopted",
   PlatformCreated = "PlatformCreated",
@@ -1184,6 +1223,8 @@ export enum ActivityEventType {
   PlatformConnected = "PlatformConnected",
   PlatformDisconnected = "PlatformDisconnected",
   PlatformRenamed = "PlatformRenamed",
+  PlatformLimitExceptionChanged = "PlatformLimitExceptionChanged",
+  PlatformProtectionsChanged = "PlatformProtectionsChanged",
   PlatformNodeAgentLifecycle = "PlatformNodeAgentLifecycle",
   RegistryCreated = "RegistryCreated",
   RegistryRenamed = "RegistryRenamed",
@@ -1227,6 +1268,9 @@ export enum ActivityEventType {
   StackPaused = "StackPaused",
   StackApplied = "StackApplied",
   StackRollback = "StackRollback",
+  StackPolicyEvaluated = "StackPolicyEvaluated",
+  StackOperationUnconfirmed = "StackOperationUnconfirmed",
+  StackOperationRejected = "StackOperationRejected",
   StackDegraded = "StackDegraded",
   StackDriftDetected = "StackDriftDetected",
   StackDriftResolved = "StackDriftResolved",
@@ -2584,6 +2628,12 @@ export interface ConfirmProfileMfaSetupInput {
   code: string;
 }
 
+export interface ContainerActionOutcomeView {
+  /** @format uuid */
+  operationId: string;
+  policyFindings: ContainerPolicyFindingsView[];
+}
+
 export interface ContainerAdoptionDraft {
   canImportSensitiveEnvironmentValues: boolean;
   draft: AdoptionDeploymentDraft;
@@ -2727,6 +2777,20 @@ export interface ContainerNetworkingView {
   observedAt: number;
   publishedPorts: PublishedPortView[];
   truncated: boolean;
+}
+
+export interface ContainerPolicyFindingsView {
+  /** @format date-time */
+  evaluatedAt: string;
+  /** @format uuid */
+  platformId: string;
+  /** @format int64 */
+  policyRevision: number;
+  /** @format uuid */
+  resourceId: string;
+  resourceName?: string | null;
+  service?: string | null;
+  violations: MemberPolicyViolation[];
 }
 
 export interface ContainerProcessesView {
@@ -3172,10 +3236,17 @@ export interface DashboardFleetPage {
 
 export interface DashboardFleetReason {
   code: string;
+  /** The value currently deployed, such as the running image digest or current commit. */
+  currentEvidence?: string | null;
+  /** The newer value that raised the reason, such as an available image digest or remote commit. */
   evidence?: string | null;
+  /** The image reference that an image update concerns. */
+  image?: string | null;
   observedAt?: string | null;
   /** @format int64 */
   occurrences: number;
+  /** The Stack service that uses the image. */
+  service?: string | null;
   /** @format uuid */
   target?: string | null;
 }
@@ -3539,6 +3610,7 @@ export interface DeploymentStreamItem {
   error?: DeploymentApplyError | null;
   errorMessage?: string | null;
   id?: string | null;
+  policyViolation?: boolean;
   progress?: DeploymentsModelImagePullProgress | null;
   progressMessage?: string | null;
   status?: string | null;
@@ -3634,14 +3706,28 @@ export interface DockerPlatformDescriptor {
   containersStopped?: number | null;
   daemonId?: string;
   driver?: string | null;
+  hostUpdates?: HostUpdatesSummary | null;
   /** @format int64 */
   imageUsedBytes?: number | null;
   minimumApiVersion?: string | null;
   operatingSystem?: string | null;
   osType?: string | null;
   osVersion?: string | null;
+  security?: DockerSecurityView | null;
+  /** @format date-time */
+  securityObservedAt?: string | null;
   /** @format int64 */
   volumeUsedBytes?: number | null;
+}
+
+export interface DockerSecurityView {
+  authorizationPlugins?: string[] | null;
+  cgroupDriver?: string | null;
+  cgroupVersion?: string | null;
+  cpuCfsQuota?: boolean | null;
+  kernelVersion?: string | null;
+  memoryLimit?: boolean | null;
+  securityOptions?: string[] | null;
 }
 
 export type DockerSwarmPlatformDescriptor = DockerPlatformDescriptor & {
@@ -4098,6 +4184,22 @@ export interface GlobalSearchStatus {
   tone: SearchStatusTone;
 }
 
+export interface GrantLimitException {
+  /** @format date-time */
+  expiresAt?: string | null;
+  fingerprint?: string | null;
+  /** @format int64 */
+  maximum?: number | null;
+  metric: ExceptionMetric;
+  /** @format uuid */
+  principal?: string | null;
+  reason: string;
+  /** @format int64 */
+  revision: number;
+  scope: ExceptionScope;
+  service?: string | null;
+}
+
 export interface HealthCounts {
   /** @min 0 */
   completed: number;
@@ -4230,9 +4332,54 @@ export interface HistoryPlatformStatSnapshot {
   }[];
 }
 
+export interface HostPackageView {
+  architecture: string;
+  classification?: string | null;
+  name: string;
+  version: string;
+}
+
 export interface HostPortBinding {
   hostIP?: string | null;
   hostPort?: string | null;
+}
+
+export interface HostRequestView {
+  access: string;
+  checkedCommit?: string | null;
+  fingerprint: string;
+  image: string;
+  metric: ExceptionMetric;
+  service?: string | null;
+}
+
+export interface HostUpdatesSummary {
+  checking: boolean;
+  /** @format date-time */
+  queriedAt?: string | null;
+  /** @format date-time */
+  refreshedAt?: string | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  total: number;
+  unavailable: boolean;
+}
+
+export interface HostUpdatesView {
+  checking: boolean;
+  packages: HostPackageView[];
+  /** @format date-time */
+  queriedAt?: string | null;
+  /** @format date-time */
+  refreshedAt?: string | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  total: number;
+  unavailable: boolean;
 }
 
 export interface IdentityResourceAccessSnapshot {
@@ -4458,6 +4605,13 @@ export interface ImportRequest {
   spec: StackSpec;
   stackSource: StackSource;
   tagIds?: string[];
+}
+
+export interface InheritedProtections {
+  exceptions: WorkloadLimitExceptionView[];
+  policy: PlatformWorkloadPolicy;
+  /** @format int64 */
+  revision: number;
 }
 
 export interface InitializeCitadelRequest {
@@ -5048,7 +5202,13 @@ export interface LicenseView {
 }
 
 export interface LifeCycleSpec {
+  readOnlyRoot?: boolean;
   restartPolicy?: ContainerRestartPolicy;
+  /**
+   * @format int32
+   * @min 0
+   */
+  runAsUid?: number | null;
   stopSignal?: StopSignal | null;
   /** @format int32 */
   stopTimeout?: number | null;
@@ -5131,6 +5291,12 @@ export interface MandatoryMfaSetupView {
   expiresAt: string;
   otpAuthUri: string;
   secret: string;
+}
+
+export interface MemberPolicyViolation {
+  /** @min 0 */
+  affectedMembers: number;
+  message: string;
 }
 
 export interface MfaVerificationInput {
@@ -5309,6 +5475,7 @@ export interface NodeAgentCoverage {
   dockerNodeId: string;
   dockerReachable: boolean;
   eligible: boolean;
+  hostUpdates?: HostUpdatesSummary | null;
   hostname: string;
   /** @format date-time */
   lastHeartbeatAtUtc?: string | null;
@@ -5843,6 +6010,32 @@ export type PlatformDescriptor =
       $type: "Kubernetes";
     });
 
+export interface PlatformExceptionWorkloads {
+  items: WorkloadExceptionSummaryView[];
+  /** @format int64 */
+  revision: number;
+}
+
+export interface PlatformFinding {
+  /** @format date-time */
+  evaluatedAt: string;
+  mixedRevisions: boolean;
+  name: string;
+  reasons: string[];
+  /** @format uuid */
+  resourceId: string;
+  resourceType: string;
+  /** @format int64 */
+  revision: number;
+}
+
+export interface PlatformFindings {
+  items: PlatformFinding[];
+  truncated: boolean;
+  /** @format int64 */
+  unevaluated: number;
+}
+
 /** Omitted fields preserve their stored value. Only address and description allow null. */
 export interface PlatformPatch {
   address?: string | null;
@@ -5851,6 +6044,17 @@ export interface PlatformPatch {
   name?: string;
   pruneHistoricalSwarmTaskContainers?: boolean;
   type?: PlatformType;
+}
+
+export interface PlatformSecurityView {
+  canManage: boolean;
+  /** @format date-time */
+  changedAt?: string | null;
+  /** @format uuid */
+  changedBy?: string | null;
+  policy: PlatformWorkloadPolicy;
+  /** @format int64 */
+  revision: number;
 }
 
 export interface PlatformStatView {
@@ -5915,6 +6119,8 @@ export interface PlatformView {
   /** @format int32 */
   networkCount: number;
   platformDescriptor: PlatformDescriptor | null;
+  /** @format int64 */
+  policyRevision?: number | null;
   pruneHistoricalSwarmTaskContainers: boolean;
   serverVersion: string | null;
   /** @format int64 */
@@ -5927,6 +6133,16 @@ export interface PlatformView {
   type: PlatformType;
   /** @format int32 */
   volumeCount: number;
+}
+
+export interface PlatformWorkloadPolicy {
+  /** @format int64 */
+  maxMemoryBytes?: number | null;
+  /** @format int64 */
+  maxNanoCpus?: number | null;
+  mode: PlatformPolicyMode;
+  protections: PlatformProtection[];
+  restrictLimits: boolean;
 }
 
 export interface PlatformsResponse {
@@ -6464,7 +6680,42 @@ export type PublicActivityEventInfo =
       containerIds: string[];
     }
   | {
+      $type: "DeploymentPolicyEvaluated";
+      action: string;
+      findings: string[];
+      /** @format uuid */
+      operation_id: string;
+      outcome?: string | null;
+      /** @format int64 */
+      revision: number;
+    }
+  | {
+      $type: "DeploymentOperationRejected";
+      action: string;
+      reason: string;
+    }
+  | {
       $type: "DeploymentDegraded";
+      reason: string;
+    }
+  | {
+      $type: "StackPolicyEvaluated";
+      action: string;
+      findings: string[];
+      /** @format uuid */
+      operation_id: string;
+      outcome?: string | null;
+      /** @format int64 */
+      revision: number;
+    }
+  | {
+      $type: "StackOperationUnconfirmed";
+      action: string;
+      reason: string;
+    }
+  | {
+      $type: "StackOperationRejected";
+      action: string;
       reason: string;
     }
   | {
@@ -6567,12 +6818,14 @@ export type PublicActivityEventInfo =
     }
   | {
       $type: "SwarmServiceApplied";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       warnings: string[];
     }
   | {
       $type: "SwarmServiceScaled";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       /** @format int32 */
@@ -6581,6 +6834,7 @@ export type PublicActivityEventInfo =
     }
   | {
       $type: "SwarmServiceForceUpdated";
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       warnings: string[];
@@ -6588,9 +6842,11 @@ export type PublicActivityEventInfo =
   | {
       $type: "SwarmServiceOperationFailed";
       kind: string;
+      notices?: string[];
       /** @format uuid */
       operationId: string;
       reason: string;
+      warnings?: string[];
     }
   | {
       $type: "PlatformConnected";
@@ -6605,6 +6861,17 @@ export type PublicActivityEventInfo =
   | {
       $type: "PlatformCreated";
       platform: PlatformActivitySnapshot;
+    }
+  | {
+      $type: "PlatformLimitExceptionChanged";
+      /** @format uuid */
+      exception_id: string;
+      revoked: boolean;
+    }
+  | {
+      $type: "PlatformProtectionsChanged";
+      policy: any;
+      previous: any;
     }
   | {
       $type: "PlatformRenamed";
@@ -7141,6 +7408,12 @@ export interface RenameUserRequest {
   /** @format uuid */
   id: string;
   name: string;
+}
+
+export interface ReplacePlatformPolicy {
+  policy: PlatformWorkloadPolicy;
+  /** @format int64 */
+  revision: number;
 }
 
 export interface ReplaceResourceTagsInput {
@@ -8148,6 +8421,7 @@ export interface StackReconciliationAction {
   action: StackReconciliationActionType;
   containerId: string;
   errorMessage: string | null;
+  policyFindings?: string[];
   serviceName: string;
   succeeded: boolean;
 }
@@ -8207,7 +8481,9 @@ export interface StackReleasesView {
 export interface StackResultActivitySnapshot {
   containerIds?: string[] | null;
   message?: string | null;
+  notices?: string[];
   resourceBindings?: any;
+  warnings?: string[];
 }
 
 export interface StackServiceHistory {
@@ -8278,6 +8554,7 @@ export interface StackStreamItem {
   exitCode?: number | null;
   message?: string | null;
   progressMessage?: string | null;
+  service?: string | null;
   severity?: string | null;
   stackStatus?: StackReleaseStatus | null;
   type: StackApplyEventType;
@@ -8865,6 +9142,7 @@ export interface SwarmServiceSpec {
   networkIds?: string[];
   placementConstraints?: string[];
   ports?: SwarmServicePort[];
+  readOnlyRoot?: boolean;
   /** @format int32 */
   replicas?: number | null;
   resources?: SwarmServiceResources | null;
@@ -8892,6 +9170,7 @@ export interface SwarmServiceSpecView {
   networkIds?: string[];
   placementConstraints?: string[];
   ports?: SwarmServicePort[];
+  readOnlyRoot?: boolean;
   /** @format int32 */
   replicas?: number | null;
   resources?: SwarmServiceResources | null;
@@ -9528,6 +9807,15 @@ export interface WebhookView {
   provider: WebhookProvider;
 }
 
+export interface WorkloadExceptionSummaryView {
+  /** @format date-time */
+  expiresAt?: string | null;
+  /** @format uuid */
+  id: string;
+  kind: string;
+  name: string;
+}
+
 export interface WorkloadHealth {
   attention: HealthAttention[];
   counts: HealthCounts;
@@ -9552,6 +9840,35 @@ export interface WorkloadHealth {
   unhealthyUntil?: number | null;
   /** @format int64 */
   validUntil?: number | null;
+}
+
+export interface WorkloadLimitExceptionView {
+  access?: string | null;
+  /** @format date-time */
+  createdAt: string;
+  /** @format uuid */
+  creator: string;
+  /** @format date-time */
+  expiresAt?: string | null;
+  /** @format uuid */
+  id: string;
+  /** @format int64 */
+  maximum?: number | null;
+  metric: ExceptionMetric;
+  /** @format uuid */
+  principal?: string | null;
+  reason: string;
+  /** @format date-time */
+  revokedAt?: string | null;
+  service?: string | null;
+}
+
+export interface WorkloadLimitExceptions {
+  canDelegate: boolean;
+  items: WorkloadLimitExceptionView[];
+  requests: HostRequestView[];
+  /** @format int64 */
+  revision: number;
 }
 
 export interface WorkloadStatusCounts {
@@ -12872,6 +13189,7 @@ export class Api<
      * @summary Restart Containers
      * @request PATCH:/api/v1/containers/restart
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -12884,12 +13202,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     restartContainers: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/containers/restart`,
         method: "PATCH",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -12901,6 +13220,7 @@ export class Api<
      * @summary Start Containers
      * @request PATCH:/api/v1/containers/start
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -12913,12 +13233,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     startContainers: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/containers/start`,
         method: "PATCH",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -12959,6 +13280,7 @@ export class Api<
      * @summary Unpause Containers
      * @request PATCH:/api/v1/containers/unpause
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -12971,12 +13293,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     unpauseContainers: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/containers/unpause`,
         method: "PATCH",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -13781,6 +14104,7 @@ export class Api<
      * @summary Restart Deployments
      * @request POST:/api/v1/deployments/restart
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -13793,12 +14117,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     restartDeployments: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/deployments/restart`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -13810,6 +14135,7 @@ export class Api<
      * @summary Resume Deployments
      * @request POST:/api/v1/deployments/resume
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -13822,12 +14148,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     resumeDeployments: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/deployments/resume`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -13839,6 +14166,7 @@ export class Api<
      * @summary Start Deployments
      * @request POST:/api/v1/deployments/start
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -13851,12 +14179,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     startDeployments: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/deployments/start`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -16780,6 +17109,305 @@ export class Api<
         secure: true,
         type: ContentType.Json,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GetPlatformSecurity
+     * @summary Get platform security
+     * @request GET:/api/v1/platforms/{id}/security
+     * @secure
+     * @response `200` `PlatformSecurityView` Platform protections
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getPlatformSecurity: (id: string, params: RequestParams = {}) =>
+      this.request<PlatformSecurityView, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name ReplacePlatformPolicy
+     * @summary Replace platform policy
+     * @request PUT:/api/v1/platforms/{id}/security
+     * @secure
+     * @response `200` `PlatformSecurityView` Updated protections
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    replacePlatformPolicy: (
+      id: string,
+      data: ReplacePlatformPolicy,
+      params: RequestParams = {},
+    ) =>
+      this.request<PlatformSecurityView, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name ListPlatformExceptionWorkloads
+     * @summary List platform exception workloads
+     * @request GET:/api/v1/platforms/{id}/security/exceptions
+     * @secure
+     * @response `200` `PlatformExceptionWorkloads` Visible workloads with active exceptions
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listPlatformExceptionWorkloads: (id: string, params: RequestParams = {}) =>
+      this.request<PlatformExceptionWorkloads, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/exceptions`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GetPlatformFindings
+     * @summary Get platform findings
+     * @request GET:/api/v1/platforms/{id}/security/findings
+     * @secure
+     * @response `200` `PlatformFindings` Most recent workload checks with policy findings visible to this actor
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getPlatformFindings: (id: string, params: RequestParams = {}) =>
+      this.request<PlatformFindings, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/findings`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GetHostUpdates
+     * @summary Get host updates
+     * @request GET:/api/v1/platforms/{id}/security/hostUpdates
+     * @secure
+     * @response `200` `(HostUpdatesView | null)` Last saved package check for the connected host
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostUpdates: (
+      id: string,
+      query?: {
+        dockerNodeId?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<HostUpdatesView | null, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/hostUpdates`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name CheckHostUpdates
+     * @summary Check host updates
+     * @request POST:/api/v1/platforms/{id}/security/hostUpdates/check
+     * @secure
+     * @response `202` `void` Host update check requested
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    checkHostUpdates: (id: string, params: RequestParams = {}) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/hostUpdates/check`,
+        method: "POST",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GetWorkloadProtections
+     * @summary Get workload protections
+     * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}
+     * @secure
+     * @response `200` `InheritedProtections` Policy inherited by the authorized workload
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getWorkloadProtections: (
+      id: string,
+      kind: string,
+      resourceId: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<InheritedProtections, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name ListWorkloadLimitExceptions
+     * @summary List workload exceptions
+     * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
+     * @secure
+     * @response `200` `WorkloadLimitExceptions` Active and recent workload exceptions
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listWorkloadLimitExceptions: (
+      id: string,
+      kind: string,
+      resourceId: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkloadLimitExceptions, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GrantWorkloadLimitException
+     * @summary Grant workload exception
+     * @request POST:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
+     * @secure
+     * @response `204` `void` Exception granted
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    grantWorkloadLimitException: (
+      id: string,
+      kind: string,
+      resourceId: string,
+      data: GrantLimitException,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name RevokeWorkloadLimitException
+     * @summary Revoke workload exception
+     * @request DELETE:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}
+     * @secure
+     * @response `204` `void` Exception revoked
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    revokeWorkloadLimitException: (
+      id: string,
+      kind: string,
+      resourceId: string,
+      exceptionId: string,
+      query: {
+        /** @format int64 */
+        revision: number;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions/${exceptionId}`,
+        method: "DELETE",
+        query: query,
+        secure: true,
         ...params,
       }),
 
@@ -21149,6 +21777,7 @@ export class Api<
      * @summary Restart Stacks
      * @request POST:/api/v1/stacks/restart
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -21160,12 +21789,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     restartStacks: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/stacks/restart`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -21177,6 +21807,7 @@ export class Api<
      * @summary Resume Stacks
      * @request POST:/api/v1/stacks/resume
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -21188,12 +21819,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     resumeStacks: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/stacks/resume`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 
@@ -21235,6 +21867,7 @@ export class Api<
      * @summary Start Stacks
      * @request POST:/api/v1/stacks/start
      * @secure
+     * @response `200` `ContainerActionOutcomeView` Completed with policy findings
      * @response `204` `void` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
@@ -21246,12 +21879,13 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     startStacks: (data: string[], params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
+      this.request<ContainerActionOutcomeView, ProblemDetails>({
         path: `/api/v1/stacks/start`,
         method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
         ...params,
       }),
 

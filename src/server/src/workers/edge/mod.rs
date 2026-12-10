@@ -434,6 +434,7 @@ async fn observe_events(
             event.swarm_scope,
             outcome,
         ) {
+            ReconciliationDecision::RefreshHostUpdates => EventRefresh::HostUpdates,
             ReconciliationDecision::Reconcile(scope) => EventRefresh::Resource(scope),
             ReconciliationDecision::SwarmDirty => EventRefresh::Swarm,
             ReconciliationDecision::None | ReconciliationDecision::ApplyDelta => continue,

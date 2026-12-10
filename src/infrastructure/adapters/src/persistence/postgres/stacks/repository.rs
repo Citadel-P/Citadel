@@ -65,8 +65,18 @@ impl StackRepository for PostgresStackRepository {
         &'a self,
         expected: &'a citadel_stacks::Stack,
         commit: Option<&'a str>,
+        compare_paths: bool,
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackWebhookOutcome, StackError>> {
+        self.enqueue_webhook_impl(expected, commit, compare_paths)
+    }
+
+    fn record_webhook_revision<'a>(
+        &'a self,
+        job: Uuid,
+        claim: &'a StackOperationClaim,
+        commit: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.enqueue_webhook_impl(expected, commit)
+        Box::pin(webhooks::record_revision(&self.pool, job, claim, commit))
     }
 
     fn ready_webhooks(
@@ -76,8 +86,34 @@ impl StackRepository for PostgresStackRepository {
         self.ready_webhooks_impl(limit)
     }
 
+    fn reserve_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<Option<i64>, StackError>> {
+        Box::pin(webhooks::reserve(&self.pool, id))
+    }
+
     fn discard_webhook(&self, id: Uuid) -> BoxFuture<'_, Result<(), StackError>> {
         self.discard_webhook_impl(id)
+    }
+
+    fn defer_webhook<'a>(
+        &'a self,
+        job: Uuid,
+        error: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(webhooks::defer(&self.pool, job, error))
+    }
+
+    fn settle_redundant_webhook<'a>(
+        &'a self,
+        job: Uuid,
+        head: &'a str,
+        expected_version: i64,
+    ) -> BoxFuture<'a, Result<bool, StackError>> {
+        Box::pin(webhooks::settle_redundant(
+            &self.pool,
+            job,
+            head,
+            expected_version,
+        ))
     }
 
     fn record_drift<'a>(
@@ -201,6 +237,27 @@ impl StackRepository for PostgresStackRepository {
         )
     }
 
+    fn record_apply_finding<'a>(
+        &'a self,
+        stack: Uuid,
+        release: Uuid,
+        version: i64,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            if reason.len() > 2048 {
+                return Err(StackError::Validation(
+                    "Stack policy finding exceeded its size limit.".into(),
+                ));
+            }
+            sqlx::query("UPDATE stacks SET applyfindings=array_append(applyfindings,$4)
+                WHERE id=$1 AND currentstackreleaseid=$2 AND rowversion=$3 AND controlstate='Processing'
+                  AND cardinality(applyfindings)<64 AND NOT ($4=ANY(applyfindings))")
+                .bind(stack).bind(release).bind(version).bind(reason).execute(&self.pool).await.map_err(storage)?;
+            Ok(())
+        })
+    }
+
     fn record_apply_source<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -216,7 +273,7 @@ impl StackRepository for PostgresStackRepository {
         result: &'a StackRuntimeResult,
         bindings: &'a [ResourceBindingSnapshot],
         source: Option<&'a StackReleaseSource>,
-        container_ids: Option<&'a [String]>,
+        container_ids: Option<&'a citadel_stacks::AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         self.complete_apply_impl(actor, claim, result, bindings, source, container_ids)
     }
@@ -228,7 +285,31 @@ impl StackRepository for PostgresStackRepository {
         message: &'a str,
         unknown: bool,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.fail_apply_impl(actor, claim, message, unknown)
+        self.fail_apply_impl(
+            actor,
+            claim,
+            message,
+            if unknown {
+                StackReleaseStatus::Applying
+            } else {
+                StackReleaseStatus::Failed
+            },
+            (!unknown).then_some("Stack webhook Apply failed."),
+        )
+    }
+
+    fn expire_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        let status = if claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
+            StackReleaseStatus::Unknown
+        } else {
+            StackReleaseStatus::Failed
+        };
+        self.fail_apply_impl(actor, claim, message, status, None)
     }
 
     fn stale_apply_claims(
@@ -284,15 +365,37 @@ impl StackRepository for PostgresStackRepository {
         claim: &'a StackStateClaim,
         status: StackReleaseStatus,
         container_ids: &'a [String],
+        outcome: citadel_stacks::StackStateOutcome<'a>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.complete_state_impl(actor, claim, status, container_ids)
+        self.complete_state_impl(actor, claim, status, container_ids, outcome)
     }
 
     fn release_state<'a>(
         &'a self,
         claims: &'a [StackStateClaim],
+        rejection: Option<citadel_stacks::StackStateRejection<'a>>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.release_state_impl(claims)
+        self.release_state_impl(claims, rejection)
+    }
+
+    fn settle_repair<'a>(
+        &'a self,
+        stack: Uuid,
+        operation: Uuid,
+        outcome: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            crate::persistence::postgres::activities::store::record_policy_outcome(
+                &mut tx,
+                &[stack],
+                operation,
+                outcome,
+            )
+            .await
+            .map_err(storage)?;
+            tx.commit().await.map_err(storage)
+        })
     }
 
     fn stale_state_claims(

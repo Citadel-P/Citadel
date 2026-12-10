@@ -1,4 +1,5 @@
-import { Activity, Boxes, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
+import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
+import { Activity, Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
@@ -128,6 +129,15 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
         Icon: ChartNoAxesCombined,
         route: { href: (platform) => `/platforms/edit/${platform.id}#stats` },
         Content: ({ resource }) => <PlatformStatsTab platform={resource} />,
+      },
+      {
+        label: 'Security',
+        Icon: Shield,
+        route: { href: (platform) => `/platforms/edit/${platform.id}#security` },
+        Count: PlatformSecurityCount,
+        Content: ({ resource }) => (
+          <PlatformSecurityTab platform={resource} canCheck={hasCapability(resource, 'canWrite')} />
+        ),
       },
       {
         label: 'Activity',

@@ -11,12 +11,17 @@ import {
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
 import { UtilityItems, type ISubMenuItem } from './menu-items';
 import { isSidebarRouteActive } from './sidebar-routes';
+import { useAvailableUpdate } from '../update-notice';
+
+const updateDotClassName = 'size-1.5 shrink-0 rounded-full bg-primary';
 
 export function SidebarUtilities() {
   const { pathname } = useLocation();
   const { isMobile, setOpenMobile } = useSidebar();
   const { data } = useRead('getCurrentProfile');
   const authorization = data?.data?.authorization;
+  const update = useAvailableUpdate();
+  const updateLabel = update && `Citadel ${update.version} available`;
   const canDisplay = (item: ISubMenuItem) => {
     switch (item.access) {
       case 'administrator':
@@ -42,17 +47,30 @@ export function SidebarUtilities() {
       <SidebarMenu>
         {menus.map((menu) => {
           const active = menu.children.some((item) => isSidebarRouteActive(pathname, item.route));
+          const flagged = Boolean(updateLabel) && menu.children.some((item) => item.route === '/updates');
+          const menuLabel = flagged ? `${menu.label}, ${updateLabel}` : menu.label;
           return (
             <SidebarMenuItem key={menu.label}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton aria-label={menu.label} tooltip={menu.label} isActive={active}>
-                    <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5 [&>svg]:stroke-[1.75]">
+                  <SidebarMenuButton aria-label={menuLabel} tooltip={menuLabel} isActive={active} className="relative">
+                    <span
+                      data-sidebar-icon
+                      className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg]:stroke-[1.5]">
                       {menu.icon}
                     </span>
                     <span data-sidebar-label className="flex-1 truncate">
                       {menu.label}
                     </span>
+                    {flagged && (
+                      <span
+                        className={cn(
+                          updateDotClassName,
+                          'group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:top-1',
+                        )}
+                        aria-hidden="true"
+                      />
+                    )}
                     <ChevronRight
                       className="size-3.5 text-muted-foreground group-data-[collapsible=icon]:hidden"
                       aria-hidden="true"
@@ -78,6 +96,12 @@ export function SidebarUtilities() {
                         <Link to={item.route!} aria-current={selected ? 'page' : undefined}>
                           {item.icon}
                           <span className="flex-1">{item.label}</span>
+                          {updateLabel && item.route === '/updates' && (
+                            <>
+                              <span className={updateDotClassName} aria-hidden="true" />
+                              <span className="sr-only">, {updateLabel}</span>
+                            </>
+                          )}
                           {selected && <Check className="size-3.5" aria-hidden="true" />}
                         </Link>
                       </DropdownMenuItem>

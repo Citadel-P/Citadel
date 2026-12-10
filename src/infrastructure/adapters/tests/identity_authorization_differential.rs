@@ -100,8 +100,13 @@ fn rust_permission_matrix_matches_the_shared_dotnet_contract() {
     assert_eq!(actual.len(), expected.permission_matrix.len());
 
     for (resource_type, mut expected_capability) in expected.permission_matrix {
-        // Rust exposes the existing Stack Terminal/Pull operations in its catalog.
-        // Keep the .NET reference unchanged and assert only these reviewed additions.
+        // These capabilities were added after the shared .NET reference.
+        if resource_type == ResourceType::Platform {
+            expected_capability.specifics.insert(
+                SpecificPermission::ManagePlatformSecurity,
+                PermissionLevel::Write,
+            );
+        }
         if resource_type == ResourceType::Stack {
             expected_capability
                 .specifics

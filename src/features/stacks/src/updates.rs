@@ -533,6 +533,7 @@ mod tests {
             },
         };
         crate::Stack {
+            last_applied_git_commit: None,
             catalog_git: None,
             probe_health: Default::default(),
             id,

@@ -11,6 +11,7 @@
     "agent",
     "edge-agent",
     "platform-monitoring",
+    "host-package-updates",
     "troubleshooting",
     "uninstallation"
   ]

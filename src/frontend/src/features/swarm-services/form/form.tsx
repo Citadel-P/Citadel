@@ -1,3 +1,4 @@
+import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -56,7 +57,7 @@ const NANO_CPUS_PER_CPU = 1_000_000_000;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
 
 export const getSwarmResourceProfile = (resources: SwarmServiceResources | null | undefined): ResourceProfile => {
-  if (resources?.reservationNanoCpus != null || resources?.reservationMemoryBytes != null) return 'automatic';
+  if (resources?.reservationNanoCpus != null || resources?.reservationMemoryBytes != null) return 'custom';
 
   return findResourceProfile(
     resources?.limitNanoCpus == null ? null : Number(resources.limitNanoCpus) / NANO_CPUS_PER_CPU,
@@ -781,6 +782,22 @@ export const SwarmServiceForm = ({
                 description: 'Choose how much CPU and memory to allocate to each task.',
                 render: (value, set) => (
                   <ResourceProfileSelector
+                    limits={{
+                      cpuCores: value?.limitNanoCpus == null ? null : value.limitNanoCpus / NANO_CPUS_PER_CPU,
+                      memoryMiB: value?.limitMemoryBytes == null ? null : value.limitMemoryBytes / BYTES_PER_MEBIBYTE,
+                    }}
+                    onLimitsChange={({ cpuCores, memoryMiB }) =>
+                      set((prev) => ({
+                        spec: {
+                          ...prev.spec!,
+                          resources: {
+                            ...prev.spec?.resources,
+                            limitNanoCpus: cpuCores == null ? null : Math.round(cpuCores * NANO_CPUS_PER_CPU),
+                            limitMemoryBytes: memoryMiB == null ? null : Math.round(memoryMiB * BYTES_PER_MEBIBYTE),
+                          },
+                        },
+                      }))
+                    }
                     value={getSwarmResourceProfile(value)}
                     disabled={disabled}
                     onChange={(profile) =>
@@ -895,6 +912,19 @@ export const SwarmServiceForm = ({
                     value={value ?? ''}
                     placeholder="e.g. 1000:1000"
                     onChange={(user) => set((previous) => ({ spec: { ...previous.spec!, user: user || null } }))}
+                  />
+                ),
+              }),
+              defineField<FormValue, 'spec.readOnlyRoot'>({
+                key: 'spec.readOnlyRoot',
+                label: 'Read-only root filesystem',
+                description:
+                  'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
+                render: (value, set) => (
+                  <FieldSwitch
+                    id="swarm-service-read-only-root"
+                    checked={!!value}
+                    onChange={(readOnlyRoot) => set((previous) => ({ spec: { ...previous.spec!, readOnlyRoot } }))}
                   />
                 ),
               }),
@@ -1341,6 +1371,11 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
+      <PlatformProtectionSummary
+        platformId={currentPlatformId}
+        kind="SwarmService"
+        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+      />
       <FormShell
         schema={schema}
         original={original}

@@ -21,6 +21,11 @@ export const isImportableStackService = (service: SwarmServiceListView) =>
   Boolean(service.dockerStackNamespace);
 
 const isManagedService = (service: SwarmServiceListView) => !!service.managedServiceId;
+const isExternalService = (service: SwarmServiceListView) =>
+  !service.managedServiceId &&
+  !service.stackId &&
+  (service.ownership === SwarmServiceOwnership.Unmanaged ||
+    service.ownership === SwarmServiceOwnership.DockerStackExternal);
 const isIdleManagedService = (service: SwarmServiceListView) =>
   isManagedService(service) && service.managedControlState !== ResourceControlState.Processing;
 const asSelection = (resources: SwarmServiceListView | SwarmServiceListView[]) =>
@@ -111,32 +116,29 @@ const serviceActions = createActionsBuilder<SwarmServiceListView>()
     confirm: true,
     resourceType: 'Service',
     requiredCapabilities: [],
-    useHandler: ({ resources, title }) => {
+    useHandler: ({ resources }) => {
       const { open } = useTaskSheet('SwarmService');
-      const { platformId } = useParams<{ platformId: string }>();
-      const { mutateAsync, isPending } = useActionMutation('restartSwarmService', { title, resources });
       const selection = asSelection(resources);
       const service = selection[0];
-      const canExecute = canRestart(service, selection.length, !!platformId);
+      const canExecute =
+        selection.length === 1 &&
+        !!service?.managedServiceId &&
+        !service.isStale &&
+        !service.isManagedDraft &&
+        isIdleManagedService(service) &&
+        hasCapability(service, 'canApply');
       return {
         canExecute,
-        isPending,
-        run: async () => {
-          if (!canExecute || !service || !platformId) return;
-          if (service.managedServiceId) {
+        disabledReason:
+          service && isExternalService(service) ? 'Adopt the Service or import its Stack to restart it.' : undefined,
+        isPending: false,
+        run: () => {
+          if (canExecute && service.managedServiceId) {
             open({
               kind: 'swarmService',
-              payload: {
-                id: service.managedServiceId,
-                name: service.name,
-                action: 'force-update',
-              },
+              payload: { id: service.managedServiceId, name: service.name, action: 'force-update' },
             });
-            return;
           }
-
-          await mutateAsync({ platformId, resourceId: service.id });
-          toast.success(`Restart requested for ${service.name}`);
         },
       };
     },
@@ -156,7 +158,7 @@ const serviceActions = createActionsBuilder<SwarmServiceListView>()
       const nativeMutation = useActionMutation('deleteSwarmInventoryServices', { title, resources });
       const selection = asSelection(resources);
       const managed = selection.every(isManagedService);
-      const native = selection.every((service) => !isManagedService(service));
+      const native = selection.every(isExternalService);
       const permitted = selection.every((service) => hasCapability(service, 'canExecute'));
       const available = selection.every((service) =>
         isManagedService(service) ? isIdleManagedService(service) : !service.isStale,
@@ -197,13 +199,6 @@ const getAdoptDisabledReason = (
   if (!service.canAdopt || !hasCapability(service, 'canInspect'))
     return 'You do not have permission to adopt this Service.';
   return undefined;
-};
-
-const canRestart = (service: SwarmServiceListView | undefined, selectionCount: number, hasPlatformId: boolean) => {
-  if (!hasPlatformId || selectionCount !== 1 || !service || service.isStale) return false;
-  if (service.managedServiceId)
-    return !service.isManagedDraft && isIdleManagedService(service) && hasCapability(service, 'canApply');
-  return hasCapability(service, 'canExecute');
 };
 
 export const ServiceDropdownActions = serviceActions.dropdown;

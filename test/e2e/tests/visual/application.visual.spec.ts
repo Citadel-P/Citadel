@@ -43,7 +43,7 @@ test('collapsed desktop sidebar', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'visual-desktop', 'The mobile sidebar uses an off-canvas sheet.');
 
   await page.goto('/tags');
-  await page.locator('[data-sidebar="trigger"]').click();
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await expect(page.locator('[data-slot="sidebar-wrapper"]')).toHaveAttribute('data-state', 'collapsed');
 
   await screenshot(page, 'collapsed-sidebar.png', [tagUpdatedAtValues(page)]);
@@ -121,6 +121,7 @@ test('completed stack task sheet', async ({ page, request }) => {
           { progressMessage: 'Validating stack configuration.' },
           { progressMessage: 'Creating service visual-app.' },
           {
+            type: 'CommandCompleted',
             progressMessage: 'Stack applied successfully.',
             severity: 'success',
             exitCode: 0,
@@ -133,7 +134,7 @@ test('completed stack task sheet', async ({ page, request }) => {
     });
 
     await page.goto(`/stacks/edit/${fixture.stackId}`);
-    await expect(page.getByText(fixture.name, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: fixture.name, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Deploy', exact: true }).click();
 
     const confirmation = page.getByRole('dialog', { name: 'Confirm Deploy' });

@@ -45,7 +45,7 @@ pub struct VolumeContentAdapter {
 
 #[derive(Clone)]
 enum HelperRuntime {
-    Local(DockerClient),
+    Local(Box<DockerClient>),
     Agent(AgentExecutionClient),
 }
 
@@ -138,7 +138,7 @@ impl VolumeContentAdapter {
                     .await
                     .map_err(citadel_docker::client::runtime::normalize_docker_error)?;
                 require_content_access(inspected.content_access_allowed)?;
-                HelperRuntime::Local(r.clone())
+                HelperRuntime::Local(Box::new(r.clone()))
             }
             Runtime::Agent(r) => {
                 let inspected = r

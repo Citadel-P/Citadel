@@ -98,6 +98,8 @@ impl SwarmServiceRuntime for CompletingRuntime {
 
 fn completed(claim: &ServiceOperationClaim) -> RuntimeServiceResult {
     RuntimeServiceResult {
+        policy_violations: Vec::new(),
+        admission_notices: Vec::new(),
         docker_service_id: claim
             .docker_service_id
             .clone()

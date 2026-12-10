@@ -28,6 +28,23 @@ impl citadel_platforms::PlatformHealthPort for DockerClient {
 }
 
 impl citadel_platforms::PlatformInfoPort for DockerClient {
+    fn refresh_host_updates<'a>(
+        &'a self,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), citadel_platforms::RuntimeCapabilityError>> {
+        Box::pin(async move {
+            if self.request_host_update_check().await {
+                Ok(())
+            } else {
+                Err(citadel_platforms::RuntimeCapabilityError::new(
+                    citadel_platforms::RuntimeErrorKind::Unavailable,
+                    "Host update monitoring is unavailable.",
+                    false,
+                ))
+            }
+        })
+    }
+
     fn get_info<'a>(
         &'a self,
         cancellation: &'a CancellationToken,
@@ -86,6 +103,8 @@ impl DockerClient {
         });
         Ok((
             RuntimePlatformInfo {
+                security: info.security,
+                host_updates: self.host_update_snapshot().await,
                 daemon_id: info.id,
                 server_version: version.version,
                 operating_system: info.operating_system,
@@ -242,6 +261,7 @@ pub fn map_container(container: ContainerSummary) -> RuntimeContainerSummary {
     RuntimeContainerSummary {
         health: None,
         mounts: container.mounts,
+        network_ids: container.network_ids,
         stack,
         is_system,
         system_role,
@@ -443,6 +463,7 @@ pub fn container_observation(
     let mounts = document.get_mut("Mounts").map(serde_json::Value::take);
     let inspected: super::projection::ContainerInspect = serde_json::from_value(document)?;
     let mut observation = map_container(ContainerSummary {
+        network_ids: Vec::new(),
         mounts,
         id: inspected.id,
         names: vec![inspected.name],

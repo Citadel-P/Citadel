@@ -1,6 +1,9 @@
 import { StackForm } from './form';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen } from '@testing-library/react';
+import standaloneStarter from './standalone-starter.yaml?raw';
+import swarmStarter from './swarm-starter.yaml?raw';
+import { PlatformType } from '@/api/generated/api.types';
+import { screen, fireEvent } from '@testing-library/react';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
@@ -9,7 +12,12 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
   useSaveResource: () => ({ save: vi.fn(), isPending: false }),
   useRead: (key: string) => {
     const values: Record<string, unknown> = {
-      listPlatforms: { platforms: [] },
+      listPlatforms: {
+        platforms: [
+          { id: '019f0000-0000-7000-8000-000000000010', name: 'Production Swarm', type: PlatformType.DockerSwarm },
+          { id: '019f0000-0000-7000-8000-000000000011', name: 'Local Docker', type: PlatformType.Docker },
+        ],
+      },
       listBuildProjects: { projects: [] },
       lookup: [],
     };
@@ -94,4 +102,36 @@ it('restores pasted Compose with required secret references and password-generat
   renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   expect(await screen.findByRole('textbox', { name: 'Compose editor' })).toHaveValue(compose);
   expect(screen.getByText(/restored/i)).toBeInTheDocument();
+});
+
+it.each(['source first', 'platform first'])('selects the untouched Web Editor starter with %s', async (order) => {
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  const selectSwarm = async () => {
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Production Swarm/ }));
+  };
+  if (order === 'platform first') await selectSwarm();
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Web Editor/ }));
+  const editor = screen.getByRole('textbox', { name: 'Compose editor' });
+  if (order === 'source first') {
+    expect(editor).toHaveValue(standaloneStarter);
+    await selectSwarm();
+  }
+  expect(editor).toHaveValue(swarmStarter);
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  expect(editor).toHaveValue(standaloneStarter);
+});
+
+it.each(['', compose, standaloneStarter])('preserves edited Compose on a platform change (case %#)', async (value) => {
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Web Editor/ }));
+  const editor = screen.getByRole('textbox', { name: 'Compose editor' });
+  fireEvent.change(editor, { target: { value: '# user edit' } });
+  fireEvent.change(editor, { target: { value } });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Production Swarm/ }));
+  expect(editor).toHaveValue(value);
 });

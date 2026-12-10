@@ -32,6 +32,11 @@ pub struct Deployment {
 pub enum DeploymentError {
     #[error("{0}")]
     Validation(String),
+    #[error("{message}")]
+    FieldValidation {
+        field: &'static str,
+        message: String,
+    },
     #[error("Deployment was not found.")]
     NotFound,
     #[error("This operation is not authorized.")]

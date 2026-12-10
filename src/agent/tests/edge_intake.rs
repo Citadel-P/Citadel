@@ -287,6 +287,7 @@ async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
                 EdgeCommandKind::ContainerInspect,
                 InspectContainerRequest {
                     container_id: "missing".into(),
+                    ..Default::default()
                 }
                 .encode_to_vec(),
                 Duration::from_secs(2),

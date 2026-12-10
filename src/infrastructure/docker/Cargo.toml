@@ -17,7 +17,9 @@ reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tonic.workspace = true
@@ -39,6 +41,7 @@ citadel-docker-api = { path = "../docker-api" }
 citadel-contracts = { path = "../contracts" }
 citadel-processes = { path = "../processes" }
 citadel-runtime = { path = "../runtime" }
+zbus = { version = "=5.13.2", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
