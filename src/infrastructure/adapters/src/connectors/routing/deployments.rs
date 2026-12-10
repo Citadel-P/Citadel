@@ -509,7 +509,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::HostNamespaces)
             {
-                messages.push(DeploymentAdmissionMessage::Advisory("Docker chooses the cgroup namespace at creation. Its effective isolation cannot be verified before creation in Evaluate mode.".into()));
+                messages.push(DeploymentAdmissionMessage::Advisory("In Evaluate mode, Docker chooses the new container's cgroup namespace. After deployment, check Platform → Security → Policy findings to see whether it shares the host namespace.".into()));
             }
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::NoNewPrivileges)

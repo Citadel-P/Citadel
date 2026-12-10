@@ -140,6 +140,7 @@ async fn mock_docker(
         "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","HostConfig":{"CgroupnsMode":"private"},"State":{"Running":true,"Status":"running"}}),
         "/v1.49/containers/policy/json"=>json!({"Id":"policy","Config":{"User":"1000","Env":["PRIVATE=never-in-findings"]},"Mounts":[],"HostConfig":{"ReadonlyRootfs":false,"Memory":state.policy_memory_bytes.load(Ordering::SeqCst)}}),
         "/v1.49/services/policy"=>json!({"ID":"policy","Version":{"Index":21},"Spec":{"Name":"api","Mode":{"Replicated":{"Replicas":0}},"TaskTemplate":{"ContainerSpec":{"Image":"example","ReadOnly":false,"Env":["PRIVATE=never-in-findings"]}}}}),
+        "/v1.49/services/stack-api"=>json!({"ID":"stack-api","Version":{"Index":21},"Spec":{"Name":"demo_api","Labels":{"com.docker.stack.namespace":"demo"},"TaskTemplate":{"ContainerSpec":{"Image":"example"}}}}),
         "/v1.49/containers/slow/json"=>json!({"Id":"slow","Config":{"Labels":{}}}),
         "/v1.49/containers/slow/start"=>{tokio::time::sleep(Duration::from_secs(5)).await;return axum::http::StatusCode::NO_CONTENT.into_response()},
         "/v1.49/containers/fixture/json"=>json!({"Id":"fixture","SizeRw":9007199254740993i64,"State":{"Status":"running","Running":true,"ExitCode":0},"Config":{"Image":"redis","Env":null,"Labels":null,"ExposedPorts":{"6379/tcp":{}}},"HostConfig":{"ReadonlyRootfs":false,"Memory":0,"PortBindings":{"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"6379"}]}},"NetworkSettings":{"HairpinMode":false,"Networks":{"frontend":{"NetworkID":"net","Aliases":null,"GlobalIPv6Address":"::1"}}}}),
@@ -1645,6 +1646,33 @@ async fn read_only_policy_observations_preserve_rules_modes_and_service_version(
         ));
     }
     assert_eq!(reports[0], reports[1]);
+    for (nonce, id, project, remedy) in [
+        (7, "policy", None, "select Apply on the Service"),
+        (8, "stack-api", Some("demo"), "Use a native Swarm Service"),
+    ] {
+        let report = services
+            .observe_policy(signed(
+                &host.id,
+                WorkloadObservationRequest {
+                    id: id.into(),
+                    project: project.map(str::to_owned),
+                    compose_service: project.map(|_| "api".into()),
+                    policy_json: r#"{"mode":"Evaluate","protections":["NoNewPrivileges"],"restrictLimits":false}"#.into(),
+                },
+                "/citadel.swarm.v1.SwarmService/ObservePolicy",
+                [nonce; 16],
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|message| message.contains(remedy)),
+            "{report:?}"
+        );
+    }
     let mut fingerprints = Vec::new();
     for (nonce, memory, expected) in [(12, 32 << 20, 0), (13, 128 << 20, 1)] {
         host.state

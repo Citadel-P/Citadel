@@ -225,7 +225,7 @@ pub(crate) fn container_findings(
         (
             "NetworkMode",
             "network",
-            "Recreate the container on an isolated Docker network.",
+            "Recreate the container on an isolated Docker network. For a Deployment, select that network under Config → Networks, save, then select Redeploy.",
         ),
         (
             "PidMode",
@@ -246,7 +246,7 @@ pub(crate) fn container_findings(
         (
             "CgroupnsMode",
             "cgroup",
-            "Recreate the container with --cgroupns=private.",
+            "Start keeps the existing namespace. Check the policy mode under Platform → Security. On a Deployment, Redeploy creates a private namespace in Enforced mode. In Evaluate mode, Redeploy uses Docker's default, which may still be shared.",
         ),
     ] {
         let mode = h[key].as_str().unwrap_or_default();
@@ -278,7 +278,7 @@ pub(crate) fn container_findings(
         (
             Protection::Privileged,
             h["Privileged"] == true,
-            "Privileged mode is enabled. Recreate the container without --privileged.",
+            "This container runs in privileged mode. Recreate it as an unprivileged container. For a Citadel Deployment, review its saved configuration and select Redeploy.",
         ),
         (
             Protection::HostStorage,
@@ -325,17 +325,17 @@ pub(crate) fn container_findings(
         (
             Protection::NoNewPrivileges,
             !opts.clone().any(nnp),
-            "This container lacks no-new-privileges. Recreate it with --security-opt=no-new-privileges.",
+            "This container lacks no-new-privileges. On a Deployment, Redeploy enables this protection in Enforced mode. In Evaluate mode, Citadel only reports the missing protection.",
         ),
         (
             Protection::NonRoot,
             !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
-            "Citadel could not verify a non-root user for this container. Recreate it with the numeric user ID your application runs as. The ID must be greater than zero.",
+            "Citadel could not verify a non-root user for this container. Use the application's numeric user ID (greater than zero). For a Deployment, set Runtime user ID under Config → Lifecycle, save, then select Redeploy.",
         ),
         (
             Protection::ReadOnlyRoot,
             h["ReadonlyRootfs"] != true,
-            "The root filesystem is writable. Recreate the container with --read-only and mount writable storage where the application writes data.",
+            "The root filesystem is writable. Recreate the container with a read-only root and writable volumes for application data. For a Deployment, enable Read-only root filesystem under Config → Lifecycle, save, then select Redeploy.",
         ),
         (
             Protection::UnsafeSysctls,
@@ -395,8 +395,8 @@ mod tests {
         assert!(!decision.authorization_denied);
         assert_eq!(decision.findings.len(), 2);
         assert!(reason.contains("cgroup namespace with the host (CgroupnsMode)"));
-        assert!(reason.contains("--cgroupns=private"));
-        assert!(reason.contains("--security-opt=no-new-privileges"));
+        assert!(reason.contains("Redeploy creates a private namespace in Enforced mode"));
+        assert!(reason.contains("Redeploy enables this protection in Enforced mode"));
         assert!(!reason.contains("NetworkMode"));
 
         admission.policy.mode = PolicyMode::Evaluate;

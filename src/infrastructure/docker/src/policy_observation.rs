@@ -234,7 +234,11 @@ impl DockerClient {
         if policy.protections.contains(&Protection::NoNewPrivileges)
             && container["Privileges"]["NoNewPrivileges"] != true
         {
-            findings.push("Enable no-new-privileges in the Service template.".into());
+            if request.project.is_some() {
+                findings.extend(citadel_stacks::StackPolicyRule::SwarmNoNewPrivileges.remedy());
+            } else {
+                findings.push("The Service template lacks no-new-privileges. Check the policy mode under Platform → Security. In Enforced mode, select Apply on the Service to enable the protection on supported nodes. Evaluate mode only reports this finding.".into());
+            }
         }
         let admission = WorkloadAdmission {
             policy,

@@ -308,7 +308,7 @@ pub(crate) async fn verify_target(
             let nodes = docker.list_swarm_nodes().await.unwrap_or_default();
             if !workers_support_nnp(&nodes, &spec["TaskTemplate"]["Placement"]["Constraints"]) {
                 complete = false;
-                findings.push("Security options: could not verify Linux and Docker Engine 25 or later on every candidate node. Pin the service to a supported node.".into());
+                findings.push("Citadel could not verify support for no-new-privileges on every candidate node. Check that the nodes run Linux and Docker Engine 25 or later, or use a node.id placement constraint to select a verified node.".into());
             }
         }
     }

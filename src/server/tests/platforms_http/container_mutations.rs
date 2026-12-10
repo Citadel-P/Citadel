@@ -79,7 +79,10 @@ async fn evaluated_start_reports_both_findings_and_records_the_claim_once() {
         .as_array()
         .unwrap();
     assert_eq!(reasons.len(), 2, "{outcome}");
-    for remedy in ["--cgroupns=private", "--security-opt=no-new-privileges"] {
+    for remedy in [
+        "In Evaluate mode, Redeploy uses Docker's default",
+        "In Evaluate mode, Citadel only reports the missing protection",
+    ] {
         assert!(
             reasons
                 .iter()

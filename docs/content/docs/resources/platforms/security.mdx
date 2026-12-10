@@ -60,11 +60,13 @@ Starting or restarting an adopted container checks its existing Docker settings.
 
 These controls apply to operations performed through Citadel. Restrict direct access to the Docker socket and remote daemon separately. The Docker and host configuration shown on the Security tab reflects the daemon’s observations. An unknown value means Citadel could not verify the setting.
 
-With **Isolate host namespaces** enforced, Citadel requests a private cgroup namespace for managed Deployments and verifies it before starting the new container. Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
+For a Deployment reporting `CgroupnsMode`, check **Platform → Security → Workload protections**. With **Isolate host namespaces** enabled and the mode set to **Enforced**, select **Redeploy** on the Deployment. Citadel creates a replacement container and verifies its private cgroup namespace before starting it. In **Evaluate**, Redeploy uses the Docker daemon’s cgroup namespace default, so the warning can recur. The policy mode applies across the Platform.
+
+Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
 
 ### Reading Evaluate results
 
-- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message for each remedy. Recreating the container with private cgroups and no-new-privileges changes the settings Docker checks on its next start.
+- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message for each remedy. If both **Isolate host namespaces** and **Require no-new-privileges** are enforced, one **Redeploy** applies both settings.
 - **Stack** — use the apply or rollback progress sheet to identify the Compose service and its setting. For a Git-backed Stack, make the correction in its source repository. Checking one service covers only that service. The apply or rollback Activity lists each policy finding as a warning and shows informational notices, such as a used workload exception, separately.
 - **Swarm Service** — a scale or update request can be accepted while replicas are still converging. Read the acceptance message for findings, then check the Service’s Activities for the rollout outcome. The Activity shows policy findings and Docker warnings as warnings, and informational notices, such as a used workload exception, separately.
 
