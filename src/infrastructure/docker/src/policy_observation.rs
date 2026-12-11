@@ -183,12 +183,6 @@ impl DockerClient {
         findings.sort();
         findings.dedup();
         Ok(WorkloadObservation {
-            host_deviations: host_deviations(
-                &policy,
-                h["NetworkMode"] == "host",
-                mounts,
-                h["Devices"].as_array().is_some_and(|v| !v.is_empty()),
-            ),
             fingerprint: fingerprint(&[h, &doc["Config"]["User"], &doc["Mounts"]]),
             id: request.id.clone(),
             service_version: None,
@@ -276,17 +270,6 @@ impl DockerClient {
             .await
             .map_err(|_| unverified())?;
         complete &= supported;
-        let host_driver = citadel_platforms::security::network_isolation_finding(Some("host"))
-            .is_some_and(|reason| target.violations.iter().any(|r| r == reason));
-        let host_deviations = host_deviations(
-            &admission.policy,
-            host || host_driver,
-            container["Mounts"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-            false,
-        );
         findings.extend(target.violations);
         if generation != self.daemon_generation() {
             return Err(unverified());
@@ -296,7 +279,6 @@ impl DockerClient {
         Ok(WorkloadObservation {
             id: request.id.clone(),
             service_version: Some(version),
-            host_deviations,
             fingerprint: fingerprint(&[
                 &service["Version"]["Index"],
                 &container["Privileges"],
@@ -310,27 +292,6 @@ impl DockerClient {
             node_id: info.swarm.map(|swarm| swarm.node_id).unwrap_or_default(),
         })
     }
-}
-
-fn host_deviations(
-    policy: &WorkloadPolicy,
-    host_network: bool,
-    mounts: &[Value],
-    devices: bool,
-) -> Vec<String> {
-    [
-        (Protection::HostNamespaces, host_network, "HostNetwork"),
-        (
-            Protection::HostStorage,
-            mounts.iter().any(|m| m["Type"] == "bind"),
-            "HostPath",
-        ),
-        (Protection::HostDevices, devices, "HostDevice"),
-    ]
-    .into_iter()
-    .filter(|(rule, present, _)| *present && policy.protections.contains(rule))
-    .map(|(_, _, metric)| metric.to_owned())
-    .collect()
 }
 
 fn service_evidence(task: &Value) -> bool {

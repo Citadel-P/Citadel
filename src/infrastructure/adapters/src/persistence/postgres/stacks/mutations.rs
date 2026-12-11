@@ -110,7 +110,7 @@ impl PostgresStackRepository {
 impl PostgresStackRepository {
     pub(super) fn update_impl<'a>(
         &'a self,
-        actor: ActorId,
+        caller: citadel_stacks::StackCaller,
         administrator: bool,
         id: Uuid,
         expected_row_version: i64,
@@ -118,6 +118,7 @@ impl PostgresStackRepository {
         spec: &'a StackSpec,
     ) -> BoxFuture<'a, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
         Box::pin(async move {
+            let actor = caller.actor();
             let mut tx = self.pool.begin().await.map_err(storage)?;
             ensure_access(
                 &mut tx,
@@ -128,7 +129,7 @@ impl PostgresStackRepository {
             )
             .await?;
             if let Some(destination) = input.platform_id {
-                sqlx::query("SELECT id FROM platforms WHERE id=$2 OR id=(SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1) ORDER BY id FOR UPDATE")
+                sqlx::query("SELECT id FROM platforms WHERE id=$2 OR id=(SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1) ORDER BY id FOR NO KEY UPDATE")
                     .bind(id).bind(destination).fetch_all(&mut *tx).await.map_err(storage)?;
             }
             let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec release_spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
@@ -231,10 +232,10 @@ impl PostgresStackRepository {
                     old_name.clone(),
                     old_platform,
                     new_platform,
-                    actor,
+                    caller,
+                    administrator,
                 )
-                .await
-                .map_err(storage)?;
+                .await?;
                 sqlx::query("DELETE FROM workloadassessments WHERE stackid=$1")
                     .bind(id)
                     .execute(&mut *tx)

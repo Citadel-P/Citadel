@@ -1,4 +1,4 @@
-import { screen, within, waitFor } from '@testing-library/react';
+import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -387,6 +387,69 @@ it.each([true, false])('edits or resets a pinned workload rule according to Team
     overrides: canEdit ? { protections: { HostDevices: 'Off' } } : {},
   });
   expect(dialog.getByLabelText('Reason (required)')).toHaveValue('Needs a host device');
+});
+
+it('refreshes clean override drafts and preserves dirty edits when the policy changes', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  const base = { mode: 'Evaluate', protections: [], restrictLimits: false };
+  const key = ['getWorkloadOverrides', { id: 'p', resourceId: 'w', kind: 'Stack' }];
+  const snapshots = (revision: number) => ({
+    revision,
+    canEdit: true,
+    canReset: true,
+    platform: base,
+    policy: base,
+    overrides: { protections: revision === 2 ? { HostDevices: 'On' } : {} },
+  });
+  let revision = 2;
+  const writes: number[] = [];
+  server.use(
+    http.get(security + '/overrides', () =>
+      HttpResponse.json({ canEdit: true, items: [{ kind: 'Stack', id: 'w', name: 'Discovery', count: 1 }] }),
+    ),
+    http.get(security + '/workloads/Stack/w/overrides', () => HttpResponse.json(snapshots(revision))),
+    http.put(security + '/workloads/Stack/w/overrides', async ({ request }) => {
+      const body = (await request.json()) as { revision: number };
+      writes.push(body.revision);
+      revision++;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user, queryClient } = renderCitadel(<WorkloadOverridesSection platformId="p" swarm={false} />);
+  const open = async () => user.click(await screen.findByRole('button', { name: 'Edit overrides for Discovery' }));
+  const rule = async (label: string) => within(await screen.findByRole('radiogroup', { name: label }));
+  const save = () => screen.getByRole('button', { name: 'Save overrides' });
+  await open();
+  await user.click((await rule('Require a non-root user')).getByRole('radio', { name: 'On' }));
+  await user.click(save());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(queryClient.getQueryData(key)).toBeUndefined();
+  // Another observer may have populated the cache before this editor opens.
+  queryClient.setQueryData(key, { data: snapshots(2) });
+  await open();
+  const devices = await rule('Block host devices');
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: key });
+  });
+  await waitFor(() => expect(devices.getByRole('radio', { name: 'Inherit' })).toBeChecked());
+  await user.click(devices.getByRole('radio', { name: 'On' }));
+  await user.click(save());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes).toEqual([2, 3]);
+
+  await open();
+  const nonRoot = await rule('Require a non-root user');
+  await user.click(nonRoot.getByRole('radio', { name: 'On' }));
+  revision++;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: key });
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('policy changed');
+  expect(nonRoot.getByRole('radio', { name: 'On' })).toBeChecked();
+  expect(save()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Reload current policy' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect((await rule('Require a non-root user')).getByRole('radio', { name: 'Inherit' })).toBeChecked();
 });
 
 it('counts workloads with policy findings for the Security tab', async () => {

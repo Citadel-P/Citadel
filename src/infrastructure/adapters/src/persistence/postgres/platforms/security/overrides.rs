@@ -19,7 +19,7 @@ pub(super) async fn replace(
     can_edit: bool,
 ) -> Result<bool, PolicyError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    let platform = sqlx::query("SELECT workloadpolicy,policyrevision,platformdescriptor,cpucount,memtotal FROM platforms WHERE id=$1 FOR UPDATE")
+    let platform = sqlx::query("SELECT workloadpolicy,policyrevision,platformdescriptor,cpucount,memtotal FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
         .bind(target.platform).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(PolicyError::NotFound)?;
     if platform.get::<i64, _>("policyrevision") != revision {
         return Err(PolicyError::Conflict);
@@ -104,16 +104,56 @@ pub(crate) async fn reset_moved_stack(
     name: String,
     from: Uuid,
     to: Uuid,
-    actor: ActorId,
-) -> Result<(), PolicyError> {
-    let saved = sqlx::query_scalar::<_,Json<WorkloadOverrides>>("DELETE FROM workloadsecurityoverrides WHERE stackid=$1 AND platformid=$2 RETURNING settings")
-        .bind(id).bind(from).fetch_optional(&mut **tx).await.map_err(storage)?;
+    caller: citadel_stacks::StackCaller,
+    administrator: bool,
+) -> Result<(), citadel_stacks::StackError> {
+    use citadel_stacks::StackError;
+    let stack_storage = |e: sqlx::Error| StackError::Storage(e.to_string());
+    let saved = sqlx::query_scalar::<_, Json<WorkloadOverrides>>(
+        "SELECT settings FROM workloadsecurityoverrides WHERE stackid=$1 AND platformid=$2",
+    )
+    .bind(id)
+    .bind(from)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(stack_storage)?;
     let Some(Json(saved)) = saved else {
         return Ok(());
     };
+    if !administrator {
+        use crate::persistence::postgres::authorization::{
+            EFFECTIVE_RESOURCE_PERMISSION, workload_permission,
+        };
+        let citadel_stacks::StackCaller::SecurityDelegate(actor) = caller else {
+            return Err(StackError::Forbidden);
+        };
+        let (level, specifics) = sqlx::query_as(EFFECTIVE_RESOURCE_PERMISSION)
+            .bind(actor.value())
+            .bind(ResourceType::Platform as i32)
+            .bind(from)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(stack_storage)?;
+        let grant = workload_permission(false, level, specifics).map_err(StackError::Storage)?;
+        if !grant.allows(citadel_identity::permissions::MANAGE_PLATFORM_SECURITY) {
+            return Err(StackError::Forbidden);
+        }
+    }
+    require_workload_idle(tx, from)
+        .await
+        .map_err(|error| match error {
+            PolicyError::ApplyingWorkload => StackError::Conflict(error.to_string()),
+            _ => StackError::Storage(error.to_string()),
+        })?;
+    sqlx::query("DELETE FROM workloadsecurityoverrides WHERE stackid=$1 AND platformid=$2")
+        .bind(id)
+        .bind(from)
+        .execute(&mut **tx)
+        .await
+        .map_err(stack_storage)?;
     let (Json(old),Json(new)) = sqlx::query_as::<_,(Json<WorkloadPolicy>,Json<WorkloadPolicy>)>(
         "SELECT a.workloadpolicy,b.workloadpolicy FROM platforms a,platforms b WHERE a.id=$1 AND b.id=$2")
-        .bind(from).bind(to).fetch_one(&mut **tx).await.map_err(storage)?;
+        .bind(from).bind(to).fetch_one(&mut **tx).await.map_err(stack_storage)?;
     record_change(
         tx,
         WorkloadTarget {
@@ -122,12 +162,13 @@ pub(crate) async fn reset_moved_stack(
             id,
         },
         name,
-        actor,
+        caller.actor(),
         (&old, &saved),
         (&new, &Default::default()),
         format!("Moved to Platform {to}."),
     )
     .await
+    .map_err(|e| StackError::Storage(e.to_string()))
 }
 
 async fn record_change(

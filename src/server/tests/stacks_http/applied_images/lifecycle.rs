@@ -187,7 +187,7 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
         "services:\n  web:\n    image: nginx:alpine\n    command: sleep infinity\n".into();
     f.store
         .update(
-            f.actor,
+            f.actor.into(),
             true,
             f.id,
             current.row_version,

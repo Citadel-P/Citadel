@@ -92,6 +92,8 @@ Review the changes, enter a reason when relaxing a setting, and select **Save ov
 
 Select **Edit** beside a workload to change an override. **Reset all to inherited** updates the draft. Saving the reset removes the workload from the list. After a Team license ends, existing overrides still apply and an administrator can remove individual settings or reset the workload.
 
+Moving a Stack, including rolling back to a release on another Platform, clears its overrides. This requires permission to manage security on the source Platform. If a workload operation is in progress there, retry after it finishes. Stacks that inherit every setting can move without a security reset.
+
 ## Swarm considerations
 
 - **No new privileges** starts off on Swarm Platforms. Docker’s Stack CLI cannot apply this setting. Requiring it in **Enforced** mode blocks Swarm Stack applies. Native Swarm Services use the Docker API and can apply it on supported nodes.

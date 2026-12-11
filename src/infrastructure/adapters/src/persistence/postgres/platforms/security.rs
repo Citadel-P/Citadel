@@ -58,8 +58,11 @@ async fn require_workload_idle(
 ) -> Result<(), PolicyError> {
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id AND s.currentstackreleaseid=r.id
-        WHERE r.platformid=$1 AND s.controlstate='Processing'
-        AND r.status IN ('Applying','Pending') UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND d.controlstate='Processing' AND d.status='Applying'
+        WHERE r.platformid=$1 AND (s.containeroperationid IS NOT NULL
+            OR (s.controlstate='Processing' AND r.status IN ('Applying','Pending')))
+        UNION ALL SELECT 1 FROM deployments d WHERE d.platformid=$1 AND (d.containeroperationid IS NOT NULL
+            OR (d.controlstate='Processing' AND d.status='Applying'))
+        UNION ALL SELECT 1 FROM containers c WHERE c.platformid=$1 AND c.containeroperationid IS NOT NULL
         UNION ALL SELECT 1 FROM swarmservices s WHERE s.platformid=$1
             AND s.operationkind IN ('Apply','Scale','ForceUpdate')
             AND s.operationstate IN ('Prepared','PendingAcceptance'))")

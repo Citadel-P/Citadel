@@ -606,5 +606,5 @@ message WorkloadObservation {
     string daemon_id = 7;
     string node_id = 8;
     string fingerprint = 9;
-    repeated string host_deviations = 10;
+    reserved 10;
 }

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Gauge, Pencil, Plus } from 'lucide-react';
 import { DetailSection } from '@/components/custom/resource-detail';
@@ -210,10 +211,31 @@ function OverrideDraft({
   close: () => void;
   reload: () => Promise<void>;
 }) {
-  const [saved] = useState(initial);
+  const queryClient = useQueryClient();
+  const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState<WorkloadOverrides>(saved.overrides);
   const [reason, setReason] = useState('');
-  const mutation = useMutate('replaceWorkloadOverrides', { onSuccess: close });
+  const mutation = useMutate('replaceWorkloadOverrides', {
+    onSuccess: () => {
+      close();
+      queryClient.removeQueries({ queryKey: ['getWorkloadOverrides', params], exact: true });
+      for (const resource of [
+        'getWorkloadProtections',
+        'getWorkloadOverrides',
+        'listPlatformWorkloadOverrides',
+        'getPlatformSecurity',
+        'getPlatformFindings',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [resource, { id: params.id }] });
+      }
+      for (const [ResourceType, ResourceId] of [
+        ['Platform', params.id],
+        [params.kind, params.resourceId],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: ['listActivities', { query: { ResourceType, ResourceId } }] });
+      }
+    },
+  });
   const base = saved.platform;
   const changes: string[] = [];
   let relaxed = false;
@@ -252,6 +274,12 @@ function OverrideDraft({
       `${metric === 'cpu' ? 'CPU' : 'Memory'} · ${old?.state ?? 'Inherit'} (${formatLimit(before, metric)}) → ${value?.state ?? 'Inherit'} (${formatLimit(after, metric)})`,
     );
     relaxed ||= before !== null && (after === null || after > before);
+  }
+  const outdated = saved.revision !== initial.revision;
+  if (outdated && !changes.length) {
+    setSaved(initial);
+    setDraft(initial.overrides);
+    setReason('');
   }
   function control(label: string, value: Choice, onChange: (choice: Choice) => void, id: string) {
     const permitted = saved.canEdit ? choices : choices.filter((choice) => choice === 'Inherit' || choice === value);
@@ -385,9 +413,11 @@ function OverrideDraft({
           <Input id="override-reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </div>
       )}
-      {mutation.error && (
+      {(mutation.error || outdated) && (
         <div role="alert" className="text-sm">
-          {requestErrorMessage(mutation.error)}{' '}
+          {outdated
+            ? 'The policy changed while you were editing. Reload to review the latest settings.'
+            : requestErrorMessage(mutation.error)}{' '}
           <Button variant="link" onClick={reload}>
             Reload current policy
           </Button>
@@ -403,6 +433,7 @@ function OverrideDraft({
         <Button
           disabled={
             (!saved.canEdit && !saved.canReset) ||
+            outdated ||
             !changes.length ||
             invalid ||
             (relaxed && !reason.trim()) ||

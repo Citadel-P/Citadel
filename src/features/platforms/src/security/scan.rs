@@ -80,7 +80,6 @@ pub struct ScanClaim {
 }
 
 pub struct Observation {
-    pub host_deviations: Vec<String>,
     pub context: String,
     pub fingerprint: String,
     pub complete: bool,
@@ -317,7 +316,6 @@ mod tests {
                 tokio::time::sleep(self.delay).await;
                 self.calls.lock().unwrap().push(target.id.clone());
                 Ok(Observation {
-                    host_deviations: vec![],
                     at: Utc::now(),
                     complete: Some(&target.id) != self.incomplete.as_ref(),
                     context: "owner".into(),

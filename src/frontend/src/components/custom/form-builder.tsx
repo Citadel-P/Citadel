@@ -4,7 +4,7 @@ import { notifyRequestError } from '@/lib/request-error';
 import React, { useMemo, useState, useCallback, useRef, memo, Ref, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Eye, History, Save, X, ChevronRight, CircleAlert } from 'lucide-react';
+import { Loader2, Eye, History, Save, X, CircleAlert } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MonacoDiff } from '@/lib/monaco';
 import { fromNow } from '@/lib/dayjs.helper';
@@ -869,8 +869,8 @@ const FormNavigationLink = ({
     aria-label={`${item.label}${item.error ? ', Needs attention' : item.dirty ? ', Edited' : ''}`}
     aria-current={active ? 'location' : undefined}
     className={cn(
-      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md px-3 py-[calc(var(--surface-padding)/4)] text-sm text-muted-foreground transition-colors after:pointer-events-none after:absolute after:inset-y-2 after:left-0 after:w-0.5 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-      active && 'bg-primary/5 font-medium text-foreground after:bg-primary',
+      'flex min-h-(--control-height) w-full items-center gap-2 rounded-md px-2 py-[calc(var(--surface-padding)/4)] text-sm text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+      active && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
     )}
     onClick={(event) => {
       event.preventDefault();
@@ -886,8 +886,6 @@ const FormNavigationLink = ({
       <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/5 px-1.5 py-0.5 text-3xs font-medium text-foreground">
         Edited
       </span>
-    ) : active ? (
-      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
     ) : null}
   </a>
 );
@@ -1363,12 +1361,12 @@ export function FormShell<T>({
           <div className="sticky top-17 flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden pr-2">
             <nav
               aria-label={`${title ?? 'Form'} sections`}
-              className="min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto overscroll-contain p-[calc(var(--surface-padding)/2)]">
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-[calc(var(--surface-padding)/2)]">
               {navigationSections.map((section) => {
                 return (
                   <div key={section.key} className="flex flex-col gap-0.5">
                     {section.title && (
-                      <p className="px-3 pb-1.5 pt-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <p className="flex h-7 items-center px-2 text-xs font-medium text-sidebar-foreground/70">
                         {section.title}
                       </p>
                     )}

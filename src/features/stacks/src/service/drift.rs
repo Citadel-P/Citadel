@@ -129,7 +129,14 @@ impl StackService {
         };
         let updated = self
             .store
-            .update(actor, administrator, id, current.row_version, &input, &spec)
+            .update(
+                actor.into(),
+                administrator,
+                id,
+                current.row_version,
+                &input,
+                &spec,
+            )
             .await?;
         self.notifier.changed(id, "driftPolicyUpdated");
         Ok(updated)

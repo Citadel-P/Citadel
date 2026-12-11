@@ -162,14 +162,14 @@ impl StackRepository for PostgresStackRepository {
 
     fn update<'a>(
         &'a self,
-        actor: ActorId,
+        caller: citadel_stacks::StackCaller,
         administrator: bool,
         id: Uuid,
         expected_row_version: i64,
         input: &'a UpdateStack,
         spec: &'a StackSpec,
     ) -> BoxFuture<'a, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
-        self.update_impl(actor, administrator, id, expected_row_version, input, spec)
+        self.update_impl(caller, administrator, id, expected_row_version, input, spec)
     }
 
     fn update_metadata<'a>(

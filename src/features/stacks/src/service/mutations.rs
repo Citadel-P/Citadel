@@ -97,7 +97,7 @@ impl StackService {
         spec.validate()?;
         let updated = self
             .store
-            .update(actor, administrator, id, expected, &input, &spec)
+            .update(caller, administrator, id, expected, &input, &spec)
             .await?;
         self.notifier.changed(id, "updated");
         Ok(updated)

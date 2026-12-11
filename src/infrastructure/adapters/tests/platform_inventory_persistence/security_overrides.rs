@@ -300,6 +300,48 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         .execute(&pool)
         .await
         .unwrap();
+    use citadel_adapters::persistence::postgres::platforms::containers::repository::PostgresContainerRepository;
+    use citadel_platforms::containers::{
+        ContainerAction, ContainerRepository, ContainerSelectionKind,
+    };
+    let other_platform = Uuid::now_v7();
+    seed_platform(&pool, other_platform, actor, Uuid::now_v7()).await;
+    let containers = [Uuid::now_v7(), Uuid::now_v7()];
+    for (id, host, owner) in [
+        (containers[0], other_platform, None),
+        (containers[1], platform, Some(deployment)),
+    ] {
+        sqlx::query("INSERT INTO containers(id,platformid,dockercontainerid,dockerimageid,name,created,updated,state,ports,deploymentid)
+            VALUES($1,$2,$3,'image','fixture',1,1,'Exited','[]',$4)")
+            .bind(id).bind(host).bind(id.simple().to_string()).bind(owner).execute(&pool).await.unwrap();
+    }
+    let container_store = PostgresContainerRepository::new(pool.clone());
+    let claim = container_store
+        .claim_selection(
+            ActorId::new(actor),
+            true,
+            &containers,
+            ContainerAction::Start,
+            ContainerSelectionKind::Containers,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .replace_overrides(target, actor, 0, change(), String::new(), true)
+            .await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
+    assert!(matches!(
+        store
+            .replace_policy(platform, 0, actor, policy.clone())
+            .await,
+        Err(PolicyError::ApplyingWorkload)
+    ));
+    container_store
+        .finish_committed(claim.operation_id)
+        .await
+        .unwrap();
     let operation = Uuid::now_v7();
     for state in ["Prepared", "PendingAcceptance"] {
         sqlx::query(

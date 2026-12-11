@@ -198,11 +198,6 @@ impl WorkloadObserver for PlatformRuntimeRouter {
                 || !result.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
                 || result.id != t.id
                 || result.service_version.and_then(|v| i64::try_from(v).ok()) != t.version
-                || result.host_deviations.len() > 3
-                || result
-                    .host_deviations
-                    .iter()
-                    .any(|m| !matches!(m.as_str(), "HostNetwork" | "HostDevice" | "HostPath"))
                 || result.findings.len() > 64
                 || result.findings.iter().any(|r| r.len() > 1024)
             {
@@ -217,7 +212,6 @@ impl WorkloadObserver for PlatformRuntimeRouter {
             }
             Ok(Observation {
                 at,
-                host_deviations: result.host_deviations,
                 context: format!(
                     "{}:{}:{}",
                     result.daemon_id,

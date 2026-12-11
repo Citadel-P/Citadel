@@ -225,7 +225,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
     );
     let updated = store
         .update(
-            actor,
+            actor.into(),
             true,
             created.id,
             current.row_version,
@@ -934,7 +934,7 @@ async fn verify_git_stack_override(
     compose_paths.push("worker.yml".into());
     stacks
         .update(
-            actor,
+            actor.into(),
             true,
             stack.id,
             current.row_version,
@@ -1261,7 +1261,7 @@ async fn failed_project_change_keeps_the_deployed_reservation() {
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     let result = store
         .update(
-            actor,
+            actor.into(),
             true,
             stack.id,
             current.row_version,
@@ -2511,18 +2511,29 @@ async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
     )
     .bind(stack.id)
     .bind(original)
-    .bind(json!({"protections":{"HostDevices":"Off"}}))
+    .bind(json!({"protections":{"NonRoot":"On"}}))
     .execute(&pool)
     .await
     .unwrap();
-    for platform in [destination, original] {
-        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    let editor = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(editor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(gen_random_uuid(),$1,4,$2,2,$5),(gen_random_uuid(),$1,1,$3,0,0),(gen_random_uuid(),$1,1,$4,0,0)")
+        .bind(editor.value()).bind(stack.id).bind(original).bind(destination)
+        .bind(citadel_primitives::SpecificPermission::Apply as i32).execute(&pool).await.unwrap();
+    let delegate = citadel_stacks::StackCaller::SecurityDelegate(editor);
+    let definition = spec("nginx:alpine", None);
+    let move_to = async |platform, caller, version| {
         store
             .update(
-                actor,
-                true,
+                caller,
+                false,
                 stack.id,
-                current.row_version,
+                version,
                 &UpdateStack {
                     name: None,
                     description: None,
@@ -2530,10 +2541,84 @@ async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
                     stack_source: None,
                     spec: None,
                     drift_policy: None,
-                    row_version: Some(current.row_version),
+                    row_version: Some(version),
                 },
-                &spec("nginx:alpine", None),
+                &definition,
             )
+            .await
+    };
+    let release = Uuid::now_v7();
+    sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid)
+        SELECT $1,$2,$3,'Healthy','v0',spec,now(),$4 FROM stackreleases WHERE stackid=$2")
+        .bind(release).bind(stack.id).bind(destination).bind(actor.value()).execute(&pool).await.unwrap();
+    let rollback = || {
+        store.claim_apply_versioned(
+            editor,
+            false,
+            stack.id,
+            Some(release),
+            None,
+            citadel_stacks::StackApplyOptions {
+                caller: Some(delegate),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(matches!(
+        move_to(destination, delegate, stack.row_version).await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    assert!(matches!(
+        rollback().await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    sqlx::query("UPDATE resourceaccesses SET permissionlevel=2,specificpermissions=$3 WHERE actorid=$1 AND resourceid=$2")
+        .bind(editor.value()).bind(original).bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
+        .execute(&pool).await.unwrap();
+    // A grant without licensed delegation still cannot clear the override.
+    assert!(matches!(
+        move_to(destination, editor.into(), stack.row_version).await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    let applying = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid)
+        VALUES($1,$2,$3,'{}','Applying','Processing',$4)",
+    )
+    .bind(applying)
+    .bind(applying.to_string())
+    .bind(original)
+    .bind(actor.value())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        move_to(destination, delegate, stack.row_version).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert!(matches!(
+        rollback().await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(
+        (current.platform_id, current.row_version),
+        (Some(original), stack.row_version)
+    );
+    let before: (i64,serde_json::Value,i64) = sqlx::query_as("SELECT policyrevision,settings,
+        (SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='StackSecurityOverridesChanged')
+        FROM platforms JOIN workloadsecurityoverrides o ON o.platformid=platforms.id WHERE o.stackid=$1")
+        .bind(stack.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(before, (0, json!({"protections":{"NonRoot":"On"}}), 0));
+    sqlx::query("UPDATE deployments SET controlstate='Idle',status='Healthy' WHERE id=$1")
+        .bind(applying)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Only the first move resets settings. The return move needs Stack access alone.
+    for (platform, caller) in [(destination, delegate), (original, editor.into())] {
+        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+        move_to(platform, caller, current.row_version)
             .await
             .unwrap();
         let count: i64 =
@@ -2546,4 +2631,91 @@ async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
     }
     let reasons:Vec<String>=sqlx::query_scalar("SELECT info::jsonb->>'reason' FROM activityevents WHERE resourceid=$1 AND eventtype='StackSecurityOverridesChanged'").bind(stack.id).fetch_all(&pool).await.unwrap();
     assert_eq!(reasons, [format!("Moved to Platform {destination}.")]);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn platform_security_writers_allow_an_edit_to_finish_its_foreign_key_check() {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{
+        PlatformSecurityRepository, Protection, RuleOverride, WorkloadOverrides, WorkloadTarget,
+    };
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    let destination = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
+        .bind(destination).bind(destination.to_string()).bind(platform).execute(&pool).await.unwrap();
+    let deployment = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid) VALUES($1,$2,$3,'{}','Healthy',$4)")
+        .bind(deployment).bind(deployment.to_string()).bind(platform).bind(actor.value()).execute(&pool).await.unwrap();
+
+    let finish_edit = async |mut edit: sqlx::Transaction<'_, sqlx::Postgres>| {
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *edit)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                .bind(pid).fetch_one(&pool).await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("writer should be waiting for the workload row");
+        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR KEY SHARE NOWAIT")
+            .bind(platform)
+            .execute(&mut *edit)
+            .await
+            .expect("activity and configuration foreign keys must remain available");
+        edit.commit().await.unwrap();
+    };
+
+    let mut edit = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM deployments WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(deployment)
+        .execute(&mut *edit)
+        .await
+        .unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    let write = security.replace_overrides(
+        WorkloadTarget {
+            platform,
+            kind: citadel_primitives::ResourceType::Deployment,
+            id: deployment,
+        },
+        actor.value(),
+        0,
+        WorkloadOverrides {
+            protections: [(Protection::NonRoot, RuleOverride::On)].into(),
+            ..Default::default()
+        },
+        String::new(),
+        true,
+    );
+    let ((), result) = tokio::join!(finish_edit(edit), write);
+    assert!(result.unwrap());
+
+    let mut edit = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM stacks WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(stack.id)
+        .execute(&mut *edit)
+        .await
+        .unwrap();
+    let patch = UpdateStack {
+        platform_id: Some(destination),
+        name: None,
+        description: None,
+        stack_source: None,
+        spec: None,
+        drift_policy: None,
+        row_version: Some(stack.row_version),
+    };
+    let write = store.update(
+        actor.into(),
+        true,
+        stack.id,
+        stack.row_version,
+        &patch,
+        stack.spec.as_ref().unwrap(),
+    );
+    let ((), result) = tokio::join!(finish_edit(edit), write);
+    assert_eq!(result.unwrap().platform_id, Some(destination));
 }

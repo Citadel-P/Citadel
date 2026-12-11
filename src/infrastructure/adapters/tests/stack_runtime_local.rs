@@ -545,7 +545,7 @@ async fn local_compose_first_apply_failure_preserves_only_a_deployed_project() {
         next.common_mut().project_name = Some(format!("{}-changed", f.project_name));
         let updated = store
             .update(
-                actor,
+                actor.into(),
                 true,
                 f.stack_id,
                 current.row_version,
@@ -860,7 +860,7 @@ async fn local_swarm_partial_first_apply_pins_project_until_delete() {
     renamed.common_mut().project_name = Some(format!("{}-changed", fixture.project_name));
     let result = store
         .update(
-            actor,
+            actor.into(),
             true,
             fixture.stack_id,
             current.row_version,

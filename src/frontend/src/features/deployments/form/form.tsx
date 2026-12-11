@@ -1048,7 +1048,6 @@ export const DeploymentForm = ({
             id: 'security',
             label: 'Security',
             title: 'Security',
-            description: 'Save and redeploy to apply these settings.',
             items: [
               defineField({
                 key: 'spec.securitySpec.privateCgroupNamespace',

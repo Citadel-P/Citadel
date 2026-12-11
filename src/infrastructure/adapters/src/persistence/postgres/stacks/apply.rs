@@ -277,10 +277,13 @@ impl PostgresStackRepository {
                     row.try_get("name").map_err(storage)?,
                     current_platform,
                     platform_id,
-                    actor,
+                    options
+                        .caller
+                        .filter(|caller| caller.actor() == actor)
+                        .unwrap_or_else(|| actor.into()),
+                    administrator,
                 )
-                .await
-                .map_err(storage)?;
+                .await?;
                 sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
