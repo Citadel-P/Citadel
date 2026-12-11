@@ -262,7 +262,7 @@ impl SwarmServiceRuntimeRouter {
             claim.id,
             revision,
             started,
-            (violations, &[], None, None),
+            (violations, None, None),
         )
         .await
     }
@@ -315,12 +315,6 @@ impl SwarmServiceRuntimeRouter {
         let violations = report.violations;
         findings.extend(violations.iter().cloned());
         let target_hash = self.record_target(claim, &spec).await?;
-        citadel_docker::swarm::protections::check_dispatch_grants(
-            &spec,
-            &admission,
-            chrono::Utc::now(),
-        )
-        .map_err(SwarmServiceError::Validation)?;
         let response = if let Some(existing) = &existing {
             tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
         } else {

@@ -7,29 +7,12 @@ use serde_json::Value;
 pub(super) struct Assessment {
     pub findings: Vec<(String, Rule)>,
     pub truncated: bool,
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
-    pub used_exception: bool,
-    pub requests: Vec<citadel_platforms::security::HostRequest>,
 }
 
 pub(super) struct PolicyEvaluation<'a> {
     pub admission: &'a WorkloadAdmission,
     pub orchestration: super::StackOrchestrationMode,
     pub image_non_root: bool,
-    pub literal_service: Option<&'a Value>,
-}
-
-fn literal_read_only(mount: &Value) -> Option<bool> {
-    match mount.get("read_only") {
-        None => Some(false),
-        Some(Value::Bool(value)) => Some(*value),
-        Some(Value::String(value)) => match value.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" | "y" => Some(true),
-            "false" | "no" | "off" | "n" => Some(false),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 pub(super) fn evaluate(
@@ -43,9 +26,8 @@ pub(super) fn evaluate(
         admission,
         orchestration,
         image_non_root,
-        literal_service,
     } = evaluation;
-    let policy = admission.effective_policy(Some(name), chrono::Utc::now());
+    let policy = &admission.policy;
     if policy.mode == PolicyMode::Disabled {
         return Assessment::default();
     }
@@ -104,86 +86,6 @@ pub(super) fn evaluate(
                 .or_else(|| (definition["external"] == true).then_some(key.as_str()));
             name == Some("host") || definition["driver"] == "host"
         });
-    let mut requests = Vec::new();
-    let mut used_host_exception = false;
-    let mut unverified_review = false;
-    let has_volume = service["volumes_from"]
-        .as_array()
-        .is_some_and(|sources| !sources.is_empty())
-        || service["volumes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|mount| mount["type"] == "volume");
-    let mut approved = |rule: Protection, metric, access: &str| {
-        if orchestration != super::StackOrchestrationMode::DockerCompose
-            || !policy.protections.contains(&rule)
-            || !service["build"].is_null()
-            || present(&service["configs"])
-            || present(&service["secrets"])
-            || !service["image"]
-                .as_str()
-                .is_some_and(|image| image.contains("@sha256:"))
-        {
-            return false;
-        }
-        let image = service["image"].as_str().unwrap_or_default();
-        let verified = literal_service.is_some_and(|literal| {
-            literal["image"].as_str() == Some(image)
-                && match metric {
-                    citadel_platforms::security::ExceptionKind::HostNetwork => {
-                        literal["network_mode"] == "host"
-                    }
-                    citadel_platforms::security::ExceptionKind::HostDevice => {
-                        single_device(&literal["devices"]).as_deref() == Some(access)
-                    }
-                    citadel_platforms::security::ExceptionKind::HostPath => literal["volumes"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|mount| {
-                            mount["type"] == "bind"
-                                && mount["source"]
-                                    .as_str()
-                                    .zip(mount["target"].as_str())
-                                    .is_some_and(|(source, target)| {
-                                        literal_read_only(mount).is_some_and(|read_only| {
-                                            citadel_platforms::security::bind_access(
-                                                source, target, read_only,
-                                            ) == access
-                                        })
-                                    })
-                        }),
-                    _ => false,
-                }
-        });
-        if !verified {
-            unverified_review |= admission.review_key.is_some();
-            return false;
-        }
-        let mut config = service.clone();
-        if let Some(labels) = config["labels"].as_object_mut() {
-            labels.remove("com.citadel.release-id");
-        }
-        let Some(request) =
-            admission.host_request(metric, Some(name), access, image, &config, has_volume)
-        else {
-            return false;
-        };
-        let allowed = admission.approves_host_request(&request);
-        requests.push(request);
-        used_host_exception |= allowed;
-        allowed
-    };
-    use citadel_platforms::security::ExceptionKind;
-    let network_allowed = service["network_mode"] == "host"
-        && !other_namespace
-        && !host_network
-        && approved(
-            Protection::HostNamespaces,
-            ExceptionKind::HostNetwork,
-            "Host networking",
-        );
     for (field, remedy) in [
         ("pid", Rule::Pid),
         ("ipc", Rule::Ipc),
@@ -192,11 +94,7 @@ pub(super) fn evaluate(
         ("cgroup", Rule::Cgroup),
         ("network_mode", Rule::NetworkMode),
     ] {
-        check(
-            Protection::HostNamespaces,
-            shares_namespace(field) && !network_allowed,
-            remedy,
-        );
+        check(Protection::HostNamespaces, shares_namespace(field), remedy);
     }
     check(
         Protection::HostNamespaces,
@@ -206,17 +104,9 @@ pub(super) fn evaluate(
         Rule::UnverifiedCgroup,
     );
     check(Protection::HostNamespaces, host_network, Rule::HostNetwork);
-    let other_devices = present(&service["device_cgroup_rules"])
-        || present(&service["gpus"])
-        || present(&service["deploy"]["resources"]["reservations"]["devices"]);
-    let device_allowed = !other_devices
-        && orchestration == super::StackOrchestrationMode::DockerCompose
-        && single_device(&service["devices"]).is_some_and(|access| {
-            approved(Protection::HostDevices, ExceptionKind::HostDevice, &access)
-        });
     check(
         Protection::HostDevices,
-        present(&service["devices"]) && !device_allowed,
+        present(&service["devices"]),
         Rule::Devices,
     );
     for (value, reason) in [
@@ -232,18 +122,7 @@ pub(super) fn evaluate(
     let mut host_storage = false;
     for m in service["volumes"].as_array().into_iter().flatten() {
         host_storage |= match m["type"].as_str() {
-            Some("bind") => match (m["source"].as_str(), m["target"].as_str()) {
-                (Some(source), Some(target)) => !approved(
-                    Protection::HostStorage,
-                    ExceptionKind::HostPath,
-                    &citadel_platforms::security::bind_access(
-                        source,
-                        target,
-                        m["read_only"] == true,
-                    ),
-                ),
-                _ => true,
-            },
+            Some("bind") => true,
             Some("tmpfs") => false,
             Some("volume") => m["source"].as_str().is_some_and(|name| {
                 present(&volumes[name]["driver_opts"])
@@ -377,78 +256,10 @@ pub(super) fn evaluate(
             findings.push((name.to_owned(), Rule::MemoryLimit { maximum, violation }));
         }
     }
-    if unverified_review {
-        findings.push((name.to_owned(), Rule::UnverifiedHostRequest));
-    }
     Assessment {
-        valid_until: admission.required_grant_deadline(Some(name), nanos, memory, &requests),
         findings,
         truncated: false,
-        requests,
-        used_exception: used_host_exception
-            || policy.uses_raised_limit(&admission.policy, nanos, memory, &admission.support),
     }
-}
-
-// Docker defaults an omitted device permission set to rwm. Include the effective
-// permissions in the scope the operator reviews.
-fn single_device(devices: &Value) -> Option<String> {
-    let [device] = devices.as_array()?.as_slice() else {
-        return None;
-    };
-    let (source, target, permissions) = if let Some(short) = device.as_str() {
-        let mut parts = short.split(':');
-        let source = parts.next()?;
-        let result = (
-            source,
-            parts.next().unwrap_or(source),
-            parts.next().unwrap_or("rwm"),
-        );
-        if parts.next().is_some() {
-            return None;
-        }
-        result
-    } else {
-        (
-            device["source"].as_str()?,
-            device["target"].as_str()?,
-            device["permissions"].as_str().unwrap_or("rwm"),
-        )
-    };
-    let valid_path = |p: &str| {
-        p.strip_prefix("/dev/").is_some_and(|suffix| {
-            p.len() <= 255
-                && suffix.split('/').all(|c| {
-                    !c.is_empty()
-                        && c != "."
-                        && c != ".."
-                        && c.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                })
-        })
-    };
-    let supported = [
-        "/dev/dri/renderD",
-        "/dev/ttyUSB",
-        "/dev/ttyACM",
-        "/dev/video",
-    ]
-    .into_iter()
-    .any(|prefix| {
-        source
-            .strip_prefix(prefix)
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    });
-    if !supported
-        || !valid_path(source)
-        || !valid_path(target)
-        || permissions.is_empty()
-        || permissions.len() > 3
-        || !permissions.bytes().all(|b| b"rwm".contains(&b))
-    {
-        return None;
-    }
-    Some(format!("{source} → {target} ({permissions})"))
 }
 
 fn bytes(v: &Value) -> Option<i64> {
@@ -508,7 +319,6 @@ mod tests {
                     admission: &admission,
                     orchestration: DockerCompose,
                     image_non_root: false,
-                    literal_service: Some(&service),
                 },
             )
             .findings;
@@ -541,7 +351,6 @@ mod tests {
                 admission: &admission,
                 orchestration: DockerCompose,
                 image_non_root: false,
-                literal_service: Some(&service),
             },
         )
         .findings;
@@ -579,7 +388,6 @@ mod tests {
                     admission: &admission,
                     orchestration: mode,
                     image_non_root: false,
-                    literal_service: Some(service),
                 },
             )
             .findings
@@ -601,9 +409,8 @@ mod tests {
 }
 
 #[cfg(test)]
-mod host_exception_tests {
+mod workload_protection_tests {
     use super::*;
-    use citadel_platforms::security::{ExceptionKind, LimitAllowance};
     use serde_json::json;
 
     #[test]
@@ -634,7 +441,6 @@ mod host_exception_tests {
                         admission: &admission,
                         orchestration: super::super::StackOrchestrationMode::DockerCompose,
                         image_non_root: false,
-                        literal_service: Some(&service),
                     },
                 );
                 let cgroup = assessment
@@ -660,186 +466,33 @@ mod host_exception_tests {
     }
 
     #[test]
-    fn requests_with_sensitive_display_values_are_withheld_even_if_previously_approved() {
-        let mut admission = WorkloadAdmission {
-            review_key: Some(uuid::Uuid::now_v7()),
-            ..Default::default()
-        };
-        let service = json!({
-            "image": format!("example.invalid/privatefixture/app@sha256:{}", "a".repeat(64)),
-            "cgroup": "private",
-            "security_opt": ["no-new-privileges:true"],
-            "network_mode": "host"
-        });
-        let assess = |admission: &WorkloadAdmission, literal_service: Option<&Value>| {
-            evaluate(
-                "api",
-                &service,
-                &Value::Null,
-                &Value::Null,
-                PolicyEvaluation {
-                    admission,
-                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
-                    image_non_root: false,
-                    literal_service,
-                },
-            )
-        };
-        let request = assess(&admission, Some(&service)).requests.remove(0);
-        admission.allowances.push(LimitAllowance {
-            metric: request.metric,
-            maximum: None,
-            service: request.service.clone(),
-            expires_at: None,
-            host_request: Some(request),
-        });
-        assert!(assess(&admission, Some(&service)).findings.is_empty());
-        let mut interpolated = service.clone();
-        interpolated["image"] = json!("example.invalid/${PATH_SEGMENT}/app@sha256:example");
-        for mode in [PolicyMode::Evaluate, PolicyMode::Enforced] {
-            admission.policy.mode = mode;
-            let assessment = assess(&admission, Some(&interpolated));
-            assert!(assessment.requests.is_empty());
-            assert!(!assessment.used_exception);
-            assert!(
-                assessment
-                    .findings
-                    .iter()
-                    .any(|(_, rule)| *rule == Rule::NetworkMode)
-            );
-        }
-    }
-
-    #[test]
-    fn exact_mount_approval_cannot_change_source_destination_or_mode() {
-        let mut admission = WorkloadAdmission {
-            review_key: Some(uuid::Uuid::now_v7()),
-            ..Default::default()
-        };
-        let mut service = json!({"image":format!("example@sha256:{}","a".repeat(64)), "security_opt":["no-new-privileges"], "cgroup":"private",
-            "volumes":[{"type":"bind","source":"/srv/example","target":"/data","read_only":true}]});
-        let assess = |service: &Value, admission: &WorkloadAdmission| {
-            evaluate(
-                "example",
-                service,
-                &Value::Null,
-                &Value::Null,
-                PolicyEvaluation {
-                    admission,
-                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
-                    image_non_root: false,
-                    literal_service: Some(service),
-                },
-            )
-        };
-        let result = assess(&service, &admission);
-        assert_eq!(result.requests.len(), 1);
-        let request = result.requests[0].clone();
-        assert_eq!(request.access, "/srv/example → /data (read-only)");
-        admission
-            .allowances
-            .push(citadel_platforms::security::LimitAllowance {
-                metric: request.metric,
-                maximum: None,
-                service: request.service.clone(),
-                expires_at: None,
-                host_request: Some(request),
-            });
-        assert!(assess(&service, &admission).findings.is_empty());
-        for (field, change) in [
-            ("source", json!("/srv/other")),
-            ("target", json!("/other")),
-            ("read_only", json!(false)),
-        ] {
-            let mut changed = service.clone();
-            changed["volumes"][0][field] = change;
-            assert!(!assess(&changed, &admission).findings.is_empty());
-        }
-        service["configs"] = json!(["startup"]);
-        assert!(assess(&service, &admission).requests.is_empty());
-    }
-    #[test]
-    fn host_grants_bind_one_service_and_configuration_without_disabling_other_protections() {
-        let mut admission = WorkloadAdmission {
-            review_key: Some(uuid::Uuid::now_v7()),
-            ..Default::default()
-        };
-        let mut service = json!({
-            "image": format!("example@sha256:{}", "a".repeat(64)),
-            "network_mode": "host", "security_opt": ["no-new-privileges"], "cgroup":"private",
-            "labels": {"com.citadel.release-id": "previous"},
-            "devices": ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]
-        });
-        let assess = |name, service: &Value, admission: &WorkloadAdmission| {
-            evaluate(
-                name,
-                service,
-                &Value::Null,
-                &Value::Null,
-                PolicyEvaluation {
-                    admission,
-                    orchestration: super::super::StackOrchestrationMode::DockerCompose,
-                    image_non_root: false,
-                    literal_service: Some(service),
-                },
-            )
-        };
-        let result = assess("camera", &service, &admission);
-        assert_eq!(result.requests.len(), 2);
-        for request in result.requests {
-            admission.allowances.push(LimitAllowance {
-                metric: request.metric,
-                maximum: None,
-                service: request.service.clone(),
-                expires_at: None,
-                host_request: Some(request),
-            });
-        }
-        service["labels"]["com.citadel.release-id"] = json!("next");
-        let allowed = assess("camera", &service, &admission);
-        assert!(allowed.findings.is_empty() && allowed.used_exception);
-        assert_eq!(assess("other", &service, &admission).requests.len(), 2);
-        for (field, value) in [
-            ("command", json!("different")),
-            ("configs", json!(["settings"])),
-            ("secrets", json!(["credentials"])),
-            ("privileged", json!(true)),
-            ("pid", json!("host")),
-            ("environment", json!({"MODE":"changed"})),
-        ] {
-            let mut changed = service.clone();
-            changed[field] = value;
-            assert!(!assess("camera", &changed, &admission).used_exception);
-            assert!(!assess("camera", &changed, &admission).findings.is_empty());
-        }
-        for mapping in [
-            "/dev/sda:/dev/data:rw",
-            "/dev:/dev:rwm",
-            "/dev/dri/renderD128:/dev/dri/renderD128:r",
-        ] {
-            let mut changed = service.clone();
-            changed["devices"] = json!([mapping]);
-            let checked = assess("camera", &changed, &admission);
-            assert!(
-                checked
-                    .findings
-                    .iter()
-                    .any(|(_, rule)| rule.remedy().unwrap().starts_with("devices:"))
-            );
-            if !mapping.starts_with("/dev/dri/") {
-                assert!(
-                    !checked
-                        .requests
-                        .iter()
-                        .any(|r| r.metric == ExceptionKind::HostDevice)
+    fn host_devices_are_checked_for_each_service_using_the_resolved_policy() {
+        let service = serde_json::json!({"devices": ["/dev/test:/dev/test"]});
+        let mut admission = WorkloadAdmission::default();
+        for enabled in [true, false] {
+            if !enabled {
+                admission
+                    .policy
+                    .protections
+                    .remove(&Protection::HostDevices);
+            }
+            for name in ["web", "worker"] {
+                let report = evaluate(
+                    name,
+                    &service,
+                    &Value::Null,
+                    &Value::Null,
+                    PolicyEvaluation {
+                        admission: &admission,
+                        orchestration: super::super::StackOrchestrationMode::DockerCompose,
+                        image_non_root: false,
+                    },
+                );
+                assert_eq!(
+                    report.findings.contains(&(name.into(), Rule::Devices)),
+                    enabled
                 );
             }
         }
-        for grant in &mut admission.allowances {
-            grant.expires_at = Some(chrono::Utc::now());
-        }
-        assert!(!assess("camera", &service, &admission).used_exception);
-        service["image"] = json!("example:latest");
-        assert!(assess("camera", &service, &admission).requests.is_empty());
     }
 }

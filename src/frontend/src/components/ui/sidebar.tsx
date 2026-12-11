@@ -303,7 +303,7 @@ function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>)
     <div
       data-slot="sidebar-group-label"
       className={cn(
-        'flex h-6 shrink-0 items-center px-2 text-2xs font-medium tracking-[0.02em] text-muted-foreground outline-hidden transition-[margin,opacity] duration-200 ease-linear',
+        'flex h-7 shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-200 ease-linear',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}
@@ -362,7 +362,7 @@ function SidebarMenuButton({
       data-sidebar="menu-button"
       data-active={isActive}
       className={cn(
-        'peer/menu-button flex h-(--control-height) w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm font-normal text-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-foreground/[0.04] dark:hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 active:bg-foreground/10 disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-foreground/[0.07] dark:data-[active=true]:bg-foreground/[0.09] [&>svg]:shrink-0 [&_[data-sidebar-icon]]:text-muted-foreground [&_[data-sidebar-icon]]:transition-colors hover:[&_[data-sidebar-icon]]:text-foreground data-[active=true]:[&_[data-sidebar-icon]]:text-foreground',
+        'peer/menu-button flex h-(--control-height) w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
       )}
@@ -409,7 +409,7 @@ function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'div'>) 
     <div
       data-slot="sidebar-menu-badge"
       className={cn(
-        'pointer-events-none absolute top-1.5 right-2 flex h-5 min-w-5 select-none items-center justify-center rounded-full bg-destructive/10 px-1 text-2xs font-semibold leading-none text-destructive tabular-nums',
+        'pointer-events-none absolute top-1/2 right-2 flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-full bg-destructive/10 px-1 text-xs font-medium leading-none text-destructive tabular-nums',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}
@@ -440,7 +440,11 @@ function SidebarMenuSub({ className, ...props }: React.ComponentProps<'ul'>) {
   return (
     <ul
       data-slot="sidebar-menu-sub"
-      className={cn('mr-0 ml-6 flex min-w-0 flex-col gap-px py-0.5', 'group-data-[collapsible=icon]:hidden', className)}
+      className={cn(
+        'mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l border-sidebar-border px-2.5 py-0.5',
+        'group-data-[collapsible=icon]:hidden',
+        className,
+      )}
       {...props}
     />
   );
@@ -463,7 +467,7 @@ function SidebarMenuSubButton({
       data-slot="sidebar-menu-sub-button"
       data-active={isActive}
       className={cn(
-        'flex h-(--control-height) min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-xs font-normal text-foreground/70 outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-foreground/[0.04] dark:hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 data-[active=true]:bg-foreground/[0.07] dark:data-[active=true]:bg-foreground/[0.09] data-[active=true]:text-foreground [&>svg]:shrink-0',
+        'flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
         className,
       )}
       {...props}

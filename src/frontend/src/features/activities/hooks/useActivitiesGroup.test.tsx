@@ -60,6 +60,26 @@ describe('useActivitiesGroup', () => {
       },
     });
   });
+  it('includes only override changes for the selected Platform alongside its own events', () => {
+    mocks.useRead.mockReturnValue({
+      isLoading: false,
+      data: { data: { pagedResult: { items: [], totalCount: 0, page: 1, pageSize: 25 } } },
+    });
+    const { result } = renderHook(() => useActivitiesGroup('p1', 'Platform'));
+    const on = vi.fn();
+    vi.mocked(useRealtimeGroup).mock.lastCall![0].setupEventListeners?.({ on } as unknown as RealtimeConnection);
+    const receive = on.mock.calls.find(([name]) => name === 'ActivityEventReceived')![1];
+    act(() => {
+      for (const [id, eventType, platformId] of [
+        ['local', 'DeploymentSecurityOverridesChanged', 'p1'],
+        ['other', 'DeploymentSecurityOverridesChanged', 'p2'],
+        ['unrelated', 'DeploymentApplied', 'p1'],
+      ]) {
+        receive({ id, eventType, platformId, resourceId: 'deployment', resourceType: 'Deployment' } as ActivityView);
+      }
+    });
+    expect(result.current.pagedActivities?.items.map((item) => item.id)).toEqual(['local']);
+  });
   it('keeps successful and unrelated realtime events out of the failed backup results', () => {
     mocks.eventType = 'BackupRunFailed';
     mocks.useRead.mockReturnValue({

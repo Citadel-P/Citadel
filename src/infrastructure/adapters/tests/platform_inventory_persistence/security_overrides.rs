@@ -1,14 +1,14 @@
 use super::*;
 use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
 use citadel_platforms::security::{
-    ExceptionChange, ExceptionKind, HostRequest, LimitAllowance, PlatformSecurityRepository,
-    PolicyError, WorkloadTarget,
+    PlatformSecurityRepository, PolicyError, Protection, RuleOverride, WorkloadOverrides,
+    WorkloadTarget,
 };
 use citadel_primitives::ResourceType;
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_workloads() {
+async fn overrides_pin_rules_fence_writes_and_list_only_visible_workloads() {
     let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();
     let pool = PgPoolOptions::new()
@@ -20,11 +20,11 @@ async fn host_grants_require_reviewed_evidence_and_list_only_visible_active_work
         json!({"$type": "Build", "BuildProjectId": Uuid::now_v7()}),
         json!({"$type": "External", "RegistryId": Uuid::now_v7(), "ImageTag": "example:stable"}),
     ] {
-        check_deployment_host_grant(&pool, image).await;
+        check_deployment_overrides(&pool, image).await;
     }
 }
 
-async fn check_deployment_host_grant(pool: &sqlx::PgPool, image: serde_json::Value) {
+async fn check_deployment_overrides(pool: &sqlx::PgPool, image: serde_json::Value) {
     let platform = Uuid::now_v7();
     let actor = Uuid::now_v7();
     seed_platform(pool, platform, actor, Uuid::now_v7()).await;
@@ -40,103 +40,70 @@ async fn check_deployment_host_grant(pool: &sqlx::PgPool, image: serde_json::Val
         kind: ResourceType::Deployment,
         id,
     };
-    let mut request = HostRequest {
-        metric: ExceptionKind::HostNetwork,
-        service: None,
-        access: "Host networking".into(),
-        image: format!("sha256:{}", "a".repeat(64)),
-        fingerprint: "reviewed fingerprint".into(),
-        checked_commit: None,
-        checked_definition: None,
-    };
-    let checked =
-        citadel_deployments::DeploymentSpec::from_storage_value(definition.clone()).unwrap();
-    request.checked_definition = Some(
-        sqlx::query_scalar("SELECT encode(sha256($1),'hex')")
-            .bind(serde_json::to_vec(&checked).unwrap())
-            .fetch_one(pool)
-            .await
-            .unwrap(),
-    );
-    let grant = || ExceptionChange::Grant {
-        allowance: Box::new(LimitAllowance {
-            metric: request.metric,
-            maximum: None,
-            host_request: Some(request.clone()),
-            expires_at: None,
-            service: None,
-        }),
-        reason: "LAN discovery".into(),
-        principal: None,
+    let settings = WorkloadOverrides {
+        protections: [(Protection::NonRoot, RuleOverride::On)].into(),
+        ..Default::default()
     };
     assert!(matches!(
-        store.change_exception(target, actor, 0, grant()).await,
-        Err(PolicyError::Invalid(_))
+        store
+            .replace_overrides(target, actor, 0, settings.clone(), String::new(), false)
+            .await,
+        Err(PolicyError::TeamRequired)
     ));
-    sqlx::query("INSERT INTO workloadassessments(platformid,deploymentid,policyrevision,evaluatedat,findings,hostrequests) VALUES ($1,$2,0,now(),ARRAY['Host network'], $3)")
-        .bind(platform).bind(id).bind(sqlx::types::Json([&request])).execute(pool).await.unwrap();
-    let observed = store
-        .findings(platform, ActorId::new(actor), true)
-        .await
-        .unwrap();
-    assert_eq!(observed.unevaluated, 0);
-    assert_eq!(observed.items[0].resource_id, id);
-    use citadel_adapters::persistence::postgres::deployments::PostgresDeploymentRepository;
-    use citadel_deployments::{
-        DeploymentImageInfo, DeploymentRepository, RuntimeContainerState, RuntimeDeploymentResult,
-    };
-    let deployments = PostgresDeploymentRepository::new(pool.clone());
-    let actor_id = ActorId::new(actor);
-    let mut claim = deployments.claim_apply(actor_id, true, id).await.unwrap();
-    if let DeploymentImageInfo::Build { applied_at, .. } = &mut claim.spec.image {
-        *applied_at = Some(chrono::Utc::now());
-    }
-    let result = RuntimeDeploymentResult {
-        docker_container_id: format!("container-{id}"),
-        docker_image_id: request.image.clone(),
-        state: RuntimeContainerState::Running,
-    };
-    deployments
-        .complete_apply(actor_id, &claim, &result, Some(&request.image), &[])
-        .await
-        .unwrap();
-    let definition: serde_json::Value =
-        sqlx::query_scalar("SELECT spec FROM deployments WHERE id=$1")
-            .bind(id)
-            .fetch_one(pool)
+    // A missing Activity actor makes the write fail. The replacement and
+    // revision must roll back together before the two real writers race.
+    assert!(
+        store
+            .replace_overrides(
+                target,
+                Uuid::now_v7(),
+                0,
+                settings.clone(),
+                String::new(),
+                true
+            )
             .await
-            .unwrap();
-    assert_eq!(
-        store.host_requests(target).await.unwrap(),
-        [request.clone()]
+            .is_err()
     );
-    sqlx::query("UPDATE deployments SET spec=spec::jsonb || jsonb_build_object('Command',jsonb_build_array('new')) WHERE id=$1")
-        .bind(id)
-        .execute(pool)
+    let (unchanged, empty) = store
+        .workload_policy(platform, target.kind, id)
         .await
         .unwrap();
-    assert!(store.host_requests(target).await.unwrap().is_empty());
+    assert_eq!(unchanged.revision, 0);
+    assert_eq!(empty.count(), 0);
+    let save = || store.replace_overrides(target, actor, 0, settings.clone(), String::new(), true);
+    let (first, second) = tokio::join!(save(), save());
     assert!(matches!(
-        store.change_exception(target, actor, 0, grant()).await,
-        Err(PolicyError::Invalid(_))
+        (first, second),
+        (Ok(true), Err(PolicyError::Conflict)) | (Err(PolicyError::Conflict), Ok(true))
     ));
-    sqlx::query("UPDATE deployments SET spec=$2 WHERE id=$1")
-        .bind(id)
-        .bind(&definition)
-        .execute(pool)
+    assert!(
+        !store
+            .replace_overrides(target, actor, 1, settings.clone(), String::new(), true)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        store
+            .replace_overrides(target, actor, 0, Default::default(), "Reset".into(), true)
+            .await,
+        Err(PolicyError::Conflict)
+    ));
+    let (base, saved) = store
+        .workload_policy(platform, target.kind, id)
         .await
         .unwrap();
-    store
-        .change_exception(target, actor, 0, grant())
-        .await
-        .unwrap();
-    let after_grant = store
-        .findings(platform, ActorId::new(actor), true)
-        .await
-        .unwrap();
-    assert_eq!(after_grant.unevaluated, 1, "the policy revision changed");
-    let rows = store
-        .exception_workloads(platform, ActorId::new(actor), true)
+    assert_eq!(saved, settings);
+    assert_eq!(base.revision, 1);
+    assert!(
+        saved
+            .resolve(&base.policy)
+            .unwrap()
+            .protections
+            .contains(&Protection::NonRoot)
+    );
+    let (_, rows) = store
+        .override_workloads(platform, ActorId::new(actor), true)
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -144,32 +111,85 @@ async fn check_deployment_host_grant(pool: &sqlx::PgPool, image: serde_json::Val
     assert_eq!(rows[0].name, format!("Discovery-{id}"));
     assert!(
         store
-            .exception_workloads(platform, ActorId::new(actor), false)
+            .override_workloads(platform, ActorId::new(actor), false)
             .await
             .unwrap()
+            .1
             .is_empty()
     );
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,1,$2,1,0)")
         .bind(actor).bind(id).execute(pool).await.unwrap();
     assert_eq!(
         store
-            .exception_workloads(platform, ActorId::new(actor), false)
+            .override_workloads(platform, ActorId::new(actor), false)
             .await
             .unwrap()
+            .1
             .len(),
         1
     );
-    let grants = store.limit_exceptions(target, actor, true).await.unwrap();
-    assert_eq!(grants[0].allowance.host_request.as_ref(), Some(&request));
+    assert!(matches!(
+        store
+            .replace_overrides(target, actor, 1, Default::default(), String::new(), false)
+            .await,
+        Err(PolicyError::Invalid(_))
+    ));
+    assert!(
+        store
+            .replace_overrides(
+                target,
+                actor,
+                1,
+                Default::default(),
+                "Restore platform defaults".into(),
+                false
+            )
+            .await
+            .unwrap()
+    );
+    let events:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentSecurityOverridesChanged'").bind(id).fetch_one(pool).await.unwrap();
+    assert_eq!(events, 2);
+    assert!(
+        store
+            .override_workloads(platform, ActorId::new(actor), true)
+            .await
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    let clone = Uuid::now_v7();
     store
-        .change_exception(target, actor, 1, ExceptionChange::Revoke(grants[0].id))
+        .replace_overrides(target, actor, 2, settings, String::new(), true)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid) SELECT $2,name || '-copy',platformid,spec,'Created',createdbyactorid FROM deployments WHERE id=$1")
+        .bind(id).bind(clone).execute(pool).await.unwrap();
+    assert_eq!(
+        store
+            .workload_policy(platform, target.kind, clone)
+            .await
+            .unwrap()
+            .1
+            .count(),
+        0
+    );
+    sqlx::query("DELETE FROM deployments WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE deployments SET name=$2 WHERE id=$1")
+        .bind(clone)
+        .bind(format!("Discovery-{id}"))
+        .execute(pool)
         .await
         .unwrap();
     assert!(
         store
-            .exception_workloads(platform, ActorId::new(actor), true)
+            .override_workloads(platform, ActorId::new(actor), true)
             .await
             .unwrap()
+            .1
             .is_empty()
     );
 }
@@ -226,20 +246,15 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         kind: ResourceType::Deployment,
         id: deployment,
     };
-    let change = || ExceptionChange::Grant {
-        allowance: Box::new(LimitAllowance {
-            metric: ExceptionKind::Memory,
-            maximum: Some(2048),
-            host_request: None,
-            service: None,
-            expires_at: None,
-        }),
-        reason: "Pending resize".into(),
-        principal: None,
+    let change = || WorkloadOverrides {
+        protections: [(Protection::NonRoot, RuleOverride::On)].into(),
+        ..Default::default()
     };
     assert!(
         matches!(
-            store.change_exception(target, actor, 0, change()).await,
+            store
+                .replace_overrides(target, actor, 0, change(), String::new(), true)
+                .await,
             Err(PolicyError::ApplyingWorkload)
         ),
         "an unrelated Stack owns the platform revision"
@@ -254,7 +269,7 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
     };
     assert!(matches!(
         store
-            .change_exception(swarm_target, actor, 0, change())
+            .replace_overrides(swarm_target, actor, 0, change(), String::new(), true)
             .await,
         Err(PolicyError::ApplyingWorkload)
     ));
@@ -269,7 +284,9 @@ async fn ordinary_applying_stack_fences_policy_edits_until_the_release_finishes(
         .await
         .unwrap();
     assert!(matches!(
-        store.change_exception(target, actor, 0, change()).await,
+        store
+            .replace_overrides(target, actor, 0, change(), String::new(), true)
+            .await,
         Err(PolicyError::ApplyingWorkload)
     ));
     assert!(matches!(

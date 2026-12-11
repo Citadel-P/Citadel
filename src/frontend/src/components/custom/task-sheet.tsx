@@ -454,6 +454,15 @@ function renderSwarmServiceCompleted(
   );
 }
 
+function overrideChanges(info: Pick<InfoOf<'DeploymentSecurityOverridesChanged'>, 'reason' | 'previous' | 'current'>) {
+  return (
+    <div className="space-y-3">
+      {info.reason && <InlineDetail label="Reason" value={info.reason} />}
+      <MonacoDiff original={info.previous} modified={info.current} format="yaml" title="Workload override changes" />
+    </div>
+  );
+}
+
 const activityInfoRenderers: ActivityInfoRendererMap = {
   DashboardCreated: (info, activity) => (
     <div className="flex flex-col gap-4">
@@ -873,6 +882,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Initial configuration" />
   ),
 
+  DeploymentSecurityOverridesChanged: overrideChanges,
+  StackSecurityOverridesChanged: overrideChanges,
+  SwarmServiceSecurityOverridesChanged: overrideChanges,
   PlatformProtectionsChanged: (info) => (
     <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
   ),

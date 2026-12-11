@@ -27,8 +27,6 @@ impl DeploymentService for Runtime {
     ) -> Result<Response<ApplyDeploymentResponse>, Status> {
         let r = request.into_inner();
         let body = create_body(&r)?;
-        citadel_deployments::check_deployment_admission_deadline(r.admission_deadline_ms)
-            .map_err(error)?;
         let result = self
             .docker
             .apply_container_config(&r.name, &r.image_id, &body, &self.shutdown)
@@ -120,7 +118,6 @@ mod tests {
     #[test]
     fn wire_units_mounts_and_presence_are_preserved() {
         let r = ApplyDeploymentRequest {
-            admission_deadline_ms: None,
             no_new_privileges: false,
             private_cgroup_namespace: false,
             image_id: "nginx".into(),

@@ -822,6 +822,21 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .await
         .unwrap();
     let resolved_commit = "a".repeat(40);
+    let first_source = StackReleaseSource {
+        source_type: StackSource::Git,
+        git_repository_id: Some(git_repository_id),
+        git_repository_name: Some("repository".to_owned()),
+        branch: Some("main".to_owned()),
+        requested_commit_sha: None,
+        resolved_commit_sha: resolved_commit.clone(),
+        compose_paths: vec!["compose.yml".to_owned()],
+        env_file_paths: Vec::new(),
+        git_repository_url: Some("https://example.test/repository.git".to_owned()),
+        working_directory: Some(".".to_owned()),
+        watch_paths: Some(Vec::new()),
+        compose_env_files_from_repo: Some(Vec::new()),
+        compose_digest: Some("sha256:git-fixture".to_owned()),
+    };
     store
         .complete_apply(
             actor,
@@ -831,21 +846,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 messages: Vec::new(),
             },
             &[],
-            Some(&StackReleaseSource {
-                source_type: StackSource::Git,
-                git_repository_id: Some(git_repository_id),
-                git_repository_name: Some("repository".to_owned()),
-                branch: Some("main".to_owned()),
-                requested_commit_sha: None,
-                resolved_commit_sha: resolved_commit.clone(),
-                compose_paths: vec!["compose.yml".to_owned()],
-                env_file_paths: Vec::new(),
-                git_repository_url: Some("https://example.test/repository.git".to_owned()),
-                working_directory: Some(".".to_owned()),
-                watch_paths: Some(Vec::new()),
-                compose_env_files_from_repo: Some(Vec::new()),
-                compose_digest: Some("sha256:git-fixture".to_owned()),
-            }),
+            Some(&first_source),
             None,
         )
         .await
@@ -870,6 +871,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .remote_commit_sha
             .is_none()
     );
+    verify_git_stack_override(&pool, &store, actor, &git_stack, &first_source).await;
     let git_delete = store
         .claim_delete(actor, true, &[git_stack.id])
         .await
@@ -902,6 +904,116 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+async fn verify_git_stack_override(
+    pool: &sqlx::PgPool,
+    stacks: &PostgresStackRepository,
+    actor: ActorId,
+    stack: &citadel_stacks::Stack,
+    first_source: &StackReleaseSource,
+) {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{Protection, scan::ScanStore};
+    let platform = stack.platform_id.unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    sqlx::query(
+        "INSERT INTO workloadsecurityoverrides(id,stackid,platformid,settings) VALUES($1,$1,$2,$3)",
+    )
+    .bind(stack.id)
+    .bind(platform)
+    .bind(json!({"protections":{"NonRoot":"On"}}))
+    .execute(pool)
+    .await
+    .unwrap();
+    let current = stacks.get_authorized(actor, true, stack.id).await.unwrap();
+    let mut definition = current.spec.clone().unwrap();
+    let StackSpec::Git { compose_paths, .. } = &mut definition else {
+        panic!("expected Git Stack")
+    };
+    compose_paths.push("worker.yml".into());
+    stacks
+        .update(
+            actor,
+            true,
+            stack.id,
+            current.row_version,
+            &UpdateStack {
+                name: None,
+                platform_id: None,
+                description: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(current.row_version),
+            },
+            &definition,
+        )
+        .await
+        .unwrap();
+    let add_member = |name| {
+        sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,state,updated,composeservicename) VALUES(gen_random_uuid(),0,$1,'img',$1,$2,'[]',$3,'Running',0,$1)")
+        .bind(name).bind(platform).bind(stack.id).execute(pool)
+    };
+    add_member("web").await.unwrap();
+    for rollback in [false, true] {
+        let release = if rollback {
+            Some(stacks.releases(actor, true, stack.id).await.unwrap()[0].id)
+        } else {
+            None
+        };
+        let claim = stacks
+            .claim_apply(actor, true, stack.id, release, None)
+            .await
+            .unwrap();
+        let mut source = first_source.clone();
+        if rollback {
+            sqlx::query("DELETE FROM containers WHERE stackid=$1 AND composeservicename='worker'")
+                .bind(stack.id)
+                .execute(pool)
+                .await
+                .unwrap();
+        } else {
+            source.resolved_commit_sha = "b".repeat(40);
+            source.compose_paths.push("worker.yml".into());
+            add_member("worker").await.unwrap();
+        }
+        stacks
+            .complete_apply(
+                actor,
+                &claim,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                Some(&source),
+                None,
+            )
+            .await
+            .unwrap();
+        sqlx::query("UPDATE workloadsecuritychecks SET dueat=now() WHERE id=$1")
+            .bind(stack.id)
+            .execute(pool)
+            .await
+            .unwrap();
+        let check = security.claim(platform, stack.id).await.unwrap().unwrap();
+        assert!(check.policy.protections.contains(&Protection::NonRoot));
+        let members: Vec<_> = check
+            .targets
+            .iter()
+            .map(|t| t.service.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            if rollback {
+                vec!["web"]
+            } else {
+                vec!["web", "worker"]
+            }
+        );
+        security.finish(&check, "Complete").await.unwrap();
+    }
 }
 
 fn spec(image: &str, project_name: Option<&str>) -> StackSpec {
@@ -1243,7 +1355,7 @@ async fn stack_completion_records_findings_and_notices_separately() {
         status: StackReleaseStatus::Healthy,
         messages: vec![
             citadel_stacks::StackProgressItem::system(
-                citadel_platforms::security::LIMIT_EXCEPTION_NOTICE,
+                citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE,
             ),
             citadel_stacks::StackProgressItem::system("Pulling images."),
         ],
@@ -1267,7 +1379,7 @@ async fn stack_completion_records_findings_and_notices_separately() {
     );
     assert_eq!(
         info["Result"]["Notices"],
-        json!([citadel_platforms::security::LIMIT_EXCEPTION_NOTICE])
+        json!([citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE])
     );
 }
 
@@ -2129,7 +2241,7 @@ async fn grouped_drift_discards_successful_reply_from_replaced_edge_session() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
-async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
+async fn stack_checks_each_container_before_edge_restart() {
     use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
     use citadel_contracts::citadel::{
         containers::v1::{
@@ -2147,7 +2259,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
         .await
         .unwrap();
     let project = citadel_stacks::normalize_project_name(&stack.name, stack.id);
-    for id in ["needs-grant", "sibling"] {
+    for id in ["first-service", "sibling"] {
         sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,stack,state,updated) VALUES($1,0,$2,'image',$2,$3,'[]',$4,$5,'Running',0)")
             .bind(Uuid::now_v7()).bind(id).bind(platform).bind(stack.id).bind(&project)
             .execute(&pool).await.unwrap();
@@ -2159,7 +2271,6 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
     let docker = DockerClient::new("/unused", Duration::from_secs(2)).unwrap();
     let runtime = StackRuntimeRouter::new(pool.clone(), docker, None).with_edge(edge);
     let cancel = CancellationToken::new();
-    let deadline = chrono::Utc::now().timestamp_millis() - 1;
     let operation = Uuid::now_v7();
     let claim = StackStateClaim {
         operation_id: Some(operation),
@@ -2208,7 +2319,6 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
                     .targets
                     .into_iter()
                     .map(|target| ContainerAdmissionDecision {
-                        grant_deadline_ms: (target.id == "needs-grant").then_some(deadline),
                         id: target.id,
                         ..Default::default()
                     })
@@ -2223,11 +2333,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
         };
         assert_eq!(command.kind, EdgeCommandKind::ContainerRestart as i32);
         let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
-        assert_eq!(request.ids, ["needs-grant", "sibling"]);
-        assert_eq!(
-            request.grant_deadlines_ms,
-            [("needs-grant".into(), deadline)].into()
-        );
+        assert_eq!(request.ids, ["first-service", "sibling"]);
         session.complete(Uuid::parse_str(&envelope.command_id).unwrap(), true);
     };
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -2236,7 +2342,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
     .await
     .unwrap();
     let prepared = citadel_stacks::PreparedStackState {
-        ids: vec!["needs-grant".into(), "sibling".into()],
+        ids: vec!["first-service".into(), "sibling".into()],
         ..Default::default()
     };
     for code in ["failed_precondition", "aborted", "unavailable"] {
@@ -2335,6 +2441,9 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
                 move |axum::extract::Path((id, action)): axum::extract::Path<(String, String)>| {
                     let recorded = recorded.clone();
                     async move {
+                        if id == "missing" {
+                            return axum::http::StatusCode::NOT_FOUND;
+                        }
                         recorded.lock().unwrap().push((id, action));
                         tokio::time::sleep(Duration::from_millis(350)).await;
                         axum::http::StatusCode::NO_CONTENT
@@ -2367,10 +2476,7 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         )
         .await
         .unwrap();
-    prepared.ids.push("expired".into());
-    prepared
-        .grant_deadlines_ms
-        .insert("expired".into(), chrono::Utc::now().timestamp_millis() - 1);
+    prepared.ids.push("missing".into());
     let error = runtime
         .change_state(
             platform,
@@ -2381,9 +2487,7 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         )
         .await
         .unwrap_err();
-    assert!(
-        matches!(error, StackError::PartialState(message) if message.contains("1 of 2") && message.contains("expired"))
-    );
+    assert!(matches!(error, StackError::PartialState(message) if message.contains("1 of 2")));
     assert_eq!(
         *calls.lock().unwrap(),
         [
@@ -2392,4 +2496,54 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         ]
     );
     daemon.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let original = stack.platform_id.unwrap();
+    let destination = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
+        .bind(destination).bind(destination.to_string()).bind(original).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO workloadsecurityoverrides(id,stackid,platformid,settings) VALUES($1,$1,$2,$3)",
+    )
+    .bind(stack.id)
+    .bind(original)
+    .bind(json!({"protections":{"HostDevices":"Off"}}))
+    .execute(&pool)
+    .await
+    .unwrap();
+    for platform in [destination, original] {
+        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+        store
+            .update(
+                actor,
+                true,
+                stack.id,
+                current.row_version,
+                &UpdateStack {
+                    name: None,
+                    description: None,
+                    platform_id: Some(platform),
+                    stack_source: None,
+                    spec: None,
+                    drift_policy: None,
+                    row_version: Some(current.row_version),
+                },
+                &spec("nginx:alpine", None),
+            )
+            .await
+            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM workloadsecurityoverrides WHERE id=$1")
+                .bind(stack.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+    let reasons:Vec<String>=sqlx::query_scalar("SELECT info::jsonb->>'reason' FROM activityevents WHERE resourceid=$1 AND eventtype='StackSecurityOverridesChanged'").bind(stack.id).fetch_all(&pool).await.unwrap();
+    assert_eq!(reasons, [format!("Moved to Platform {destination}.")]);
 }

@@ -1,9 +1,9 @@
-import { screen, within } from '@testing-library/react';
+import { screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
-import { LimitExceptions } from './limit-exceptions';
+import { WorkloadOverridesSection } from './workload-overrides';
 import {
   PlatformSecurityCount,
   PlatformSecurityTab,
@@ -13,7 +13,7 @@ import {
 
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
 
-it('shows only effective allowances to a workload reader and checks the edited limit against them', async () => {
+it('shows the effective ceiling to a workload reader and checks the edited limit against them', async () => {
   const platformId = '019fffff-0000-7000-8000-000000000001';
   const resourceId = '019fffff-0000-7000-8000-000000000002';
   const mib = 1024 * 1024;
@@ -22,11 +22,9 @@ it('shows only effective allowances to a workload reader and checks the edited l
     http.get('http://localhost/api/v1/platforms/:id/security', platformRead),
     http.get('http://localhost/api/v1/platforms/:id/security/workloads/Deployment/:resourceId', () =>
       HttpResponse.json({
-        policy: { mode: 'Enforced', restrictLimits: true, protections: [], maxMemoryBytes: 64 * mib },
-        exceptions: [
-          { id: 'active', metric: 'Memory', maximum: 128 * mib },
-          { id: 'expired', metric: 'Memory', maximum: 512 * mib, expiresAt: '2020-01-01T00:00:00Z' },
-        ],
+        policy: { mode: 'Enforced', restrictLimits: true, protections: [], maxMemoryBytes: 128 * mib },
+        platform: { mode: 'Enforced', restrictLimits: true, protections: [], maxMemoryBytes: 64 * mib },
+        overrides: { memory: { state: 'On', maximum: 128 * mib } },
       }),
     ),
   );
@@ -40,7 +38,8 @@ it('shows only effective allowances to a workload reader and checks the edited l
   );
   const { rerender } = renderCitadel(summary(256));
   expect(await screen.findByText('Memory limit: choose a finite value of 128 MiB or less.')).toBeInTheDocument();
-  expect(screen.queryByText(/^Platform protections/)).toBeNull();
+  expect(screen.getByText('Platform protections · Enforced')).toBeInTheDocument();
+  expect(screen.getByText(/Memory override · 128 MiB · Platform 64 MiB/)).toBeInTheDocument();
   rerender(summary(128));
   expect(screen.queryByText(/choose a finite value/i)).toBeNull();
   expect(platformRead).not.toHaveBeenCalled();
@@ -66,7 +65,13 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
           maxMemoryBytes: 512 * 1048576,
           protections: [PlatformProtection.Privileged, PlatformProtection.HostStorage],
         },
-        exceptions: [{ id: 'grant', metric: 'Memory', maximum: 1024 * 1048576, service: 'web' }],
+        platform: {
+          mode: 'Enforced',
+          protections: [PlatformProtection.HostDevices],
+          restrictLimits: true,
+          maxMemoryBytes: 256 * 1048576,
+        },
+        overrides: { protections: { HostDevices: 'Off' }, memory: { state: 'On', maximum: 512 * 1048576 } },
       }),
     ),
   );
@@ -80,14 +85,14 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
   await user.hover(trigger);
   const card = await screen.findByRole('dialog', { name: 'Platform protections' });
   expect(within(card).getByText('Enforced')).toHaveClass('text-status-success');
-  expect(within(card).getByRole('status')).toHaveTextContent('2 protections active · 1 approved exception');
+  expect(within(card).getByRole('status')).toHaveTextContent('2 protections active');
   expect(within(card).getByText('Blocks operations that violate a protection.')).toBeVisible();
   const section = (name: string) => within(within(card).getByRole('region', { name })).getAllByRole('listitem');
-  expect(section('Host access')).toHaveLength(1);
+  expect(section('Host access')).toHaveLength(2);
   expect(section('Container privileges')[0]).toHaveTextContent('Block privileged execution');
   expect(section('Resource limits')[0]).toHaveTextContent('Memory512 MiB per container');
-  expect(section('Approved exceptions')[0]).toHaveTextContent('Memory up to 1024 MiB');
-  expect(section('Approved exceptions')[0]).toHaveTextContent('Service web');
+  expect(within(card).getByText('Memory override · 512 MiB · Platform 256 MiB')).toBeVisible();
+  expect(within(card).getByText('Override Off · Platform On')).toBeVisible();
 });
 
 it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections in %s mode', async (mode) => {
@@ -100,7 +105,7 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
           protections: [PlatformProtection.Privileged],
           maxMemoryBytes: 64 * 1048576,
         },
-        exceptions: [],
+        overrides: {},
       }),
     ),
   );
@@ -126,7 +131,7 @@ it('shows HTTP failure details and removes cached security settings when access 
     http.get(security, () =>
       HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Evaluate', protections: [] } }),
     ),
-    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.get(security + '/findings', () => HttpResponse.json({ detail: unavailable }, { status: 503 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
@@ -134,11 +139,11 @@ it('shows HTTP failure details and removes cached security settings when access 
     <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
   );
   expect(await screen.findByText(unavailable)).toBeVisible();
-  expect(await screen.findByRole('button', { name: 'Add exception' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Add override' })).toBeVisible();
   server.use(http.get(security, () => HttpResponse.json({ type: 'forbidden' }, { status: 403 })));
   await queryClient.invalidateQueries({ queryKey: ['getPlatformSecurity', { id: 'docker-1' }] });
   expect(await screen.findByText('You do not have permission to access this resource.')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Add exception' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add override' })).toBeNull();
 });
 
 it('displays every protection and keeps edits in a discardable draft', async () => {
@@ -152,7 +157,7 @@ it('displays every protection and keeps edits in a discardable draft', async () 
         policy: { mode: 'Enforced', restrictLimits: false, protections: ['Privileged'] },
       }),
     ),
-    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 2 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
@@ -196,7 +201,7 @@ it("limits resource ceilings to Docker's minimums and the standalone host's capa
     http.get(security, () =>
       HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Enforced', protections: [] } }),
     ),
-    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
@@ -244,7 +249,7 @@ it.each([
     http.get(security, () =>
       HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Enforced', protections: [] } }),
     ),
-    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
@@ -269,7 +274,7 @@ it('keeps a saved out-of-range ceiling editable so the policy can be disabled', 
       saved(body);
       return HttpResponse.json({ revision: 2, canManage: true, policy: body.policy });
     }),
-    http.get(security + '/exceptions', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
@@ -329,51 +334,59 @@ it('shows stale package data for a disconnected Swarm node', async () => {
   expect(screen.queryByText('Up to date')).toBeNull();
 });
 
-it('lists active workloads and manages the selected workload inside a dialog', async () => {
+it.each([true, false])('edits or resets a pinned workload rule according to Team access (%s)', async (canEdit) => {
   const security = 'http://localhost/api/v1/platforms/:id/security';
-  let revoked = false;
-  const grant = {
-    id: 'grant',
-    metric: 'HostNetwork',
-    access: 'Host networking',
-    reason: 'LAN discovery',
-    createdAt: new Date().toISOString(),
-    creator: 'admin',
-  };
-  const listRead = vi.fn(() =>
-    HttpResponse.json({
-      items: revoked
-        ? []
-        : [
-            { kind: 'Deployment', id: 'workload', name: 'Discovery' },
-            { kind: 'Stack', id: 'old', name: 'Expired stack', expiresAt: '2020-01-01T00:00:00Z' },
-          ],
-    }),
-  );
-  const detailRead = vi.fn(() =>
-    HttpResponse.json({ revision: 2, canDelegate: false, items: revoked ? [] : [grant], requests: [] }),
-  );
+  const base = { mode: 'Evaluate', protections: ['EngineControlMount'], restrictLimits: false };
+  const lastWrite = vi.fn();
   server.use(
-    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
-    http.get(security + '/exceptions', listRead),
-    http.get(security + '/workloads/Deployment/workload/exceptions', detailRead),
-    http.delete(security + '/workloads/Deployment/workload/exceptions/grant', () => {
-      revoked = true;
-      return new HttpResponse(null, { status: 204 });
+    http.get(security + '/overrides', () =>
+      HttpResponse.json({ canEdit, items: [{ kind: 'Stack', id: 'w', name: 'Discovery', count: 1 }] }),
+    ),
+    http.get(security + '/workloads/Stack/w/overrides', () =>
+      HttpResponse.json({
+        revision: 2,
+        canEdit,
+        canReset: true,
+        platform: base,
+        policy: { ...base, protections: [...base.protections, 'HostDevices'] },
+        overrides: { protections: { HostDevices: 'On' } },
+      }),
+    ),
+    http.put(security + '/workloads/Stack/w/overrides', async ({ request }) => {
+      lastWrite(await request.json());
+      return HttpResponse.json({ detail: 'Policy changed' }, { status: 409 });
     }),
   );
-  const { user } = renderCitadel(<LimitExceptions platformId="p1" swarm={false} />);
-  const edit = await screen.findByRole('button', { name: 'Edit exceptions for Discovery' });
-  expect(detailRead).not.toHaveBeenCalled();
-  expect(screen.queryByText('Expired stack')).toBeNull();
-  expect(screen.queryByText('Exception type')).toBeNull();
-  await user.click(edit);
+  const { user } = renderCitadel(<WorkloadOverridesSection platformId="p" swarm={false} />);
+  await user.click(await screen.findByRole('button', { name: 'Edit overrides for Discovery' }));
   const dialog = within(screen.getByRole('dialog'));
-  expect(await dialog.findByRole('listitem')).toHaveTextContent('Host networking');
-  await user.click(dialog.getByRole('button', { name: 'Revoke' }));
-  expect(await dialog.findByText('No exceptions for this workload.')).toBeVisible();
-  await user.click(dialog.getByRole('button', { name: 'Done' }));
-  expect(await screen.findByText('No workloads have active exceptions.')).toBeVisible();
+  const group = within(await dialog.findByRole('radiogroup', { name: 'Block host devices' }));
+  expect(dialog.getByText('Locked')).toBeVisible();
+  expect(dialog.getByText(/including any added later/)).toBeVisible();
+  expect(group.getByRole('radio', { name: 'On' })).toBeChecked();
+  const save = dialog.getByRole('button', { name: 'Save overrides' });
+  expect(save).toBeDisabled();
+  if (canEdit) {
+    group.getByRole('radio', { name: 'On' }).focus();
+    await user.keyboard('{ArrowRight>}');
+    await waitFor(() => expect(group.getByRole('radio', { name: 'Off' })).toHaveFocus());
+    await user.keyboard('{/ArrowRight}');
+    expect(group.getByRole('radio', { name: 'Off' })).toBeChecked();
+  } else {
+    expect(group.queryByRole('radio', { name: 'Off' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Reset all to inherited' }));
+  }
+  expect(save).toBeDisabled();
+  expect(lastWrite).not.toHaveBeenCalled();
+  await user.type(dialog.getByLabelText('Reason (required)'), 'Needs a host device');
+  await user.click(save);
+  expect(await dialog.findByRole('button', { name: 'Reload current policy' })).toBeVisible();
+  expect(lastWrite).toHaveBeenCalledWith({
+    revision: 2,
+    reason: 'Needs a host device',
+    overrides: canEdit ? { protections: { HostDevices: 'Off' } } : {},
+  });
+  expect(dialog.getByLabelText('Reason (required)')).toHaveValue('Needs a host device');
 });
 
 it('counts workloads with policy findings for the Security tab', async () => {
@@ -453,6 +466,56 @@ it('shows which policy was checked and labels capped results', async () => {
   expect(workload.parentElement?.querySelector('svg.lucide-layers')).not.toBeNull();
   const guide = screen.getByRole('link', { name: /Platform security guide/ });
   expect(guide).not.toHaveClass('text-primary');
+});
+
+it('lists workload findings and failed verifications while counting clean checks in coverage', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  const row = { resourceType: 'Deployment', state: 'Current', findings: [] };
+  server.use(
+    http.get(security, () =>
+      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.get(security + '/findings', () =>
+      HttpResponse.json({
+        items: [
+          {
+            resourceId: 'operation',
+            resourceType: 'Deployment',
+            name: 'Operation rejected',
+            revision: 1,
+            evaluatedAt: '2026-12-01T10:00:00Z',
+            reasons: ['Proposed configuration violated the policy.'],
+          },
+        ],
+        runtime: {
+          total: 5,
+          drafts: 0,
+          complete: 3,
+          deviations: 1,
+          items: [
+            { ...row, resourceId: 'runtime', name: 'Runtime finding', findings: ['A protection was disabled.'] },
+            { ...row, resourceId: 'operation', name: 'Operation rejected' },
+            { ...row, resourceId: 'clean', name: 'Clean workload' },
+            { ...row, resourceId: 'pending', name: 'Pending workload', state: 'Pending' },
+            { ...row, resourceId: 'unverified', name: 'Failed check', state: 'Unverified' },
+          ],
+        },
+      }),
+    ),
+  );
+  const { user } = renderCitadel(
+    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
+  );
+  expect(await screen.findByText('Checked 3 of 5 deployed managed workloads.')).toBeVisible();
+  expect(screen.getByText('1 with current deviations · 2 awaiting verification')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Runtime finding' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Failed check' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Clean workload' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Pending workload' })).toBeNull();
+  expect(screen.queryByText('No deviations')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Policy findings for Operation rejected' }));
+  expect(screen.getByText('Proposed configuration violated the policy.')).toBeVisible();
 });
 
 it('queues a runtime check on request and disables Run now while the platform is checking', async () => {

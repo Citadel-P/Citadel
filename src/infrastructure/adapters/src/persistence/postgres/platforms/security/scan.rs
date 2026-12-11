@@ -1,6 +1,6 @@
 use super::*;
 use chrono::Utc;
-use citadel_platforms::security::{ExceptionKind, LimitAllowance, scan::*};
+use citadel_platforms::security::scan::*;
 
 impl ScanStore for PostgresPlatformSecurity {
     fn platforms(&self) -> BoxFuture<'_, Result<Vec<Uuid>, PolicyError>> {
@@ -43,7 +43,7 @@ impl ScanStore for PostgresPlatformSecurity {
             let attempt = Uuid::now_v7();
             let row=sqlx::query("UPDATE workloadsecuritychecks c SET attempt=$3,lastattemptat=now(),outcome='Running',dueat=now()+interval '1 minute'
             FROM workload_security_deadlines d,platforms p WHERE c.id=$1 AND c.platformid=$2 AND p.id=c.platformid AND d.id=c.id AND d.dueat<=now() AND c.dueat<=now()
-            RETURNING c.generation,c.continuation,c.stackid IS NOT NULL AS stack,c.swarmserviceid IS NOT NULL AS native,p.workloadpolicy,p.policyrevision,p.platformdescriptor->>'daemonId' AS daemon,p.platformdescriptor->>'$type'='DockerSwarm' AS swarm").bind(id).bind(platform).bind(attempt).fetch_optional(&mut *tx).await.map_err(storage)?;
+            RETURNING c.generation,c.continuation,c.stackid IS NOT NULL AS stack,c.swarmserviceid IS NOT NULL AS native,(SELECT settings FROM workloadsecurityoverrides WHERE platformid=c.platformid AND id=c.id) AS settings,p.workloadpolicy,p.policyrevision,p.platformdescriptor->>'daemonId' AS daemon,p.platformdescriptor->>'$type'='DockerSwarm' AS swarm").bind(id).bind(platform).bind(attempt).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(row) = row else { return Ok(None) };
             let stack: bool = row.get("stack");
             let native: bool = row.get("native");
@@ -79,24 +79,6 @@ impl ScanStore for PostgresPlatformSecurity {
                     version: r.get("version"),
                 })
                 .collect();
-            let grants=sqlx::query("SELECT metric,maximum,servicename,expiresat FROM workloadlimitexceptions WHERE platformid=$1 AND coalesce(deploymentid,stackid,swarmserviceid)=$2 AND principalid IS NULL AND revokedat IS NULL AND (expiresat IS NULL OR expiresat>now()) AND metric IN ('Memory','Cpu') ORDER BY id").bind(platform).bind(id).fetch_all(&mut *tx).await.map_err(storage)?;
-            let allowances: Vec<_> = grants
-                .into_iter()
-                .map(|r| LimitAllowance {
-                    metric: if r.get::<&str, _>("metric") == "Cpu" {
-                        ExceptionKind::Cpu
-                    } else {
-                        ExceptionKind::Memory
-                    },
-                    maximum: r.get("maximum"),
-                    service: r.get("servicename"),
-                    expires_at: r.get("expiresat"),
-                    host_request: None,
-                })
-                .collect();
-            let host_approvals = sqlx::query_as("SELECT DISTINCT metric,servicename FROM workloadlimitexceptions WHERE platformid=$1 AND coalesce(deploymentid,stackid,swarmserviceid)=$2 AND revokedat IS NULL AND principalid IS NULL AND (expiresat IS NULL OR expiresat>now()) AND metric IN ('HostPath','HostNetwork','HostDevice') ORDER BY metric,servicename")
-                .bind(platform).bind(id).fetch_all(&mut *tx).await.map_err(storage)?;
-            let expires = allowances.iter().filter_map(|a| a.expires_at).min();
             tx.commit().await.map_err(storage)?;
             Ok(Some(ScanClaim {
                 platform,
@@ -104,15 +86,16 @@ impl ScanStore for PostgresPlatformSecurity {
                 attempt,
                 generation: row.get("generation"),
                 revision: row.get("policyrevision"),
-                policy: row.get::<Json<WorkloadPolicy>, _>("workloadpolicy").0,
+                policy: overrides::settings(&row)?.resolve(
+                    &row.try_get::<Json<WorkloadPolicy>, _>("workloadpolicy")
+                        .map_err(storage)?
+                        .0,
+                )?,
                 stack,
                 template,
                 project,
                 daemon: row.get("daemon"),
-                host_approvals,
                 targets: if stale { Vec::new() } else { targets },
-                allowances,
-                expires,
                 progress: row
                     .get::<Option<Json<ScanProgress>>, _>("continuation")
                     .map(|v| v.0)
@@ -140,22 +123,22 @@ impl ScanStore for PostgresPlatformSecurity {
             let old=sqlx::query("SELECT c.findings,c.truncated,s.name,s.kind FROM workloadsecuritychecks c JOIN platforms p ON p.id=c.platformid JOIN security_workloads s ON s.id=c.id AND s.platformid=p.id WHERE c.id=$1 AND c.attempt=$2 AND c.generation=$3 AND p.policyrevision=$4 AND p.status='Online' AND NOT coalesce(s.busy,false) FOR UPDATE OF c")
             .bind(w.id).bind(w.attempt).bind(w.generation).bind(w.revision).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(old) = old else { return Ok(()) };
-            let stale = w.expires.is_some_and(|t| t <= Utc::now())
-                || w.progress
-                    .oldest
-                    .is_some_and(|t| t + chrono::Duration::minutes(30) <= Utc::now());
+            let stale = w
+                .progress
+                .oldest
+                .is_some_and(|t| t + chrono::Duration::minutes(30) <= Utc::now());
             let outcome = if stale { "Pending" } else { outcome };
             let complete = outcome == "Complete";
             let continuing = outcome == "Continuing";
             let reasons: Vec<_> = w.progress.reasons.iter().cloned().collect();
-            sqlx::query("UPDATE workloadsecuritychecks SET attempt=NULL,outcome=$2,attemptissue=$14,manual=manual AND $3,continuation=$4,
+            sqlx::query("UPDATE workloadsecuritychecks SET attempt=NULL,outcome=$2,attemptissue=$12,manual=manual AND $3,continuation=$4,
             failures=CASE WHEN $2='Unverified' THEN least(failures+1,4) ELSE 0 END,
-            dueat=least(now()+ CASE WHEN $2='Complete' THEN interval '15 minutes' WHEN $2 IN ('Pending','Continuing') THEN interval '3 seconds' ELSE make_interval(mins=>(ARRAY[1,2,5,15])[least(failures+1,4)]) END,$9),
+            dueat=now()+ CASE WHEN $2='Complete' THEN interval '15 minutes' WHEN $2 IN ('Pending','Continuing') THEN interval '3 seconds' ELSE make_interval(mins=>(ARRAY[1,2,5,15])[least(failures+1,4)]) END,
             acknowledged=CASE WHEN $5 THEN generation ELSE acknowledged END,
             observedat=CASE WHEN $5 THEN $6 ELSE observedat END,completedat=CASE WHEN $5 THEN now() ELSE completedat END,
             revision=CASE WHEN $5 THEN $7 ELSE revision END,findings=CASE WHEN $5 THEN $8 ELSE findings END,
-            validuntil=CASE WHEN $5 THEN least($6::timestamptz+interval '30 minutes',$9) ELSE validuntil END,
-            truncated=CASE WHEN $5 THEN $10 ELSE truncated END,bindinghash=CASE WHEN $5 THEN $11 ELSE bindinghash END,securityhash=CASE WHEN $5 THEN $12 ELSE securityhash END,raisedlimits=CASE WHEN $5 THEN $13 ELSE raisedlimits END WHERE id=$1").bind(w.id).bind(outcome).bind(continuing).bind(continuing.then_some(Json(&w.progress))).bind(complete).bind(w.progress.oldest).bind(w.revision).bind(&reasons).bind(w.expires.filter(|t|*t>Utc::now())).bind(w.progress.truncated).bind(&w.progress.membership).bind(&w.progress.fingerprint).bind(w.progress.raised_limits).bind(w.progress.issue.as_deref().filter(|_| outcome == "Unverified")).execute(&mut *tx).await.map_err(storage)?;
+            validuntil=CASE WHEN $5 THEN $6::timestamptz+interval '30 minutes' ELSE validuntil END,
+            truncated=CASE WHEN $5 THEN $9 ELSE truncated END,bindinghash=CASE WHEN $5 THEN $10 ELSE bindinghash END,securityhash=CASE WHEN $5 THEN $11 ELSE securityhash END WHERE id=$1").bind(w.id).bind(outcome).bind(continuing).bind(continuing.then_some(Json(&w.progress))).bind(complete).bind(w.progress.oldest).bind(w.revision).bind(&reasons).bind(w.progress.truncated).bind(&w.progress.membership).bind(&w.progress.fingerprint).bind(w.progress.issue.as_deref().filter(|_| outcome == "Unverified")).execute(&mut *tx).await.map_err(storage)?;
             if complete
                 && (old.get::<Vec<String>, _>("findings") != reasons
                     || old.get::<bool, _>("truncated") != w.progress.truncated)
@@ -325,7 +308,6 @@ pub(super) async fn summary(
                     name: row.get("name"),
                     template: row.get::<Option<bool>, _>("template").unwrap_or(false),
                     state: row.get("state"),
-                    raised_limits: row.get::<Option<bool>, _>("raisedlimits").unwrap_or(false),
                     revision: row.get("revision"),
                     observed_at: row.get("observedat"),
                     last_attempt_at: row.get("lastattemptat"),

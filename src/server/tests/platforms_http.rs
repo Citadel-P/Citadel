@@ -494,6 +494,10 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_for_cluster(cluster: String) -> Fixture {
+    fixture_with_license(cluster, true).await
+}
+
+async fn fixture_with_license(cluster: String, team: bool) -> Fixture {
     let guard = TEST_LOCK
         .get_or_init(|| Arc::new(Mutex::new(())))
         .clone()
@@ -540,7 +544,7 @@ async fn fixture_for_cluster(cluster: String) -> Fixture {
             JwtSessionTokenCodec::new(&[7_u8; 32], "fixture".into(), "fixture".into()).unwrap(),
         ),
         Arc::new(OpaqueServiceAccountTokenCodec),
-        Arc::new(StaticEntitlementService::new(true)),
+        Arc::new(StaticEntitlementService::new(team)),
         Arc::new(SystemClock),
         Arc::new(NoopServiceAccountLastUsedTracker),
         Duration::minutes(15),
@@ -651,7 +655,7 @@ async fn fixture_for_cluster(cluster: String) -> Fixture {
                 pool.clone(),
             ),
         ),
-        entitlements: Arc::new(StaticEntitlementService::new(true)),
+        entitlements: Arc::new(StaticEntitlementService::new(team)),
         platforms: platform_state.clone(),
     };
     let app = platforms_http::router(platform_state).merge(

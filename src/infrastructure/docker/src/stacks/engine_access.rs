@@ -135,7 +135,6 @@ fn check_rendered_ownership(
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
-    source_paths: &[std::path::PathBuf],
     ownership: Option<&serde_json::Value>,
     args: Vec<String>,
     directory: &Path,
@@ -197,43 +196,6 @@ pub(super) async fn check_rendered(
         }
         project.services.retain(|name, _| selected.contains(name));
     }
-    // Compare review fields with Compose's own unexpanded model. This covers
-    // merged and inherited definitions without guessing from secret values.
-    let literal = if mode == StackOrchestrationMode::DockerCompose
-        && runtime.admission.review_key.is_some()
-        && runtime.admission.policy.mode != citadel_platforms::security::PolicyMode::Disabled
-        && project.services.keys().any(|name| {
-            let service = &document["services"][name];
-            service["image"]
-                .as_str()
-                .is_some_and(|image| image.contains("@sha256:"))
-                && (service["network_mode"] == "host"
-                    || !service["devices"].is_null()
-                    || service["volumes"]
-                        .as_array()
-                        .is_some_and(|mounts| mounts.iter().any(|m| m["type"] == "bind")))
-        }) {
-        let config = args
-            .windows(3)
-            .position(|args| args == ["config", "--format", "json"])
-            .ok_or_else(unreadable)?;
-        let mut args = args;
-        args.insert(config + 1, "--no-interpolate".into());
-        let output = render(&runtime.docker, args, directory, environment, cancellation).await;
-        if matches!(output, Err(ProcessError::Cancelled)) {
-            return Err(StackError::Cancelled);
-        }
-        let model = output
-            .ok()
-            .filter(|output| output.succeeded() && !output.stdout_truncated)
-            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
-        match model {
-            Some(model) => Some(model),
-            None => super::source_access::literal_review_fields(source_paths).await,
-        }
-    } else {
-        None
-    };
     let names = project.services.keys().cloned().collect::<Vec<_>>();
     check_project(&project, runtime.client.endpoint())?;
     let mut referenced = BTreeMap::new();
@@ -546,23 +508,7 @@ pub(super) async fn check_rendered(
                 admission: &admission,
                 orchestration: mode,
                 image_non_root,
-                literal_service: literal
-                    .as_ref()
-                    .and_then(|config| config["services"].get(&name)),
             },
-        );
-        assessment.valid_until = assessment
-            .valid_until
-            .into_iter()
-            .chain(evaluated.valid_until)
-            .min();
-        assessment.used_exception |= evaluated.used_exception;
-        assessment.truncated |= evaluated.requests.len() > 64 - assessment.requests.len();
-        assessment.requests.extend(
-            evaluated
-                .requests
-                .into_iter()
-                .take(64 - assessment.requests.len()),
         );
         assessment.truncated |= evaluated.findings.len() > 64 - findings.len();
         findings.extend(evaluated.findings.into_iter().take(64 - findings.len()));

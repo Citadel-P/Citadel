@@ -1,11 +1,9 @@
 import { FindingReason, RuntimeFindings } from './runtime-findings';
-import { useExpiryClock } from './use-expiry-clock';
-import { LimitExceptions, exceptionLimit } from './limit-exceptions';
+import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useId, useState, type ReactNode } from 'react';
 import {
-  BadgeCheck,
   BookOpen,
   ChevronDown,
   ClipboardList,
@@ -25,7 +23,6 @@ import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityResourceType,
-  ExceptionMetric,
   PlatformPolicyMode,
   PlatformProtection,
   type PlatformSecurityView,
@@ -37,7 +34,8 @@ import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error'
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ResourceLimitInput, SecurityRuleRow } from './security-fields';
+import { limitCeilingErrors, ResourceLimitInput, SecurityRuleRow } from './security-fields';
+import { lockedProtection, protectionGroups, ruleDescriptions, rules } from './protection-rules';
 import { Switch } from '@/components/ui/switch';
 import { DescribedSelect, type DescribedOption } from '@/components/custom/described-select';
 import Loader from '@/components/ui/loader';
@@ -47,60 +45,11 @@ import { StatusPopover, type StatusAppearance } from '@/components/custom/status
 import { cn } from '@/lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
-const rules: Record<PlatformProtection, string> = {
-  Privileged: 'Block privileged execution',
-  EngineControlMount: 'Block engine-control mounts',
-  HostNamespaces: 'Isolate host namespaces',
-  HostDevices: 'Block host devices',
-  HostStorage: 'Restrict host storage',
-  AdditionalCapabilities: 'Block added Linux capabilities',
-  ConfinementOverride: 'Keep runtime confinement',
-  NoNewPrivileges: 'Require no-new-privileges',
-  NonRoot: 'Require a non-root user',
-  ReadOnlyRoot: 'Require a read-only root filesystem',
-  UnsafeSysctls: 'Restrict unsafe sysctls',
-};
-
-const ruleDescriptions: Partial<Record<PlatformProtection, string>> = {
-  EngineControlMount: 'Protects access to the Docker engine socket.',
-  HostStorage: 'Covers bind mounts and inherited mounts.',
-  HostNamespaces: 'Also covers namespaces of other containers.',
-  UnsafeSysctls: 'Allows only supported namespaced kernel settings.',
-  ConfinementOverride: 'Covers seccomp, AppArmor and SELinux overrides.',
-  NoNewPrivileges: 'Stops processes gaining privileges through setuid binaries.',
-  NonRoot: 'The user must be a numeric UID other than 0.',
-};
-
-const lockedProtection = PlatformProtection.EngineControlMount;
 const configurableRules = Object.values(PlatformProtection).filter((rule) => rule !== lockedProtection);
 const baselines = [
   { value: 'standard', label: 'Standard' },
   { value: 'strict', label: 'Strict' },
 ] as const;
-
-const protectionGroups = [
-  {
-    title: 'Host access',
-    rules: [
-      PlatformProtection.EngineControlMount,
-      PlatformProtection.HostStorage,
-      PlatformProtection.HostDevices,
-      PlatformProtection.HostNamespaces,
-      PlatformProtection.UnsafeSysctls,
-    ],
-  },
-  {
-    title: 'Container privileges',
-    rules: [
-      PlatformProtection.Privileged,
-      PlatformProtection.AdditionalCapabilities,
-      PlatformProtection.ConfinementOverride,
-      PlatformProtection.NoNewPrivileges,
-      PlatformProtection.NonRoot,
-      PlatformProtection.ReadOnlyRoot,
-    ],
-  },
-] as const satisfies readonly { title: string; rules: readonly PlatformProtection[] }[];
 
 const modeDescription: Record<PlatformPolicyMode, string> = {
   Enforced: 'Blocks operations that violate a protection.',
@@ -146,23 +95,20 @@ export function useWorkloadProtections(platformId: string | null | undefined, ki
   );
   const read = resourceId ? workload : platform;
   const policy = canShowCachedResource(read.error) ? read.data?.data?.policy : undefined;
-  const grants = resourceId && policy ? (workload.data?.data?.exceptions ?? []) : [];
-  const now = useExpiryClock(grants.map((grant) => Date.parse(grant.expiresAt ?? '')));
-  const activeGrants = grants.filter(
-    (grant) => !grant.revokedAt && (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
-  );
-  return { policy, activeGrants, isLoading: read.isLoading, error: read.error };
+  const settings = resourceId && policy ? workload.data?.data : undefined;
+  return { policy, settings, isLoading: read.isLoading, error: read.error };
 }
 
 function ProtectionDetails({
   policy,
-  activeGrants,
+  settings,
 }: {
   policy: PlatformWorkloadPolicy;
-  activeGrants: ReturnType<typeof useWorkloadProtections>['activeGrants'];
+  settings: ReturnType<typeof useWorkloadProtections>['settings'];
 }) {
-  const formatDateTime = useProfileDateTimeFormatter();
-  if (policy.mode === PlatformPolicyMode.Disabled) {
+  const disabled = policy.mode === PlatformPolicyMode.Disabled;
+  const overrides = settings?.overrides;
+  if (disabled && !Object.keys(overrides?.protections ?? {}).length && !overrides?.cpu && !overrides?.memory) {
     return <p className="text-sm">Access to engine sockets and protected Citadel storage remains restricted.</p>;
   }
   const limits = policy.restrictLimits
@@ -177,8 +123,11 @@ function ProtectionDetails({
     : [];
   return (
     <div className="space-y-4">
+      {disabled && <p className="text-sm">Workload overrides are inactive while Platform security is disabled.</p>}
       {protectionGroups.map((group) => {
-        const active = group.rules.filter((rule) => policy.protections.includes(rule));
+        const active = group.rules.filter(
+          (rule) => (!disabled && policy.protections.includes(rule)) || overrides?.protections?.[rule],
+        );
         if (!active.length) return null;
         return (
           <section key={group.title} aria-label={group.title}>
@@ -189,6 +138,12 @@ function ProtectionDetails({
                   <ShieldCheck className={cardIconClassName} aria-hidden="true" />
                   <div className="min-w-0">
                     <p className="text-sm">{rules[rule]}</p>
+                    {settings?.overrides.protections?.[rule] && (
+                      <p className="text-xs text-muted-foreground">
+                        Override {settings.overrides.protections[rule]} · Platform{' '}
+                        {settings.platform.protections.includes(rule) ? 'On' : 'Off'}
+                      </p>
+                    )}
                     {ruleDescriptions[rule] && (
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{ruleDescriptions[rule]}</p>
                     )}
@@ -199,7 +154,7 @@ function ProtectionDetails({
           </section>
         );
       })}
-      {limits.length > 0 && (
+      {!disabled && limits.length > 0 && (
         <section aria-label="Resource limits">
           <h3 className={groupHeadingClassName}>Resource limits</h3>
           <ul className={cardListClassName}>
@@ -213,36 +168,14 @@ function ProtectionDetails({
           </ul>
         </section>
       )}
-      {activeGrants.length > 0 && (
-        <section aria-label="Approved exceptions">
-          <h3 className={groupHeadingClassName}>Approved exceptions</h3>
-          <ul className={cardListClassName}>
-            {activeGrants.map((grant) => (
-              <li key={grant.id} className={cardRowClassName}>
-                <BadgeCheck className={cardIconClassName} aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="text-sm">
-                    {grant.access ??
-                      `${grant.metric === ExceptionMetric.Cpu ? 'CPU' : 'Memory'} up to ${exceptionLimit(grant)}`}
-                  </p>
-                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                    {grant.service && <span>Service {grant.service}</span>}
-                    <span>
-                      {grant.expiresAt ? (
-                        <>
-                          Expires{' '}
-                          <Timestamp value={grant.expiresAt} formatDateTime={formatDateTime} className="text-inherit" />
-                        </>
-                      ) : (
-                        'No expiry'
-                      )}
-                    </span>
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {(['cpu', 'memory'] as const).map(
+        (metric) =>
+          settings?.overrides[metric] && (
+            <p key={metric} className="text-xs">
+              {metric === 'cpu' ? 'CPU' : 'Memory'} override · {ceilingText(policy, metric)} · Platform{' '}
+              {ceilingText(settings.platform, metric)}
+            </p>
+          ),
       )}
     </div>
   );
@@ -252,10 +185,6 @@ const cardListClassName = 'divide-y rounded-lg border px-3';
 const cardRowClassName = 'flex items-start gap-2 py-2.5';
 const cardIconClassName = 'mt-0.5 size-3.5 shrink-0 text-muted-foreground';
 
-/**
- * Inline protections for a workload form. With a saved workload on its current Platform the
- * details live in the workload's tab actions, so only draft limit violations are shown here.
- */
 export function PlatformProtectionSummary({
   platformId,
   kind,
@@ -267,7 +196,7 @@ export function PlatformProtectionSummary({
   resourceId?: string;
   limits?: { cpuCores: number; memoryMiB: number };
 }) {
-  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
+  const { policy, settings, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
   if (!platformId) return null;
   const violations: string[] = [];
   if (limits && policy?.restrictLimits && policy.mode !== 'Disabled') {
@@ -276,11 +205,7 @@ export function PlatformProtectionSummary({
       ['Memory', policy.maxMemoryBytes, 1048576, 'MiB', limits.memoryMiB],
     ] as const) {
       if (!base) continue;
-      const maximum =
-        activeGrants.reduce(
-          (bound, grant) => (grant.metric === metric && !grant.service ? Math.max(bound, grant.maximum ?? 0) : bound),
-          base,
-        ) / scale;
+      const maximum = base / scale;
       if (!(value > 0 && value <= maximum))
         violations.push(metric + ' limit: choose a finite value of ' + maximum + ' ' + unit + ' or less.');
     }
@@ -294,24 +219,24 @@ export function PlatformProtectionSummary({
           ))}
         </AlertMessage>
       )}
-      {!resourceId && (
-        <details className="rounded-md border px-4 py-3 text-sm">
-          <summary className="cursor-pointer">
-            Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
-          </summary>
-          {!policy && error && <p className="mt-2">{requestErrorMessage(error)}</p>}
-          {policy && (
-            <div className="mt-3 space-y-4">
-              <ProtectionDetails policy={policy} activeGrants={activeGrants} />
+      <details className="rounded-md border px-4 py-3 text-sm">
+        <summary className="cursor-pointer">
+          Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
+        </summary>
+        {!policy && error && <p className="mt-2">{requestErrorMessage(error)}</p>}
+        {policy && (
+          <div className="mt-3 space-y-4">
+            <ProtectionDetails policy={policy} settings={settings} />
+            {!resourceId && (
               <Link
                 className="table-link inline-flex text-xs font-medium text-foreground"
                 to={'/platforms/edit/' + platformId + '#security'}>
                 View Platform protections
               </Link>
-            </div>
-          )}
-        </details>
-      )}
+            )}
+          </div>
+        )}
+      </details>
     </>
   );
 }
@@ -342,7 +267,7 @@ export function WorkloadProtectionsIndicator({
   kind: WorkloadKind;
   resourceId: string;
 }) {
-  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
+  const { policy, settings, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
   if (!platformId) return null;
   const appearance = policy
     ? modeAppearance[policy.mode]
@@ -361,13 +286,10 @@ export function WorkloadProtectionsIndicator({
               {policy.mode === PlatformPolicyMode.Disabled
                 ? 'Built-in safeguards only'
                 : protectionCount(policy.protections.length)}
-              {policy.mode !== PlatformPolicyMode.Disabled &&
-                activeGrants.length > 0 &&
-                ` · ${activeGrants.length} approved ${activeGrants.length === 1 ? 'exception' : 'exceptions'}`}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">{modeDescription[policy.mode]}</p>
           </div>
-          <ProtectionDetails policy={policy} activeGrants={activeGrants} />
+          <ProtectionDetails policy={policy} settings={settings} />
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -555,7 +477,7 @@ function Protections({
             <div className={ruleListClassName}>
               <SecurityRuleRow
                 label="Restrict resource limits"
-                description="Per-container CPU and memory ceilings. Approved exceptions can raise them."
+                description="Per-container CPU and memory ceilings. Workloads inherit these ceilings by default."
                 className="px-3 py-2.5">
                 {(id, descriptionId) => (
                   <Switch
@@ -616,44 +538,6 @@ const samePolicy = (a: PlatformWorkloadPolicy, b: PlatformWorkloadPolicy) =>
   a.protections.length === b.protections.length &&
   a.protections.every((rule) => b.protections.includes(rule));
 
-const minimumNanoCpus = 10_000_000;
-const minimumMemoryBytes = 6 * 1048576;
-
-/**
- * Docker's smallest container limits, and the host's capacity on standalone Docker.
- * Saved ceilings are not rechecked, so a policy saved before a host shrank stays editable.
- */
-function limitCeilingErrors(
-  policy: PlatformWorkloadPolicy,
-  saved: PlatformWorkloadPolicy,
-  capacity?: { cpuCores?: number; memoryBytes?: number },
-) {
-  const changed = (value: number | null | undefined, previous: number | null | undefined) =>
-    value != null && (!saved.restrictLimits || value !== previous) ? value : null;
-  const cpu = changed(policy.maxNanoCpus, saved.maxNanoCpus);
-  const memory = changed(policy.maxMemoryBytes, saved.maxMemoryBytes);
-  return {
-    missing:
-      policy.maxNanoCpus == null && policy.maxMemoryBytes == null ? 'Set a CPU or memory ceiling to save.' : undefined,
-    cpu:
-      cpu == null
-        ? undefined
-        : cpu < minimumNanoCpus
-          ? 'Use at least 0.01 cores.'
-          : capacity?.cpuCores && cpu > capacity.cpuCores * 1e9
-            ? `Use ${capacity.cpuCores} cores or less, this host's capacity.`
-            : undefined,
-    memory:
-      memory == null
-        ? undefined
-        : memory < minimumMemoryBytes
-          ? 'Use at least 6 MiB.'
-          : capacity?.memoryBytes && memory > capacity.memoryBytes
-            ? `Use ${Math.floor(capacity.memoryBytes / 1048576)} MiB or less, this host's capacity.`
-            : undefined,
-  };
-}
-
 function ProtectionGroup({
   title,
   enabled,
@@ -706,12 +590,11 @@ function PolicyFindings({
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
+  const runtimeIssues =
+    findings?.runtime?.items.filter((row) => row.findings.length > 0 || row.state === 'Unverified') ?? [];
   const operations =
     findings?.items.filter(
-      (op) =>
-        !findings.runtime?.items.some(
-          (row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType,
-        ),
+      (op) => !runtimeIssues.some((row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType),
     ) ?? [];
   const count = operations.length;
   return (
@@ -732,6 +615,7 @@ function PolicyFindings({
       {findings?.runtime && (
         <RuntimeFindings
           runtime={findings.runtime}
+          issues={runtimeIssues}
           operations={findings.items}
           platformId={platform.id}
           canCheck={canCheck && mode != null}
@@ -871,6 +755,9 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
         : 'Not reported';
   const recordedAt = descriptor && descriptor.$type !== 'Kubernetes' ? descriptor.securityObservedAt : undefined;
   const swarm = descriptor?.$type === 'DockerSwarm';
+  const capacity = swarm
+    ? undefined
+    : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined };
   return (
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -891,13 +778,16 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                 platformId={platform.id}
                 settings={settings}
                 swarm={swarm}
-                capacity={
-                  swarm
-                    ? undefined
-                    : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined }
-                }
+                capacity={capacity}
               />
-              {settings.canManage && <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />}
+              {settings.canManage && (
+                <WorkloadOverridesSection
+                  capacity={capacity}
+                  key={platform.id}
+                  platformId={platform.id}
+                  swarm={swarm}
+                />
+              )}
             </>
           ) : (
             <AlertMessage title="Platform protections unavailable" type="error">

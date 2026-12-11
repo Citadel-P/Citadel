@@ -567,71 +567,6 @@ test ! -f "$root/fail"
 }
 
 #[tokio::test]
-async fn compose_rechecks_only_required_grants_after_shutdown() {
-    use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode};
-    for (granted_service, is_git) in [("db", false), ("web", false), ("web", true)] {
-        let fixture = Fixture::new(
-            r#"
-root=$(dirname "$0")
-case " $* " in
-  *' config --no-interpolate --format json '*|*' config --format json '*) cat "$root/rendered";;
-  *' rm --stop --force '*) touch "$root/remove"; sleep 4;;
-  *' up '*) touch "$root/up";;
-esac
-"#,
-        );
-        let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
-        runtime.destroy_before_deploy = true;
-        runtime.admission.policy.mode = PolicyMode::Enforced;
-        runtime.admission.review_key = Some(uuid::Uuid::now_v7());
-        let image = format!("example@sha256:{}", "a".repeat(64));
-        let mut service = serde_json::json!({"image": image, "labels": {}, "network_mode":"host", "cgroup":"private", "security_opt":["no-new-privileges:true"]});
-        let mut request = runtime
-            .admission
-            .host_request(
-                ExceptionKind::HostNetwork,
-                Some(granted_service),
-                "Host networking",
-                &image,
-                &service,
-                false,
-            )
-            .unwrap();
-        request.checked_definition = Some("a".repeat(64));
-        request.checked_commit = is_git.then(|| "b".repeat(40));
-        runtime.admission.allowances = vec![LimitAllowance {
-            metric: ExceptionKind::HostNetwork,
-            maximum: None,
-            service: Some(granted_service.into()),
-            expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(3)),
-            host_request: Some(request),
-        }];
-        if granted_service != "web" {
-            service.as_object_mut().unwrap().remove("network_mode");
-        }
-        let rendered = serde_json::json!({"services":{"web":service}});
-        std::fs::write(fixture.0.join("rendered"), rendered.to_string()).unwrap();
-        let result = runtime
-            .apply(
-                &stack_source(),
-                &["LOG_LEVEL=2".into()],
-                None,
-                &CancellationToken::new(),
-                None,
-            )
-            .await;
-        assert!(fixture.0.join("remove").exists(), "{result:?}");
-        if granted_service == "web" {
-            assert!(result.unwrap_err().to_string().contains("expired"));
-            assert!(!fixture.0.join("up").exists());
-        } else {
-            assert_eq!(result.unwrap().status, StackReleaseStatus::Healthy);
-            assert!(fixture.0.join("up").exists());
-        }
-    }
-}
-
-#[tokio::test]
 async fn failed_swarm_conversion_restores_compose_without_removing_volumes() {
     let fixture = Fixture::new(
         r#"
@@ -957,123 +892,6 @@ async fn init_steps_are_rejected_before_full_or_scoped_apply() {
 
 #[tokio::test]
 #[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
-async fn compose_literal_host_review_survives_sibling_schema_interpolation() {
-    use citadel_platforms::security::{LimitAllowance, PolicyMode};
-    let fixture = Fixture::new(
-        r#"case " $* " in *' config '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
-    );
-    let mut source = stack_source();
-    let image = format!("example@sha256:{}", "a".repeat(64));
-    let manifest = format!(
-        "services:\n  web:\n    image: {image}\n    network_mode: host\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n  db:\n    image: example\n    pull_policy: \"${{PULL_POLICY}}\"\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n"
-    );
-    source.files[0].content = manifest.into_bytes();
-    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
-    runtime.admission.review_key = Some(uuid::Uuid::now_v7());
-    let env = vec!["PULL_POLICY=always".into()];
-    for scoped in [false, true] {
-        runtime.service_names = if scoped { vec!["web".into()] } else { vec![] };
-        runtime.admission.policy.mode = PolicyMode::Evaluate;
-        runtime.admission.allowances.clear();
-        let checked = runtime
-            .apply(&source, &env, None, &CancellationToken::new(), None)
-            .await
-            .unwrap();
-        let request = checked
-            .messages
-            .into_iter()
-            .find_map(|m| m.host_request)
-            .expect("literal web service should be reviewable");
-        assert_eq!(request.service.as_deref(), Some("web"));
-        runtime.admission.allowances.push(LimitAllowance {
-            metric: request.metric,
-            maximum: None,
-            service: request.service.clone(),
-            expires_at: None,
-            host_request: Some(request),
-        });
-        runtime.admission.policy.mode = PolicyMode::Enforced;
-        let granted = runtime
-            .apply(&source, &env, None, &CancellationToken::new(), None)
-            .await
-            .unwrap();
-        assert_eq!(
-            granted.status,
-            StackReleaseStatus::Healthy,
-            "{:?}",
-            granted.messages
-        );
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
-async fn compose_bind_review_requires_a_literal_mode() {
-    let fixture =
-        Fixture::new(r#"case " $* " in *' config '*) exec docker "$@";; *) exit 0;; esac"#);
-    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
-    use axum::{Json, Router, routing::get};
-    use serde_json::json;
-    let host = fixture.0.join("host");
-    std::fs::create_dir_all(host.join("srv/example")).unwrap();
-    let socket = fixture.0.join("daemon.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let daemon = Router::new()
-        .route(
-            "/version",
-            get(|| async { Json(json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})) }),
-        )
-        .route(
-            "/v1.49/info",
-            get(|| async { Json(json!({"DockerRootDir":"/var/lib/docker"})) }),
-        )
-        .route("/v1.49/containers/json", get(|| async { Json(json!([])) }));
-    let server = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
-    runtime.client = citadel_docker::client::DockerClient::with_endpoint(
-        DockerEndpoint::Unix(socket),
-        Duration::from_secs(2),
-        &host,
-    )
-    .unwrap();
-    runtime.admission.review_key = Some(uuid::Uuid::now_v7());
-    runtime.admission.storage.use_host_binds = true;
-    let image = format!("example@sha256:{}", "a".repeat(64));
-    let env = vec!["BIND_MODE=false".into(), "PULL_POLICY=always".into()];
-    for sibling_policy in ["always", "${PULL_POLICY}"] {
-        for (mode, expected) in [
-            ("true", Some("read-only")),
-            ("\"true\"", Some("read-only")),
-            ("false", Some("read-write")),
-            ("\"false\"", Some("read-write")),
-            ("\"${BIND_MODE}\"", None),
-        ] {
-            let mut source = stack_source();
-            source.files[0].content = format!("services:\n  web:\n    image: {image}\n    volumes:\n      - type: bind\n        source: /srv/example\n        target: /data\n        read_only: {mode}\n  db:\n    image: example\n    pull_policy: {sibling_policy}\n").into_bytes();
-            let result = runtime
-                .apply(&source, &env, None, &CancellationToken::new(), None)
-                .await
-                .unwrap();
-            let access = result
-                .messages
-                .into_iter()
-                .filter_map(|m| m.host_request)
-                .map(|r| r.access)
-                .collect::<Vec<_>>();
-            assert_eq!(
-                access,
-                expected
-                    .into_iter()
-                    .map(|m| format!("/srv/example → /data ({m})"))
-                    .collect::<Vec<_>>(),
-                "{sibling_policy}, {mode}"
-            );
-        }
-    }
-    server.abort();
-}
-
-#[tokio::test]
-#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
 async fn compose_preflight_checks_interpolated_profile_service_in_an_override() {
     let fixture = Fixture::new(
         r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
@@ -1147,7 +965,7 @@ async fn compose_preflight_checks_interpolated_profile_service_in_an_override() 
 #[tokio::test]
 async fn swarm_stack_limit_support_follows_each_services_placement() {
     use axum::{Json, Router, routing::get};
-    use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode, WorkloadPolicy};
+    use citadel_platforms::security::{PolicyMode, WorkloadPolicy};
     use serde_json::json;
     use std::sync::{
         Arc,
@@ -1196,17 +1014,9 @@ async fn swarm_stack_limit_support_follows_each_services_placement() {
     runtime.admission.policy = WorkloadPolicy {
         mode: PolicyMode::Enforced,
         restrict_limits: true,
-        max_memory_bytes: Some(32 << 20),
+        max_memory_bytes: Some(64 << 20),
         ..WorkloadPolicy::for_new_platform(true)
     };
-    runtime.admission.allowances.push(LimitAllowance {
-        metric: ExceptionKind::Memory,
-        maximum: Some(64 << 20),
-        host_request: None,
-        service: Some("b_manager".into()),
-        expires_at: None,
-    });
-
     let result = runtime
         .apply(&stack_source(), &[], None, &CancellationToken::new(), None)
         .await

@@ -251,7 +251,7 @@ describe('Stack subheader', () => {
               result: {
                 message: 'Stack deployment completed.',
                 warnings: ['web — Set a memory ceiling.'],
-                notices: ['An approved workload exception was used.'],
+                notices: ['Citadel will leave no-new-privileges unchanged.'],
               },
             },
           },
@@ -261,7 +261,7 @@ describe('Stack subheader', () => {
     expect(screen.getByText('Last operation warning')).toBeVisible();
     const detail = screen.getByText(/Stack deployment completed\./);
     expect(detail).toHaveTextContent('web — Set a memory ceiling.');
-    expect(detail).not.toHaveTextContent('An approved workload exception was used.');
+    expect(detail).not.toHaveTextContent('Citadel will leave no-new-privileges unchanged.');
   });
 
   it.each(['StackDegraded', 'StackDriftDetected'] as const)('clears a %s warning when runtime recovers', (type) => {

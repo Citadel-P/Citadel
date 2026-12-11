@@ -1,5 +1,5 @@
 //! Periodic read-only checks share the resource scheduler and its cancellation scope.
-use super::{LimitAllowance, PolicyError, WorkloadAdmission, WorkloadPolicy};
+use super::{PolicyError, WorkloadPolicy};
 use crate::{RuntimeCapabilityError, RuntimeErrorKind};
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, future::BoxFuture, stream};
@@ -19,7 +19,6 @@ pub struct ScanTarget {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct ScanProgress {
-    pub raised_limits: bool,
     pub membership: String,
     pub fingerprint: String,
     pub context: Option<String>,
@@ -72,11 +71,8 @@ pub struct ScanClaim {
     pub generation: i64,
     pub revision: i64,
     pub policy: WorkloadPolicy,
-    pub allowances: Vec<LimitAllowance>,
-    pub expires: Option<DateTime<Utc>>,
     pub project: Option<String>,
     pub daemon: Option<String>,
-    pub host_approvals: Vec<(String, Option<String>)>,
     pub stack: bool,
     pub template: bool,
     pub targets: Vec<ScanTarget>,
@@ -215,15 +211,8 @@ async fn check_workload(
     }
     use sha2::{Digest, Sha256};
     let membership = Sha256::digest(
-        serde_json::to_vec(&(
-            &w.targets,
-            &w.project,
-            w.generation,
-            w.revision,
-            &w.allowances,
-            &w.host_approvals,
-        ))
-        .expect("serializable targets"),
+        serde_json::to_vec(&(&w.targets, &w.project, w.generation, w.revision))
+            .expect("serializable targets"),
     )
     .iter()
     .map(|b| format!("{b:02x}"))
@@ -238,16 +227,9 @@ async fn check_workload(
             ..Default::default()
         };
     }
-    let admission = WorkloadAdmission {
-        policy: w.policy.clone(),
-        allowances: w.allowances.clone(),
-        ..Default::default()
-    };
     for index in w.progress.offset..(w.progress.offset + 8).min(w.targets.len()) {
         let target = &w.targets[index];
-        let policy = admission.effective_policy(target.service.as_deref(), Utc::now());
-        w.progress.raised_limits |= policy.restrict_limits && policy != w.policy;
-        match runtime.observe(w, target, policy, cancel).await {
+        match runtime.observe(w, target, w.policy.clone(), cancel).await {
             Ok(result) => {
                 if w.progress
                     .context
@@ -270,13 +252,7 @@ async fn check_workload(
                         target.service.as_deref(),
                     );
                 }
-                let mut reasons = result.reasons;
-                if w.host_approvals.iter().any(|(metric, service)| {
-                    service == &target.service && result.host_deviations.contains(metric)
-                }) {
-                    reasons.push("Needs review — the host-access approval could not be verified against this runtime.".into());
-                }
-                for reason in reasons {
+                for reason in result.reasons {
                     let reason = match &target.service {
                         Some(s) => format!("{s} — {reason}"),
                         None => reason,
@@ -359,11 +335,8 @@ mod tests {
             generation: 1,
             revision: 0,
             policy: WorkloadPolicy::default(),
-            allowances: vec![],
-            expires: None,
             project: Some("project".into()),
             daemon: Some("host".into()),
-            host_approvals: vec![],
             stack: true,
             template: false,
             progress: ScanProgress::default(),

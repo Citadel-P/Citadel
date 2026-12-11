@@ -116,7 +116,6 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
             memory_limit: resource.memory_limit,
         });
     ApplyDeploymentRequest {
-        admission_deadline_ms: command.admission_deadline_ms,
         no_new_privileges: command.no_new_privileges,
         private_cgroup_namespace: command.private_cgroup_namespace,
         image_id: command.image_id.clone(),
@@ -154,7 +153,6 @@ where
     let mut messages = Vec::new();
     let mut retained_bytes = 0usize;
     let mut retained_findings = 0usize;
-    let mut retained_requests = 0;
     let mut failed = false;
     loop {
         let next = tokio::select! {
@@ -164,26 +162,6 @@ where
         };
         let Some(item) = next else { break };
         let item = item.map_err(normalize_status)?;
-        if let Some(raw) = item.host_request_json {
-            if item.r#type == ProtoStackApplyEventType::PolicyFinding as i32
-                && retained_requests < 64
-                && raw.len() <= 4096
-                && let Ok(request) = serde_json::from_str(&raw)
-            {
-                messages.push(citadel_stacks::StackProgressItem {
-                    service: None,
-                    policy_rule: None,
-                    host_request: Some(request),
-                    event_type: citadel_stacks::StackApplyEventType::PolicyFinding,
-                    message: None,
-                    severity: None,
-                    stack_status: None,
-                    exit_code: None,
-                });
-                retained_requests += 1;
-            }
-            continue;
-        }
         // A later successful cleanup/rollback command must not erase a
         // failed Apply. Docker acceptance and rollback are not Apply success.
         failed |= item.exit_code.is_some_and(|code| code != 0)
@@ -222,7 +200,6 @@ where
                 .as_deref()
                 .filter(|value| value.len() <= 512)
                 .and_then(|value| serde_json::from_str(value).ok()),
-            host_request: None,
             event_type,
             message: item.message,
             exit_code: item.exit_code,
@@ -232,11 +209,7 @@ where
         if let Some(progress) = progress {
             progress.send(message.clone()).await;
         }
-        if event_type == citadel_stacks::StackApplyEventType::PolicyFinding
-            || (event_type == citadel_stacks::StackApplyEventType::SystemMessage
-                && message.message.as_deref()
-                    == Some(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE))
-        {
+        if event_type == citadel_stacks::StackApplyEventType::PolicyFinding {
             // Conversion can evaluate both the Compose and the Swarm specification.
             // Keep admission evidence even when earlier command output filled the log.
             if retained_findings < 130 && cost <= 2048 {
@@ -258,37 +231,6 @@ where
 mod tests {
     use super::*;
     use citadel_contracts::citadel::stacks::v1::StackApplyResponse;
-
-    #[tokio::test]
-    async fn host_review_evidence_is_retained_without_forwarding_it_to_operator_progress() {
-        let request = citadel_platforms::security::HostRequest {
-            metric: citadel_platforms::security::ExceptionKind::HostNetwork,
-            service: Some("monitor".into()),
-            access: "Host networking".into(),
-            image: format!("example@sha256:{}", "a".repeat(64)),
-            fingerprint: "review-token".into(),
-            checked_commit: None,
-            checked_definition: None,
-        };
-        let cancellation = CancellationToken::new();
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-        let progress = citadel_stacks::StackProgress::new(sender, vec![], cancellation.clone());
-        let reply = StackApplyResponse {
-            r#type: ProtoStackApplyEventType::PolicyFinding as i32,
-            host_request_json: Some(request.evidence()),
-            ..Default::default()
-        };
-        let result = consume_stack_stream(
-            futures_util::stream::iter([Ok(reply)]),
-            &cancellation,
-            Some(&progress),
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.messages.len(), 1);
-        assert_eq!(result.messages[0].host_request.as_ref(), Some(&request));
-        assert!(receiver.try_recv().is_err());
-    }
 
     #[tokio::test]
     async fn remote_progress_arrives_before_the_remote_stream_finishes() {

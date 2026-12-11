@@ -450,3 +450,40 @@ schema_model! {
         pub max_memory_bytes: Option<i64>,
     }
 }
+
+enum_schema!(
+    RuleChoice,
+    "RuleChoice",
+    citadel_platforms::security::RuleOverride,
+    [On, Off]
+);
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(tag = "state", deny_unknown_fields)]
+pub enum CeilingChoice {
+    On { maximum: i64 },
+    Off {},
+}
+impl From<citadel_platforms::security::CeilingOverride> for CeilingChoice {
+    fn from(value: citadel_platforms::security::CeilingOverride) -> Self {
+        match value {
+            citadel_platforms::security::CeilingOverride::On { maximum } => Self::On { maximum },
+            citadel_platforms::security::CeilingOverride::Off {} => Self::Off {},
+        }
+    }
+}
+schema_model! {
+    citadel_platforms::security::WorkloadOverrides =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(deny_unknown_fields)]
+    #[schema(as=WorkloadOverrides)]
+    pub struct OverridesSchema {
+        #[serde(skip_serializing_if="BTreeMap::is_empty")]
+        #[schema(value_type=BTreeMap<String,RuleChoice>,required=false)]
+        pub protections:BTreeMap<citadel_platforms::security::Protection,citadel_platforms::security::RuleOverride>,
+        #[schema(value_type=Option<CeilingChoice>)]
+        pub cpu:Option<citadel_platforms::security::CeilingOverride>,
+        #[schema(value_type=Option<CeilingChoice>)]
+        pub memory:Option<citadel_platforms::security::CeilingOverride>,
+    }
+}

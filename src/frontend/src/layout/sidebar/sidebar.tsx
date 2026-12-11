@@ -38,13 +38,13 @@ export const Sidebar = () => {
             aria-label="Expand sidebar"
             title="Expand sidebar"
             onClick={toggleSidebar}
-            className="group/expand relative flex size-8 items-center justify-center rounded-md outline-hidden transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 dark:hover:bg-foreground/[0.06]">
+            className="group/expand relative flex size-8 items-center justify-center rounded-md outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring/50">
             <LogoIcon
               className="size-8 transition-opacity group-hover/expand:opacity-0 group-focus-visible/expand:opacity-0"
               aria-hidden="true"
             />
             <PanelLeft
-              className="absolute size-4 stroke-[1.5] text-foreground opacity-0 transition-opacity group-hover/expand:opacity-100 group-focus-visible/expand:opacity-100"
+              className="absolute size-4 text-sidebar-foreground opacity-0 transition-opacity group-hover/expand:opacity-100 group-focus-visible/expand:opacity-100"
               aria-hidden="true"
             />
           </button>
@@ -90,7 +90,7 @@ export const Sidebar = () => {
             </a>
           </SidebarMenuButton>
         ) : (
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-2xs text-muted-foreground">
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-sidebar-foreground/70">
             <a
               target="_blank"
               rel="noreferrer"

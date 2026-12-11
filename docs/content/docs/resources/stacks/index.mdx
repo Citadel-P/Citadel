@@ -103,6 +103,8 @@ Use [Deployments](/resources/deployments) for individual Standalone containers
 or [Swarm Services](/resources/swarm-services) for independently managed
 Swarm Services.
 
+A Stack override applies to every service, including services added by later Git updates. See [workload overrides](/resources/platforms/security#workload-overrides).
+
 ### Shared cgroup namespace warning
 
 On Docker Standalone, set `cgroup: private` on each Compose service named in the warning. Place it alongside `image` in the existing definition.

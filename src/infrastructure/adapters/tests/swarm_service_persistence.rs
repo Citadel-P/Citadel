@@ -395,7 +395,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .unwrap();
     store.mark_attempted(&claim).await.unwrap();
     sqlx::query("UPDATE swarmservices SET warnings=$2,targetruntimehash='target',preparedat=now()-interval '3 minutes',attemptedat=now()-interval '3 minutes' WHERE id=$1").bind(created.id)
-        .bind(serde_json::json!(["Set a memory ceiling.", citadel_platforms::security::LIMIT_EXCEPTION_NOTICE]))
+        .bind(serde_json::json!(["Set a memory ceiling.", citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE]))
         .execute(&pool).await.unwrap();
     let service = RuntimeSwarmService {
         id: "runtime-service".into(),
@@ -465,7 +465,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
     assert_eq!(
         notices,
-        serde_json::json!([citadel_platforms::security::LIMIT_EXCEPTION_NOTICE])
+        serde_json::json!([citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE])
     );
     inventory.persist(&snapshot).await.unwrap();
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();

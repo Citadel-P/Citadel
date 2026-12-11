@@ -169,14 +169,11 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Platform
         ))
         .normalized_routes(utoipa_axum::routes!(security::workload_policy))
         .normalized_routes(utoipa_axum::routes!(
-            security::exceptions::exception_workloads
+            security::overrides::override_workloads
         ))
         .normalized_routes(utoipa_axum::routes!(
-            security::exceptions::list_limit_exceptions,
-            security::exceptions::grant_limit_exception
-        ))
-        .normalized_routes(utoipa_axum::routes!(
-            security::exceptions::revoke_limit_exception
+            security::overrides::get_overrides,
+            security::overrides::replace_overrides
         ))
         .normalized_routes(utoipa_axum::routes!(security::findings))
         .normalized_routes(utoipa_axum::routes!(security::request_scan))

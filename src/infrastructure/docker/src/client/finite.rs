@@ -27,32 +27,6 @@ fn convert_list<T, R: TryFrom<T, Error = DockerError>>(
     items.into_iter().map(TryInto::try_into).collect()
 }
 
-/// A queued grant cannot be extended by a backward adjustment to the host clock.
-#[derive(Clone, Copy)]
-pub struct ContainerGrantDeadline {
-    unix_ms: i64,
-    received: tokio::time::Instant,
-    remaining: std::time::Duration,
-}
-
-impl ContainerGrantDeadline {
-    pub fn from_unix_ms(unix_ms: i64) -> Self {
-        let remaining = unix_ms
-            .saturating_sub(chrono::Utc::now().timestamp_millis())
-            .max(0);
-        Self {
-            unix_ms,
-            received: tokio::time::Instant::now(),
-            remaining: std::time::Duration::from_millis(remaining as u64),
-        }
-    }
-
-    fn expired(self) -> bool {
-        self.received.elapsed() >= self.remaining
-            || chrono::Utc::now().timestamp_millis() >= self.unix_ms
-    }
-}
-
 impl DockerClient {
     pub(super) async fn configuration(&self) -> Result<Arc<Configuration>, DockerError> {
         let version = self.negotiated_version().await?;
@@ -344,35 +318,20 @@ impl DockerClient {
         id: &str,
         action: citadel_platforms::containers::ContainerAction,
     ) -> Result<(), DockerError> {
-        self.change_container_state_before(id, action, None).await
-    }
-    pub async fn change_container_state_before(
-        &self,
-        id: &str,
-        action: citadel_platforms::containers::ContainerAction,
-        grant_deadline: Option<ContainerGrantDeadline>,
-    ) -> Result<(), DockerError> {
         use citadel_platforms::containers::ContainerAction;
         let (signal, timeout) = match action {
             ContainerAction::Stop => (Some("SIGTERM"), Some(10)),
             ContainerAction::Restart => (Some("SIGINT"), Some(5)),
             _ => (None, None),
         };
-        self.change_container_state_with_stop_options(
-            id,
-            action,
-            grant_deadline,
-            (signal, timeout),
-            None,
-        )
-        .await
+        self.change_container_state_with_stop_options(id, action, (signal, timeout), None)
+            .await
     }
 
     pub async fn change_container_state_with_stop_options(
         &self,
         id: &str,
         action: citadel_platforms::containers::ContainerAction,
-        grant_deadline: Option<ContainerGrantDeadline>,
         stop_options: (Option<&str>, Option<i32>),
         request_deadline: Option<tokio::time::Instant>,
     ) -> Result<(), DockerError> {
@@ -391,12 +350,6 @@ impl DockerClient {
         }
         let api = ContainerApiClient::new(configuration);
         let (signal, timeout) = stop_options;
-        if grant_deadline.is_some_and(ContainerGrantDeadline::expired) {
-            return Err(DockerError::Api {
-                status: reqwest::StatusCode::CONFLICT,
-                message: serde_json::json!({"message":"The workload exception expired before execution. Review the exception and retry."}).to_string(),
-            });
-        }
         let result = match action {
             Start => self.api_result(api.container_start(id, None).await).await,
             Stop => {

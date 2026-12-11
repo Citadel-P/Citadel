@@ -425,7 +425,6 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     let host = Harness::start().await;
     let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
     let r = ApplyDeploymentRequest {
-        admission_deadline_ms: None,
         no_new_privileges: true,
         private_cgroup_namespace: true,
         image_id: "redis".into(),
@@ -769,11 +768,9 @@ async fn unmanaged_swarm_service_restart_requires_adoption_before_docker_dispatc
     );
 }
 #[tokio::test]
-async fn managed_swarm_dispatch_rechecks_grant_expiry_after_network_inspection() {
+async fn managed_swarm_preparation_checks_the_resolved_memory_ceiling() {
     use citadel_contracts::citadel::swarm::v1::*;
-    use citadel_platforms::security::{
-        ExceptionKind, LimitAllowance, Protection, WorkloadAdmission,
-    };
+    use citadel_platforms::security::{Protection, WorkloadAdmission};
     async fn dispatch(
         host: &Harness,
         update: bool,
@@ -839,39 +836,11 @@ async fn managed_swarm_dispatch_rechecks_grant_expiry_after_network_inspection()
         admission.policy.protections = [Protection::HostNamespaces].into_iter().collect();
         admission.policy.restrict_limits = true;
         admission.policy.max_memory_bytes = Some(64 << 20);
-        admission.allowances.push(LimitAllowance {
-            metric: ExceptionKind::Memory,
-            maximum: Some(128 << 20),
-            service: None,
-            host_request: None,
-            expires_at: None,
-        });
-        let proposal = dispatch(&host, update, &admission, None, nonce).await;
-        assert!(proposal.prepared.is_some(), "{proposal:?}");
-        let expiry = chrono::Utc::now() + chrono::Duration::seconds(1);
-        admission.allowances[0].expires_at = Some(expiry);
-        host.state.hold_network.store(true, Ordering::SeqCst);
-        let (response, ()) = tokio::join!(
-            dispatch(&host, update, &admission, proposal.prepared, nonce + 1),
-            async {
-                tokio::time::timeout(Duration::from_secs(8), host.state.inspecting.notified())
-                    .await
-                    .unwrap();
-                tokio::time::sleep(
-                    (expiry - chrono::Utc::now()).to_std().unwrap_or_default()
-                        + Duration::from_millis(1),
-                )
-                .await;
-                host.state.resume_inspect.notify_one();
-            }
-        );
-        assert!(
-            response
-                .policy_denial
-                .as_deref()
-                .is_some_and(|reason| reason.contains("expired")),
-            "{response:?}"
-        );
+        let denied = dispatch(&host, update, &admission, None, nonce).await;
+        assert!(denied.policy_denial.is_some(), "{denied:?}");
+        admission.policy.max_memory_bytes = Some(128 << 20);
+        let allowed = dispatch(&host, update, &admission, None, nonce + 1).await;
+        assert!(allowed.prepared.is_some(), "{allowed:?}");
     }
     assert!(
         host.state

@@ -127,6 +127,10 @@ impl PostgresStackRepository {
                 policy::WriteStack::REQUIREMENT,
             )
             .await?;
+            if let Some(destination) = input.platform_id {
+                sqlx::query("SELECT id FROM platforms WHERE id=$2 OR id=(SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1) ORDER BY id FOR UPDATE")
+                    .bind(id).bind(destination).fetch_all(&mut *tx).await.map_err(storage)?;
+            }
             let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec release_spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
             ensure_idle(&row)?;
@@ -221,22 +225,21 @@ impl PostgresStackRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
-                sqlx::query("UPDATE workloadlimitexceptions SET revokedat=now() WHERE stackid=$1 AND revokedat IS NULL")
-                    .bind(id).execute(&mut *tx).await.map_err(storage)?;
+                crate::persistence::postgres::platforms::security::reset_moved_stack(
+                    &mut tx,
+                    id,
+                    old_name.clone(),
+                    old_platform,
+                    new_platform,
+                    actor,
+                )
+                .await
+                .map_err(storage)?;
                 sqlx::query("DELETE FROM workloadassessments WHERE stackid=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
-            }
-            if old_platform == new_platform && old_spec != *spec {
-                crate::persistence::postgres::platforms::security::clear_host_requests(
-                    &mut tx,
-                    citadel_primitives::ResourceType::Stack,
-                    id,
-                )
-                .await
-                .map_err(storage)?;
             }
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
@@ -393,13 +396,6 @@ impl PostgresStackRepository {
                 spec.common_mut().project_name = Some(normalize_project_name(&old_name, id));
                 sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
                     .bind(id).bind(spec.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
-                crate::persistence::postgres::platforms::security::clear_host_requests(
-                    &mut tx,
-                    citadel_primitives::ResourceType::Stack,
-                    id,
-                )
-                .await
-                .map_err(storage)?;
             }
             sqlx::query("UPDATE stacks SET name=$2,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id)

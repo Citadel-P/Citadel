@@ -707,20 +707,10 @@ impl AgentExecutionClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
-        self.change_containers_state_before(ids, action, Default::default(), cancellation)
-            .await
-    }
-    pub async fn change_containers_state_before(
-        &self,
-        ids: &[String],
-        action: AgentContainerAction,
-        grant_deadlines_ms: std::collections::HashMap<String, i64>,
-        cancellation: &CancellationToken,
-    ) -> Result<(), RuntimeCapabilityError> {
         match self {
             Self::Direct(client) => {
                 client
-                    .change_containers_state_before(ids, action, grant_deadlines_ms, cancellation)
+                    .change_containers_state(ids, action, cancellation)
                     .await
             }
             Self::Edge(session) => {
@@ -734,10 +724,7 @@ impl AgentExecutionClient {
                 unary(
                     session,
                     kind,
-                    ContainerIds {
-                        ids: ids.to_vec(),
-                        grant_deadlines_ms,
-                    },
+                    ContainerIds { ids: ids.to_vec() },
                     cancellation,
                 )
                 .await

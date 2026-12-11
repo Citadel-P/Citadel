@@ -29,7 +29,6 @@ pub use model::{
     ImagePullProgress, LifeCycleSpec, PreparedDeploymentImage, ResolvedDeploymentBinding,
     ResolvedDeploymentBindings, ResolvedDeploymentBuild, ResourceSpec, RuntimeContainerState,
     RuntimeDeploymentCommand, RuntimeDeploymentResult, StopSignal, UpdateBehavior,
-    check_deployment_admission_deadline,
 };
 pub use service::{
     DeploymentChangeNotifier, DeploymentService, DeploymentUpdateCheck,

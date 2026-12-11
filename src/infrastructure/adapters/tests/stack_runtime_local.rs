@@ -189,7 +189,7 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
         .unwrap();
     let mut replacement = fixture.claim();
     replacement.actor_id = citadel_identity::SYSTEM_ACTOR_ID;
-    sqlx::query("UPDATE workloadassessments SET findings=ARRAY['Service db: previous finding'],hostrequests=jsonb_build_array(jsonb_build_object('service','db'),jsonb_build_object('service','web')) WHERE stackid=$1")
+    sqlx::query("UPDATE workloadassessments SET findings=ARRAY['Service db: previous finding'] WHERE stackid=$1")
         .bind(fixture.stack_id).execute(&fixture.pool).await.unwrap();
     let mut scoped = replacement.clone();
     scoped.service_names = vec!["web".into()];
@@ -208,16 +208,14 @@ async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
         "{:?}",
         scoped_result.messages
     );
-    let assessment: (bool, Vec<String>, serde_json::Value) = sqlx::query_as(
-        "SELECT complete, findings, hostrequests FROM workloadassessments WHERE stackid=$1",
-    )
-    .bind(fixture.stack_id)
-    .fetch_one(&fixture.pool)
-    .await
-    .unwrap();
+    let assessment: (bool, Vec<String>) =
+        sqlx::query_as("SELECT complete, findings FROM workloadassessments WHERE stackid=$1")
+            .bind(fixture.stack_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
     assert!(!assessment.0);
     assert_eq!(assessment.1, ["Service db: previous finding"]);
-    assert_eq!(assessment.2, serde_json::json!([{"service":"db"}]));
     let captured = fixture
         .runtime
         .applied_containers(&scoped, &fixture.cancellation)

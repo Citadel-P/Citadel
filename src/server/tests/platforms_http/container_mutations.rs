@@ -288,7 +288,7 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_expiry() {
+async fn lifecycle_admission_uses_each_owners_ceiling_for_every_actor() {
     use citadel_adapters::connectors::{
         edge::EdgeTarget, routing::containers::ContainerRuntimeRouter,
     };
@@ -306,8 +306,17 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
     let owner = Uuid::now_v7();
     sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'granted',$2,$3,'Healthy','{}')")
         .bind(owner).bind(platform).bind(actor.value()).execute(&f.pool).await.unwrap();
+    let sibling = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,status,spec) VALUES($1,'sibling',$2,$3,'Healthy','{}')")
+        .bind(sibling).bind(platform).bind(actor.value()).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO workloadsecurityoverrides(id,platformid,deploymentid,settings) VALUES($1,$2,$1,jsonb_build_object('memory',jsonb_build_object('state','On','maximum',536870912)))")
+        .bind(sibling).bind(platform).execute(&f.pool).await.unwrap();
     let mut targets = Vec::new();
-    for (name, deployment) in [("granted", Some(owner)), ("unrelated", None)] {
+    for (name, deployment) in [
+        ("custom", Some(owner)),
+        ("sibling", Some(sibling)),
+        ("unmanaged", None),
+    ] {
         let id = Uuid::now_v7();
         sqlx::query("INSERT INTO containers(id,deploymentid,platformid,created,updated,dockercontainerid,dockerimageid,name,ports,state,dockernodeid) VALUES($1,$2,$3,0,0,$4,'image',$4,'[]','Exited','node-1')")
             .bind(id).bind(deployment).bind(platform).bind(name).execute(&f.pool).await.unwrap();
@@ -320,9 +329,8 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
     }
     sqlx::query(r#"UPDATE platforms SET workloadpolicy=workloadpolicy || '{"restrictLimits":true,"maxMemoryBytes":1073741824}'::jsonb WHERE id=$1"#)
         .bind(platform).execute(&f.pool).await.unwrap();
-    let grant = Uuid::now_v7();
-    sqlx::query("INSERT INTO workloadlimitexceptions(id,platformid,deploymentid,metric,maximum,principalid,reason,createdby) VALUES($1,$2,$3,'Memory',2147483648,$4,'approved',$4)")
-        .bind(grant).bind(platform).bind(owner).bind(actor.value()).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO workloadsecurityoverrides(id,platformid,deploymentid,settings) VALUES($1,$2,$1,jsonb_build_object('memory',jsonb_build_object('state','On','maximum',2147483648)))")
+        .bind(owner).bind(platform).execute(&f.pool).await.unwrap();
     let (session, mut commands) = f
         .edge
         .register(EdgeTarget::node(platform, "node-1".into()), Uuid::now_v7())
@@ -338,12 +346,13 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
         (ContainerAction::Start, actor, true),
         (ContainerAction::Restart, actor, true),
         (ContainerAction::Unpause, actor, true),
-        (ContainerAction::Restart, ActorId::new(f.actor_id), false),
+        (ContainerAction::Restart, ActorId::new(f.actor_id), true),
         (ContainerAction::Start, actor, false),
     ] {
+        targets.reverse();
         if principal == actor && !active {
-            sqlx::query("UPDATE workloadlimitexceptions SET expiresat=now() WHERE id=$1")
-                .bind(grant)
+            sqlx::query("DELETE FROM workloadsecurityoverrides WHERE id=$1")
+                .bind(owner)
                 .execute(&f.pool)
                 .await
                 .unwrap();
@@ -361,20 +370,19 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
                 };
                 assert_eq!(check.kind, EdgeCommandKind::ContainerCheckAdmission as i32);
                 let request = CheckAdmissionRequest::decode(check.payload.as_slice()).unwrap();
-                assert_eq!(request.targets.len(), 2);
+                assert_eq!(request.targets.len(), 3);
                 let decisions = request
                     .targets
                     .into_iter()
                     .map(|target| {
                         let policy: WorkloadAdmission =
                             serde_json::from_str(&target.policy_json).unwrap();
-                        let limit = policy
-                            .effective_policy(None, Utc::now())
-                            .max_memory_bytes
-                            .unwrap();
+                        let limit = policy.policy.max_memory_bytes.unwrap();
                         assert_eq!(
                             limit,
-                            if active && target.id == "granted" {
+                            if target.id == "sibling" {
+                                512 << 20
+                            } else if active && target.id == "custom" {
                                 2 << 30
                             } else {
                                 1 << 30
@@ -396,7 +404,7 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
             }
         );
         assert!(
-            matches!(result,Err(ContainerBatchError::BeforeDispatch{target_id:Some(id),..}) if id==targets[usize::from(active)].id)
+            matches!(result,Err(ContainerBatchError::BeforeDispatch{target_id:Some(id),..}) if id==targets.iter().find(|t|!active || t.docker_id != "custom").unwrap().id)
         );
         assert!(commands.try_recv().is_err());
     }
@@ -430,7 +438,7 @@ async fn lifecycle_admission_scopes_memory_grants_to_the_container_actor_and_exp
                 };
                 assert_eq!(check.kind, EdgeCommandKind::ContainerCheckAdmission as i32);
                 let request = CheckAdmissionRequest::decode(check.payload.as_slice()).unwrap();
-                assert_eq!(request.targets.len(), 2);
+                assert_eq!(request.targets.len(), 3);
                 sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Enforced'::text)),policyrevision=policyrevision+1 WHERE id=$1")
                 .bind(changed).execute(&f.pool).await.unwrap();
                 let decisions = request
@@ -1369,7 +1377,6 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
                         CheckAdmissionResponse {
                             decisions: vec![ContainerAdmissionDecision {
                                 id: target.id.clone(),
-                                grant_deadline_ms: Some(i64::MAX),
                                 ..Default::default()
                             }],
                         }
@@ -1399,15 +1406,6 @@ async fn container_commands_use_the_owning_edge_node_and_confirm_deletion_withou
                         } else {
                             let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
                             assert_eq!(request.ids, ["container-1"]);
-                            let expected = if matches!(route, "start" | "restart" | "unpause") {
-                                std::collections::HashMap::from([(
-                                    "container-1".to_owned(),
-                                    i64::MAX,
-                                )])
-                            } else {
-                                Default::default()
-                            };
-                            assert_eq!(request.grant_deadlines_ms, expected);
                         }
                         session.complete(command_id, true);
                     } else if step == 1 {

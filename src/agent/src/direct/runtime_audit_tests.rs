@@ -455,36 +455,6 @@ async fn slow_metadata_never_blocks_fast_container_cycles() {
 }
 
 #[tokio::test]
-async fn queued_agent_restart_rechecks_the_exception_after_the_permit() {
-    use citadel_contracts::citadel::containers::v1::ContainerIds;
-    let (runtime, calls, server) =
-        fixture(Arc::new(std::sync::atomic::AtomicBool::new(false))).await;
-    let permits = runtime.mutations.acquire_many(8).await.unwrap();
-    let deadline = chrono::Utc::now().timestamp_millis() + 60_000;
-    tokio::time::pause();
-    let queued = runtime.restart(Request::new(ContainerIds {
-        ids: vec!["c0".into()],
-        grant_deadlines_ms: [("c0".into(), deadline)].into(),
-    }));
-    tokio::pin!(queued);
-    assert!(futures_util::poll!(&mut queued).is_pending());
-    tokio::time::advance(Duration::from_secs(61)).await;
-    tokio::time::resume();
-    drop(permits);
-    let error = queued.await.unwrap_err();
-    assert!(error.message().contains("expired"), "{error}");
-    assert!(
-        !calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|path| path.contains("/restart"))
-    );
-    runtime.shutdown.cancel();
-    server.await.unwrap();
-}
-
-#[tokio::test]
 async fn agent_mutations_share_daemon_permits_and_do_not_block_health() {
     use citadel_contracts::citadel::containers::v1::ContainerIds;
     let (runtime, calls, server) =

@@ -1,8 +1,4 @@
-use super::{
-    ExceptionChange, HostRequest, LimitException, PolicyError, StoredPolicy, WorkloadPolicy,
-    WorkloadTarget,
-};
-
+use super::{PolicyError, StoredPolicy, WorkloadOverrides, WorkloadPolicy, WorkloadTarget};
 #[derive(Clone, Debug)]
 pub struct WorkloadFinding {
     pub resource_id: uuid::Uuid,
@@ -21,38 +17,30 @@ pub struct WorkloadFindings {
     pub affected: i64,
 }
 
-pub struct WorkloadExceptionSummary {
+pub struct WorkloadOverrideSummary {
     pub id: uuid::Uuid,
     pub kind: citadel_primitives::ResourceType,
     pub name: String,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub count: usize,
 }
 
 pub trait PlatformSecurityRepository: Send + Sync {
-    fn exception_workloads(
+    fn override_workloads(
         &self,
         platform: uuid::Uuid,
         actor: citadel_primitives::ActorId,
         administrator: bool,
-    ) -> futures_util::future::BoxFuture<'_, Result<Vec<WorkloadExceptionSummary>, PolicyError>>;
+    ) -> futures_util::future::BoxFuture<'_, Result<(i64, Vec<WorkloadOverrideSummary>), PolicyError>>;
 
-    fn host_requests(
-        &self,
-        target: WorkloadTarget,
-    ) -> futures_util::future::BoxFuture<'_, Result<Vec<HostRequest>, PolicyError>>;
-    fn limit_exceptions(
-        &self,
-        target: WorkloadTarget,
-        actor: uuid::Uuid,
-        manage: bool,
-    ) -> futures_util::future::BoxFuture<'_, Result<Vec<LimitException>, PolicyError>>;
-    fn change_exception(
+    fn replace_overrides(
         &self,
         target: WorkloadTarget,
         actor: uuid::Uuid,
         revision: i64,
-        change: ExceptionChange,
-    ) -> futures_util::future::BoxFuture<'_, Result<(), PolicyError>>;
+        settings: WorkloadOverrides,
+        reason: String,
+        can_edit: bool,
+    ) -> futures_util::future::BoxFuture<'_, Result<bool, PolicyError>>;
 
     fn host_updates<'a>(
         &'a self,
@@ -84,7 +72,7 @@ pub trait PlatformSecurityRepository: Send + Sync {
         platform: uuid::Uuid,
         resource_type: citadel_primitives::ResourceType,
         resource_id: uuid::Uuid,
-    ) -> futures_util::future::BoxFuture<'_, Result<StoredPolicy, PolicyError>>;
+    ) -> futures_util::future::BoxFuture<'_, Result<(StoredPolicy, WorkloadOverrides), PolicyError>>;
     fn replace_policy(
         &self,
         platform: uuid::Uuid,
@@ -115,7 +103,6 @@ pub struct RuntimeScanFinding {
     pub name: String,
     pub state: String,
     pub template: bool,
-    pub raised_limits: bool,
     pub revision: Option<i64>,
     pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub last_attempt_at: Option<chrono::DateTime<chrono::Utc>>,

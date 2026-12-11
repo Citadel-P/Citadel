@@ -22,5 +22,5 @@ pub mod workload_health_views;
 pub(crate) mod network_views;
 pub mod networking_views;
 
-pub(crate) mod limit_exceptions;
+pub(crate) mod overrides;
 pub(crate) mod security;

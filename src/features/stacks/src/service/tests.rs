@@ -46,7 +46,6 @@ fn runtime_output_is_redacted_before_progress_and_failure_persistence() {
                 StackProgressItem {
                     service: None,
                     policy_rule: None,
-                    host_request: None,
                     event_type: crate::StackApplyEventType::StdErr,
                     message: Some("error: secret-value".into()),
                     exit_code: Some(1),
@@ -633,34 +632,4 @@ async fn drift_pass_reuses_only_successful_identical_desired_inputs() {
         .await
         .unwrap();
     assert_eq!(reader.0.load(Ordering::SeqCst), 3);
-}
-
-#[test]
-fn stack_admission_reports_the_required_service_exception_deadline() {
-    use citadel_platforms::security::{ExceptionKind, LimitAllowance, WorkloadAdmission};
-    let checked = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
-    let expiry = checked + chrono::Duration::seconds(1);
-    let mut admission = WorkloadAdmission::default();
-    admission.policy.restrict_limits = true;
-    admission.policy.max_memory_bytes = Some(1024);
-    admission.allowances.push(LimitAllowance {
-        metric: ExceptionKind::Memory,
-        maximum: Some(2048),
-        service: Some("db".into()),
-        host_request: None,
-        expires_at: Some(expiry),
-    });
-    let service = Some("db");
-    let memory = Some(2048);
-    assert!(!admission.policy.limit_bounds(None, memory).is_empty());
-    assert!(
-        admission
-            .effective_policy(service, checked)
-            .limit_bounds(None, memory)
-            .is_empty()
-    );
-    assert_eq!(
-        admission.required_grant_deadline(service, None, memory, &[]),
-        Some(expiry)
-    );
 }

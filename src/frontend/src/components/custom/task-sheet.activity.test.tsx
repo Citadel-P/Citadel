@@ -138,7 +138,7 @@ describe('TaskSheet activity details', () => {
         operationId: '98e6956e-fce7-4565-9541-e8c61366ec94',
         reason,
         warnings: ['Set a memory ceiling.'],
-        notices: ['An approved workload exception was used.'],
+        notices: ['Citadel will leave no-new-privileges unchanged.'],
       },
     } as ActivityView;
     renderCitadel(<TaskSheet type="Activity" />);
@@ -146,7 +146,7 @@ describe('TaskSheet activity details', () => {
     expect(screen.getByText(reason).closest('.bg-status-danger-subtle')).not.toBeNull();
     expect(screen.getByText('Set a memory ceiling.').closest('.bg-status-warning-subtle')).not.toBeNull();
     expect(
-      screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+      screen.getByText('Citadel will leave no-new-privileges unchanged.').closest('.bg-status-info-subtle'),
     ).not.toBeNull();
   });
 
@@ -162,14 +162,14 @@ describe('TaskSheet activity details', () => {
         operationId: '98e6956e-fce7-4565-9541-e8c61366ec94',
         replicas: 3,
         warnings: [warning],
-        notices: ['An approved workload exception was used.'],
+        notices: ['Citadel will leave no-new-privileges unchanged.'],
       },
     } as ActivityView;
     renderCitadel(<TaskSheet type="Activity" />);
     expect(screen.getByText('Replicas:').parentElement).toHaveTextContent('Replicas: 3');
     expect(screen.getByText(warning).closest('.bg-status-warning-subtle')).not.toBeNull();
     expect(
-      screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+      screen.getByText('Citadel will leave no-new-privileges unchanged.').closest('.bg-status-info-subtle'),
     ).not.toBeNull();
   });
 
@@ -387,7 +387,7 @@ describe('Stack activity admission messages', () => {
         containerIds: null,
         message: 'Stack deployment completed.',
         warnings: ['web — Set a memory ceiling.'],
-        notices: ['An approved workload exception was used.'],
+        notices: ['Citadel will leave no-new-privileges unchanged.'],
       };
       mocks.activity = {
         ...mocks.activity,
@@ -402,7 +402,7 @@ describe('Stack activity admission messages', () => {
       renderCitadel(<TaskSheet type="Activity" />);
       expect(screen.getByText('web — Set a memory ceiling.').closest('.bg-status-warning-subtle')).not.toBeNull();
       expect(
-        screen.getByText('An approved workload exception was used.').closest('.bg-status-info-subtle'),
+        screen.getByText('Citadel will leave no-new-privileges unchanged.').closest('.bg-status-info-subtle'),
       ).not.toBeNull();
       expect(screen.queryByText('Stack deployment completed.')).not.toBeInTheDocument();
     },

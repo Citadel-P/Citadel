@@ -985,7 +985,6 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     )
     .with_edge(registry.clone());
     let command = RuntimeDeploymentCommand {
-        admission_deadline_ms: None,
             no_new_privileges: false,
             private_cgroup_namespace: true,
             deployment_id: Uuid::now_v7(), name: "edge-deployment".into(), image_id: "image".into(), environment_variables: vec!["RESOLVED=value".into()],

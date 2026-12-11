@@ -2,8 +2,8 @@
 mod host_updates;
 #[path = "platform_inventory_persistence/overhead.rs"]
 mod overhead;
-#[path = "platform_inventory_persistence/security_exceptions.rs"]
-mod security_exceptions;
+#[path = "platform_inventory_persistence/security_overrides.rs"]
+mod security_overrides;
 use std::collections::BTreeMap;
 
 use chrono::Utc;

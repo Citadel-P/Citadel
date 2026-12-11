@@ -171,8 +171,7 @@ impl DockerClient {
         self.verify_binds_in_operation(&binds, snapshot)
             .await
             .map_err(denied)?;
-        let service = doc["Config"]["Labels"]["com.docker.compose.service"].as_str();
-        let policy = admission.effective_policy(service, chrono::Utc::now());
+        let policy = &admission.policy;
         let mut decision = ContainerAdmissionDecision {
             id: doc["Id"].as_str().unwrap_or_default().into(),
             ..Default::default()
@@ -196,13 +195,10 @@ impl DockerClient {
             .filter(|v| *v > 0)
             .or_else(|| quota_nanos(h["CpuQuota"].as_i64(), h["CpuPeriod"].as_i64()));
         let memory = h["Memory"].as_i64();
-        decision.grant_deadline_ms = admission
-            .required_grant_deadline(service, cpu, memory, &[])
-            .map(|time| time.timestamp_millis());
         let findings = container_findings(
             doc,
             !binds.is_empty(),
-            &policy,
+            policy,
             admission.workload_kind,
             &support,
             cpu,

@@ -172,6 +172,8 @@ has moved. Apply resolves the current tag digest and performs the image update.
 
 ## Understand Service Ownership
 
+A native Swarm Service can pin its own protections and resource ceilings. Stack-managed services inherit their Stack policy. See [workload overrides](/resources/platforms/security#workload-overrides).
+
 The Services page distinguishes:
 
 - **Unmanaged** Services;

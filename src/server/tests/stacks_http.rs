@@ -125,7 +125,6 @@ impl StackRuntime for CompletingStackRuntime {
                         citadel_stacks::StackProgressItem {
                             service: None,
                             policy_rule: None,
-                            host_request: None,
                             event_type: citadel_stacks::StackApplyEventType::CommandCompleted,
                             message: None,
                             exit_code: Some(1),

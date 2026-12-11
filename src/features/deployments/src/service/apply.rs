@@ -256,7 +256,6 @@ impl ApplyOperation {
         )));
 
         let mut command = RuntimeDeploymentCommand {
-            admission_deadline_ms: None,
             no_new_privileges: false,
             private_cgroup_namespace: false,
             deployment_id: self.claim.id,
@@ -278,7 +277,6 @@ impl ApplyOperation {
         if self.recreate
             && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
         {
-            crate::check_deployment_admission_deadline(command.admission_deadline_ms)?;
             self.runtime
                 .delete_container(self.claim.platform_id, container_id, cancellation)
                 .await?;

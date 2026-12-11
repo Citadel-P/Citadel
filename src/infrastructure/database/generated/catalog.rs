@@ -22,4 +22,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0020", name: "stack_implicit_project_names", file: "0020_stack_implicit_project_names.sql", sql: include_str!("0020_stack_implicit_project_names.sql"), transactional: true },
     EmbeddedMigration { id: "0021", name: "workload_security_checks", file: "0021_workload_security_checks.sql", sql: include_str!("0021_workload_security_checks.sql"), transactional: true },
     EmbeddedMigration { id: "0022", name: "workload_check_evidence", file: "0022_workload_check_evidence.sql", sql: include_str!("0022_workload_check_evidence.sql"), transactional: true },
+    EmbeddedMigration { id: "0023", name: "workload_security_overrides", file: "0023_workload_security_overrides.sql", sql: include_str!("0023_workload_security_overrides.sql"), transactional: true },
 ];
