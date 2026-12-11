@@ -12,6 +12,7 @@ fn external_spec() -> DeploymentSpec {
         update_behavior: UpdateBehavior::Notify,
         life_cycle_spec: None,
         resource_spec: None,
+        security_spec: None,
         labels: Some(BTreeMap::from([(
             "Mixed.Key".to_owned(),
             "value".to_owned(),

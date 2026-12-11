@@ -574,6 +574,11 @@ pub enum ActivityEventInfoSchema {
         registry: citadel_activities::RegistryActivitySnapshot,
     },
 
+    DeploymentRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
+    },
     DeploymentCreated {
         #[serde(rename = "Deployment")]
         #[schema(value_type = crate::api::resources::schema_models::activities::DeploymentActivitySnapshotSchema)]
@@ -687,6 +692,11 @@ pub enum ActivityEventInfoSchema {
         result: citadel_activities::DeploymentResultActivitySnapshot,
     },
 
+    StackRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
+    },
     StackCreated {
         #[serde(rename = "Stack")]
         #[schema(value_type = crate::api::resources::schema_models::activities::StackActivitySnapshotSchema)]
@@ -782,6 +792,11 @@ pub enum ActivityEventInfoSchema {
         service_names: Vec<String>,
     },
 
+    SwarmServiceRuntimeFindingsChanged {
+        revision: i64,
+        findings: Vec<String>,
+        truncated: bool,
+    },
     SwarmServiceCreated {
         #[serde(rename = "Service")]
         #[schema(value_type = crate::api::resources::schema_models::activities::SwarmServiceActivitySnapshotSchema)]
@@ -1630,6 +1645,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::RegistryDeleted { registry } => {
                 Self::RegistryDeleted { registry }
             }
+            citadel_activities::ActivityEventInfo::DeploymentRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
+            } => Self::DeploymentRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
+            },
             citadel_activities::ActivityEventInfo::DeploymentCreated { deployment } => {
                 Self::DeploymentCreated { deployment }
             }
@@ -1712,6 +1736,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::DeploymentApplied { deployment, result } => {
                 Self::DeploymentApplied { deployment, result }
             }
+            citadel_activities::ActivityEventInfo::StackRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
+            } => Self::StackRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
+            },
             citadel_activities::ActivityEventInfo::StackCreated { stack } => {
                 Self::StackCreated { stack }
             }
@@ -1772,6 +1805,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 stack,
                 project_name,
                 service_names,
+            },
+            citadel_activities::ActivityEventInfo::SwarmServiceRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
+            } => Self::SwarmServiceRuntimeFindingsChanged {
+                revision,
+                findings,
+                truncated,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceCreated { service } => {
                 Self::SwarmServiceCreated { service }
@@ -2184,6 +2226,7 @@ enum_schema!(
     "ActivityEventType",
     citadel_activities::ActivityEventType,
     [
+        DeploymentRuntimeFindingsChanged,
         DeploymentCreated,
         DeploymentDuplicated,
         DeploymentUpdated,
@@ -2237,6 +2280,7 @@ enum_schema!(
         ScriptRunCancelled,
         ScriptRunRejected,
         ScriptWebhookReceived,
+        StackRuntimeFindingsChanged,
         StackCreated,
         StackDuplicated,
         StackUpdated,
@@ -2330,6 +2374,7 @@ enum_schema!(
         BackupRunStarted,
         BackupRunCompleted,
         BackupPolicyWebhookReceived,
+        SwarmServiceRuntimeFindingsChanged,
         SwarmServiceCreated,
         SwarmServiceAdopted,
         SwarmServiceUpdated,

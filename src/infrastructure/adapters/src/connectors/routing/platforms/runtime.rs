@@ -22,7 +22,7 @@ pub trait PlatformAgentResolver: Send + Sync {
 
 #[derive(Clone)]
 pub struct PlatformRuntimeRouter {
-    pool: PgPool,
+    pub(super) pool: PgPool,
     docker: DockerClient,
     edge: EdgeRegistry,
     resolver: Arc<dyn PlatformAgentResolver>,

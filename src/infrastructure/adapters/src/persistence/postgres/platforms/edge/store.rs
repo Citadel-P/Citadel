@@ -848,6 +848,7 @@ impl PostgresEdgeStore {
                 session.target.node_id.as_deref(),
                 container,
                 observed,
+                event.action == "update",
             )
             .await?
         } else {

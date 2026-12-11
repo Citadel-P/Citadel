@@ -43,6 +43,19 @@ You need an online Docker Standalone Platform and an image name.
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).
 The sections below explain the other settings. Saving alone does not update the running container.
 
+## Security
+
+Open **Config → Advanced → Security** to set protections for a Deployment on Docker Standalone.
+
+| Setting | What to select |
+| --- | --- |
+| **Cgroup namespace** | Select **Private** when a finding says the container shares its cgroup namespace with the host. A private namespace limits which Linux control groups the container can see. |
+| **Prevent privilege escalation** | Select **Enabled** when a finding says no-new-privileges is off. This prevents a process from gaining privileges by executing another program. |
+
+**Docker default** uses the host's default for the setting. If the Platform enforces a protection, the form shows the effective value and marks it **Required by platform**.
+
+Save and select **Redeploy** to recreate the container with the new settings. When either protection applies, Citadel checks that the target Docker daemon runs Linux before removing the existing container. **Start** and **Restart** reuse the existing container. After redeploy, the next successful runtime check updates **Policy findings**. To verify the settings immediately, open **Container → Inspect** and check `HostConfig.CgroupnsMode` and `HostConfig.SecurityOpt`.
+
 ## Image Source
 
 External images are pulled from a registry during deploy.
@@ -91,6 +104,10 @@ Select the Docker networks the container should join. The networks must already 
 To create one first, follow [Networks](/resources/docker/networks).
 
 Use the same network for containers that need to communicate with each other. Use a public or proxy network when a reverse proxy needs to reach the deployment.
+
+If Redeploy reports **“This Deployment shares the host network”**, open **Config → Networks**, remove `host`, and select a bridge network. If clients reach the application through a host port, keep that port reachable with a [port mapping](#ports). Save and select **Redeploy**. Redeploy uses the saved network selection.
+
+The progress log can also say that Docker will choose the cgroup namespace and that Citadel will leave no-new-privileges unchanged. These are informational notices. The policy finding count excludes them. To check the replacement's actual cgroup namespace, open **Container → Inspect** and look for `HostConfig.CgroupnsMode`.
 
 ## Ports
 

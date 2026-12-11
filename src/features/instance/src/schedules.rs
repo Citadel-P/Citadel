@@ -16,6 +16,7 @@ pub enum SchedulePurpose {
     ServiceImages,
     StackImages,
     StackGit,
+    PlatformSecurity,
     Image,
 }
 
@@ -30,7 +31,7 @@ pub enum ScheduleMode {
 }
 
 impl SchedulePurpose {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Script,
         Self::Backup,
         Self::Install,
@@ -40,6 +41,7 @@ impl SchedulePurpose {
         Self::ServiceImages,
         Self::StackImages,
         Self::StackGit,
+        Self::PlatformSecurity,
         Self::Image,
     ];
     pub fn name(self) -> &'static str {
@@ -53,6 +55,7 @@ impl SchedulePurpose {
             Self::ServiceImages => "ServiceImages",
             Self::StackImages => "StackImages",
             Self::StackGit => "StackGit",
+            Self::PlatformSecurity => "PlatformSecurity",
             Self::Image => "Image",
         }
     }
@@ -65,6 +68,7 @@ impl SchedulePurpose {
             Self::DeploymentImages => "deployment",
             Self::ServiceImages => "swarm-service",
             Self::StackImages | Self::StackGit => "stack",
+            Self::PlatformSecurity => "platform",
             Self::Image => "image",
         }
     }
@@ -75,7 +79,7 @@ impl SchedulePurpose {
         use ScheduleMode::*;
         match self {
             Self::Script | Self::Backup | Self::Install => Calendar,
-            Self::Release | Self::Git | Self::Image => PersistedDeadline,
+            Self::Release | Self::Git | Self::Image | Self::PlatformSecurity => PersistedDeadline,
             Self::DeploymentImages => Fixed {
                 seconds: 7200,
                 startup_label: "deployment-image-updates",

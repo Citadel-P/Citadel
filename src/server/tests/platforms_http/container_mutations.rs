@@ -79,13 +79,11 @@ async fn evaluated_start_reports_both_findings_and_records_the_claim_once() {
         .as_array()
         .unwrap();
     assert_eq!(reasons.len(), 2, "{outcome}");
-    for remedy in ["--cgroupns=private", "--security-opt=no-new-privileges"] {
-        assert!(
-            reasons
-                .iter()
-                .any(|r| r["message"].as_str().unwrap().contains(remedy)),
-            "{outcome}"
-        );
+    for message in [
+        "This container shares its cgroup namespace with the host. Select Private under Config → Security, then redeploy.",
+        "No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy.",
+    ] {
+        assert!(reasons.iter().any(|r| r["message"] == message), "{outcome}");
     }
     let history: Vec<Value> = sqlx::query_scalar("SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentPolicyEvaluated'")
         .bind(deployment).fetch_all(&f.pool).await.unwrap();
@@ -210,7 +208,10 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
         let problem: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert!(
-            problem["detail"].as_str().unwrap().contains("CgroupnsMode"),
+            problem["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Select Redeploy to isolate it."),
             "{problem}"
         );
         let state: (String, String, String, String, Option<i64>, bool) = sqlx::query_as(
@@ -249,7 +250,7 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
         findings[0]
             .1
             .iter()
-            .any(|message| message.contains("CgroupnsMode"))
+            .any(|message| message.contains("Select Redeploy to isolate it."))
     );
     let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
@@ -265,7 +266,12 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
         assert_eq!(actor_id, f.administrator.actor_id.value());
         assert_eq!(status, "Failure");
         assert_eq!(info["Action"], "Start");
-        assert!(info["Reason"].as_str().unwrap().contains("CgroupnsMode"));
+        assert!(
+            info["Reason"]
+                .as_str()
+                .unwrap()
+                .contains("Select Redeploy to isolate it.")
+        );
     }
     let started: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentStarted'",

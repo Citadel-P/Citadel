@@ -2,10 +2,12 @@ syntax = "proto3";
 
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/empty.proto";
+import "shared_models.proto";
 
 package citadel.swarm.v1;
 
 service SwarmService {
+  rpc ObservePolicy (citadel.shared_models.v1.WorkloadObservationRequest) returns (citadel.shared_models.v1.WorkloadObservation);
   rpc ListNodes (ListSwarmNodesRequest) returns (ListSwarmNodesResponse);
   rpc InspectNode (InspectSwarmNodeRequest) returns (SwarmNodeMessage);
   rpc UpdateNode (UpdateSwarmNodeRequest) returns (google.protobuf.Empty);
@@ -77,7 +79,7 @@ message SwarmNodeMessage {
   google.protobuf.Timestamp updatedAt = 18;
 }
 
-message ListSwarmServicesRequest { int32 maxItems = 1; }
+message ListSwarmServicesRequest { int32 maxItems = 1; optional string stack_namespace = 2; }
 message ListSwarmServicesResponse { repeated SwarmServiceMessage services = 1; }
 message InspectSwarmServiceRequest { string serviceId = 1; }
 message SwarmLogsRequest {

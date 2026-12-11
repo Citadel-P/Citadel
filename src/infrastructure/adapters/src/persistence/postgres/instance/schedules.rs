@@ -92,6 +92,11 @@ fn projection(kind: SchedulePurpose) -> &'static str {
                             (COALESCE(r.spec->>'CommitSha','')='' AND p.status='Offline') AS actionable
                      FROM stacks s LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
                      LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource='Git'",
+        PlatformSecurity => "SELECT p.id,p.name,p.id,p.workloadpolicy->>'mode'<>'Disabled',NULL::text,NULL::text,900::bigint,
+               d.dueat,NULL::text,CASE WHEN p.status<>'Online' THEN 'Platform is offline.' WHEN d.dueat IS NULL THEN 'No eligible managed workloads.' END,
+               p.status AS resourcestatus FROM platforms p LEFT JOIN LATERAL
+               (SELECT min(dueat) AS dueat FROM workload_security_deadlines WHERE platformid=p.id) d ON true
+               WHERE p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone','DockerSwarm')",
         Image => "SELECT i.id, i.name, i.platformid, true, NULL::text, NULL::text, NULL::bigint,
                          (SELECT greatest(d.due,now()) FROM inventory_image_deadlines d WHERE d.id=i.id), i.dockerimageid,
                          CASE WHEN p.status='Offline' THEN 'Platform is offline.'
@@ -158,7 +163,7 @@ fn attention(p: SchedulePurpose, policy: &ScheduleCatalogPolicy) -> String {
             "enabled AND (timeoutseconds < 1 OR timeoutseconds > {})",
             policy.max_script_timeout
         ),
-        Backup | Image => "enabled AND blocker IS NOT NULL".into(),
+        Backup | Image | PlatformSecurity => "enabled AND blocker IS NOT NULL".into(),
         DeploymentImages | ServiceImages | StackImages | StackGit => {
             "enabled AND blocker IS NOT NULL AND actionable IS TRUE".into()
         }
@@ -343,6 +348,9 @@ impl ScheduleReader for PostgresSchedules {
             let query = match purpose {
                 SchedulePurpose::Git => {
                     "SELECT greatest(due,now()) FROM git_schedule_branches ORDER BY due LIMIT 1"
+                }
+                SchedulePurpose::PlatformSecurity => {
+                    "SELECT greatest(dueat,now()) FROM workload_security_deadlines ORDER BY dueat LIMIT 1"
                 }
                 SchedulePurpose::Image => {
                     "SELECT greatest(CASE WHEN i.checkregistrygeneration<g.generation THEN '-infinity'::timestamptz ELSE i.nextupdatecheck END,now()) FROM images i JOIN platforms p ON p.id=i.platformid CROSS JOIN imageupdateregistrygeneration g WHERE i.controlstate='Idle' AND json_array_length(i.tags)>0 AND p.status='Online' AND p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone') ORDER BY i.checkregistrygeneration,i.nextupdatecheck LIMIT 1"

@@ -1209,9 +1209,12 @@ impl Fixture {
         .bind(format!("workload-stack-{}", platform_id.simple()))
         .bind(platform_type)
         .bind(sqlx::types::Json(
-            citadel_platforms::security::WorkloadPolicy::for_new_platform(
-                platform_type == "DockerSwarm",
-            ),
+            citadel_platforms::security::WorkloadPolicy {
+                mode: citadel_platforms::security::PolicyMode::Enforced,
+                ..citadel_platforms::security::WorkloadPolicy::for_new_platform(
+                    platform_type == "DockerSwarm",
+                )
+            },
         ))
         .execute(&pool)
         .await

@@ -202,6 +202,17 @@ impl container_service_server::ContainerService for Runtime {
             truncated: value.truncated,
         }))
     }
+    async fn observe_policy(
+        &self,
+        request: Request<citadel_contracts::citadel::shared_models::v1::WorkloadObservationRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::shared_models::v1::WorkloadObservation>, Status>
+    {
+        self.docker
+            .observe_container_policy(&request.into_inner())
+            .await
+            .map(Response::new)
+            .map_err(runtime_error)
+    }
     async fn check_admission(
         &self,
         r: Request<CheckAdmissionRequest>,

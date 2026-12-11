@@ -1,3 +1,4 @@
+import { FindingReason, RuntimeFindings } from './runtime-findings';
 import { useExpiryClock } from './use-expiry-clock';
 import { LimitExceptions, exceptionLimit } from './limit-exceptions';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
@@ -135,7 +136,7 @@ const incompleteChecks = (count: number, mode?: PlatformPolicyMode) =>
     ? 'Configurable checks are disabled. Previously recorded findings can still appear here.'
     : `${count} ${count === 1 ? 'workload has' : 'workloads have'} no complete check under the current policy. Citadel records findings during actions such as apply or start.`;
 
-function useWorkloadProtections(platformId: string | null | undefined, kind: WorkloadKind, resourceId?: string) {
+export function useWorkloadProtections(platformId: string | null | undefined, kind: WorkloadKind, resourceId?: string) {
   const id = platformId ?? '';
   const platform = useRead('getPlatformSecurity', { id }, { enabled: !!id && !resourceId });
   const workload = useRead(
@@ -400,7 +401,6 @@ function Protections({
   swarm: boolean;
   capacity?: { cpuCores?: number; memoryBytes?: number };
 }) {
-  const formatDateTime = useProfileDateTimeFormatter();
   const client = useQueryClient();
   const [draft, setDraft] = useState<{ policy: PlatformWorkloadPolicy; revision: number }>();
   const { mutate, error, isPending } = useMutate('replacePlatformPolicy', {
@@ -435,7 +435,7 @@ function Protections({
       title="Workload protections"
       icon={ShieldCheck}
       actions={
-        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="text-xs text-muted-foreground">
               Policy mode
@@ -452,6 +452,7 @@ function Protections({
               align="end"
             />
           </div>
+          <span aria-hidden="true" className="hidden h-5 w-px bg-border sm:block" />
           <div className="flex items-center gap-2">
             <span id="security-baseline-label" className="text-xs text-muted-foreground">
               Baseline
@@ -462,6 +463,7 @@ function Protections({
               options={baselines}
               value={baseline}
               disabled={locked}
+              className="h-(--control-height) p-0.5 *:px-3 *:text-xs"
               onValueChange={(value) =>
                 change({ protections: [lockedProtection, ...(value === 'strict' ? strict : standard)] })
               }
@@ -471,15 +473,7 @@ function Protections({
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            Changes apply to subsequent workload operations.
-            {settings.changedAt && (
-              <>
-                {' · '}Last changed{' '}
-                <Timestamp value={settings.changedAt} formatDateTime={formatDateTime} className="text-xs" />
-              </>
-            )}
-          </p>
+          <p className="text-xs text-muted-foreground">Changes apply to subsequent workload operations.</p>
           {settings.canManage && (
             <div className="flex flex-wrap items-center gap-2">
               {draft && (
@@ -500,7 +494,7 @@ function Protections({
           )}
         </div>
       }>
-      <div className="min-w-0 space-y-5">
+      <div className="min-w-0 space-y-3">
         <p id="platform-security-mode-description" className="sr-only">
           {selectedMode?.description ?? modeDescription[policy.mode]}
         </p>
@@ -548,57 +542,57 @@ function Protections({
               ))}
             </ProtectionGroup>
           ))}
-        </div>
-        {swarm &&
-          policy.mode === PlatformPolicyMode.Enforced &&
-          policy.protections.includes(PlatformProtection.NoNewPrivileges) && (
-            <AlertMessage type="warning" title="Swarm Stack support">
-              Requiring no-new-privileges in Enforced mode blocks Swarm Stack applies. Docker stack deploy cannot apply
-              this setting.
-            </AlertMessage>
-          )}
-        <fieldset disabled={locked} className="min-w-0">
-          <legend className="sr-only">Resource governance</legend>
-          <div className={ruleListClassName}>
-            <SecurityRuleRow
-              label="Restrict resource limits"
-              description="Per-container CPU and memory ceilings. Approved exceptions can raise them."
-              className={ruleRowClassName}>
-              {(id, descriptionId) => (
-                <Switch
-                  id={id}
-                  aria-describedby={descriptionId}
-                  className="shrink-0"
-                  checked={policy.restrictLimits}
-                  onCheckedChange={(restrictLimits) => change({ restrictLimits })}
-                />
-              )}
-            </SecurityRuleRow>
-            {policy.restrictLimits && (
-              <div className="grid gap-3 bg-muted/20 px-3 py-3 sm:grid-cols-2">
-                <ResourceLimitInput
-                  metric="Cpu"
-                  className={limitInputClassName}
-                  max={capacity?.cpuCores}
-                  error={limitErrors.cpu}
-                  value={policy.maxNanoCpus}
-                  onChange={(maxNanoCpus) => change({ maxNanoCpus })}
-                />
-                <ResourceLimitInput
-                  metric="Memory"
-                  className={limitInputClassName}
-                  max={capacity?.memoryBytes ? Math.floor(capacity.memoryBytes / 1048576) : undefined}
-                  error={limitErrors.memory}
-                  value={policy.maxMemoryBytes}
-                  onChange={(maxMemoryBytes) => change({ maxMemoryBytes })}
-                />
-                {limitErrors.missing && (
-                  <p className="text-xs text-muted-foreground sm:col-span-2">{limitErrors.missing}</p>
-                )}
-              </div>
+          {swarm &&
+            policy.mode === PlatformPolicyMode.Enforced &&
+            policy.protections.includes(PlatformProtection.NoNewPrivileges) && (
+              <AlertMessage type="warning" title="Swarm Stack support">
+                Requiring no-new-privileges in Enforced mode blocks Swarm Stack applies. Docker stack deploy cannot
+                apply this setting.
+              </AlertMessage>
             )}
-          </div>
-        </fieldset>
+          <fieldset disabled={locked} className="min-w-0">
+            <legend className="sr-only">Resource governance</legend>
+            <div className={ruleListClassName}>
+              <SecurityRuleRow
+                label="Restrict resource limits"
+                description="Per-container CPU and memory ceilings. Approved exceptions can raise them."
+                className="px-3 py-2.5">
+                {(id, descriptionId) => (
+                  <Switch
+                    id={id}
+                    aria-describedby={descriptionId}
+                    className="shrink-0"
+                    checked={policy.restrictLimits}
+                    onCheckedChange={(restrictLimits) => change({ restrictLimits })}
+                  />
+                )}
+              </SecurityRuleRow>
+              {policy.restrictLimits && (
+                <div className="grid gap-3 border-t bg-muted/20 px-3 py-3 sm:grid-cols-2">
+                  <ResourceLimitInput
+                    metric="Cpu"
+                    className={limitInputClassName}
+                    max={capacity?.cpuCores}
+                    error={limitErrors.cpu}
+                    value={policy.maxNanoCpus}
+                    onChange={(maxNanoCpus) => change({ maxNanoCpus })}
+                  />
+                  <ResourceLimitInput
+                    metric="Memory"
+                    className={limitInputClassName}
+                    max={capacity?.memoryBytes ? Math.floor(capacity.memoryBytes / 1048576) : undefined}
+                    error={limitErrors.memory}
+                    value={policy.maxMemoryBytes}
+                    onChange={(maxMemoryBytes) => change({ maxMemoryBytes })}
+                  />
+                  {limitErrors.missing && (
+                    <p className="text-xs text-muted-foreground sm:col-span-2">{limitErrors.missing}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </fieldset>
+        </div>
       </div>
       {draft && draft.revision !== settings.revision && (
         <AlertMessage type="warning" title="The Platform policy changed">
@@ -676,7 +670,7 @@ function ProtectionGroup({
   const titleId = useId();
   return (
     <Collapsible role="group" aria-labelledby={titleId} className={ruleListClassName}>
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:border-b data-[state=open]:bg-muted/20">
         <span id={titleId} className="min-w-0 flex-1">
           {title}
         </span>{' '}
@@ -697,42 +691,36 @@ function ProtectionGroup({
   );
 }
 
-const reasonToken = /(--[a-z][\w-]*(?:=[\w:.\-/]+)?|\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b)/g;
-
-function FindingReason({ reason }: { reason: string }) {
-  return (
-    <>
-      {reason.split(reasonToken).map((part, index) =>
-        index % 2 ? (
-          <code key={index} className="rounded-sm bg-muted px-1 font-mono text-[0.9em] break-all">
-            {part}
-          </code>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
-
 function PolicyFindings({
   query,
+  platform,
+  canCheck,
   revision,
   mode,
 }: {
+  platform: PlatformView;
+  canCheck: boolean;
   query: ReturnType<typeof useRead<'getPlatformFindings'>>;
   revision?: number;
   mode?: PlatformPolicyMode;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
-  const count = findings?.items.length ?? 0;
+  const operations =
+    findings?.items.filter(
+      (op) =>
+        !findings.runtime?.items.some(
+          (row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType,
+        ),
+    ) ?? [];
+  const count = operations.length;
   return (
     <DetailSection
       title="Policy findings"
       icon={ClipboardList}
       actions={
         findings &&
+        !findings.runtime &&
         count > 0 && (
           <span className="text-xs text-muted-foreground">
             {count}
@@ -741,13 +729,28 @@ function PolicyFindings({
           </span>
         )
       }>
+      {findings?.runtime && (
+        <RuntimeFindings
+          runtime={findings.runtime}
+          operations={findings.items}
+          platformId={platform.id}
+          canCheck={canCheck && mode != null}
+          disabled={mode === PlatformPolicyMode.Disabled}
+          online={platform.status === 'Online'}
+        />
+      )}
+      {findings?.runtime && count > 0 && (
+        <p className="border-t pt-3 text-xs text-muted-foreground">
+          Last operation check · May include proposed configuration.
+        </p>
+      )}
       {query.isLoading ? (
         <Loader />
       ) : !findings ? (
         <AlertMessage title="Policy findings unavailable" type="error">
           {query.error && requestErrorMessage(query.error)}
         </AlertMessage>
-      ) : count === 0 ? (
+      ) : count === 0 && findings.runtime ? null : count === 0 ? (
         <div className="flex items-start gap-2.5 rounded-md bg-muted/40 p-3">
           <ClipboardList aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="space-y-0.5">
@@ -761,7 +764,7 @@ function PolicyFindings({
         </div>
       ) : (
         <ul className="divide-y">
-          {findings.items.map((row) => (
+          {operations.map((row) => (
             <Collapsible asChild key={row.resourceType + row.resourceId}>
               <li className="space-y-1.5 py-2.5 text-sm first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -837,13 +840,12 @@ function PolicyFindings({
 export function PlatformSecurityCount({ resource }: { resource: PlatformView }) {
   const query = useRead('getPlatformFindings', { id: resource.id });
   const findings = query.isError ? undefined : query.data?.data;
-  const count = findings?.items.length;
+  const count = findings?.affected;
   if (!count) return null;
   return (
     <Badge variant="secondary" className="tabular-nums">
       {count}
-      {findings.truncated && '+'}
-      <span className="sr-only"> {count === 1 ? 'workload' : 'workloads'} with policy findings</span>
+      <span className="sr-only"> {count === 1 ? 'workload' : 'workloads'} with recorded policy findings</span>
     </Badge>
   );
 }
@@ -873,7 +875,13 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <PolicyFindings query={findings} revision={settings?.revision} mode={settings?.policy.mode} />
+          <PolicyFindings
+            platform={platform}
+            canCheck={canCheck}
+            query={findings}
+            revision={settings?.revision}
+            mode={settings?.policy.mode}
+          />
           {query.isLoading ? (
             <Loader />
           ) : settings ? (

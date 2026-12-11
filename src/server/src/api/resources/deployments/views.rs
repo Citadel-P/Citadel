@@ -362,6 +362,7 @@ mod tests {
                 update_behavior: UpdateBehavior::Notify,
                 life_cycle_spec: None,
                 resource_spec: None,
+                security_spec: None,
                 labels: None,
                 ports: None,
                 volumes: None,

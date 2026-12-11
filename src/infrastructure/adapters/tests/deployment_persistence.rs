@@ -632,6 +632,7 @@ fn local_spec(volume: Option<&str>) -> DeploymentSpec {
         update_behavior: UpdateBehavior::Disabled,
         life_cycle_spec: None,
         resource_spec: None,
+        security_spec: None,
         labels: None,
         ports: None,
         volumes: volume.map(|value| vec![value.to_owned()]),

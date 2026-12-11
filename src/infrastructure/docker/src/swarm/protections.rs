@@ -76,6 +76,35 @@ pub fn admit(
             notices: Vec::new(),
         });
     }
+    template_findings(container, host_network, &policy, &mut findings);
+    if policy.mode == PolicyMode::Enforced
+        && let Some(message) = findings.first()
+    {
+        return Err(message.clone());
+    }
+    let mut notices = Vec::new();
+    if policy.protections.contains(&Protection::NoNewPrivileges)
+        && container["Privileges"]["NoNewPrivileges"] != true
+    {
+        if policy.mode == PolicyMode::Enforced {
+            container["Privileges"]["NoNewPrivileges"] = json!(true);
+        } else {
+            notices.push(citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into());
+        }
+    }
+    Ok(AdmissionReport {
+        violations: findings,
+        notices,
+    })
+}
+
+pub(crate) fn template_findings(
+    container: &Value,
+    host_network: bool,
+    policy: &citadel_platforms::security::WorkloadPolicy,
+    findings: &mut Vec<String>,
+) {
+    let mounts = container["Mounts"].as_array().into_iter().flatten();
     let host_storage = mounts
         .clone()
         .any(|m| m["Type"] == "bind" || !m["VolumeOptions"]["DriverConfig"].is_null());
@@ -152,25 +181,6 @@ pub fn admit(
             }
         }
     }
-    if policy.mode == PolicyMode::Enforced
-        && let Some(message) = findings.first()
-    {
-        return Err(message.clone());
-    }
-    let mut notices = Vec::new();
-    if policy.protections.contains(&Protection::NoNewPrivileges)
-        && privileges["NoNewPrivileges"] != true
-    {
-        if policy.mode == PolicyMode::Enforced {
-            container["Privileges"]["NoNewPrivileges"] = json!(true);
-        } else {
-            notices.push(citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into());
-        }
-    }
-    Ok(AdmissionReport {
-        violations: findings,
-        notices,
-    })
 }
 
 /// Verify the last covering grant is still valid for this immutable request.
@@ -202,7 +212,7 @@ pub async fn admit_target(
     authorize_objects(spec, admission)?;
     verify_storage(spec, docker, admission.storage).await?;
     let mut findings = admit(spec, admission, docker.endpoint()).map_err(AdmissionError::Policy)?;
-    let target = verify_target(spec, admission, docker)
+    let (target, _) = verify_target(spec, admission, docker)
         .await
         .map_err(AdmissionError::Policy)?;
     check_dispatch_grants(spec, admission, chrono::Utc::now()).map_err(AdmissionError::Policy)?;
@@ -215,18 +225,16 @@ pub async fn admit_target(
     Ok(findings)
 }
 
-async fn verify_target(
+pub(crate) async fn verify_target(
     spec: &Value,
     admission: &WorkloadAdmission,
     docker: &crate::client::DockerClient,
-) -> Result<AdmissionReport, String> {
+) -> Result<(AdmissionReport, bool), String> {
     let policy = &admission.policy;
     let mut findings = Vec::new();
+    let mut complete = true;
     if policy.mode == PolicyMode::Disabled {
-        return Ok(AdmissionReport {
-            violations: findings,
-            notices: Vec::new(),
-        });
+        return Ok((AdmissionReport::default(), true));
     }
     let container = &spec["TaskTemplate"]["ContainerSpec"];
     if policy.protections.contains(&Protection::NonRoot)
@@ -240,6 +248,7 @@ async fn verify_target(
                 .is_err()
             || !docker.immutable_image_runs_non_root(image).await
         {
+            complete = false;
             findings.push("User: Citadel could not verify the image’s default user on the target nodes. Set the task user to the numeric, non-zero UID your service runs as.".into());
         }
     }
@@ -261,6 +270,8 @@ async fn verify_target(
         let cpu = limits["NanoCPUs"].as_i64();
         let memory = limits["MemoryBytes"].as_i64();
         let effective = admission.effective_policy(None, chrono::Utc::now());
+        complete &= effective.max_nano_cpus.is_none() || support.cpu_cfs_quota == Some(true);
+        complete &= effective.max_memory_bytes.is_none() || support.memory_limit == Some(true);
         findings.extend(effective.limit_violations(cpu, memory, &support));
         used_exception = effective.uses_raised_limit(policy, cpu, memory, &support);
     }
@@ -275,22 +286,29 @@ async fn verify_target(
             } else {
                 None
             };
+            complete &= observed
+                .as_ref()
+                .is_some_and(|network| !network.driver.is_empty());
             if let Some(reason) = citadel_platforms::security::network_isolation_finding(
                 observed.as_ref().map(|network| network.driver.as_str()),
             ) {
                 findings.push(reason.into());
-                break;
+                if policy.mode == PolicyMode::Enforced {
+                    break;
+                }
             }
         }
     }
     if policy.protections.contains(&Protection::NoNewPrivileges) {
         let version = docker.negotiated_version().await.ok();
         if version.is_none_or(|v| v < crate::client::ApiVersion::new(1, 44)) {
+            complete = false;
             findings.push("Security options: the manager must support Docker API 1.44 or later for no-new-privileges.".into());
         } else {
             let nodes = docker.list_swarm_nodes().await.unwrap_or_default();
             if !workers_support_nnp(&nodes, &spec["TaskTemplate"]["Placement"]["Constraints"]) {
-                findings.push("Security options: could not verify Linux and Docker Engine 25 or later on every candidate node. Pin the service to a supported node.".into());
+                complete = false;
+                findings.push("Citadel could not verify support for no-new-privileges on every candidate node. Check that the nodes run Linux and Docker Engine 25 or later, or use a node.id placement constraint to select a verified node.".into());
             }
         }
     }
@@ -303,10 +321,14 @@ async fn verify_target(
         .then(|| citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.to_owned())
         .into_iter()
         .collect();
-    Ok(AdmissionReport {
-        violations: findings,
-        notices,
-    })
+    findings.dedup();
+    Ok((
+        AdmissionReport {
+            violations: findings,
+            notices,
+        },
+        complete,
+    ))
 }
 
 fn workers_support_nnp(

@@ -190,6 +190,15 @@ pub struct LifeCycleSpec {
     pub restart_policy: ContainerRestartPolicy,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeploymentSecuritySpec {
+    #[serde(default)]
+    pub private_cgroup_namespace: bool,
+    #[serde(default)]
+    pub no_new_privileges: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentSpec {
@@ -200,6 +209,8 @@ pub struct DeploymentSpec {
     pub life_cycle_spec: Option<LifeCycleSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_spec: Option<ResourceSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_spec: Option<DeploymentSecuritySpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +354,12 @@ struct StoredDeploymentSpec {
     life_cycle_spec: Option<StoredLifeCycleSpec>,
     #[serde(rename = "ResourceSpec", alias = "resourceSpec")]
     resource_spec: Option<StoredResourceSpec>,
+    #[serde(
+        rename = "SecuritySpec",
+        alias = "securitySpec",
+        skip_serializing_if = "Option::is_none"
+    )]
+    security_spec: Option<StoredDeploymentSecuritySpec>,
     #[serde(rename = "Labels", alias = "labels")]
     labels: Option<BTreeMap<String, String>>,
     #[serde(rename = "Ports", alias = "ports")]
@@ -403,6 +420,18 @@ struct StoredResourceSpec {
 }
 
 #[derive(Serialize, Deserialize)]
+struct StoredDeploymentSecuritySpec {
+    #[serde(
+        default,
+        rename = "PrivateCgroupNamespace",
+        alias = "privateCgroupNamespace"
+    )]
+    private_cgroup_namespace: bool,
+    #[serde(default, rename = "NoNewPrivileges", alias = "noNewPrivileges")]
+    no_new_privileges: bool,
+}
+
+#[derive(Serialize, Deserialize)]
 struct StoredLifeCycleSpec {
     #[serde(default, rename = "RunAsUid", alias = "runAsUid")]
     run_as_uid: Option<u32>,
@@ -435,6 +464,12 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
                 nano_cpus: item.nano_cpus,
                 memory_limit: item.memory_limit,
             }),
+            security_spec: value
+                .security_spec
+                .map(|item| StoredDeploymentSecuritySpec {
+                    private_cgroup_namespace: item.private_cgroup_namespace,
+                    no_new_privileges: item.no_new_privileges,
+                }),
             labels: value.labels.clone(),
             ports: value.ports.clone(),
             volumes: value.volumes.clone(),
@@ -500,6 +535,10 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             resource_spec: value.resource_spec.map(|item| ResourceSpec {
                 nano_cpus: item.nano_cpus,
                 memory_limit: item.memory_limit,
+            }),
+            security_spec: value.security_spec.map(|item| DeploymentSecuritySpec {
+                private_cgroup_namespace: item.private_cgroup_namespace,
+                no_new_privileges: item.no_new_privileges,
             }),
             labels: value.labels,
             ports: value.ports,

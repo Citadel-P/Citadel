@@ -172,6 +172,19 @@ schema_model! {
 }
 
 schema_model! {
+    citadel_deployments::DeploymentSecuritySpec =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[schema(as = DeploymentSecuritySpec)]
+    pub struct DeploymentSecuritySpecSchema {
+        #[serde(default)]
+        pub private_cgroup_namespace: bool,
+        #[serde(default)]
+        pub no_new_privileges: bool,
+    }
+}
+
+schema_model! {
     citadel_deployments::DeploymentSpec =>
     #[derive(serde::Serialize, utoipa::ToSchema)]
     #[serde(rename_all = "camelCase")]
@@ -189,6 +202,9 @@ schema_model! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schema(value_type = Option < crate::api::resources::schema_models::deployments::ResourceSpecSchema >)]
         pub resource_spec: Option<citadel_deployments::ResourceSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option < crate::api::resources::schema_models::deployments::DeploymentSecuritySpecSchema >)]
+        pub security_spec: Option<citadel_deployments::DeploymentSecuritySpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub labels: Option<BTreeMap<String, String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

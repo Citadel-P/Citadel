@@ -77,6 +77,7 @@ database_string_enum! {
         InstanceUpdatePostponed,
         InstanceUpdateRecovered,
 
+        DeploymentRuntimeFindingsChanged,
         DeploymentCreated,
         DeploymentDuplicated,
         DeploymentUpdated,
@@ -130,6 +131,7 @@ database_string_enum! {
         ScriptRunCancelled,
         ScriptRunRejected,
         ScriptWebhookReceived,
+        StackRuntimeFindingsChanged,
         StackCreated,
         StackDuplicated,
         StackUpdated,
@@ -213,6 +215,7 @@ database_string_enum! {
         BackupRunStarted,
         BackupRunCompleted,
         BackupPolicyWebhookReceived,
+        SwarmServiceRuntimeFindingsChanged,
         SwarmServiceCreated,
         SwarmServiceAdopted,
         SwarmServiceUpdated,
@@ -244,7 +247,8 @@ impl ActivityEventType {
     #[must_use]
     pub const fn resource_type(self) -> ActivityResourceType {
         match self {
-            Self::DeploymentCreated
+            Self::DeploymentRuntimeFindingsChanged
+            | Self::DeploymentCreated
             | Self::DeploymentDuplicated
             | Self::DeploymentUpdated
             | Self::DeploymentRenamed
@@ -297,7 +301,8 @@ impl ActivityEventType {
             | Self::ScriptRunCancelled
             | Self::ScriptRunRejected
             | Self::ScriptWebhookReceived => ActivityResourceType::Script,
-            Self::StackCreated
+            Self::StackRuntimeFindingsChanged
+            | Self::StackCreated
             | Self::StackDuplicated
             | Self::StackUpdated
             | Self::StackRenamed
@@ -393,7 +398,8 @@ impl ActivityEventType {
             | Self::BackupRunStarted
             | Self::BackupRunCompleted
             | Self::BackupPolicyWebhookReceived => ActivityResourceType::BackupPolicy,
-            Self::SwarmServiceCreated
+            Self::SwarmServiceRuntimeFindingsChanged
+            | Self::SwarmServiceCreated
             | Self::SwarmServiceAdopted
             | Self::SwarmServiceUpdated
             | Self::SwarmServiceRenamed

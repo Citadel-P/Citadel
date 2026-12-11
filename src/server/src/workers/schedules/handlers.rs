@@ -7,6 +7,7 @@ pub(crate) struct Handlers {
     pub reader: Arc<dyn ScheduleReader>,
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub git: Arc<citadel_git::GitRepositoryExecutionService>,
+    pub security: citadel_platforms::security::scan::WorkloadScanService,
     pub images: Arc<citadel_platforms::image_updates::ImageUpdateService>,
     pub deployments: Arc<citadel_deployments::DeploymentService>,
     pub stacks: Arc<citadel_stacks::StackService>,
@@ -128,6 +129,7 @@ impl Dispatch for Handlers {
             Purpose::Backup => Ok(false),
             Purpose::Release
             | Purpose::Git
+            | Purpose::PlatformSecurity
             | Purpose::Image
             | Purpose::DeploymentImages
             | Purpose::StackImages
@@ -153,6 +155,24 @@ impl Dispatch for Handlers {
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
+            Purpose::PlatformSecurity => {
+                use citadel_runtime::jobs::{JobHandle, JobOutcome};
+                let iteration = JobHandle::iteration();
+                let result = self.security.run(cancel).await;
+                if let Some(iteration) = iteration {
+                    let outcome = match result {
+                        _ if cancel.is_cancelled() => JobOutcome::Cancelled,
+                        Err(_) => JobOutcome::Failed,
+                        Ok(0) => JobOutcome::NoWork,
+                        Ok(_) => JobOutcome::Productive,
+                    };
+                    iteration.finish(
+                        outcome,
+                        result.as_ref().ok().map(|n| (*n as u64, "workload checks")),
+                    );
+                }
+                result.map(|_| ()).map_err(|e| e.to_string())
+            }
             Purpose::Image => {
                 super::super::image_updates::sweep(cancel.clone(), self.images.clone())
                     .await

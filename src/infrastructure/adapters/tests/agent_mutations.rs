@@ -107,6 +107,14 @@ type TestStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 #[tonic::async_trait]
 impl ContainerService for MutationFixture {
+    async fn observe_policy(
+        &self,
+        _: Request<citadel_contracts::citadel::shared_models::v1::WorkloadObservationRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::shared_models::v1::WorkloadObservation>, Status>
+    {
+        Err(Status::unimplemented("policy observation"))
+    }
+
     async fn check_admission(
         &self,
         _: Request<CheckAdmissionRequest>,
@@ -825,6 +833,7 @@ fn deployment_command() -> RuntimeDeploymentCommand {
             update_behavior: UpdateBehavior::Disabled,
             life_cycle_spec: None,
             resource_spec: None,
+            security_spec: None,
             labels: Some(std::collections::BTreeMap::from([(
                 "owner".to_owned(),
                 "citadel".to_owned(),

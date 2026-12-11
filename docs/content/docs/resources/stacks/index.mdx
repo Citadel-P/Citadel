@@ -103,6 +103,35 @@ Use [Deployments](/resources/deployments) for individual Standalone containers
 or [Swarm Services](/resources/swarm-services) for independently managed
 Swarm Services.
 
+### Shared cgroup namespace warning
+
+On Docker Standalone, set `cgroup: private` on each Compose service named in the warning. Place it alongside `image` in the existing definition.
+
+```yaml
+services:
+  redis:
+    cgroup: private
+```
+
+Save the Compose file in the Web Editor or commit it to the Stack’s Git source, then select **Redeploy**. Compose recreates the changed container with a private namespace. **Restart** keeps the existing namespace.
+
+### No-new-privileges
+
+If you see **counter · redis — No-new-privileges is off**, `counter` is the Stack and `redis` is the affected service. This setting prevents a process inside the container from gaining extra privileges when it runs another program.
+
+For a Docker Standalone Stack, add the following option to the affected service in your existing Compose file. Keep its image and other settings.
+
+```yaml
+services:
+  redis:
+    security_opt:
+      - no-new-privileges
+```
+
+The bare option means `true`. Omitting the option leaves the choice to the Docker daemon. Save the change in the Web Editor or commit it to the Stack’s Git source, then redeploy the Stack. Restarting keeps the existing container settings.
+
+Docker’s Swarm Stack CLI cannot apply this option. If the workload needs this protection on Swarm, use a native [Swarm Service](/resources/swarm-services) on supported nodes.
+
 ### Engine socket access
 
 Before starting or replacing containers, Citadel checks the Compose configuration

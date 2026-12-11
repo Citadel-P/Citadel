@@ -964,14 +964,16 @@ SELECT $1, value.id, value.config_ids, value.desired_task_count, value.created_a
        value.stack_namespace, value.updated_at, value.force_update, value.image,
        FALSE, value.labels, value.runtime_hash, value.mode, value.name,
        value.network_ids, $3,
-       CASE WHEN value.stack_id IS NOT NULL AND owner.id IS NULL AND value.ownership='CitadelStack'
+       CASE WHEN adopted.id IS NOT NULL THEN 'CitadelService'
+            WHEN value.stack_id IS NOT NULL AND owner.id IS NULL AND value.ownership='CitadelStack'
             THEN 'DockerStackExternal' ELSE value.ownership END, value.ports,
        value.running_task_count, value.secret_ids, value.update_message,
        value.update_state, value.version_index,
-       CASE WHEN value.stack_id IS NOT NULL AND owner.id IS NULL AND value.ownership='CitadelStack'
+       CASE WHEN adopted.id IS NOT NULL THEN NULL
+            WHEN value.stack_id IS NOT NULL AND owner.id IS NULL AND value.ownership='CitadelStack'
             THEN 'The Citadel Stack owner no longer exists. This Docker Stack can be imported.'
             ELSE value.ownership_diagnostic END,
-       value.swarm_service_id, owner.id
+       coalesce(adopted.id,value.swarm_service_id), owner.id
 FROM jsonb_to_recordset($2::jsonb) AS value(
     id text, version_index bigint, name text, mode text, image text,
     running_task_count integer, desired_task_count integer, update_state text,
@@ -979,6 +981,9 @@ FROM jsonb_to_recordset($2::jsonb) AS value(
     config_ids jsonb, labels jsonb, stack_namespace text, force_update bigint,
     runtime_hash text, created_at timestamptz, updated_at timestamptz,
     ownership text, ownership_diagnostic text, swarm_service_id uuid, stack_id uuid)
+LEFT JOIN swarmservices adopted ON adopted.platformid=$1 AND adopted.dockerserviceid=value.id
+    AND value.stack_id IS NULL AND value.ownership='Unmanaged'
+    AND NOT EXISTS (SELECT FROM swarmserviceprojections p WHERE p.platformid=$1 AND p.dockerserviceid=value.id AND p.stackid IS NOT NULL)
 LEFT JOIN stacks owner ON owner.id=value.stack_id
     AND EXISTS(SELECT 1 FROM stackreleases release WHERE release.id=owner.currentstackreleaseid AND release.platformid=$1)
 WHERE TRUE

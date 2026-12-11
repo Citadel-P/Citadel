@@ -1,10 +1,12 @@
-import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
+import { PlatformProtectionSummary, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
   CreateDeploymentInput,
   PlatformView,
+  PlatformPolicyMode,
+  PlatformProtection,
   ImageView,
   NetworkView,
   ContainerRestartPolicy,
@@ -265,6 +267,12 @@ export const DeploymentForm = ({
 
   // Fallback Logic: Check `update` first, then `original`.
   const currentPlatformId = update.platformId ?? original.platformId;
+  const protectionResourceId = mode === 'edit' && currentPlatformId === original.platformId ? id : undefined;
+  const { policy } = useWorkloadProtections(currentPlatformId, 'Deployment', protectionResourceId);
+  const cgroupRequired =
+    policy?.mode === PlatformPolicyMode.Enforced && policy.protections.includes(PlatformProtection.HostNamespaces);
+  const noNewPrivilegesRequired =
+    policy?.mode === PlatformPolicyMode.Enforced && policy.protections.includes(PlatformProtection.NoNewPrivileges);
   const currentSpec = { ...original.spec, ...update.spec };
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
@@ -906,7 +914,7 @@ export const DeploymentForm = ({
                   <PlatformProtectionSummary
                     platformId={currentPlatformId}
                     kind="Deployment"
-                    resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
+                    resourceId={protectionResourceId}
                     limits={{ cpuCores: Number(value?.nanoCpus || 0), memoryMiB: Number(value?.memoryLimit || 0) }}
                   />
                   <ResourceProfileSelector
@@ -1036,6 +1044,66 @@ export const DeploymentForm = ({
               }),
             ],
           }),
+          defineGroupField({
+            id: 'security',
+            label: 'Security',
+            title: 'Security',
+            description: 'Save and redeploy to apply these settings.',
+            items: [
+              defineField({
+                key: 'spec.securitySpec.privateCgroupNamespace',
+                label: 'Cgroup namespace',
+                description: 'A private namespace limits which Linux control groups the container can see.',
+                labelSuffix: cgroupRequired ? (
+                  <span className="text-xs text-muted-foreground">Required by platform</span>
+                ) : undefined,
+                render: (value, set) => (
+                  <FieldSelect
+                    value={cgroupRequired || value ? 'private' : 'default'}
+                    disabled={disabled || cgroupRequired}
+                    options={[
+                      { value: 'default', label: 'Docker default' },
+                      { value: 'private', label: 'Private' },
+                    ]}
+                    onChange={(choice) =>
+                      set((prev) => ({
+                        spec: {
+                          ...prev.spec!,
+                          securitySpec: { ...prev.spec?.securitySpec, privateCgroupNamespace: choice === 'private' },
+                        },
+                      }))
+                    }
+                  />
+                ),
+              }),
+              defineField({
+                key: 'spec.securitySpec.noNewPrivileges',
+                label: 'Prevent privilege escalation',
+                description: 'Prevents a process from gaining privileges by executing another program.',
+                labelSuffix: noNewPrivilegesRequired ? (
+                  <span className="text-xs text-muted-foreground">Required by platform</span>
+                ) : undefined,
+                render: (value, set) => (
+                  <FieldSelect
+                    value={noNewPrivilegesRequired || value ? 'enabled' : 'default'}
+                    disabled={disabled || noNewPrivilegesRequired}
+                    options={[
+                      { value: 'default', label: 'Docker default' },
+                      { value: 'enabled', label: 'Enabled' },
+                    ]}
+                    onChange={(choice) =>
+                      set((prev) => ({
+                        spec: {
+                          ...prev.spec!,
+                          securitySpec: { ...prev.spec?.securitySpec, noNewPrivileges: choice === 'enabled' },
+                        },
+                      }))
+                    }
+                  />
+                ),
+              }),
+            ],
+          }),
           defineField({
             label: 'Command',
             key: 'spec.command',
@@ -1086,7 +1154,9 @@ export const DeploymentForm = ({
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
       currentPlatformId,
-      original.platformId,
+      protectionResourceId,
+      cgroupRequired,
+      noNewPrivilegesRequired,
       currentImage,
       currentSpec.image,
       availableImageSources,

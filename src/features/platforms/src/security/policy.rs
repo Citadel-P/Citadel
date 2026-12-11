@@ -107,13 +107,17 @@ impl WorkloadPolicy {
 }
 
 pub const LIMIT_EXCEPTION_NOTICE: &str = "An approved workload exception was used.";
-pub const NO_NEW_PRIVILEGES_NOTICE: &str =
-    "Security options: no-new-privileges would be applied in Enforced mode.";
+pub const NO_NEW_PRIVILEGES_NOTICE: &str = "Citadel will leave no-new-privileges unchanged.";
 
 /// Admission notices are informational; every other admission message is a warning.
 #[must_use]
 pub fn is_admission_notice(message: &str) -> bool {
-    message == LIMIT_EXCEPTION_NOTICE || message == NO_NEW_PRIVILEGES_NOTICE
+    matches!(
+        message,
+        LIMIT_EXCEPTION_NOTICE | NO_NEW_PRIVILEGES_NOTICE
+        // Saved Swarm operations may still carry the previous notice.
+        | "Security options: no-new-privileges would be applied in Enforced mode."
+    )
 }
 
 /// Explain a failed isolation check without including the network name or daemon error.
@@ -131,7 +135,10 @@ pub fn network_isolation_finding(driver: Option<&str>) -> Option<&'static str> {
 
 impl WorkloadPolicy {
     pub fn for_new_platform(swarm: bool) -> Self {
-        let mut policy = Self::default();
+        let mut policy = Self {
+            mode: PolicyMode::Evaluate,
+            ..Self::default()
+        };
         // One cluster-wide policy also applies to the Docker stack deploy CLI.
         if swarm {
             policy.protections.remove(&Protection::NoNewPrivileges);
@@ -442,6 +449,9 @@ pub enum PolicyError {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkloadAdmission {
+    /// Citadel inventory owner used to choose actionable container findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload_kind: Option<citadel_primitives::ResourceType>,
     /// Immutable container identities recorded after successful applies on this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_storage: Option<StackStorageContinuity>,

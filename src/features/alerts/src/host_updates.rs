@@ -51,17 +51,32 @@ impl HostUpdateCheck {
         let stale = now >= self.stale_at();
         let mut results = Vec::with_capacity(2);
         if let Some(count) = self.security_count.filter(|_| !stale) {
+            let message = if count > 0 {
+                format!(
+                    "Host {host} has {count} pending security {}. Review the packages under Platform → Security → Host updates and install them with the host's package manager.",
+                    if count == 1 { "update" } else { "updates" }
+                )
+            } else {
+                format!("PackageKit reported no pending security updates on host {host}.")
+            };
             results.push(observation(
                 AlertType::PlatformHostSecurityUpdatesAvailable,
                 count > 0,
-                format!(
-                    "Host {host} has {count} pending security {}.",
-                    if count == 1 { "update" } else { "updates" }
-                ),
+                message,
             ));
         }
-        results.push(observation(AlertType::PlatformHostUpdateChecksStale, stale,
-            format!("Host {host} last refreshed package metadata at {} and last completed a package check at {}.", self.refreshed_at, self.queried_at)));
+        let mut message = format!(
+            "Host {host} last refreshed package metadata at {} and last completed a package check at {}.",
+            self.refreshed_at, self.queried_at
+        );
+        if stale {
+            message.push_str(" The host's current update status is unknown. Check the host connection and PackageKit, then select Check again under Platform → Security → Host updates.");
+        }
+        results.push(observation(
+            AlertType::PlatformHostUpdateChecksStale,
+            stale,
+            message,
+        ));
         results
     }
 }

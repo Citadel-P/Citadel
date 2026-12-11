@@ -506,7 +506,11 @@ fn resource_mounts(
         .collect()
 }
 
-fn map_service(value: SwarmService) -> RuntimeSwarmService {
+pub fn stack_service_filter(project: &str) -> String {
+    serde_json::json!({"label":[format!("com.docker.stack.namespace={project}")]}).to_string()
+}
+
+pub fn map_service(value: SwarmService) -> RuntimeSwarmService {
     let mode = value
         .spec
         .get("Mode")

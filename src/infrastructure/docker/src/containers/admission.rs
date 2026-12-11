@@ -5,6 +5,7 @@ use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
     security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root},
 };
+use citadel_primitives::ResourceType;
 use serde_json::Value;
 
 fn denied(message: &str) -> RuntimeCapabilityError {
@@ -198,148 +199,15 @@ impl DockerClient {
         decision.grant_deadline_ms = admission
             .required_grant_deadline(service, cpu, memory, &[])
             .map(|time| time.timestamp_millis());
-        let mut findings = policy.limit_violations(cpu, memory, &support);
-        let mut shared_namespace = false;
-        for (key, namespace, remedy) in [
-            (
-                "NetworkMode",
-                "network",
-                "Recreate the container on an isolated Docker network.",
-            ),
-            (
-                "PidMode",
-                "PID",
-                "Remove the shared PID mode when recreating the container.",
-            ),
-            ("IpcMode", "IPC", "Recreate the container with private IPC."),
-            (
-                "UTSMode",
-                "UTS (hostname)",
-                "Remove the shared UTS mode when recreating the container.",
-            ),
-            (
-                "UsernsMode",
-                "user",
-                "Remove the host user namespace override when recreating the container.",
-            ),
-            (
-                "CgroupnsMode",
-                "cgroup",
-                "Recreate the container with --cgroupns=private.",
-            ),
-        ] {
-            let mode = h[key].as_str().unwrap_or_default();
-            let owner = match mode {
-                "host" => "the host",
-                joined if joined.starts_with("container:") => "another container",
-                _ => continue,
-            };
-            shared_namespace = true;
-            if policy.protections.contains(&Protection::HostNamespaces) {
-                findings.push(format!(
-                    "This container shares its {namespace} namespace with {owner} ({key}). {remedy}"
-                ));
-            }
-        }
-        let has_entries = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
-        let opts = h["SecurityOpt"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str);
-        let nnp = |v: &str| {
-            matches!(
-                v,
-                "no-new-privileges" | "no-new-privileges=true" | "no-new-privileges:true"
-            )
-        };
-        for (rule, violated, message) in [
-            (
-                Protection::Privileged,
-                h["Privileged"] == true,
-                "Privileged mode is enabled. Recreate the container without --privileged.",
-            ),
-            (
-                Protection::HostStorage,
-                !binds.is_empty(),
-                "Replace host bind mounts with managed volumes or tmpfs.",
-            ),
-            (
-                Protection::HostStorage,
-                has_entries(&h["VolumesFrom"]),
-                "Remove inherited mounts (VolumesFrom) and attach the required managed volumes directly.",
-            ),
-            (
-                Protection::HostDevices,
-                has_entries(&h["Devices"]),
-                "Remove host device mappings (Devices) from the container configuration.",
-            ),
-            (
-                Protection::HostDevices,
-                has_entries(&h["DeviceRequests"]),
-                "Remove the container's device requests (DeviceRequests).",
-            ),
-            (
-                Protection::HostDevices,
-                has_entries(&h["DeviceCgroupRules"]),
-                "Remove the container's device access rules (DeviceCgroupRules).",
-            ),
-            (
-                Protection::AdditionalCapabilities,
-                has_entries(&h["CapAdd"]),
-                "Remove added Linux capabilities (CapAdd) from the container configuration.",
-            ),
-            (
-                Protection::ConfinementOverride,
-                opts.clone().any(|v| !nnp(v)),
-                "Remove security options (SecurityOpt) other than no-new-privileges.",
-            ),
-            (
-                Protection::ConfinementOverride,
-                h["Runtime"]
-                    .as_str()
-                    .is_some_and(|v| !v.is_empty() && v != "runc"),
-                "Use the standard runc container runtime (Runtime).",
-            ),
-            (
-                Protection::NoNewPrivileges,
-                !opts.clone().any(nnp),
-                "This container lacks no-new-privileges. Recreate it with --security-opt=no-new-privileges.",
-            ),
-            (
-                Protection::NonRoot,
-                !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
-                "Citadel could not verify a non-root user for this container. Recreate it with the numeric user ID your application runs as. The ID must be greater than zero.",
-            ),
-            (
-                Protection::ReadOnlyRoot,
-                h["ReadonlyRootfs"] != true,
-                "The root filesystem is writable. Recreate the container with --read-only and mount writable storage where the application writes data.",
-            ),
-            (
-                Protection::UnsafeSysctls,
-                h["Sysctls"].as_object().is_some_and(|s| {
-                    s.keys().any(|k| {
-                        shared_namespace
-                            || !matches!(
-                                k.as_str(),
-                                "net.ipv4.ip_unprivileged_port_start"
-                                    | "net.ipv4.ip_local_port_range"
-                                    | "net.ipv4.tcp_syncookies"
-                            )
-                    })
-                }),
-                if shared_namespace {
-                    "Sysctls: remove the sysctl settings or recreate the container with isolated namespaces before using approved network sysctls."
-                } else {
-                    "Sysctls: use only net.ipv4.ip_unprivileged_port_start, net.ipv4.ip_local_port_range or net.ipv4.tcp_syncookies."
-                },
-            ),
-        ] {
-            if violated && policy.protections.contains(&rule) {
-                findings.push(message.into());
-            }
-        }
+        let findings = container_findings(
+            doc,
+            !binds.is_empty(),
+            &policy,
+            admission.workload_kind,
+            &support,
+            cpu,
+            memory,
+        );
         if policy.mode == PolicyMode::Enforced && !findings.is_empty() {
             decision.denial = Some(format!(
                 "Blocked by platform protections. {}",
@@ -349,6 +217,206 @@ impl DockerClient {
         decision.findings = findings;
         Ok(decision)
     }
+}
+
+pub(crate) fn container_findings(
+    doc: &Value,
+    has_binds: bool,
+    policy: &citadel_platforms::security::WorkloadPolicy,
+    owner: Option<ResourceType>,
+    support: &citadel_platforms::DockerSecurityObservation,
+    cpu: Option<i64>,
+    memory: Option<i64>,
+) -> Vec<String> {
+    let h = &doc["HostConfig"];
+    let mut findings = policy.limit_violations(cpu, memory, support);
+    let mut shared_namespace = false;
+    let deployment = owner == Some(ResourceType::Deployment);
+    for (key, namespace, remedy) in [
+        (
+            "NetworkMode",
+            "network",
+            if deployment {
+                "Select an isolated Docker network under Config → Networks, save, then select Redeploy."
+            } else {
+                "Recreate the container on an isolated Docker network."
+            },
+        ),
+        (
+            "PidMode",
+            "PID",
+            "Remove the shared PID mode when recreating the container.",
+        ),
+        ("IpcMode", "IPC", "Recreate the container with private IPC."),
+        (
+            "UTSMode",
+            "UTS (hostname)",
+            "Remove the shared UTS mode when recreating the container.",
+        ),
+        (
+            "UsernsMode",
+            "user",
+            "Remove the host user namespace override when recreating the container.",
+        ),
+        (
+            "CgroupnsMode",
+            "cgroup",
+            match owner {
+                Some(ResourceType::Deployment) if policy.mode == PolicyMode::Enforced => {
+                    "Select Redeploy to isolate it."
+                }
+                Some(ResourceType::Deployment) => {
+                    "Select Private under Config → Security, then redeploy."
+                }
+                Some(ResourceType::Stack) => {
+                    "For a Standalone Stack, set cgroup: private on the service and redeploy."
+                }
+                _ => "Recreate the container with a private cgroup namespace.",
+            },
+        ),
+    ] {
+        let mode = h[key].as_str().unwrap_or_default();
+        let owner = match mode {
+            "host" => "the host",
+            joined if joined.starts_with("container:") => "another container",
+            _ => continue,
+        };
+        shared_namespace = true;
+        if policy.protections.contains(&Protection::HostNamespaces) {
+            let mut finding =
+                format!("This container shares its {namespace} namespace with {owner}.");
+            if !remedy.is_empty() {
+                finding.push(' ');
+                finding.push_str(remedy);
+            }
+            findings.push(finding);
+        }
+    }
+    let has_entries = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+    let opts = h["SecurityOpt"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    let nnp = |v: &str| {
+        matches!(
+            v,
+            "no-new-privileges" | "no-new-privileges=true" | "no-new-privileges:true"
+        )
+    };
+    for (rule, violated, message) in [
+        (
+            Protection::Privileged,
+            h["Privileged"] == true,
+            if deployment {
+                "This container runs in privileged mode. Review its saved configuration and select Redeploy."
+            } else {
+                "This container runs in privileged mode. Recreate it as an unprivileged container."
+            },
+        ),
+        (
+            Protection::HostStorage,
+            has_binds,
+            "Replace host bind mounts with managed volumes or tmpfs.",
+        ),
+        (
+            Protection::HostStorage,
+            has_entries(&h["VolumesFrom"]),
+            "Remove inherited mounts (VolumesFrom) and attach the required managed volumes directly.",
+        ),
+        (
+            Protection::HostDevices,
+            has_entries(&h["Devices"]),
+            "Remove host device mappings (Devices) from the container configuration.",
+        ),
+        (
+            Protection::HostDevices,
+            has_entries(&h["DeviceRequests"]),
+            "Remove the container's device requests (DeviceRequests).",
+        ),
+        (
+            Protection::HostDevices,
+            has_entries(&h["DeviceCgroupRules"]),
+            "Remove the container's device access rules (DeviceCgroupRules).",
+        ),
+        (
+            Protection::AdditionalCapabilities,
+            has_entries(&h["CapAdd"]),
+            "Remove added Linux capabilities (CapAdd) from the container configuration.",
+        ),
+        (
+            Protection::ConfinementOverride,
+            opts.clone().any(|v| !nnp(v)),
+            "Remove security options (SecurityOpt) other than no-new-privileges.",
+        ),
+        (
+            Protection::ConfinementOverride,
+            h["Runtime"]
+                .as_str()
+                .is_some_and(|v| !v.is_empty() && v != "runc"),
+            "Use the standard runc container runtime (Runtime).",
+        ),
+        (
+            Protection::NoNewPrivileges,
+            !opts.clone().any(nnp),
+            match owner {
+                Some(ResourceType::Deployment) if policy.mode == PolicyMode::Enforced => {
+                    "No-new-privileges is off. Select Redeploy to enable it."
+                }
+                Some(ResourceType::Deployment) => {
+                    "No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy."
+                }
+                Some(ResourceType::Stack) => {
+                    "No-new-privileges is off. For a Standalone Stack, add no-new-privileges to the service’s security_opt list and redeploy."
+                }
+                _ => {
+                    "No-new-privileges is off. Recreate the container with no-new-privileges enabled."
+                }
+            },
+        ),
+        (
+            Protection::NonRoot,
+            !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
+            if deployment {
+                "Citadel could not verify a non-root user. Set Runtime user ID to a positive UID under Config → Lifecycle, save, then select Redeploy."
+            } else {
+                "Citadel could not verify a non-root user for this container. Use the application's numeric user ID (greater than zero)."
+            },
+        ),
+        (
+            Protection::ReadOnlyRoot,
+            h["ReadonlyRootfs"] != true,
+            if deployment {
+                "The root filesystem is writable. Enable Read-only root filesystem under Config → Lifecycle and attach writable volumes for application data, then redeploy."
+            } else {
+                "The root filesystem is writable. Recreate the container with a read-only root and writable volumes for application data."
+            },
+        ),
+        (
+            Protection::UnsafeSysctls,
+            h["Sysctls"].as_object().is_some_and(|s| {
+                s.keys().any(|k| {
+                    shared_namespace
+                        || !matches!(
+                            k.as_str(),
+                            "net.ipv4.ip_unprivileged_port_start"
+                                | "net.ipv4.ip_local_port_range"
+                                | "net.ipv4.tcp_syncookies"
+                        )
+                })
+            }),
+            if shared_namespace {
+                "Sysctls: remove the sysctl settings or recreate the container with isolated namespaces before using approved network sysctls."
+            } else {
+                "Sysctls: use only net.ipv4.ip_unprivileged_port_start, net.ipv4.ip_local_port_range or net.ipv4.tcp_syncookies."
+            },
+        ),
+    ] {
+        if violated && policy.protections.contains(&rule) {
+            findings.push(message.into());
+        }
+    }
+    findings
 }
 
 #[cfg(test)]
@@ -365,10 +433,61 @@ mod tests {
         assert_eq!(quota_nanos(Some(-1), None), None);
     }
 
+    #[test]
+    fn remediation_follows_citadel_ownership_even_with_old_or_missing_compose_labels() {
+        let cases = [
+            (
+                Some(ResourceType::Deployment),
+                "Config → Security",
+                "Select Redeploy",
+            ),
+            (
+                Some(ResourceType::Stack),
+                "Standalone Stack",
+                "Standalone Stack",
+            ),
+            (None, "Recreate the container", "Recreate the container"),
+        ];
+        for (owner, evaluated, enforced) in cases {
+            for labels in [
+                json!({}),
+                json!({"com.docker.compose.service":"old-service"}),
+            ] {
+                let doc = json!({"Config":{"Labels":labels}, "HostConfig":{"CgroupnsMode":"host"}});
+                for (mode, expected) in [
+                    (PolicyMode::Evaluate, evaluated),
+                    (PolicyMode::Enforced, enforced),
+                ] {
+                    let policy = citadel_platforms::security::WorkloadPolicy {
+                        mode,
+                        ..Default::default()
+                    };
+                    let findings = container_findings(
+                        &doc,
+                        false,
+                        &policy,
+                        owner,
+                        &Default::default(),
+                        None,
+                        None,
+                    );
+                    assert_eq!(findings.len(), 2);
+                    assert!(
+                        findings.iter().all(|message| message.contains(expected)),
+                        "{findings:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn adopted_container_reports_each_conflict_and_keeps_join_targets_private() {
         let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
-        let mut admission = WorkloadAdmission::default();
+        let mut admission = WorkloadAdmission {
+            workload_kind: Some(ResourceType::Deployment),
+            ..Default::default()
+        };
         let mut doc = json!({
             "Mounts": [],
             "HostConfig": {"NetworkMode": "bridge", "IpcMode": "private", "CgroupnsMode": "host"}
@@ -381,10 +500,9 @@ mod tests {
         let reason = decision.denial.unwrap();
         assert!(!decision.authorization_denied);
         assert_eq!(decision.findings.len(), 2);
-        assert!(reason.contains("cgroup namespace with the host (CgroupnsMode)"));
-        assert!(reason.contains("--cgroupns=private"));
-        assert!(reason.contains("--security-opt=no-new-privileges"));
-        assert!(!reason.contains("NetworkMode"));
+        assert!(reason.contains("cgroup namespace with the host. Select Redeploy to isolate it."));
+        assert!(reason.contains("No-new-privileges is off. Select Redeploy to enable it."));
+        assert!(!reason.contains("network namespace"));
 
         admission.policy.mode = PolicyMode::Evaluate;
         doc["HostConfig"]["PidMode"] = json!("container:private-target");
@@ -397,7 +515,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|f| f.contains("PID namespace with another container (PidMode)"))
+                .any(|f| f.contains("PID namespace with another container."))
         );
         assert!(findings.iter().all(|f| !f.contains("private-target")));
 

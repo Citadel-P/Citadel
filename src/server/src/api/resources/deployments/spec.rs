@@ -78,6 +78,7 @@ mod tests {
                 "image":image, "updateBehavior":"autodeploy",
                 "lifeCycleSpec":{"stopSignal":"sigterm","restartPolicy":"unlessStopped"},
                 "resourceSpec":{"nanoCpus":1.5,"memoryLimit":256.0},
+                "securitySpec":{"privateCgroupNamespace":true,"noNewPrivileges":true},
                 "labels":{"app":"web"}, "ports":["8080:80"], "volumes":["data:/data"],
                 "networks":["bridge"], "command":["serve"], "environmentVariables":["LOG_LEVEL=info"]
             })).unwrap();
@@ -85,6 +86,8 @@ mod tests {
             let stored = business.to_storage_value().unwrap();
             assert_eq!(stored["Image"]["$type"], image["$type"]);
             assert!(stored.get("image").is_none());
+            assert_eq!(stored["SecuritySpec"]["PrivateCgroupNamespace"], true);
+            assert_eq!(stored["SecuritySpec"]["NoNewPrivileges"], true);
             let restored = citadel_deployments::DeploymentSpec::from_storage_value(stored).unwrap();
             let roundtrip: DeploymentSpec = restored;
             assert_eq!(roundtrip, wire);

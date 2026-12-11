@@ -4,6 +4,37 @@ use std::{sync::Arc, time::Duration};
 
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
+async fn unchanged_adopted_service_inventory_preserves_check_generation() {
+    let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let platform = Uuid::now_v7();
+    let actor = Uuid::now_v7();
+    seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    let mut inventory = snapshot(platform, true);
+    let service = &mut inventory.swarm.as_mut().unwrap().services[0];
+    service.labels.clear();
+    *service = service.clone().normalize_ownership();
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO swarmservices(id,name,dockername,platformid,createdbyactorid,spec,health,desiredspechash,synchronizationstate,updatedat,dockerserviceid,dockerversionindex)
+        VALUES($1,'web','web',$2,$3,'{}','Healthy','hash','InSync',now(),$4,$5)").bind(id).bind(platform).bind(actor).bind(&service.id).bind(service.version_index).execute(&pool).await.unwrap();
+    let store = PostgresInventoryProjectionStore::new(pool.clone());
+    store.persist(&inventory).await.unwrap();
+    let generation = || {
+        sqlx::query_scalar::<_,i64>("SELECT c.generation FROM workloadsecuritychecks c JOIN swarmserviceprojections p ON p.swarmserviceid=c.id AND p.ownership='CitadelService' WHERE c.id=$1").bind(id).fetch_one(&pool)
+    };
+    let first = generation().await.unwrap();
+    inventory.observed_at += chrono::Duration::seconds(1);
+    store.persist(&inventory).await.unwrap();
+    assert_eq!(generation().await.unwrap(), first);
+    inventory.observed_at += chrono::Duration::seconds(1);
+    inventory.swarm.as_mut().unwrap().services[0].version_index += 1;
+    store.persist(&inventory).await.unwrap();
+    assert_eq!(generation().await.unwrap(), first + 1);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
 async fn unchanged_swarm_refresh_writes_each_projection_once_and_removes_absent_resources() {
     let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();

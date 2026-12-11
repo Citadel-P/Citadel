@@ -37,6 +37,7 @@
       },
       "ActivityEventType": {
         "enum": [
+          "DeploymentRuntimeFindingsChanged",
           "DeploymentCreated",
           "DeploymentDuplicated",
           "DeploymentUpdated",
@@ -90,6 +91,7 @@
           "ScriptRunCancelled",
           "ScriptRunRejected",
           "ScriptWebhookReceived",
+          "StackRuntimeFindingsChanged",
           "StackCreated",
           "StackDuplicated",
           "StackUpdated",
@@ -183,6 +185,7 @@
           "BackupRunStarted",
           "BackupRunCompleted",
           "BackupPolicyWebhookReceived",
+          "SwarmServiceRuntimeFindingsChanged",
           "SwarmServiceCreated",
           "SwarmServiceAdopted",
           "SwarmServiceUpdated",
@@ -7019,6 +7022,18 @@
         },
         "type": "object"
       },
+      "DeploymentSecuritySpec": {
+        "additionalProperties": false,
+        "properties": {
+          "noNewPrivileges": {
+            "type": "boolean"
+          },
+          "privateCgroupNamespace": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "DeploymentSpec": {
         "properties": {
           "command": {
@@ -7086,6 +7101,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ResourceSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "securitySpec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentSecuritySpec"
               },
               {
                 "type": "null"
@@ -12793,11 +12818,18 @@
       },
       "PlatformFindings": {
         "properties": {
+          "affected": {
+            "format": "int64",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PlatformFinding"
             },
             "type": "array"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/RuntimeScanSummary"
           },
           "truncated": {
             "type": "boolean"
@@ -12808,9 +12840,11 @@
           }
         },
         "required": [
+          "runtime",
           "items",
           "truncated",
-          "unevaluated"
+          "unevaluated",
+          "affected"
         ],
         "type": "object"
       },
@@ -15246,6 +15280,36 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "DeploymentRuntimeFindingsChanged"
+                ],
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revision",
+              "findings",
+              "truncated",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "DeploymentCreated"
                 ],
                 "type": "string"
@@ -15649,6 +15713,36 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "StackRuntimeFindingsChanged"
+                ],
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revision",
+              "findings",
+              "truncated",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "StackCreated"
                 ],
                 "type": "string"
@@ -15940,6 +16034,36 @@
             "required": [
               "stack",
               "projectName",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "SwarmServiceRuntimeFindingsChanged"
+                ],
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revision",
+              "findings",
+              "truncated",
               "$type"
             ],
             "type": "object"
@@ -19047,6 +19171,164 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RuntimeScanFinding": {
+        "properties": {
+          "attemptIssue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lastAttemptAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "observedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raisedLimits": {
+            "type": "boolean"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "template": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "validUntil": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "resourceId",
+          "resourceType",
+          "name",
+          "state",
+          "template",
+          "raisedLimits",
+          "findings",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "RuntimeScanSummary": {
+        "properties": {
+          "complete": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "coverageValidUntil": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deviations": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "drafts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeScanFinding"
+            },
+            "type": "array"
+          },
+          "latest": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queued": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "unmanaged": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "total",
+          "drafts",
+          "complete",
+          "deviations",
+          "queued",
+          "running",
+          "truncated",
+          "items"
+        ],
         "type": "object"
       },
       "RuntimeSwarmPeer": {
@@ -48233,6 +48515,109 @@
           }
         ],
         "summary": "Check host updates",
+        "tags": [
+          "Platforms"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/platforms/{id}/security/scan": {
+      "post": {
+        "operationId": "scanPlatformWorkloads",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Runtime check queued"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Request a managed workload security check",
         "tags": [
           "Platforms"
         ],

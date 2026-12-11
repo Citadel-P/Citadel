@@ -70,6 +70,7 @@ async fn health_transitions_are_bounded_deduplicated_and_fenced() {
                 ..Default::default()
             },
             Utc::now().timestamp() + 2,
+            false,
         )
         .await
         .unwrap();

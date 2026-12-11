@@ -98,10 +98,16 @@ impl RuntimeProjectionStore for PostgresInventoryProjectionStore {
         node: Option<&'a str>,
         container: &'a RuntimeContainerSummary,
         observed: i64,
+        configuration_changed: bool,
     ) -> BoxFuture<'a, Result<ProjectionChange, RuntimeCapabilityError>> {
         async move {
-            super::super::status::container_observation_committed(
-                &self.pool, platform, node, container, observed,
+            super::super::status::persist_container_event_observation(
+                &self.pool,
+                platform,
+                node,
+                container,
+                observed,
+                configuration_changed,
             )
             .await
             .map_err(storage)

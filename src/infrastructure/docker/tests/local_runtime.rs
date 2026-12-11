@@ -1147,7 +1147,7 @@ async fn compose_preflight_checks_interpolated_profile_service_in_an_override() 
 #[tokio::test]
 async fn swarm_stack_limit_support_follows_each_services_placement() {
     use axum::{Json, Router, routing::get};
-    use citadel_platforms::security::{ExceptionKind, LimitAllowance, WorkloadPolicy};
+    use citadel_platforms::security::{ExceptionKind, LimitAllowance, PolicyMode, WorkloadPolicy};
     use serde_json::json;
     use std::sync::{
         Arc,
@@ -1194,6 +1194,7 @@ async fn swarm_stack_limit_support_follows_each_services_placement() {
     )
     .unwrap();
     runtime.admission.policy = WorkloadPolicy {
+        mode: PolicyMode::Enforced,
         restrict_limits: true,
         max_memory_bytes: Some(32 << 20),
         ..WorkloadPolicy::for_new_platform(true)

@@ -1,7 +1,7 @@
 import type { ContainerActionOutcomeView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 const actions: Record<string, [string, string]> = {
@@ -16,16 +16,34 @@ const actions: Record<string, [string, string]> = {
   resumeStacks: ['Stack', 'resumed'],
 };
 
+function PolicyToastCountdown({ dismiss }: { dismiss: () => void }) {
+  const [documentHidden, setDocumentHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const updateVisibility = () => setDocumentHidden(document.hidden);
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, []);
+
+  return (
+    <span
+      aria-hidden="true"
+      className="citadel-toast-countdown"
+      data-paused={documentHidden || undefined}
+      onAnimationEnd={dismiss}
+    />
+  );
+}
+
 export function showPolicyFindingsToast(
   kind: 'warning' | 'info' | 'error',
   title: string,
   findings: ReactNode,
   toastId?: string,
 ) {
-  // Open details keep the toast until the user closes or collapses it.
-  const options = (expanded: boolean) => ({ duration: expanded ? Infinity : 10_000, closeButton: true });
-  // Updating the description lets Sonner remeasure the toast and its stack.
-  const description = (expanded: boolean): ReactElement => {
+  // Keep the countdown mounted while Sonner remeasures the expanded description.
+  const options = { duration: Infinity, closeButton: true };
+  const dismiss = () => toast.dismiss(id);
+  const description = (expanded: boolean) => {
     const Chevron = expanded ? ChevronDown : ChevronRight;
     return (
       <>
@@ -34,7 +52,7 @@ export function showPolicyFindingsToast(
           size="xs"
           className="h-auto px-0 has-[>svg]:px-0"
           aria-expanded={expanded}
-          onClick={() => toast[kind](title, { ...options(!expanded), id, description: description(!expanded) })}>
+          onClick={() => toast[kind](title, { ...options, id, description: description(!expanded) })}>
           <Chevron aria-hidden="true" />
           {expanded ? 'Hide details' : 'View details'}
         </Button>
@@ -43,10 +61,11 @@ export function showPolicyFindingsToast(
             {findings}
           </ul>
         )}
+        <PolicyToastCountdown dismiss={dismiss} />
       </>
     );
   };
-  const id = toast[kind](title, { ...options(false), id: toastId, description: description(false) });
+  const id = toast[kind](title, { ...options, id: toastId, description: description(false) });
 }
 
 export function showPolicyActionFeedback(operation: string, result: unknown, resources: unknown, id: string) {

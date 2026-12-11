@@ -318,6 +318,18 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
     .await
     .unwrap();
     assert_eq!(persisted, (1, 0, 0));
+    let policy: Value = sqlx::query_scalar("SELECT workloadpolicy FROM platforms WHERE id=$1")
+        .bind(platform_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(policy["mode"], "Evaluate");
+    assert!(
+        policy["protections"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("NoNewPrivileges"))
+    );
     let notification = tokio::time::timeout(StdDuration::from_secs(2), targets.recv())
         .await
         .unwrap()
@@ -531,6 +543,18 @@ async fn swarm_manager_creation_persists_cluster_metadata_without_inline_invento
     .await
     .unwrap();
     assert_eq!(persisted, (cluster_id, "DockerSwarm".into(), true, 0, 0));
+    let policy: Value = sqlx::query_scalar("SELECT workloadpolicy FROM platforms WHERE id=$1")
+        .bind(platform_id)
+        .fetch_one(&harness.pool)
+        .await
+        .unwrap();
+    assert_eq!(policy["mode"], "Evaluate");
+    assert!(
+        !policy["protections"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("NoNewPrivileges"))
+    );
     assert_eq!(harness.runtime.inventory.calls.load(Ordering::Relaxed), 1);
     cleanup_platform(&harness.pool, platform_id).await;
 }

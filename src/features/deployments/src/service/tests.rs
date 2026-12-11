@@ -38,6 +38,7 @@ fn spec() -> DeploymentSpec {
         update_behavior: UpdateBehavior::Disabled,
         life_cycle_spec: None,
         resource_spec: None,
+        security_spec: None,
         labels: None,
         ports: None,
         volumes: None,
@@ -124,6 +125,23 @@ fn merge_patch_preserves_unspecified_configuration_and_accepts_lowercase_enums()
     assert_eq!(merged.update_behavior, UpdateBehavior::Disabled);
     assert_eq!(merged.ports, current.ports);
     assert_eq!(merged.image, current.image);
+}
+
+#[test]
+fn merge_patch_resets_one_protection_without_resetting_the_other() {
+    let current = merge_spec(
+        &spec(),
+        json!({"securitySpec": {"privateCgroupNamespace": true, "noNewPrivileges": true}}),
+    )
+    .unwrap();
+    let updated = merge_spec(
+        &current,
+        json!({"securitySpec": {"privateCgroupNamespace": false}}),
+    )
+    .unwrap();
+    let security = updated.security_spec.unwrap();
+    assert!(!security.private_cgroup_namespace);
+    assert!(security.no_new_privileges);
 }
 
 #[test]
@@ -1114,6 +1132,7 @@ async fn create_rejects_new_auto_deploy_without_its_entitlement() {
             update_behavior: UpdateBehavior::AutoDeploy,
             life_cycle_spec: None,
             resource_spec: None,
+            security_spec: None,
             labels: None,
             ports: None,
             volumes: None,

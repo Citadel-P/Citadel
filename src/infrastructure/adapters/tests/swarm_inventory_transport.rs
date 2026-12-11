@@ -231,6 +231,14 @@ impl Fixture {
 }
 #[tonic::async_trait]
 impl SwarmService for Fixture {
+    async fn observe_policy(
+        &self,
+        _: Request<citadel_contracts::citadel::shared_models::v1::WorkloadObservationRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::shared_models::v1::WorkloadObservation>, Status>
+    {
+        Err(Status::unimplemented("policy observation"))
+    }
+
     async fn inspect_node(
         &self,
         r: Request<InspectSwarmNodeRequest>,

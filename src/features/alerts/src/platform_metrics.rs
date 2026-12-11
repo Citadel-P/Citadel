@@ -53,9 +53,18 @@ pub fn platform_metric_observations(
     if !version.is_empty() {
         // Build metadata does not change a release; patch and prerelease do.
         let same_release = version.split('+').next() == core_version.split('+').next();
+        let message = if same_release {
+            format!(
+                "Platform '{name}' Agent {version} and Core {core_version} are on the same release."
+            )
+        } else {
+            format!(
+                "Platform '{name}' Agent version {version} differs from Core version {core_version}."
+            )
+        };
         let observation = AlertObservation {
             alert_type: "PlatformVersionMismatch".into(),
-            info: serde_json::json!({"PlatformName":name,"AgentVersion":version,"CoreVersion":core_version,"HumanMessage":format!("Platform '{name}' Agent version {version} differs from Core version {core_version}.")}),
+            info: serde_json::json!({"PlatformName":name,"AgentVersion":version,"CoreVersion":core_version,"HumanMessage":message}),
             resource_id: platform_id,
             resource_name: name.to_owned(),
             resource_type: "Platform".into(),

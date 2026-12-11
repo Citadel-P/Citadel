@@ -64,7 +64,13 @@ fn version_observations_compare_full_releases_and_preserve_display_versions() {
         assert_eq!(observation.info["AgentVersion"], agent);
         assert_eq!(
             observation.info["HumanMessage"],
-            format!("Platform 'edge-01' Agent version {agent} differs from Core version {core}.")
+            if mismatch {
+                format!(
+                    "Platform 'edge-01' Agent version {agent} differs from Core version {core}."
+                )
+            } else {
+                format!("Platform 'edge-01' Agent {agent} and Core {core} are on the same release.")
+            }
         );
     }
 }

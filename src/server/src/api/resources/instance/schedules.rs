@@ -98,7 +98,10 @@ impl SchedulePage {
                     },
                     purpose: d.purpose.name().into(),
                     system_managed: d.purpose.fixed_interval().is_some()
-                        || d.purpose == SchedulePurpose::Image,
+                        || matches!(
+                            d.purpose,
+                            SchedulePurpose::Image | SchedulePurpose::PlatformSecurity
+                        ),
                     owner_id: d.owner,
                     name: d.name,
                     platform_id: d.platform,

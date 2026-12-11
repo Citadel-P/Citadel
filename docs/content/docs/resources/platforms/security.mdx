@@ -11,19 +11,37 @@ Platform readers can view the Security tab. Administrators can change the policy
 
 | Mode | What happens when a workload violates a rule |
 | --- | --- |
-| **Evaluate** | Citadel warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation. Existing Platforms start here after upgrade. |
-| **Enforced** | Citadel blocks the operation and identifies the setting to change. New Platforms start here. |
+| **Evaluate** | Citadel warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation. New Platforms start here. |
+| **Enforced** | Citadel blocks the operation and identifies the setting to change. |
 | **Disabled** | Citadel skips configurable rules. Engine-control sockets and protected Citadel storage remain restricted. |
 
-To roll out enforcement on an existing Platform, leave it in **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows results recorded during workload operations. Opening the page or changing the policy does not trigger a scan. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
+To roll out enforcement, use **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows both operation findings and observations from periodic runtime checks. Changing the policy queues a new check. Opening the tab reads the saved results. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or exception change.
 
 To see what changed, open **Platform Protections Changed** in the Platform’s **Activity** tab and compare the policy before and after the edit.
+
+## Check deployed workloads
+
+In **Evaluate** and **Enforced**, Core schedules each deployed managed workload for another check 15 minutes after its last complete check. Both modes inspect Docker settings read-only. Running containers keep running and stopped containers stay stopped.
+
+Under **Policy findings**, **Next run** shows the next deadline. With Platform Write access, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
+
+| Workload | What Citadel inspects |
+| --- | --- |
+| Deployment | The bound container, including a stopped container. |
+| Standalone Stack | The containers belonging to its deployed Compose project, including replicas. |
+| Swarm Stack or managed Swarm Service | The deployed Service templates, including Services scaled to zero. Individual task containers are outside this check. |
+
+Coverage includes only workloads you can view. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope. For an incomplete check, expand the workload to see the reason, such as a missing container or an unavailable connector, and the affected Stack service when known. **Last attempt** can therefore be newer than **Last complete check**. Earlier findings remain visible until a complete check replaces them.
+
+A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks apply active **Everyone** CPU and memory allowances for the inspected workload and service. An approval for a particular host attachment is tied to the reviewed configuration. Compare the observed deviation with the approval when Citadel cannot verify that relationship. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
 
 ## Workload protections
 
 Under **Workload protections**, choose which Docker privileges workloads may request. The rules cover privileged execution, host namespaces and devices, host storage, added Linux capabilities, confinement overrides, and unsafe sysctls. You can also require a non-root user or a read-only root filesystem. The rules are grouped under **Host access** and **Container privileges**. Each group shows how many of its rules are on; expand it to review or change them.
 
 **Standard** selects the default rules for a new Platform. **Strict** also requires a verifiable non-root user and a read-only root filesystem. On Swarm, both presets leave **Require no-new-privileges** off so Stack applies can proceed. A preset changes the draft rules. Select **Save protections** to apply them.
+
+On Docker Standalone, **Require no-new-privileges** is on by default in Citadel. This tells Citadel to check each Compose service for the setting. Docker leaves the protection off by default, although a host administrator can enable it for new containers. Citadel checks the service declaration even on those hosts. See [how to resolve the Stack warning](/resources/stacks#no-new-privileges).
 
 If an operation is denied, check the setting named in the message. For a Stack, change the named service in its Compose source, including the Git repository for a Git-backed Stack. For a Deployment or Swarm Service, edit its workload settings and retry.
 
@@ -40,15 +58,15 @@ Some operations also require permission to use the underlying host resource:
 - **Automatic Compose Stack updates** — Git and image updates can reattach the same project-owned volume to the same service and destination after a successful full apply. For Stacks created before this evidence was recorded, run one full apply with a user who has the volume permissions above.
 - **External Docker secret or config** — attaching one to a Stack or Swarm Service requires Platform Execute.
 
-Starting or restarting an adopted container checks its existing Docker settings. If a namespace is shared, the message identifies the setting. For example, `CgroupnsMode` refers to cgroup isolation and `NetworkMode` refers to networking. Recreate the container with the reported changes to apply them.
+Starting or restarting an adopted container checks its existing Docker settings. A namespace finding names the shared namespace and says whether it is shared with the host or another container.
 
 These controls apply to operations performed through Citadel. Restrict direct access to the Docker socket and remote daemon separately. The Docker and host configuration shown on the Security tab reflects the daemon’s observations. An unknown value means Citadel could not verify the setting.
 
-With **Isolate host namespaces** enforced, Citadel requests a private cgroup namespace for managed Deployments and verifies it before starting the new container. Standalone Compose services must explicitly set `cgroup: private` when this protection is enforced. In Evaluate mode, Citadel warns when a service leaves its namespace to the daemon default.
+When **Isolate host namespaces** is enforced, Citadel requests a private cgroup namespace on Deployment redeploy and verifies it before starting the replacement. In **Evaluate**, the replacement inherits Docker’s default unless the Deployment sets the protection explicitly. See [Deployment security](/resources/deployments#security) or [Standalone Stacks](/resources/stacks#shared-cgroup-namespace-warning) for the settings to change.
 
 ### Reading Evaluate results
 
-- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message for each remedy. Recreating the container with private cgroups and no-new-privileges changes the settings Docker checks on its next start.
+- **Deployment** — starting an adopted container can report both a shared cgroup namespace and missing no-new-privileges. Open **View details** on the completion message to see the findings. Set **Cgroup namespace** to **Private** and **Prevent privilege escalation** to **Enabled** under **Config → Advanced → Security**, save, then select **Redeploy**.
 - **Stack** — use the apply or rollback progress sheet to identify the Compose service and its setting. For a Git-backed Stack, make the correction in its source repository. Checking one service covers only that service. The apply or rollback Activity lists each policy finding as a warning and shows informational notices, such as a used workload exception, separately.
 - **Swarm Service** — a scale or update request can be accepted while replicas are still converging. Read the acceptance message for findings, then check the Service’s Activities for the rollout outcome. The Activity shows policy findings and Docker warnings as warnings, and informational notices, such as a used workload exception, separately.
 

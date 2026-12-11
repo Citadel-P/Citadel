@@ -368,7 +368,10 @@ impl citadel_platforms::SwarmInventoryPort for EdgeRuntime {
         list_swarm_services,
         RuntimeSwarmService,
         SwarmServiceList,
-        ListSwarmServicesRequest { max_items: 10000 },
+        ListSwarmServicesRequest {
+            max_items: 10000,
+            ..Default::default()
+        },
         ListSwarmServicesResponse,
         services,
         map_swarm_service

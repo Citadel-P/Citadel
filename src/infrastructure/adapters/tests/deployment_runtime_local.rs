@@ -4,12 +4,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use citadel_adapters::connectors::routing::deployments::DeploymentRuntimeRouter;
+use citadel_adapters::persistence::postgres::deployments::PostgresDeploymentRepository;
 use citadel_database::MigrationRunner;
 use citadel_deployments::{
-    ContainerRestartPolicy, DeploymentImageInfo, DeploymentRuntime, DeploymentSpec, LifeCycleSpec,
+    ContainerRestartPolicy, CreateDeployment, DeploymentImageInfo, DeploymentRepository,
+    DeploymentRuntime, DeploymentSecuritySpec, DeploymentSpec, LifeCycleSpec,
     RuntimeContainerState, RuntimeDeploymentCommand, UpdateBehavior,
 };
 use citadel_docker::client::DockerClient;
+use citadel_identity::SYSTEM_ACTOR_ID;
+use citadel_primitives::ActorId;
 use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -46,7 +50,7 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
         DockerClient::new(Path::new("/var/run/docker.sock"), Duration::from_secs(10)).unwrap();
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
     let cancellation = CancellationToken::new();
-    let command = RuntimeDeploymentCommand {
+    let mut command = RuntimeDeploymentCommand {
         admission_deadline_ms: None,
         no_new_privileges: false,
         private_cgroup_namespace: false,
@@ -66,6 +70,10 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
                 stop_timeout: Some(5),
             }),
             resource_spec: None,
+            security_spec: Some(DeploymentSecuritySpec {
+                private_cgroup_namespace: true,
+                no_new_privileges: true,
+            }),
             labels: None,
             ports: Some(vec!["53/udp".into()]),
             volumes: None,
@@ -75,6 +83,50 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
         },
         environment_variables: Vec::new(),
     };
+
+    let deployment = PostgresDeploymentRepository::new(pool.clone())
+        .create(
+            ActorId::new(SYSTEM_ACTOR_ID),
+            true,
+            &CreateDeployment {
+                name: command.name.clone(),
+                platform_id,
+                description: None,
+                spec: command.spec.clone(),
+                tag_ids: Vec::new(),
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    command.deployment_id = deployment.id;
+    check_inherited_no_new_privileges(&pool, platform_id, &command, &cancellation).await;
+
+    let evaluate = citadel_platforms::security::WorkloadPolicy {
+        mode: citadel_platforms::security::PolicyMode::Evaluate,
+        ..Default::default()
+    };
+    sqlx::query("UPDATE platforms SET workloadpolicy=$2 WHERE id=$1")
+        .bind(platform_id)
+        .bind(sqlx::types::Json(evaluate))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut defaults = command.clone();
+    defaults.spec.security_spec = None;
+    let messages = runtime
+        .admit_container(platform_id, SYSTEM_ACTOR_ID, &mut defaults, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(!defaults.private_cgroup_namespace && !defaults.no_new_privileges);
+
+    let messages = runtime
+        .admit_container(platform_id, SYSTEM_ACTOR_ID, &mut command, &cancellation)
+        .await
+        .unwrap();
+    assert!(messages.is_empty(), "{messages:?}");
+    assert!(command.private_cgroup_namespace && command.no_new_privileges);
 
     let applied = runtime
         .apply_container(platform_id, &command, &cancellation)
@@ -88,7 +140,7 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
             .into_iter()
             .find(|container| {
                 container.labels.get("com.citadel.deployment-id")
-                    == Some(&deployment_id.to_string())
+                    == Some(&command.deployment_id.to_string())
             })
             .map(|container| container.id),
     };
@@ -130,6 +182,11 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
                     != Some(&offline_command.deployment_id.to_string())
             })
     );
+    sqlx::query("DELETE FROM deployments WHERE id=$1")
+        .bind(command.deployment_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM platforms WHERE id=$1")
         .bind(platform_id)
         .execute(&pool)
@@ -142,10 +199,102 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     let document = inspected
         .expect("created container")
         .expect("Docker inspect");
+    assert_eq!(document["HostConfig"]["CgroupnsMode"], "private");
+    assert_eq!(
+        document["HostConfig"]["SecurityOpt"],
+        serde_json::json!(["no-new-privileges:true"])
+    );
     assert!(document["Config"]["ExposedPorts"].get("53/udp").is_some());
     assert!(
         document["HostConfig"]["PortBindings"]
             .get("53/udp")
             .is_none()
+    );
+}
+
+async fn check_inherited_no_new_privileges(
+    pool: &sqlx::PgPool,
+    platform_id: Uuid,
+    command: &RuntimeDeploymentCommand,
+    cancellation: &CancellationToken,
+) {
+    // With only no-new-privileges enforced, Docker default must still pass the Linux preflight.
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy = jsonb_set(workloadpolicy, '{protections}', '["EngineControlMount","NoNewPrivileges"]') WHERE id=$1"#)
+        .bind(platform_id).execute(pool).await.unwrap();
+    let mut inherited = command.clone();
+    inherited.spec.security_spec = None;
+    let fixture = tempfile::tempdir().unwrap();
+    let socket = fixture.path().join("windows.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    use axum::{Json, Router, routing::get};
+    let interrupted = CancellationToken::new();
+    let interrupt_on_info = interrupted.clone();
+    let app = Router::new()
+        .route("/version", get(|| async {
+            Json(serde_json::json!({"Version":"28.0","ApiVersion":"1.49","MinAPIVersion":"1.41"}))
+        }))
+        .route("/v1.49/info", get(move || {
+            interrupt_on_info.cancel();
+            async { Json(serde_json::json!({"ID":"windows-fixture","OSType":"windows"})) }
+        }));
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    let windows = DeploymentRuntimeRouter::new(
+        pool.clone(),
+        DockerClient::new(&socket, Duration::from_secs(2)).unwrap(),
+        None,
+    );
+    let cancelled = windows
+        .admit_container(platform_id, SYSTEM_ACTOR_ID, &mut inherited, &interrupted)
+        .await;
+    assert!(
+        matches!(
+            cancelled,
+            Err(citadel_deployments::DeploymentError::Cancelled)
+        ),
+        "{cancelled:?}"
+    );
+    let disconnected = DeploymentRuntimeRouter::new(
+        pool.clone(),
+        DockerClient::new(
+            fixture.path().join("unavailable.sock"),
+            Duration::from_secs(2),
+        )
+        .unwrap(),
+        None,
+    );
+    let unavailable = disconnected
+        .admit_container(platform_id, SYSTEM_ACTOR_ID, &mut inherited, cancellation)
+        .await;
+    assert!(
+        matches!(
+            unavailable,
+            Err(citadel_deployments::DeploymentError::Runtime(_))
+        ),
+        "{unavailable:?}"
+    );
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM workloadassessments WHERE deploymentid=$1")
+            .bind(command.deployment_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        recorded, 0,
+        "connector failures must not record a policy assessment"
+    );
+    let rejected = windows
+        .admit_container(platform_id, SYSTEM_ACTOR_ID, &mut inherited, cancellation)
+        .await;
+    server.abort();
+    let _ = server.await;
+    assert!(
+        matches!(
+            rejected,
+            Err(citadel_deployments::DeploymentError::FieldValidation {
+                field: "platformId",
+                ..
+            })
+        ),
+        "{rejected:?}"
     );
 }

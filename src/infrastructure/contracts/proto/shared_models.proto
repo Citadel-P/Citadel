@@ -588,3 +588,23 @@ message HostPackageInfo {
     string architecture = 3;
     optional string classification = 4;
 }
+
+// Policy-only inspection. The response never carries the Docker configuration.
+message WorkloadObservationRequest {
+    string id = 1;
+    string policy_json = 2;
+    optional string compose_service = 3;
+    optional string project = 4;
+}
+message WorkloadObservation {
+    string id = 1;
+    optional uint64 service_version = 2;
+    repeated string findings = 3;
+    bool complete = 4;
+    int64 observed_at_ms = 5;
+    uint64 daemon_generation = 6;
+    string daemon_id = 7;
+    string node_id = 8;
+    string fingerprint = 9;
+    repeated string host_deviations = 10;
+}

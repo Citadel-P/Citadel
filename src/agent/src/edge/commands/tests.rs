@@ -207,7 +207,7 @@ async fn every_generated_command_reaches_its_protobuf_decoder() {
             count += 1;
         }
     }
-    assert_eq!(count, 81);
+    assert_eq!(count, 83);
     for retired in [70, 80, 111, 112, 124] {
         assert!(EdgeCommandKind::try_from(retired).is_err());
     }

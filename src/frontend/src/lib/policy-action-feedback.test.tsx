@@ -25,23 +25,19 @@ it('closes a policy findings toast from its close button', async () => {
   await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy finding.')).toBeNull());
 });
 
-it('dismisses a collapsed policy findings toast on its own but keeps it while details are open', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<Toaster />);
-    showAfterProgress('action-expanded');
-    await user.click(await screen.findByRole('button', { name: 'View details' }));
-    expect(screen.getByText('Use a private cgroup.')).toBeVisible();
-    await user.unhover(screen.getByText('Use a private cgroup.'));
-    act(() => vi.advanceTimersByTime(30_000));
-    expect(screen.getByText('Deployment started with 1 policy finding.')).toBeVisible();
+it('preserves the countdown when toggling policy findings', async () => {
+  const user = userEvent.setup();
+  render(<Toaster />);
+  showAfterProgress('action-expanded');
+  const details = await screen.findByRole('button', { name: 'View details' });
+  const toastItem = details.closest('[data-sonner-toast]')!;
+  const countdown = toastItem.querySelector('.citadel-toast-countdown');
+  expect(countdown).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Hide details' }));
-    await user.unhover(screen.getByText('Deployment started with 1 policy finding.'));
-    act(() => vi.advanceTimersByTime(11_000));
-    await waitFor(() => expect(screen.queryByText('Deployment started with 1 policy finding.')).toBeNull());
-  } finally {
-    vi.useRealTimers();
-  }
+  await user.click(details);
+  expect(await screen.findByText('Use a private cgroup.')).toBeVisible();
+  expect(toastItem.querySelector('.citadel-toast-countdown')).toBe(countdown);
+  await user.click(screen.getByRole('button', { name: 'Hide details' }));
+  await waitFor(() => expect(screen.queryByText('Use a private cgroup.')).toBeNull());
+  expect(toastItem.querySelector('.citadel-toast-countdown')).toBe(countdown);
 });

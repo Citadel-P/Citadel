@@ -60,11 +60,34 @@ async fn policy_reads_and_writes_preserve_authorization_and_revision() {
             .status(),
         StatusCode::CONFLICT
     );
+    let scan = format!("{uri}/scan");
+    let run = |actor| send_json(&fixture, Method::POST, &scan, actor, json!({}));
+    assert_eq!(run(reader.clone()).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(run(admin.clone()).await.status(), StatusCode::ACCEPTED);
     let final_read = send(&fixture, &uri, Some(reader)).await;
     assert_eq!(final_read.status(), StatusCode::OK);
     let final_read = json_body(final_read).await;
     assert_eq!(final_read["policy"], saved["policy"]);
     assert_eq!(final_read["canManage"], false);
+    let mut disabled = json!({"revision":saved["revision"],"policy":saved["policy"]});
+    disabled["policy"]["mode"] = json!("Disabled");
+    assert_eq!(
+        send_json(&fixture, Method::PUT, &uri, admin.clone(), disabled)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let response = run(admin).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Enable Evaluate or Enforced")
+    );
 }
 
 #[tokio::test]
