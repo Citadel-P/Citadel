@@ -502,7 +502,8 @@ it('queues a runtime check on request and disables Run now while the platform is
   const button = await screen.findByRole('button', { name: 'Run now' });
   expect(post).not.toHaveBeenCalled();
   expect(await screen.findByText('Checked 0 of 1 deployed managed workloads.')).toBeVisible();
-  await user.click(screen.getByText('Service template · Unverified'));
+  expect(screen.getByText('Unverified')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Policy findings for API stack' }));
   expect(screen.getByText(/Service worker: The expected runtime was not found/)).toBeVisible();
   expect(screen.getByText('Previously observed finding')).toBeVisible();
   await user.click(button);

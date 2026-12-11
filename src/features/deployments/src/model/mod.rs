@@ -13,6 +13,6 @@ pub use operations::{
 };
 pub use resource::{Deployment, DeploymentError};
 pub use spec::{
-    ContainerRestartPolicy, DeploymentImageInfo, DeploymentSpec, LifeCycleSpec, ResourceSpec,
-    StopSignal, UpdateBehavior,
+    ContainerRestartPolicy, DeploymentImageInfo, DeploymentSecuritySpec, DeploymentSpec,
+    LifeCycleSpec, ResourceSpec, StopSignal, UpdateBehavior,
 };

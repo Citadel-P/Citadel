@@ -7022,6 +7022,18 @@
         },
         "type": "object"
       },
+      "DeploymentSecuritySpec": {
+        "additionalProperties": false,
+        "properties": {
+          "noNewPrivileges": {
+            "type": "boolean"
+          },
+          "privateCgroupNamespace": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "DeploymentSpec": {
         "properties": {
           "command": {
@@ -7089,6 +7101,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ResourceSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "securitySpec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentSecuritySpec"
               },
               {
                 "type": "null"

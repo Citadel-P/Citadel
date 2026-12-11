@@ -726,7 +726,7 @@ async fn docker_fixture_for_cluster(
                     r#"{"Id":"allowed-start","Mounts":[],"HostConfig":{"SecurityOpt":["no-new-privileges"]}}"#
                 }
                 ("GET", "/v1.49/containers/evaluated-start/json") => {
-                    r#"{"Id":"evaluated-start","State":{"Status":"running","Running":true},"Mounts":[],"HostConfig":{"CgroupnsMode":"host"}}"#
+                    r#"{"Id":"evaluated-start","Config":{"Labels":{"com.docker.compose.service":"before-adoption"}},"State":{"Status":"running","Running":true},"Mounts":[],"HostConfig":{"CgroupnsMode":"host"}}"#
                 }
                 (
                     "POST",

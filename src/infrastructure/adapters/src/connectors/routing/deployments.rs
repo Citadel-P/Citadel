@@ -287,8 +287,9 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             .await
             .map_err(|error| DeploymentError::Storage(error.to_string()))?;
             command.admission_deadline_ms = None;
-            command.no_new_privileges = false;
-            command.private_cgroup_namespace = false;
+            let security = command.spec.security_spec.unwrap_or_default();
+            command.no_new_privileges = security.no_new_privileges;
+            command.private_cgroup_namespace = security.private_cgroup_namespace;
             let started = chrono::Utc::now();
             let (revision, mut admission) =
                 crate::persistence::postgres::platforms::security::execution_admission(
@@ -354,24 +355,35 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     .map_err(agent_runtime)?;
             }
             let policy = admission.effective_policy(None, chrono::Utc::now());
-            if policy.mode == PolicyMode::Disabled {
-                return Ok(Vec::new());
+            if policy.mode == PolicyMode::Enforced {
+                command.private_cgroup_namespace |=
+                    policy.protections.contains(&Protection::HostNamespaces);
+                command.no_new_privileges |=
+                    policy.protections.contains(&Protection::NoNewPrivileges);
             }
-            let require_private_cgroup = policy.mode == PolicyMode::Enforced
-                && policy.protections.contains(&Protection::HostNamespaces);
+            let needs_linux = command.private_cgroup_namespace || command.no_new_privileges;
             let mut linux_target = false;
-            if policy.restrict_limits || require_private_cgroup {
+            if needs_linux || (policy.mode != PolicyMode::Disabled && policy.restrict_limits) {
                 use citadel_platforms::PlatformInfoPort;
                 let runtime = self
                     .runtime
                     .resolve(platform, None, false, cancel)
                     .await
                     .map_err(agent_runtime)?;
-                let info = runtime.get_info(cancel).await.ok();
-                linux_target = info
-                    .as_ref()
-                    .is_some_and(|info| info.os_type.eq_ignore_ascii_case("linux"));
-                admission.support = info.map(|info| info.security).unwrap_or_default();
+                let info = runtime.get_info(cancel).await.map_err(agent_runtime)?;
+                linux_target = info.os_type.eq_ignore_ascii_case("linux");
+                admission.support = info.security;
+            }
+            let unsupported_security = needs_linux && !linux_target;
+            let linux_required = "Docker did not confirm a Linux target for these container protections. Check the target daemon and retry.";
+            if unsupported_security && policy.mode != PolicyMode::Enforced {
+                return Err(DeploymentError::FieldValidation {
+                    field: "platformId",
+                    message: linux_required.into(),
+                });
+            }
+            if policy.mode == PolicyMode::Disabled {
+                return Ok(Vec::new());
             }
             let mut violations: Vec<_> = policy
                 .limit_violations(
@@ -382,8 +394,8 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .into_iter()
                 .map(|message| ("spec.resourceSpec", message))
                 .collect();
-            if require_private_cgroup && !linux_target {
-                violations.push(("platformId", "Docker did not confirm a Linux target for private cgroup namespaces. Verify the target daemon before applying this Deployment.".into()));
+            if unsupported_security {
+                violations.push(("platformId", linux_required.into()));
             }
             let mut requests = Vec::new();
             let has_volume = mounts.clone().any(|mount| mount["Type"] == "volume");
@@ -508,6 +520,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .collect();
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::HostNamespaces)
+                && !security.private_cgroup_namespace
             {
                 messages.push(DeploymentAdmissionMessage::Advisory(
                     "The new container will use Docker's default cgroup namespace.".into(),
@@ -515,6 +528,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             }
             if policy.mode == PolicyMode::Evaluate
                 && policy.protections.contains(&Protection::NoNewPrivileges)
+                && !security.no_new_privileges
             {
                 messages.push(DeploymentAdmissionMessage::Advisory(
                     citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into(),
@@ -544,9 +558,6 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         &requests,
                     )
                     .map(|d| d.timestamp_millis());
-                command.private_cgroup_namespace = require_private_cgroup;
-                command.no_new_privileges =
-                    policy.protections.contains(&Protection::NoNewPrivileges);
             }
             Ok(messages)
         })
@@ -1044,6 +1055,7 @@ mod tests {
                 update_behavior: UpdateBehavior::Disabled,
                 life_cycle_spec: None,
                 resource_spec: None,
+                security_spec: None,
                 labels: None,
                 ports: Some(vec!["8080:80/tcp".to_owned(), "53/udp".to_owned()]),
                 volumes: Some(vec!["data:/data:ro".to_owned()]),

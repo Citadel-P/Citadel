@@ -64,10 +64,31 @@ fn agent_and_edge_inspection_shapes_preserve_ports_and_networks() {
 }
 
 #[test]
+fn adopts_explicit_container_protections_for_the_next_apply() {
+    assert!(draft(&inspect()).draft.spec.security_spec.is_none());
+    let mut inspection = inspect();
+    inspection["HostConfig"]["SecurityOpt"] = json!(["no-new-privileges"]);
+    inspection["HostConfig"]["CgroupnsMode"] = json!("private");
+    let result = draft(&inspection);
+    assert!(
+        result
+            .issues
+            .iter()
+            .all(|issue| issue.severity != "Blocker")
+    );
+    let security = result.draft.spec.security_spec.unwrap();
+    assert!(security.private_cgroup_namespace);
+    assert!(security.no_new_privileges);
+}
+
+#[test]
 fn blocks_unrepresentable_settings_but_accepts_docker_defaults() {
     for (key, value) in [
         ("Privileged", json!(true)),
-        ("SecurityOpt", json!(["no-new-privileges"])),
+        (
+            "SecurityOpt",
+            json!(["no-new-privileges", "seccomp=unconfined"]),
+        ),
         ("IpcMode", json!("host")),
         ("NetworkMode", json!("container:other")),
         ("MemorySwap", json!(-1)),

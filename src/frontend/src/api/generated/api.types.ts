@@ -3595,6 +3595,11 @@ export interface DeploymentResultActivitySnapshot {
   resourceBindings?: any;
 }
 
+export interface DeploymentSecuritySpec {
+  noNewPrivileges?: boolean;
+  privateCgroupNamespace?: boolean;
+}
+
 export interface DeploymentSpec {
   command?: string[] | null;
   environmentVariables?: string[] | null;
@@ -3604,6 +3609,7 @@ export interface DeploymentSpec {
   networks?: string[] | null;
   ports?: string[] | null;
   resourceSpec?: ResourceSpec | null;
+  securitySpec?: DeploymentSecuritySpec | null;
   /** @default "Disabled" */
   updateBehavior?: UpdateBehavior;
   volumes?: string[] | null;

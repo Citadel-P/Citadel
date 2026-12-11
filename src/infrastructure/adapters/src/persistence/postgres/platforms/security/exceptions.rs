@@ -23,18 +23,25 @@ fn allowance(row: &PgRow) -> Result<LimitAllowance, PolicyError> {
         expires_at: row.try_get("expiresat").map_err(storage)?,
     })
 }
-pub(crate) async fn container_limit_allowances(
+#[derive(Default)]
+pub(crate) struct ContainerPolicyContext {
+    pub owner: Option<ResourceType>,
+    pub allowances: Vec<LimitAllowance>,
+}
+
+pub(crate) async fn container_policy_contexts(
     pool: &PgPool,
     platform: Uuid,
     actor: Uuid,
     ids: &[Uuid],
-) -> Result<std::collections::HashMap<Uuid, Vec<LimitAllowance>>, PolicyError> {
+) -> Result<std::collections::HashMap<Uuid, ContainerPolicyContext>, PolicyError> {
     let sql = format!(
-        "{} SELECT c.id AS containerid,e.* FROM containers c
-        JOIN workloadlimitexceptions e ON e.platformid=c.platformid
+        "{} SELECT c.id AS containerid,c.deploymentid IS NOT NULL AS deployment,c.stackid IS NOT NULL AS stack,e.* FROM containers c
+        LEFT JOIN workloadlimitexceptions e ON e.platformid=c.platformid
         AND ((e.deploymentid=c.deploymentid AND c.stackid IS NULL)
         OR (e.stackid=c.stackid AND c.deploymentid IS NULL))
-        WHERE c.platformid=$2 AND c.id=ANY($3) AND e.metric IN ('Cpu','Memory') AND {APPLICABLE}",
+        AND e.metric IN ('Cpu','Memory') AND {APPLICABLE}
+        WHERE c.platformid=$2 AND c.id=ANY($3)",
         include_str!("../../enabled_actor_scope.sql")
     );
     let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
@@ -44,12 +51,26 @@ pub(crate) async fn container_limit_allowances(
         .fetch_all(pool)
         .await
         .map_err(storage)?;
-    let mut result = std::collections::HashMap::<Uuid, Vec<LimitAllowance>>::new();
+    let mut result = std::collections::HashMap::new();
     for row in rows {
-        result
-            .entry(row.try_get("containerid").map_err(storage)?)
-            .or_default()
-            .push(allowance(&row)?);
+        let owner = match (
+            row.get::<bool, _>("deployment"),
+            row.get::<bool, _>("stack"),
+        ) {
+            (true, false) => Some(ResourceType::Deployment),
+            (false, true) => Some(ResourceType::Stack),
+            _ => None,
+        };
+        let context =
+            result
+                .entry(row.get("containerid"))
+                .or_insert_with(|| ContainerPolicyContext {
+                    owner,
+                    allowances: Vec::new(),
+                });
+        if row.get::<Option<Uuid>, _>("id").is_some() {
+            context.allowances.push(allowance(&row)?);
+        }
     }
     Ok(result)
 }
@@ -188,6 +209,7 @@ pub(crate) async fn execution_admission(
     Ok((
         first.try_get("policyrevision").map_err(storage)?,
         WorkloadAdmission {
+            workload_kind: Some(kind),
             stack_storage: None,
             worker_volumes: Vec::new(),
             policy,

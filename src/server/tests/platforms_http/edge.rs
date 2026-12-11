@@ -33,6 +33,16 @@ async fn edge_platform_creation_and_enrollment_endpoints_preserve_ui_contract_an
         serde_json::from_slice(&to_bytes(result.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     let id = created["id"].as_str().unwrap();
     assert_eq!(created["status"], "Offline");
+    let policy = request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/platforms/{id}/security"),
+        Some(fixture.administrator.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(policy.status(), StatusCode::OK);
+    assert_eq!(json_body(policy).await["policy"]["mode"], "Evaluate");
     let enrollment = format!("/api/v1/platforms/{id}/edge/enrollments");
     assert_eq!(
         request(&app, Method::POST, &enrollment, None, None)

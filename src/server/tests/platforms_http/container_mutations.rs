@@ -80,8 +80,8 @@ async fn evaluated_start_reports_both_findings_and_records_the_claim_once() {
         .unwrap();
     assert_eq!(reasons.len(), 2, "{outcome}");
     for message in [
-        "This container shares its cgroup namespace with the host.",
-        "No-new-privileges is off.",
+        "This container shares its cgroup namespace with the host. Select Private under Config → Security, then redeploy.",
+        "No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy.",
     ] {
         assert!(reasons.iter().any(|r| r["message"] == message), "{outcome}");
     }
@@ -211,7 +211,7 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
             problem["detail"]
                 .as_str()
                 .unwrap()
-                .contains("For a Deployment, select Redeploy to isolate it."),
+                .contains("Select Redeploy to isolate it."),
             "{problem}"
         );
         let state: (String, String, String, String, Option<i64>, bool) = sqlx::query_as(
@@ -250,7 +250,7 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
         findings[0]
             .1
             .iter()
-            .any(|message| message.contains("For a Deployment, select Redeploy to isolate it."))
+            .any(|message| message.contains("Select Redeploy to isolate it."))
     );
     let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
@@ -270,7 +270,7 @@ async fn denied_deployment_start_releases_its_claim_before_returning_the_policy_
             info["Reason"]
                 .as_str()
                 .unwrap()
-                .contains("For a Deployment, select Redeploy to isolate it.")
+                .contains("Select Redeploy to isolate it.")
         );
     }
     let started: i64 = sqlx::query_scalar(

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Clock, Play } from 'lucide-react';
+import { ChevronDown, Clock, CornerDownRight, Play } from 'lucide-react';
 import { ActivityResourceType, type RuntimeScanSummary, type PlatformFinding } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { TargetCell } from '@/components/custom/common';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
+import { cn } from '@/lib/utils';
 
 const reasonToken = /(--[a-z][\w-]*(?:=[\w:.\-/]+)?|\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b)/g;
 
@@ -24,6 +26,21 @@ export function FindingReason({ reason }: { reason: string }) {
         ),
       )}
     </>
+  );
+}
+
+function ReasonList({ reasons }: { reasons: string[] }) {
+  return (
+    <ul className="space-y-1.5">
+      {reasons.map((reason) => (
+        <li key={reason} className="flex items-start gap-2">
+          <CornerDownRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0">
+            <FindingReason reason={reason} />
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -76,7 +93,7 @@ export function RuntimeFindings({
               : `Next run in ${minutes} min`;
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <p className="text-sm">
             {disabled
@@ -92,23 +109,29 @@ export function RuntimeFindings({
               {online ? deviations : 0} with current deviations · {eligible - checked} awaiting verification
             </p>
           )}
-          {next && (
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Clock className="size-3" />
-              {next}
-            </p>
-          )}
         </div>
-        {canCheck && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={disabled || pending}
-            title={disabled ? 'Enable Evaluate or Enforced mode to check configurable workload policies.' : undefined}
-            onClick={() => request.mutate({ id: platformId })}>
-            <Play />
-            Run now
-          </Button>
+        {(next || canCheck) && (
+          <div className="flex items-center gap-3">
+            {next && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Clock aria-hidden="true" className="size-3" />
+                {next}
+              </p>
+            )}
+            {canCheck && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled || pending}
+                title={
+                  disabled ? 'Enable Evaluate or Enforced mode to check configurable workload policies.' : undefined
+                }
+                onClick={() => request.mutate({ id: platformId })}>
+                <Play />
+                Run now
+              </Button>
+            )}
+          </div>
         )}
       </div>
       {request.error && (
@@ -116,7 +139,7 @@ export function RuntimeFindings({
           {requestErrorMessage(request.error)}
         </p>
       )}
-      <div className="divide-y border-y">
+      <ul className="divide-y border-y">
         {runtime.items.map((row) => {
           const op = operations.find(
             (item) => item.resourceId === row.resourceId && item.resourceType === row.resourceType,
@@ -128,28 +151,64 @@ export function RuntimeFindings({
               : row.state === 'Current' && row.validUntil && Date.parse(row.validUntil) <= now
                 ? 'Stale'
                 : row.state;
+          const attention = state === 'Current' && row.findings.length > 0;
           return (
-            <div key={row.resourceType + row.resourceId} className="flex items-start gap-3 py-2 text-sm">
-              <TargetCell
-                resourceType={row.resourceType as ActivityResourceType}
-                resourceId={row.resourceId}
-                resourceName={row.name}
-              />
-              <details className="ml-auto min-w-0 max-w-[75%] text-xs text-muted-foreground">
-                <summary className="cursor-pointer text-right">
-                  {row.template ? 'Service template' : 'Current runtime'} ·{' '}
-                  {state === 'Current' ? (row.findings.length ? 'Needs attention' : 'No deviations') : state}
-                </summary>
-                <div className="mt-2 space-y-1">
-                  {row.completedAt && (
-                    <p>
-                      Last complete check <Timestamp value={row.completedAt} formatDateTime={formatDateTime} /> ·
-                      Revision {row.revision}
-                    </p>
-                  )}
-                  {row.lastAttemptAt && (
-                    <p>
-                      Last attempt <Timestamp value={row.lastAttemptAt} formatDateTime={formatDateTime} />
+            <Collapsible asChild key={row.resourceType + row.resourceId}>
+              <li className="space-y-2 py-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <TargetCell
+                    resourceType={row.resourceType as ActivityResourceType}
+                    resourceId={row.resourceId}
+                    resourceName={row.name}
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {row.template ? 'Service template' : 'Current runtime'}
+                  </span>
+                  <span
+                    className={cn(
+                      'ml-auto text-xs',
+                      attention
+                        ? 'text-status-warning-foreground'
+                        : state === 'Current'
+                          ? 'text-status-success-foreground'
+                          : 'text-muted-foreground',
+                    )}>
+                    {state === 'Current' ? (attention ? 'Needs attention' : 'No deviations') : state}
+                  </span>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="group text-muted-foreground"
+                      aria-label={`Policy findings for ${row.name}`}>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="size-4 transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                </div>
+                <CollapsibleContent className="space-y-2 pl-5 text-xs leading-relaxed text-muted-foreground">
+                  {(row.completedAt || row.lastAttemptAt) && (
+                    <p className="flex flex-wrap items-center gap-x-2">
+                      {row.completedAt && (
+                        <>
+                          <span>
+                            Last complete check{' '}
+                            <Timestamp className="text-xs" value={row.completedAt} formatDateTime={formatDateTime} />
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Revision {row.revision}</span>
+                        </>
+                      )}
+                      {row.completedAt && row.lastAttemptAt && <span aria-hidden="true">·</span>}
+                      {row.lastAttemptAt && (
+                        <span>
+                          Last attempt{' '}
+                          <Timestamp className="text-xs" value={row.lastAttemptAt} formatDateTime={formatDateTime} />
+                        </span>
+                      )}
                     </p>
                   )}
                   {state === 'Unverified' && (
@@ -162,37 +221,27 @@ export function RuntimeFindings({
                     <p>Checks cover the Service template. Individual replicas are outside this observation.</p>
                   )}
                   {row.raisedLimits && <p>An Everyone allowance raised the CPU or memory ceiling for this check.</p>}
-                  {row.findings.length > 0 && (
-                    <ul className="list-disc space-y-1 pl-4">
-                      {row.findings.map((reason) => (
-                        <li key={reason}>
-                          <FindingReason reason={reason} />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {row.findings.length > 0 && <ReasonList reasons={row.findings} />}
                   {row.truncated && <p>Showing the first 64 findings.</p>}
                   {op && (
-                    <div className="mt-2 border-t pt-2">
-                      <p>
-                        Last operation check · <Timestamp value={op.evaluatedAt} formatDateTime={formatDateTime} /> ·{' '}
-                        {op.mixedRevisions ? 'Multiple policy revisions' : `Revision ${op.revision}`}
+                    <div className="space-y-1.5 border-t pt-2">
+                      <p className="flex flex-wrap items-center gap-x-2">
+                        <span>
+                          Last operation check{' '}
+                          <Timestamp className="text-xs" value={op.evaluatedAt} formatDateTime={formatDateTime} />
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{op.mixedRevisions ? 'Multiple policy revisions' : `Revision ${op.revision}`}</span>
                       </p>
-                      <ul className="list-disc pl-4">
-                        {op.reasons.map((reason) => (
-                          <li key={reason}>
-                            <FindingReason reason={reason} />
-                          </li>
-                        ))}
-                      </ul>
+                      <ReasonList reasons={op.reasons} />
                     </div>
                   )}
-                </div>
-              </details>
-            </div>
+                </CollapsibleContent>
+              </li>
+            </Collapsible>
           );
         })}
-      </div>
+      </ul>
       {runtime.truncated && (
         <p className="text-xs text-muted-foreground">
           Showing 50 workloads. Coverage includes all managed workloads you can view.

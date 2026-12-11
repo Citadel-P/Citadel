@@ -41,8 +41,8 @@ impl ContainerRuntimeRouter {
             revisions.entry(platform).or_insert(stored.revision);
             let enabled = stored.policy.mode != citadel_platforms::security::PolicyMode::Disabled;
             let ids = members.iter().map(|member| member.id).collect::<Vec<_>>();
-            let mut allowances =
-                crate::persistence::postgres::platforms::security::container_limit_allowances(
+            let mut contexts =
+                crate::persistence::postgres::platforms::security::container_policy_contexts(
                     &self.pool,
                     platform,
                     actor.value(),
@@ -52,11 +52,12 @@ impl ContainerRuntimeRouter {
                 .map_err(|_| {
                     before_dispatch(RuntimeCapabilityError::new(
                         RuntimeErrorKind::Unavailable,
-                        "Could not load workload resource exceptions.",
+                        "Could not load container protections.",
                         false,
                     ))
                 })?;
             let mut admission = WorkloadAdmission {
+                workload_kind: None,
                 stack_storage: None,
                 worker_volumes: Vec::new(),
                 policy: stored.policy,
@@ -86,7 +87,9 @@ impl ContainerRuntimeRouter {
             let policies = members
                 .iter()
                 .map(|target| {
-                    admission.allowances = allowances.remove(&target.id).unwrap_or_default();
+                    let context = contexts.remove(&target.id).unwrap_or_default();
+                    admission.workload_kind = context.owner;
+                    admission.allowances = context.allowances;
                     (target.docker_id.clone(), admission.clone())
                 })
                 .collect::<Vec<_>>();

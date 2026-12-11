@@ -251,12 +251,36 @@ pub fn map_draft(
             None,
         );
     }
+    let security_options = field(host, "SecurityOpt");
+    let supported_options = security_options.as_array().is_some_and(|options| {
+        options.iter().all(|option| {
+            matches!(
+                option.as_str(),
+                Some("no-new-privileges" | "no-new-privileges:true" | "no-new-privileges=true")
+            )
+        })
+    });
+    let no_new_privileges = nonempty(security_options) && supported_options;
+    if nonempty(security_options) && !supported_options {
+        issue(
+            &mut issues,
+            "UNSUPPORTED_CONFIGURATION",
+            "Custom SecurityOpt settings other than no-new-privileges are not represented by deployments.",
+            true,
+            Some("spec.securitySpec"),
+        );
+    }
+    let private_cgroup_namespace = text(host, "CgroupnsMode") == "private";
+    let security_spec =
+        (private_cgroup_namespace || no_new_privileges).then_some(crate::DeploymentSecuritySpec {
+            private_cgroup_namespace,
+            no_new_privileges,
+        });
     for key in [
         "Privileged",
         "ReadonlyRootfs",
         "CapAdd",
         "CapDrop",
-        "SecurityOpt",
         "Tmpfs",
         "GroupAdd",
         "Sysctls",
@@ -603,6 +627,7 @@ pub fn map_draft(
         "image":{"$type":"Local","imageId":image_id.map(|id|id.to_string()).unwrap_or_default()},"updateBehavior":"Disabled",
         "lifeCycleSpec":{"stopTimeout":field(config,"StopTimeout"),"stopSignal":if matches!(stop_signal.as_str(),"SIGTERM"|"SIGKILL"|"SIGINT"|"SIGQUIT") {Some(stop_signal)} else {None},"restartPolicy":policy},
         "resourceSpec":{"nanoCpus":field(host,"NanoCpus").as_i64().filter(|n|*n>0).map(|n|n as f64/1_000_000_000.0),"memoryLimit":(memory>0).then_some(memory as f64/1048576.0)},
+        "securitySpec":security_spec,
         "labels":labels,"ports":ports,"volumes":volumes,"networks":networks,"command":strings(field(config,"Cmd")),"environmentVariables":environment
     })).map_err(|_|DeploymentError::Validation("Container configuration cannot be represented as a Deployment.".into()))?;
     Ok(ContainerAdoptionDraft {

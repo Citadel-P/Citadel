@@ -14,7 +14,7 @@ mod scan;
 mod scan_tests;
 use citadel_platforms::security::{ExceptionChange, LimitException, WorkloadTarget};
 pub(crate) use exceptions::{
-    container_limit_allowances, execution_admission, workload_storage_access,
+    container_policy_contexts, execution_admission, workload_storage_access,
 };
 
 pub struct PostgresPlatformSecurity(pub PgPool);

@@ -464,6 +464,7 @@ fn create_input(platform_id: Uuid, prefix: &str) -> CreateDeployment {
             update_behavior: UpdateBehavior::Disabled,
             life_cycle_spec: None,
             resource_spec: None,
+            security_spec: None,
             labels: None,
             ports: None,
             volumes: None,

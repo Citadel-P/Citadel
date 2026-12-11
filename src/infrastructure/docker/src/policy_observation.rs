@@ -161,6 +161,12 @@ impl DockerClient {
             &doc,
             mounts.iter().any(|m| m["Type"] == "bind"),
             &policy,
+            // Core supplies a project for Stack members. Other container scans target Deployments.
+            Some(if request.project.is_some() {
+                citadel_primitives::ResourceType::Stack
+            } else {
+                citadel_primitives::ResourceType::Deployment
+            }),
             support,
             cpu,
             h["Memory"].as_i64(),

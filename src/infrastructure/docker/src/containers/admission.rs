@@ -5,6 +5,7 @@ use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
     security::{PolicyMode, Protection, WorkloadAdmission, numeric_non_root},
 };
+use citadel_primitives::ResourceType;
 use serde_json::Value;
 
 fn denied(message: &str) -> RuntimeCapabilityError {
@@ -198,7 +199,15 @@ impl DockerClient {
         decision.grant_deadline_ms = admission
             .required_grant_deadline(service, cpu, memory, &[])
             .map(|time| time.timestamp_millis());
-        let findings = container_findings(doc, !binds.is_empty(), &policy, &support, cpu, memory);
+        let findings = container_findings(
+            doc,
+            !binds.is_empty(),
+            &policy,
+            admission.workload_kind,
+            &support,
+            cpu,
+            memory,
+        );
         if policy.mode == PolicyMode::Enforced && !findings.is_empty() {
             decision.denial = Some(format!(
                 "Blocked by platform protections. {}",
@@ -214,6 +223,7 @@ pub(crate) fn container_findings(
     doc: &Value,
     has_binds: bool,
     policy: &citadel_platforms::security::WorkloadPolicy,
+    owner: Option<ResourceType>,
     support: &citadel_platforms::DockerSecurityObservation,
     cpu: Option<i64>,
     memory: Option<i64>,
@@ -221,11 +231,16 @@ pub(crate) fn container_findings(
     let h = &doc["HostConfig"];
     let mut findings = policy.limit_violations(cpu, memory, support);
     let mut shared_namespace = false;
+    let deployment = owner == Some(ResourceType::Deployment);
     for (key, namespace, remedy) in [
         (
             "NetworkMode",
             "network",
-            "Recreate the container on an isolated Docker network. For a Deployment, select that network under Config → Networks, save, then select Redeploy.",
+            if deployment {
+                "Select an isolated Docker network under Config → Networks, save, then select Redeploy."
+            } else {
+                "Recreate the container on an isolated Docker network."
+            },
         ),
         (
             "PidMode",
@@ -246,10 +261,17 @@ pub(crate) fn container_findings(
         (
             "CgroupnsMode",
             "cgroup",
-            if policy.mode == PolicyMode::Enforced {
-                "For a Deployment, select Redeploy to isolate it."
-            } else {
-                ""
+            match owner {
+                Some(ResourceType::Deployment) if policy.mode == PolicyMode::Enforced => {
+                    "Select Redeploy to isolate it."
+                }
+                Some(ResourceType::Deployment) => {
+                    "Select Private under Config → Security, then redeploy."
+                }
+                Some(ResourceType::Stack) => {
+                    "For a Standalone Stack, set cgroup: private on the service and redeploy."
+                }
+                _ => "Recreate the container with a private cgroup namespace.",
             },
         ),
     ] {
@@ -286,7 +308,11 @@ pub(crate) fn container_findings(
         (
             Protection::Privileged,
             h["Privileged"] == true,
-            "This container runs in privileged mode. Recreate it as an unprivileged container. For a Citadel Deployment, review its saved configuration and select Redeploy.",
+            if deployment {
+                "This container runs in privileged mode. Review its saved configuration and select Redeploy."
+            } else {
+                "This container runs in privileged mode. Recreate it as an unprivileged container."
+            },
         ),
         (
             Protection::HostStorage,
@@ -333,21 +359,38 @@ pub(crate) fn container_findings(
         (
             Protection::NoNewPrivileges,
             !opts.clone().any(nnp),
-            if policy.mode == PolicyMode::Enforced {
-                "No-new-privileges is off. For a Deployment, select Redeploy to enable it."
-            } else {
-                "No-new-privileges is off."
+            match owner {
+                Some(ResourceType::Deployment) if policy.mode == PolicyMode::Enforced => {
+                    "No-new-privileges is off. Select Redeploy to enable it."
+                }
+                Some(ResourceType::Deployment) => {
+                    "No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy."
+                }
+                Some(ResourceType::Stack) => {
+                    "No-new-privileges is off. For a Standalone Stack, add no-new-privileges to the service’s security_opt list and redeploy."
+                }
+                _ => {
+                    "No-new-privileges is off. Recreate the container with no-new-privileges enabled."
+                }
             },
         ),
         (
             Protection::NonRoot,
             !doc["Config"]["User"].as_str().is_some_and(numeric_non_root),
-            "Citadel could not verify a non-root user for this container. Use the application's numeric user ID (greater than zero). For a Deployment, set Runtime user ID under Config → Lifecycle, save, then select Redeploy.",
+            if deployment {
+                "Citadel could not verify a non-root user. Set Runtime user ID to a positive UID under Config → Lifecycle, save, then select Redeploy."
+            } else {
+                "Citadel could not verify a non-root user for this container. Use the application's numeric user ID (greater than zero)."
+            },
         ),
         (
             Protection::ReadOnlyRoot,
             h["ReadonlyRootfs"] != true,
-            "The root filesystem is writable. Recreate the container with a read-only root and writable volumes for application data. For a Deployment, enable Read-only root filesystem under Config → Lifecycle, save, then select Redeploy.",
+            if deployment {
+                "The root filesystem is writable. Enable Read-only root filesystem under Config → Lifecycle and attach writable volumes for application data, then redeploy."
+            } else {
+                "The root filesystem is writable. Recreate the container with a read-only root and writable volumes for application data."
+            },
         ),
         (
             Protection::UnsafeSysctls,
@@ -390,10 +433,61 @@ mod tests {
         assert_eq!(quota_nanos(Some(-1), None), None);
     }
 
+    #[test]
+    fn remediation_follows_citadel_ownership_even_with_old_or_missing_compose_labels() {
+        let cases = [
+            (
+                Some(ResourceType::Deployment),
+                "Config → Security",
+                "Select Redeploy",
+            ),
+            (
+                Some(ResourceType::Stack),
+                "Standalone Stack",
+                "Standalone Stack",
+            ),
+            (None, "Recreate the container", "Recreate the container"),
+        ];
+        for (owner, evaluated, enforced) in cases {
+            for labels in [
+                json!({}),
+                json!({"com.docker.compose.service":"old-service"}),
+            ] {
+                let doc = json!({"Config":{"Labels":labels}, "HostConfig":{"CgroupnsMode":"host"}});
+                for (mode, expected) in [
+                    (PolicyMode::Evaluate, evaluated),
+                    (PolicyMode::Enforced, enforced),
+                ] {
+                    let policy = citadel_platforms::security::WorkloadPolicy {
+                        mode,
+                        ..Default::default()
+                    };
+                    let findings = container_findings(
+                        &doc,
+                        false,
+                        &policy,
+                        owner,
+                        &Default::default(),
+                        None,
+                        None,
+                    );
+                    assert_eq!(findings.len(), 2);
+                    assert!(
+                        findings.iter().all(|message| message.contains(expected)),
+                        "{findings:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn adopted_container_reports_each_conflict_and_keeps_join_targets_private() {
         let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
-        let mut admission = WorkloadAdmission::default();
+        let mut admission = WorkloadAdmission {
+            workload_kind: Some(ResourceType::Deployment),
+            ..Default::default()
+        };
         let mut doc = json!({
             "Mounts": [],
             "HostConfig": {"NetworkMode": "bridge", "IpcMode": "private", "CgroupnsMode": "host"}
@@ -406,14 +500,8 @@ mod tests {
         let reason = decision.denial.unwrap();
         assert!(!decision.authorization_denied);
         assert_eq!(decision.findings.len(), 2);
-        assert!(reason.contains(
-            "cgroup namespace with the host. For a Deployment, select Redeploy to isolate it."
-        ));
-        assert!(
-            reason.contains(
-                "No-new-privileges is off. For a Deployment, select Redeploy to enable it."
-            )
-        );
+        assert!(reason.contains("cgroup namespace with the host. Select Redeploy to isolate it."));
+        assert!(reason.contains("No-new-privileges is off. Select Redeploy to enable it."));
         assert!(!reason.contains("network namespace"));
 
         admission.policy.mode = PolicyMode::Evaluate;

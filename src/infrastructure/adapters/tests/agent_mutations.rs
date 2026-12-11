@@ -833,6 +833,7 @@ fn deployment_command() -> RuntimeDeploymentCommand {
             update_behavior: UpdateBehavior::Disabled,
             life_cycle_spec: None,
             resource_spec: None,
+            security_spec: None,
             labels: Some(std::collections::BTreeMap::from([(
                 "owner".to_owned(),
                 "citadel".to_owned(),
