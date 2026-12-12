@@ -65,3 +65,45 @@ it('distinguishes defaults and optional expressions from missing inputs and skip
   expect(composeVariables('image: app:${TAG:-latest}', [], []).sources[0].status).toBe('default');
   expect(composeVariables('image: app:${TAG}', [{ path: '.env', project: true }], []).diagnostics).toEqual([]);
 });
+
+it('counts all Compose references, retaining the most actionable source and every line', () => {
+  const { sources } = composeVariables(
+    ['image: app:${TAG:-latest}', 'command: echo $TAG ${TAG:+suffix} $TAG $$TAG', '# $TAG', 'entrypoint: $TAG'].join(
+      '\n',
+    ),
+    [],
+    [],
+  );
+  expect(sources).toMatchObject([{ key: 'TAG', status: 'missing', lines: [1, 2, 2, 2, 4] }]);
+});
+
+it('highlights only resolved references and keeps defaults, escapes and unknown sources quiet', () => {
+  const variable = { name: 'TAG', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
+  const secret = { name: 'KEY', bindingId: 's', scope: 'Global', kind: 'Secret' };
+  const text = [
+    'image: app:${TAG:-latest}-$TAG-${TAG}',
+    'command: echo ${KEY} ${KEY:?required} $PORT $$KEY $${TAG} $UNKNOWN',
+    '# comment: ${KEY}',
+  ];
+  const { highlights, diagnostics } = composeVariables(
+    text.join('\n'),
+    [{ path: '.env', project: true, content: 'TAG=other\nPORT=8080' }],
+    [],
+    [variable, secret].map((binding) => ({ id: binding.bindingId, name: binding.name, binding })),
+  );
+  expect(
+    highlights.map(({ lineNumber, startColumn, endColumn, binding }) => [
+      text[lineNumber - 1].slice(startColumn - 1, endColumn - 1),
+      binding?.kind,
+    ]),
+  ).toEqual([
+    ['$TAG', 'Variable'],
+    ['${TAG}', 'Variable'],
+    ['${KEY}', 'Secret'],
+    ['KEY', 'Secret'],
+    ['$PORT', undefined],
+  ]);
+  expect(diagnostics).toHaveLength(1);
+  expect(diagnostics[0].message).toContain('UNKNOWN');
+  expect(composeVariables('image: app:$TAG', [{ path: '.env', project: true }], []).highlights).toEqual([]);
+});

@@ -134,7 +134,7 @@ pub fn network_isolation_finding(driver: Option<&str>) -> Option<&'static str> {
 impl WorkloadPolicy {
     pub fn for_new_platform(swarm: bool) -> Self {
         let mut policy = Self {
-            mode: PolicyMode::Evaluate,
+            mode: PolicyMode::Disabled,
             ..Self::default()
         };
         // One cluster-wide policy also applies to the Docker stack deploy CLI.
@@ -316,6 +316,19 @@ mod tests {
                 .contains("host driver")
         );
         assert_eq!(network_isolation_finding(Some("bridge")), None);
+    }
+
+    #[test]
+    fn new_platforms_start_with_configurable_protections_disabled() {
+        for swarm in [false, true] {
+            let policy = WorkloadPolicy::for_new_platform(swarm);
+            assert_eq!(policy.mode, PolicyMode::Disabled);
+            assert!(policy.protections.contains(&Protection::EngineControlMount));
+            assert_eq!(
+                policy.protections.contains(&Protection::NoNewPrivileges),
+                !swarm
+            );
+        }
     }
 
     #[test]

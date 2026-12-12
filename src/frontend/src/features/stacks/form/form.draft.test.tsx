@@ -1,3 +1,4 @@
+import { webcrypto } from 'node:crypto';
 import { StackFiles } from '@/components/custom/workload-files';
 import { StackForm } from './form';
 import { renderCitadel } from '@/test/render-citadel';
@@ -92,7 +93,12 @@ vi.mock('@/lib/monaco', () => ({
 }));
 vi.mock('monaco-editor', () => ({ MarkerSeverity: { Error: 8, Warning: 4 } }));
 
-const token = `header.${btoa(JSON.stringify({ sub: 'stack-draft-user' }))}.signature`;
+beforeAll(() => {
+  vi.stubGlobal('crypto', webcrypto);
+});
+const sessionToken = (key: string) =>
+  `header.${btoa(JSON.stringify({ sub: 'stack-draft-user', draft_key: btoa(key.repeat(32)) }))}.signature`;
+const token = sessionToken('a');
 const compose = `services:
   wordpress:
     image: wordpress:php8.3-apache
@@ -190,7 +196,7 @@ it.each(['', compose, standaloneStarter])('preserves edited Compose on a platfor
   expect(editor).toHaveValue(value);
 });
 
-it('keeps new private env files in memory across editor switches and out of the saved draft', async () => {
+it('restores new private env files after a reload without persisting plaintext', async () => {
   const app = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   await app.user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
   await app.user.click(screen.getByRole('option', { name: /Web Editor/ }));
@@ -198,32 +204,35 @@ it('keeps new private env files in memory across editor switches and out of the 
   const yaml = 'services:\n  web: { image: nginx, env_file: .env }';
   fireEvent.change(editor(), { target: { value: yaml } });
   fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
-  expect(screen.getByRole('checkbox', { name: 'Use this file for Compose interpolation' })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Compose interpolation' })).toBeChecked();
   fireEvent.change(editor(), { target: { value: 'TOKEN=private-sentinel' } });
   fireEvent.click(screen.getByRole('button', { name: 'compose.yml' }));
   expect(editor()).toHaveValue(yaml);
   fireEvent.click(screen.getByRole('button', { name: /^\.env/ }));
   expect(editor()).toHaveValue('TOKEN=private-sentinel');
   expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');
+  await screen.findByText(/Private edits are encrypted/);
+  expect(JSON.stringify(sessionStorage)).not.toContain('private-sentinel');
+  expect(JSON.stringify(sessionStorage)).not.toContain(btoa('a'.repeat(32)));
   app.unmount();
   const next = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   await next.user.click(await screen.findByRole('button', { name: '.env' }));
-  expect(screen.getByText('File contents needed')).toBeInTheDocument();
-  expect(editor()).toHaveValue('');
+  expect(await screen.findByDisplayValue('TOKEN=private-sentinel')).toBeVisible();
   fireEvent.change(editor(), { target: { value: 'TOKEN=${TOKEN}' } });
   expect(screen.queryByText('File contents needed')).not.toBeInTheDocument();
+  expect(sessionStorage.length).toBe(0);
   next.unmount();
   const last = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   await last.user.click(await screen.findByRole('button', { name: '.env' }));
   expect(editor()).toHaveValue('TOKEN=${TOKEN}');
 });
 
-const mountEdit = (id = 'existing') =>
+const mountEdit = (id = 'existing', accessToken = token) =>
   renderCitadel(
     <Routes>
       <Route path="/stacks/edit/:id" element={<StackForm mode="edit" disabled={reader.active} />} />
     </Routes>,
-    { route: '/stacks/edit/' + id, auth: { accessToken: token } },
+    { route: '/stacks/edit/' + id, auth: { accessToken } },
   );
 
 it.each(['empty', 'existing'])('clears only reverted file edits on a Stack with %s files', async (id) => {
@@ -299,40 +308,107 @@ it('previews and restores file-only Stack edits, then discards them with the for
   expect(preview.original.files).toMatchObject([{ path: 'saved.env', revision: 'saved' }]);
   expect(preview.modified.files).toMatchObject([{ path: 'saved.env' }, { path: 'app.json', content: '{"port":8080}' }]);
   expect(JSON.stringify(preview)).not.toContain('private-sentinel');
+  expect(JSON.stringify(preview)).not.toContain('draftId');
   expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');
   first.unmount();
   const second = mountEdit();
   await second.user.click(await screen.findByRole('button', { name: 'app.json' }));
   expect(editor()).toHaveValue('{"port":8080}');
-  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
   await second.user.click(button('saved.env'));
-  expect(editor()).toHaveValue('');
+  expect(await screen.findByDisplayValue('ARBITRARY=private-sentinel')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
   fireEvent.change(editor(), { target: { value: 'OTHER=private-sentinel' } });
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
   await second.user.click(button('Discard draft'));
+  expect(sessionStorage.length).toBe(0);
   expect(screen.queryByRole('button', { name: 'app.json' })).not.toBeInTheDocument();
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
-it('sends restored files and re-entered values only through the private save path', async () => {
+it.each(['other login', 'missing storage', 'modified draft'])(
+  'blocks incomplete replacements after %s and offers the saved revision',
+  async (scenario) => {
+    const first = mountEdit();
+    const button = (name: string) => screen.getByRole('button', { name });
+    const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
+    fireEvent.change(editor(), { target: { value: 'services: {} # keep me' } });
+    await first.user.click(button('saved.env'));
+    await first.user.click(button('Replace contents'));
+    fireEvent.change(editor(), { target: { value: 'CUSTOM=private-sentinel' } });
+    await screen.findByText(/Private edits are encrypted/);
+    first.unmount();
+    if (scenario === 'missing storage') sessionStorage.clear();
+    if (scenario === 'modified draft') {
+      const key = scopedDraftKey('stack:existing', token, 'http://localhost')!;
+      const draft = JSON.parse(localStorage.getItem(key)!);
+      draft.update.files[0].project = true;
+      localStorage.setItem(key, JSON.stringify(draft));
+    }
+    const next = mountEdit('existing', scenario === 'other login' ? sessionToken('b') : token);
+    await screen.findByText('File contents needed');
+    for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save).toBeDisabled();
+    await next.user.click(button('saved.env'));
+    expect(editor()).toHaveValue('');
+    await next.user.click(button('Restore saved version'));
+    expect(screen.getByText(/permission to view this private file/)).toBeVisible();
+    for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save).toBeEnabled();
+    await next.user.click(button('compose.yml'));
+    expect(editor()).toHaveValue('services: {} # keep me');
+  },
+);
+
+it('warns before reload if private storage fails and never falls back to plaintext', async () => {
+  const app = mountEdit();
+  await app.user.click(screen.getByRole('button', { name: 'saved.env' }));
+  await app.user.click(screen.getByRole('button', { name: 'Replace contents' }));
+  const original = Storage.prototype.setItem;
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+  try {
+    write.mockImplementation(function (this: Storage, key, value) {
+      if (this === sessionStorage) throw new DOMException('Quota exceeded');
+      original.call(this, key, value);
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Compose editor' }), {
+      target: { value: 'CUSTOM=private-sentinel' },
+    });
+    await screen.findByText(/only in memory/);
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');
+  } finally {
+    write.mockRestore();
+  }
+});
+
+it('sends restored files only through the private save path', async () => {
   const first = mountEdit();
   await first.user.click(screen.getByRole('button', { name: 'saved.env' }));
   await first.user.click(screen.getByRole('button', { name: 'Replace contents' }));
   const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
   fireEvent.change(editor(), { target: { value: 'CUSTOM=private-sentinel' } });
+  fireEvent.change(editor(), { target: { value: 'CUSTOM=fresh-value' } });
+  await screen.findByText(/Private edits are encrypted/);
   first.unmount();
   const next = mountEdit();
   await next.user.click(await screen.findByRole('button', { name: 'saved.env' }));
-  fireEvent.change(editor(), { target: { value: 'CUSTOM=fresh-value' } });
+  expect(await screen.findByDisplayValue('CUSTOM=fresh-value')).toBeVisible();
   expect(JSON.stringify(localStorage)).not.toContain('fresh-value');
+  savePrivate.mockRejectedValueOnce(new Error('Save failed'));
   await next.user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
-  expect(savePrivate).toHaveBeenCalledOnce();
+  expect(sessionStorage.length).toBe(1);
+  next.unmount();
+  const retry = mountEdit();
+  await retry.user.click(await screen.findByRole('button', { name: 'saved.env' }));
+  expect(await screen.findByDisplayValue('CUSTOM=fresh-value')).toBeVisible();
+  await retry.user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  expect(savePrivate).toHaveBeenCalledTimes(2);
+  expect(sessionStorage.length).toBe(0);
   const request = savePrivate.mock.calls[0][0];
   expect(request).toMatchObject({
     id: 'existing',
     data: { rowVersion: 12, spec: { fileSetId: 'set', files: [{ path: 'saved.env', content: 'CUSTOM=fresh-value' }] } },
   });
   expect(request.data).not.toHaveProperty('files');
+  expect(JSON.stringify(request.data)).not.toContain('draftId');
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
@@ -410,7 +486,7 @@ it('keeps unsaved Compose and file edits pinned during a second editor’s file 
     live.loading = false;
   }
 });
-it('opens a private revision only on request and reauthorizes the download outside the query cache', async () => {
+it('opens a private revision on tab selection and reauthorizes the download outside the query cache', async () => {
   const file = { path: '.env', kind: 'Environment', project: true, revision: 'rev-1' };
   const app = renderCitadel(
     <StackFiles
@@ -427,6 +503,7 @@ it('opens a private revision only on request and reauthorizes the download outsi
   app.apiClient.api.getStackFiles = read;
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const revoke = vi.fn();
+  const originalURL = globalThis.URL;
   vi.stubGlobal(
     'URL',
     class extends URL {
@@ -435,9 +512,9 @@ it('opens a private revision only on request and reauthorizes the download outsi
     },
   );
   try {
-    await app.user.click(screen.getByRole('button', { name: '.env' }));
+    expect(screen.getByRole('button', { name: '.env' })).toHaveAttribute('aria-pressed', 'false');
     expect(read).not.toHaveBeenCalled();
-    await app.user.click(screen.getByRole('button', { name: 'Reveal private file' }));
+    await app.user.click(screen.getByRole('button', { name: '.env' }));
     expect(await screen.findByDisplayValue('PASSWORD=private-sentinel')).toBeInTheDocument();
     await app.user.click(screen.getByRole('button', { name: 'Download file' }));
     expect(read.mock.calls.map((call) => call[1])).toEqual([
@@ -448,24 +525,19 @@ it('opens a private revision only on request and reauthorizes the download outsi
     await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:stack-file'), { timeout: 3000 });
     expect(JSON.stringify(app.queryClient.getQueriesData({}))).not.toContain('private-sentinel');
   } finally {
-    vi.unstubAllGlobals();
+    vi.stubGlobal('URL', originalURL);
     click.mockRestore();
     app.unmount();
   }
 });
 
 it.each([false, true])('lets a reader browse configs with Reveal permission %s', async (reveal) => {
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
   reader.active = true;
   reader.reveal = reveal;
   try {
-    const { user } = mountEdit();
+    const { user, apiClient } = mountEdit();
+    const read = vi.fn().mockResolvedValue({ data: [{ revision: 'saved', content: 'TEST=value' }] });
+    apiClient.api.getStackFiles = read;
     const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
     expect(editor()).toHaveAttribute('readonly');
     for (const name of ['a', 'b']) {
@@ -476,13 +548,22 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
       expect(editor()).toHaveAttribute('readonly');
       expect(screen.queryByRole('button', { name: 'Rename file' })).toBeNull();
     }
-    await user.click(screen.getByRole('button', { name: 'saved.env' }));
-    const action = screen.queryByRole('button', { name: 'Reveal private file' });
-    if (reveal) expect(action).toBeEnabled();
-    else expect(action).toBeNull();
+    const privateTab = screen.getByRole('button', { name: 'saved.env' });
+    expect(privateTab).toBeVisible();
+    await user.click(privateTab);
+    if (reveal) {
+      expect(privateTab).toBeEnabled();
+      expect(await screen.findByDisplayValue('TEST=value')).toHaveAttribute('readonly');
+      expect(read).toHaveBeenCalledOnce();
+    } else {
+      expect(privateTab).toBeDisabled();
+      expect(privateTab).toHaveAccessibleDescription(/Reveal private env files/);
+      expect(privateTab).toHaveAttribute('aria-pressed', 'false');
+      expect(editor()).toHaveValue('configuration b');
+      expect(read).not.toHaveBeenCalled();
+    }
     expect(screen.queryByRole('button', { name: 'Replace contents' })).toBeNull();
   } finally {
-    vi.unstubAllGlobals();
     reader.active = false;
     reader.reveal = false;
   }

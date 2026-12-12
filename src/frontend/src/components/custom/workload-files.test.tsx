@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderCitadel } from '@/test/render-citadel';
 import type { ConfigFile, StackFileView } from '@/api/generated/api.types';
 import { MonacoEditor } from '@/lib/monaco';
 import { fileForSave } from '@/lib/file-bindings';
+import { categoryColors } from './category-colors';
 import { StackFiles, ManagedFiles } from './workload-files';
 
 vi.mock('@/lib/monaco', () => ({
@@ -52,7 +53,7 @@ const button = (name: string) => screen.getByRole('button', { name });
 
 it('shows missing Compose inputs, keeps file controls contextual and leaves review to FormBuilder', async () => {
   const { user } = renderCitadel(<WebEditor saved={[config]} />);
-  expect(screen.getByText(/Compose variables · 1/)).toBeInTheDocument();
+  expect(screen.getByText('Variable references')).toBeInTheDocument();
   expect(screen.getByText('1 missing')).toBeVisible();
   expect(screen.getByText('Missing')).toBeVisible();
   fireEvent.change(screen.getByLabelText('yaml'), { target: { value: 'image: app:${TAG:-latest}' } });
@@ -67,13 +68,106 @@ it('shows missing Compose inputs, keeps file controls contextual and leaves revi
   expect(screen.getByRole('alert')).toHaveTextContent('unique path');
   fireEvent.change(path, { target: { value: '.env' } });
   await user.click(button('Create file'));
-  expect(screen.queryByText(/Compose variables ·/)).not.toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: 'Use this file for Compose interpolation' })).toBeChecked();
+  expect(screen.queryByText('Variable references')).not.toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: 'Compose interpolation' })).toBeChecked();
   fireEvent.change(screen.getByLabelText('key_value'), { target: { value: 'TAG=private-sentinel' } });
   await user.click(button('app.json'));
   fireEvent.change(screen.getByLabelText('json'), { target: { value: '{"port":80}' } });
   expect(screen.queryByText(/Review changes/)).not.toBeInTheDocument();
   expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
+});
+
+it('shares reference counts, sources and line navigation without offering manual links for Compose', async () => {
+  const lookup = ['HOST', 'TOKEN'].map((name, i) => ({
+    id: name,
+    name,
+    binding: { name, kind: i ? 'Secret' : 'Variable', scope: 'Stack', bindingId: name },
+  }));
+  const { user } = renderCitadel(
+    <WebEditor
+      lookup={lookup}
+      saved={[
+        { ...env, content: 'TAG=latest' },
+        { ...config, content: 'host=${HOST}' },
+      ]}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('yaml'), {
+    target: { value: 'image: app:${TAG}\ncommand: echo $HOST $HOST\nentrypoint: ${HOST} ${TOKEN}' },
+  });
+  expect(screen.getByText('Variable references')).toBeVisible();
+  expect(screen.queryByText('Stack')).toBeNull();
+  expect(screen.getByText('Variable')).toHaveClass(categoryColors.emerald.chip);
+  expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
+  expect(screen.getByText('3 references')).toBeVisible();
+  expect(screen.getAllByText('.env')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: /Use Citadel|Unlink/ })).toBeNull();
+  const host = within(screen.getByText('HOST').parentElement!);
+  expect(host.getByText('Line 2')).toBeVisible();
+  await user.click(host.getByRole('button', { name: 'Next reference line' }));
+  expect(host.getByText('Line 3')).toBeVisible();
+  await user.click(button('app.json'));
+  expect(screen.getByText('Variable references')).toBeVisible();
+  expect(screen.getByText('1 to review')).toBeVisible();
+  expect(screen.getByText('Variable')).toHaveClass(categoryColors.emerald.chip);
+  expect(button('Use Citadel variable')).toBeEnabled();
+});
+
+it('shows service usage and interpolation help without flagging application placeholders', async () => {
+  const { user } = renderCitadel(<WebEditor saved={[{ ...env, content: 'MODE=dev\nAPP=${OTHER}' }]} />);
+  fireEvent.change(screen.getByLabelText('yaml'), { target: { value: 'services: {nginx: {env_file: ./.env}}' } });
+  await user.click(button('.env'));
+  expect(screen.getByText('Used by nginx')).toBeVisible();
+  expect(screen.queryByText(/UTF-8|2 lines/)).toBeNull();
+  expect(screen.queryByText(/to review/)).toBeNull();
+  const toggle = screen.getByRole('switch', { name: 'Compose interpolation' });
+  expect(toggle).toHaveAccessibleDescription(/service’s env_file/);
+  await user.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByLabelText('key_value')).toHaveValue('MODE=dev\nAPP=${OTHER}');
+  fireEvent.change(screen.getByLabelText('key_value'), { target: { value: 'MODE=prod' } });
+  expect(screen.queryByText('Variable references')).toBeNull();
+  expect(screen.queryByText(/UTF-8|1 line/)).toBeNull();
+});
+
+it('loads a saved config on selection, ignores cancelled reads and retries a missing revision', async () => {
+  const file = { ...config, content: undefined };
+  const change = vi.fn();
+  const { user, apiClient } = renderCitadel(
+    <StackFiles git={false} stackId="stack" files={[file]} saved={[file]} change={change} canWrite canReveal={false}>
+      <MonacoEditor value={yaml} language="yaml" onValueChange={vi.fn()} />
+    </StackFiles>,
+  );
+  let finish!: () => void;
+  const slow = new Promise((resolve) => {
+    finish = () => resolve({ data: [{ ...config, content: 'cancelled' }] });
+  });
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(slow)
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValue({ data: [config] });
+  apiClient.api.getStackFiles = read;
+  await user.click(button('app.json'));
+  expect(screen.getByRole('status')).toHaveTextContent('Loading file');
+  await user.click(button('app.json'));
+  expect(read).toHaveBeenCalledOnce();
+  await user.click(button('compose.yml'));
+  expect(read.mock.calls[0][2].signal.aborted).toBe(true);
+  await act(async () => {
+    finish();
+    await slow;
+  });
+  expect(screen.getByLabelText('yaml')).toHaveValue(yaml);
+  await user.click(button('app.json'));
+  expect(screen.getByRole('alert')).toHaveTextContent('load this file');
+  await user.click(button('Retry'));
+  expect(await screen.findByLabelText('json')).toHaveValue('{}');
+  await user.click(button('compose.yml'));
+  await user.click(button('app.json'));
+  expect(screen.getByLabelText('json')).toHaveValue('{}');
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(change).not.toHaveBeenCalled();
 });
 
 it('tracks rename, order and removal by revision without marking remaining files as moved', async () => {
@@ -95,12 +189,27 @@ it('tracks rename, order and removal by revision without marking remaining files
   expect(button('compose.yml')).toHaveAttribute('aria-pressed', 'true');
 });
 
+it('lists locked private filenames on Git Stacks without selecting or loading them', async () => {
+  const { apiClient, user } = renderCitadel(
+    <StackFiles git saved={[env]} stackId="stack" files={[env]} change={vi.fn()} canWrite={false} canReveal={false} />,
+  );
+  apiClient.api.getStackFiles = vi.fn();
+  expect(button('.env')).toBeDisabled();
+  await user.click(button('.env'));
+  expect(button('.env')).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByText(/Reveal private env files/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Replace contents' })).toBeNull();
+  expect(apiClient.api.getStackFiles).not.toHaveBeenCalled();
+});
+
 it('limits Git attachments to private files and keeps replacement separate from reveal', async () => {
   function GitFiles() {
     const [files, change] = useState<StackFileView[]>([env]);
     return (
       <StackFiles
         git
+        directory="services/api"
         saved={[env]}
         stackId="stack"
         files={files}
@@ -113,6 +222,7 @@ it('limits Git attachments to private files and keeps replacement separate from 
   }
   const { user } = renderCitadel(<GitFiles />);
   expect(button('Add environment file')).toBeVisible();
+  expect(screen.getByText('services/api/.env')).toBeVisible();
   expect(screen.queryByText('Add configuration file')).not.toBeInTheDocument();
   expect(screen.queryByText('Reveal private file')).not.toBeInTheDocument();
   await user.click(button('Replace contents'));
@@ -156,20 +266,28 @@ it('requires explicit linking, reviews new secret destinations and blocks projec
   await user.click(button('Create file'));
   const field = screen.getByLabelText('key_value');
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}' } });
-  expect(screen.getByText('Native')).toBeInTheDocument();
-  expect(screen.getByText('→ PASSWORD')).toBeInTheDocument();
-  await user.click(button('Link'));
+  expect(screen.getByText('Not linked')).toBeInTheDocument();
+  expect(screen.getByText('PASSWORD')).toBeInTheDocument();
+  expect(screen.queryByText('Stack')).toBeNull();
+  expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
+  await user.click(screen.getByText('Variable references'));
+  expect(screen.getByText('1 to review')).toBeVisible();
+  expect(screen.getByText('Secret')).not.toBeVisible();
+  await user.click(screen.getByText('Variable references'));
+  await user.click(button('Use Citadel secret'));
   expect(field).toHaveValue('PASSWORD=${TOKEN}');
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN' } });
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}' } });
-  expect(screen.getByText('Linked')).toBeInTheDocument();
+  expect(screen.getByText('Linked to Citadel')).toBeInTheDocument();
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}\nOTHER=${TOKEN}' } });
-  expect(screen.getByText('Review source')).toBeInTheDocument();
-  expect(screen.getByText('→ PASSWORD, OTHER')).toBeInTheDocument();
+  expect(screen.getByText('Review source')).toBeVisible();
+  expect(screen.getByText('1 to review')).toBeVisible();
+  expect(screen.getByText('2 references')).toBeVisible();
+  expect(screen.getByText('PASSWORD, OTHER')).toBeInTheDocument();
   await user.click(button('Confirm source'));
-  await user.click(screen.getByRole('checkbox', { name: 'Use this file for Compose interpolation' }));
+  await user.click(screen.getByRole('switch', { name: 'Compose interpolation' }));
   expect(screen.getByText(/Secret links require/)).toBeInTheDocument();
-  await user.click(button('Keep native'));
+  await user.click(button('Unlink'));
   expect(screen.queryByText('Review source')).not.toBeInTheDocument();
 });
 
@@ -182,14 +300,20 @@ it('records source-only edits and leaves placeholders unchanged through bulk rev
   }));
   const { user } = renderCitadel(<WebEditor saved={saved} lookup={lookup} />);
   await user.click(button('app.json'));
-  await user.click(button('Link all (2)'));
+  expect(screen.getAllByText('Global')).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: 'Use Citadel variable' })).toHaveLength(2);
+  expect(within(button('app.json')).queryByTitle('Unsaved changes')).toBeNull();
+  await user.click(button('Use all Citadel matches (2)'));
   expect(screen.getByLabelText('json')).toHaveValue(saved[0].content);
   expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
   expect(screen.queryByText('View diff')).not.toBeInTheDocument();
-  await user.click(screen.getByText('Referenced bindings (2)'));
-  await user.click(screen.getAllByRole('button', { name: 'Keep native' })[0]);
-  expect(screen.getByText('Native')).toBeInTheDocument();
-  expect(screen.getByText('Linked')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Unlink' })).toHaveLength(2);
+  expect(screen.queryByText(/linked bindings|UTF-8/)).toBeNull();
+  expect(screen.getByText('Linked to Citadel')).toBeVisible();
+  await user.click(screen.getAllByRole('button', { name: 'Unlink' })[0]);
+  expect(screen.getByText('Not linked')).toBeVisible();
+  expect(button('Unlink')).toBeVisible();
+  expect(screen.getByText('1 to review')).toBeVisible();
 });
 
 it.each(['Environment', 'Config'])('keeps the approved %s source through undo, save and reopen', async (kind) => {
@@ -233,7 +357,7 @@ it.each(['Environment', 'Config'])('keeps the approved %s source through undo, s
   fireEvent.change(field(), { target: { value: content } });
   await user.click(button('Save'));
   rerender(<Editor key="reopened" />);
-  expect(screen.getByText('Linked')).toBeInTheDocument();
+  expect(screen.getByText('Linked to Citadel')).toBeInTheDocument();
   fireEvent.change(field(), { target: { value: 'PASS=' } });
   await user.click(button('Save'));
   expect(saved[0].bindings).toEqual([]);

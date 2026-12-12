@@ -80,6 +80,10 @@ export function fileReferences(text: string, environment: boolean) {
   return { rows: [...groups.values()], assignments };
 }
 
+export function bindingLabel(binding: FileBinding) {
+  return binding.scope === 'Global' ? `Global ${binding.kind.toLowerCase()}` : binding.kind;
+}
+
 export function bindingReview(
   references: ReturnType<typeof fileReferences>,
   lookup: LookupResourceInfo[],
@@ -116,7 +120,7 @@ export function bindingReview(
     if (source && !saved) {
       const message = blocked
         ? `Citadel secret "${row.name}" can only be linked in a service-only environment file.`
-        : `Citadel binding "${row.name}" is not linked. Choose Link under Referenced bindings to resolve it during deployment.`;
+        : `Citadel ${source.kind.toLowerCase()} "${row.name}" is not linked. Choose “Use Citadel ${source.kind.toLowerCase()}” under Variable references to use it at deploy time.`;
       for (const { lineNumber, startColumn } of row.occurrences) {
         diagnostics.push({
           lineNumber,
@@ -141,17 +145,14 @@ export function bindingReview(
     detail(name: string, line: number, hover = false) {
       if (hover) {
         const row = rows.find((item) => item.name === name && item.lines.includes(line));
-        if (!row || row.local) return row ? 'Local file' : 'Native expression';
+        if (!row || row.local) return row ? 'Defined in this file' : 'Not linked to Citadel';
         if (row.stale) return 'Review source';
-        if (!row.linked)
-          return row.proposed
-            ? 'Native expression · Available to link as ' + row.proposed.scope + ' ' + row.proposed.kind.toLowerCase()
-            : 'Native expression';
+        if (!row.linked) return row.proposed ? 'Not linked · ' + bindingLabel(row.proposed) : 'Not linked to Citadel';
       }
-      if ((references.assignments.get(name) ?? Infinity) < line) return 'Local file';
+      if ((references.assignments.get(name) ?? Infinity) < line) return 'Defined in this file';
       const source = sources.get(name.toLowerCase());
-      if (!source) return 'Native expression';
-      return source.scope + ' ' + source.kind.toLowerCase();
+      if (!source) return 'Not linked to Citadel';
+      return bindingLabel(source);
     },
   };
 }

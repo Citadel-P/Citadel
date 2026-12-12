@@ -2,7 +2,7 @@ import { EmptyValue } from '@/features/tags/components';
 import { ResourceBindingKind, ResourceBindingView, SecretDefinitionView } from '@/api/generated/api.types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
-import { Badge } from '@/components/ui/badge';
+import { BindingKindBadge } from './binding-kind-badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { useSelectedResources } from '@/lib/atoms';
@@ -10,7 +10,6 @@ import { ActionData } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { KeyRound, Variable } from 'lucide-react';
 import { useMemo } from 'react';
-import { categoryColors } from '@/components/custom/category-colors';
 
 const EMPTY_ENTRIES: ResourceBindingView[] = [];
 const ENV_DELIVERY_MODE = 'EnvironmentVariable';
@@ -83,7 +82,7 @@ const columns = ({
   {
     accessorKey: 'kind',
     header: ({ column }) => <SortableCell cellName="Type" column={column} />,
-    cell: ({ row }) => <KindBadge kind={row.original.kind} />,
+    cell: ({ row }) => <BindingKindBadge kind={row.original.kind} />,
     sortFn: (rowA: any, rowB: any): number => rowA.original.kind.localeCompare(rowB.original.kind),
   },
   {
@@ -111,17 +110,6 @@ const NameCell = ({ entry }: { entry: ResourceBindingView }) => (
     )}
     <span className="font-mono text-xs">{entry.name}</span>
   </div>
-);
-
-const KindBadge = ({ kind }: { kind: ResourceBindingKind }) => (
-  <Badge
-    variant="outline"
-    className={
-      `gap-1 border-0 p-1 px-2 ` +
-      (kind === ResourceBindingKind.Secret ? categoryColors.amber.chip : categoryColors.emerald.chip)
-    }>
-    {kind === ResourceBindingKind.Secret ? 'Secret' : 'Variable'}
-  </Badge>
 );
 
 const ValueCell = ({ entry, secretNames }: { entry: ResourceBindingView; secretNames: Map<string, string> }) => {

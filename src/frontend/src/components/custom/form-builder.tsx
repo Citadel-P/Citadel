@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { maskFormSecrets, sanitizeDraft, useFormDraftKey } from '@/lib/form-drafts';
+import { maskFormSecrets, sanitizeDraft, useFormDraftKey, useDraftUnloadWarning } from '@/lib/form-drafts';
 import { notifyRequestError } from '@/lib/request-error';
 import React, { useMemo, useState, useCallback, useRef, memo, Ref, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
@@ -873,7 +873,7 @@ const FormNavigationLink = ({
     className={cn(
       'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-sidebar-foreground/80 transition-colors duration-100 *:relative before:pointer-events-none before:absolute before:inset-y-0.5 before:left-0 before:right-2 before:rounded-md before:transition-colors hover:text-sidebar-foreground hover:before:bg-sidebar-accent after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:before:transition-none motion-reduce:after:transition-none',
       nested ? 'pl-5' : 'pl-2',
-      active && 'font-medium text-sidebar-foreground after:bg-sidebar-foreground',
+      active && 'font-medium text-sidebar-foreground after:bg-primary',
     )}
     onClick={(event) => {
       event.preventDefault();
@@ -979,6 +979,7 @@ export function FormShell<T>({
   onReset,
   pendingChanges = false,
   normalizeUpdate,
+  preparePreview,
   saveLabel = 'Save',
   saveDisabled = false,
   confirmSave,
@@ -999,6 +1000,8 @@ export function FormShell<T>({
   pendingChanges?: boolean;
   /** Remove reverted edits before updating form state or persisting a browser draft. */
   normalizeUpdate?: (update: Partial<T>) => Partial<T>;
+  /** Remove editor-only metadata before masking and displaying changes. */
+  preparePreview?: (value: T) => T;
   saveLabel?: string;
   saveDisabled?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
@@ -1176,6 +1179,8 @@ export function FormShell<T>({
     setDraftLoadedBanner(true);
   }, [draftKey, draftVersion, setUpdate, safeDraft]);
 
+  useDraftUnloadWarning(draftFailed);
+
   /* ----------------------------- Field change API ----------------------------- */
   const handleChange = useCallback(
     (key: string, partialOrUpdater: Partial<T> | ((prev: Partial<T>) => Partial<T>)) => {
@@ -1329,7 +1334,7 @@ export function FormShell<T>({
       {draftLoadedBanner && (
         <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-3">
           <div className="flex flex-row gap-0.5">
-            <span>Restored your settings from this browser. Re-enter any unsaved credentials.</span>
+            <span>Restored your settings from this browser. Re-enter any missing credentials.</span>
             {lastSavedAtLabel && <span>(updated {lastSavedAtLabel}).</span>}
           </div>
           <div className="flex items-center gap-1">
@@ -1725,7 +1730,7 @@ export function FormShell<T>({
 
           <MonacoDiff
             original={maskFormSecrets(effectiveOriginal, JSON.parse(excludedDraftPaths))}
-            modified={maskFormSecrets(merged, JSON.parse(excludedDraftPaths))}
+            modified={maskFormSecrets(preparePreview ? preparePreview(merged) : merged, JSON.parse(excludedDraftPaths))}
             format="yaml"
           />
         </DialogContent>

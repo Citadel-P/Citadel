@@ -88,21 +88,43 @@ inspection, application logs, or commands inside the container can expose it.
 
 ## Bindings in workload files
 
-Under **Config → Files**, type `${NAME}` or paste a template. Expand **Referenced bindings** below the editor to check each source, destination and line. Choose **Link** for a name or **Link all** to approve the proposed matches together. You can leave a name native or choose **Keep native** to remove a link. Selecting a suggestion inserts the placeholder. You still review the link before saving.
+Under **Config → Files**, select a file. **Variable references** appears below the editor when it detects placeholders. Select a line number to jump to it. If the same name appears on several lines, use the arrows to move between them.
+
+The **Variable** and **Secret** badges match the **Bindings** tab. **Global** identifies an inherited binding. Green highlights mark variables and amber highlights mark secrets. Hover over a highlight to see the source type without revealing the value.
+
+### Compose references
+
+In `compose.yml`, use `${NAME}` for automatic Citadel binding resolution. The editor also recognizes `$NAME`, but that spelling alone does not request a binding at deploy time.
+
+| What the editor shows | What it means |
+| --- | --- |
+| **Variable** or **Secret** | Citadel found a matching binding. No linking step is needed. |
+| A filename and a neutral highlight | An environment file selected for **Compose interpolation** supplies the name. |
+| **Checked on deploy** | A selected private file hasn't been opened. Citadel checks it during Apply. |
+| **Missing** | Add a binding or supply the name in an environment file with **Compose interpolation** on. |
+| **Using Compose default** or **Optional** | The expression can work without a value. For example, `${TAG:-latest}` falls back to `latest`. |
+
+Default and alternative expressions don't receive inline highlights. Use `$$` to escape a dollar sign in Compose.
+
+### Environment and configuration files
+
+Typing `${NAME}` or selecting an editor suggestion leaves the placeholder for Compose or the application to interpret until you explicitly link it. **Compose interpolation** controls whether an environment file supplies values to `compose.yml`. It doesn't link placeholders inside the file.
+
+Review the source and destination, then choose **Use Citadel variable** or **Use Citadel secret** to substitute the value at deployment. The highlight appears once you link the reference. If several matches are eligible, **Use all Citadel matches** approves them together. Choose **Unlink** to keep the placeholder and stop substituting the Citadel value.
 
 Undoing a text edit restores the reviewed link if you restore the placeholder before saving. Changing a secret’s destination requires a fresh confirmation. Saving after removing the last reference drops its link.
 
-In environment and configuration files, a yellow underline flags a matching Citadel Binding that you haven't linked. Hover over the placeholder for details. Linking clears the warning. You can still save a native expression. If the file can't use a matching secret, the warning explains where you can link it.
+In environment and configuration files, a yellow underline flags a matching Citadel Binding that you haven't linked. Hover over the placeholder for details. Linking clears the warning. You can still save the file with unlinked placeholders. If the file can't use a matching secret, the warning explains where you can link it.
 
 | File | Variables | Secrets |
 | --- | --- | --- |
 | Private Stack environment file used only by a service through `env_file` | Yes | Environment-variable delivery only |
-| Stack file with **Use this file for Compose interpolation** selected, even if a service also uses it | Yes | No |
+| Stack file with **Compose interpolation** selected, even if a service also uses it | Yes | No |
 | Managed configuration file on a Web Editor Stack, Deployment or managed Swarm Service | Yes | No |
 
 ### Give only the API a database password
 
-Create a global variable named `DB_HOST` and a Stack secret key named `POSTGRES_PASSWORD` with environment-variable delivery. Add a private environment file named `env/api.env`. Leave **Use this file for Compose interpolation** off.
+Create a global variable named `DB_HOST` and a Stack secret key named `POSTGRES_PASSWORD` with environment-variable delivery. Add a private environment file named `env/api.env`. Leave **Compose interpolation** off.
 
 ```dotenv
 APP_ENV=production
@@ -131,9 +153,9 @@ Save and apply the Stack. The API gets four assignments. It gets no extra `POSTG
 - Link simple names in unquoted or double-quoted assignments. Comments, single-quoted values, `$HOST`, `$${HOST}` and defaults such as `${HOST:-localhost}` stay outside Binding lookup. Native handling depends on the target parser. Use static paths and standard `env_file` syntax. Linked files cannot use `format: raw`. Linked values must fit on one line. Swarm service env files work best with plain `KEY=value` assignments without trailing comments.
 - In managed configs, linking a spelling replaces all its eligible occurrences, including in strings and comments. To keep one occurrence literal when the same name is linked elsewhere, write `$${NAME}`. Citadel inserts text once. Escape values for the target language yourself. For example, link `${BACKEND_HOST}` in an Nginx config and leave `$host` untouched.
 - **Save** records the template and its source choices. A full Apply reads current values, including rotated secrets. A Stack rollback uses the selected revision's choices with current Binding values. A literal password in that revision would instead restore the old password. New Bindings never take over unlinked expressions automatically.
-- If a source disappears, changes kind, loses access, is recreated or is shadowed, Apply stops. Open the file, review the source, then confirm a replacement or choose **Keep native**. Save and apply again.
+- If a source disappears, changes kind, loses access, is recreated or is shadowed, Apply stops. Open the file, review the source, then choose **Confirm source** for the replacement or **Unlink**. Save and apply again.
 
-Private file reveal and download return the saved template. Committed Git files, external Docker Configs, arbitrary mounts and the generated Bindings file are outside this editor's substitution rules. **Import .env** remains a one-time import.
+Opening or downloading a private file returns the saved template with its placeholders intact. Committed Git files, external Docker Configs, arbitrary mounts and the generated Bindings file are outside this editor's substitution rules. **Import .env** remains a one-time import.
 
 ## Git Stack Env Files
 
@@ -141,13 +163,11 @@ Git stacks can use repository env files through the stack form's `Compose Env Fi
 
 Use this for env files that are part of the Git source, such as `.env`, `compose.env`, or monorepo-specific env files committed beside the compose files. Citadel reads those files from the same resolved Git snapshot as the compose files, so the release records which env file paths were used.
 
-Precedence is explicit:
+For Compose interpolation, later sources take precedence when they define the same key.
 
-1. Repository env files provide baseline values from Git.
-2. Stack `Bindings` entries are applied after repo env files.
-3. If both define the same key, the stack `Bindings` value wins.
-
-This lets Git define shared defaults while Citadel owns deployment-specific overrides and secrets.
+1. Repository env files selected in **Compose Env Files**.
+2. [Private attachments](/resources/stacks/git#private-environment-files) with **Compose interpolation** on.
+3. Citadel bindings for referenced keys. A Stack binding takes precedence over an inherited global binding.
 
 ## Add Secret Key Vs Create Stored Secret
 
@@ -272,9 +292,7 @@ Citadel supports two delivery modes.
 
 ### Environment Variable
 
-Environment variable delivery is supported for stacks and deployments.
-
-Stacks receive referenced keys through Docker Compose interpolation. Deployments receive referenced keys as container environment entries.
+Stacks can use secrets through Compose interpolation or [link them in a service-only environment file](#give-only-the-api-a-database-password). Deployments and managed Swarm Services receive referenced keys as container environment entries.
 
 Compose example:
 

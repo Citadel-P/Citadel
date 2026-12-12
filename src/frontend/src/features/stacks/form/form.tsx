@@ -5,7 +5,8 @@ import type { StackFileView } from '@/api/generated/api.types';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
-import { sanitizeDraft, useFormDraftKey } from '@/lib/form-drafts';
+import { draftFile, useFileDraft, withoutDraftId } from './file-draft';
+import { useFormDraftKey } from '@/lib/form-drafts';
 import {
   PlatformView,
   StackConfigView,
@@ -100,19 +101,6 @@ const stack_source = {
 // FormBuilder only receives the draft-safe representation. The full files
 // stay in the editor until the private save request.
 type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
-
-function draftFile(file: StackFileView): StackFileView {
-  if (file.content == null) return file;
-  // Private files may have arbitrary keys. Only empty lines and simple
-  // references are safe to restore, regardless of the name of the key.
-  const safe =
-    file.kind === 'Environment'
-      ? file.content.split(/\r?\n/).every((line) => /^\s*(?:[A-Za-z_]\w*\s*=\s*\${[A-Za-z_]\w*}\s*)?$/.test(line))
-      : sanitizeDraft({ content: file.content }).content != null;
-  if (safe) return file;
-  // A missing revision prevents silently reverting a replaced file on reload.
-  return { path: file.path, project: file.project, kind: file.kind };
-}
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
@@ -820,7 +808,6 @@ export const StackForm = ({
   const scopedDraftKey = useFormDraftKey(formDraftKey);
   const stackView = stackViewData?.data;
   const latest = resource ?? EMPTY_STACK_CONFIG;
-  const [liveFiles, setLiveFiles] = useState<StackFileView[]>();
   const [fileEpoch, setFileEpoch] = useState(0);
   const latestSetId = latest.spec?.fileSetId;
   const {
@@ -832,20 +819,21 @@ export const StackForm = ({
     { stackId: id ?? '' },
     { enabled: !!id && !!latestSetId, cacheRevision: latestSetId ?? undefined },
   );
-  const resetFiles = useCallback(() => {
-    setLiveFiles(undefined);
-    setFileEpoch((n) => n + 1);
-  }, []);
   const canWriteFiles = !readOnly && !duplicateFrom && !isComposeImport;
   const canWriteEnv = canWriteFiles && (!id || !!stackView?.capabilities?.canWriteFiles);
   const canReadEnv = !id || !!stackView?.capabilities?.canViewResourceBindings;
   const canReveal = canReadEnv && !!stackView?.capabilities?.canRevealPrivateEnvFiles;
   const fileScope = JSON.stringify([formDraftKey, scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
-  const [previousScope, setPreviousScope] = useState(fileScope);
-  if (previousScope !== fileScope) {
-    setPreviousScope(fileScope);
+  const {
+    files: draftFiles,
+    edit: editFiles,
+    clear: clearFiles,
+    status: fileDraftStatus,
+    scopeChanged,
+  } = useFileDraft(scopedDraftKey, fileScope, update.files);
+  if (scopeChanged) {
     setUpdate({});
-    resetFiles();
+    setFileEpoch((n) => n + 1);
   }
   // Keep the configuration and its attachments together while the next file set loads.
   const dirty = Object.keys(update).length > 0;
@@ -865,22 +853,20 @@ export const StackForm = ({
     const metadata = fileSetId ? (attachments ?? []) : [];
     return canReadEnv ? metadata : metadata.filter((file) => file.kind === 'Config');
   }, [fileSetId, attachments, canReadEnv]);
-  const files = liveFiles ?? update.files ?? savedFiles;
+  const files = draftFiles ?? savedFiles;
   const version = original.rowVersion ?? 0;
   const fileVersion = update.rowVersion ?? version;
   const conflict =
     fileVersion !== version ||
     (!!id && dirty && (stale || fileSetId !== latestSetId || (stackView?.rowVersion ?? 0) > version));
-  const excluded = liveFiles?.some((file, i) => file.content != null && update.files?.[i]?.content == null);
   const incomplete = files.filter((file) => !file.revision && file.content == null);
   const changeFiles = useCallback(
     (set: FieldChange<StackInput>) => (next: StackFileView[]) => {
       // Compare before masking. Different private edits can have the same browser draft.
       const changed = !sameWorkloadFiles(next, savedFiles);
-      setLiveFiles(changed ? next : undefined);
-      set({ files: changed ? next.map(draftFile) : undefined, ...(id && { rowVersion: fileVersion }) });
+      set({ files: editFiles(changed ? next : undefined), ...(id && { rowVersion: fileVersion }) });
     },
-    [fileVersion, id, savedFiles],
+    [editFiles, fileVersion, id, savedFiles],
   );
   const fileProps = useMemo(
     () => ({
@@ -888,17 +874,17 @@ export const StackForm = ({
       files,
       saved: savedFiles,
       lookup: resourceBindingLookupData?.data,
-      canWrite: canWriteFiles && !waitingForBaseline && !fileError,
+      canWrite: canWriteFiles && !waitingForBaseline && !fileError && fileDraftStatus !== 'restoring',
       canReveal,
       canWriteEnv,
-      excluded,
+      fileDraftStatus,
     }),
     [
       id,
       files,
       canWriteFiles,
       canWriteEnv,
-      excluded,
+      fileDraftStatus,
       waitingForBaseline,
       fileError,
       canReveal,
@@ -2377,10 +2363,10 @@ export const StackForm = ({
           Attached files could not be loaded.
         </AlertMessage>
       )}
-      {incomplete.length > 0 && (
+      {fileDraftStatus !== 'restoring' && incomplete.length > 0 && (
         <AlertMessage type="warning" title="File contents needed">
-          This browser draft excludes private values. Re-enter the contents of{' '}
-          {incomplete.map((f) => f.path).join(', ')} or remove the files before saving.
+          Couldn’t recover the unsaved contents of {incomplete.map((f) => f.path).join(', ')}. Open each file to restore
+          a saved version if available, re-enter its contents, or remove it.
         </AlertMessage>
       )}
       <FormShell
@@ -2390,6 +2376,7 @@ export const StackForm = ({
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
+        preparePreview={(value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)}
         normalizeUpdate={(patch) => {
           if (!('files' in patch)) return patch;
           // Restored drafts can contain a redundant file list and its version guard.
@@ -2399,13 +2386,15 @@ export const StackForm = ({
         }}
         onReset={() => {
           composeEdited.current = false;
-          resetFiles();
+          clearFiles();
+          setFileEpoch((n) => n + 1);
           setFormUpdate({});
         }}
         onSave={async (value) => {
           const { files: _files, ...payload } = value;
           await handleSave(payload);
-          resetFiles();
+          clearFiles();
+          setFileEpoch((n) => n + 1);
         }}
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}

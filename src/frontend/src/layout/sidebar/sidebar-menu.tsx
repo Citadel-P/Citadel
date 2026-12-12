@@ -3,6 +3,7 @@ import { ISubMenuItem, MenuItems } from './menu-items';
 import { Link, useLocation } from 'react-router';
 import { useAppContext } from '@/lib/context/app-context';
 import { statusIndicatorClass } from '@/components/custom/status-tone';
+import { ActiveIndicator } from '@/components/ui/active-indicator';
 import { cn } from '@/lib/utils';
 import {
   SidebarGroup,
@@ -15,19 +16,19 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { isSidebarRouteActive } from './sidebar-routes';
-import { SidebarActiveIndicator } from './sidebar-active-indicator';
 
 export const SidebarMenu = () => {
   const { pathname } = useLocation();
   const { unresolvedAlertCount } = useAppContext();
   const { state, isMobile } = useSidebar();
   const sidebarMinimized = state === 'collapsed' && !isMobile;
-  const activeRoute = MenuItems.flatMap((menu) => menu.items).find((item) =>
-    isSidebarRouteActive(pathname, item.route),
-  )?.route;
   return (
     <>
-      <SidebarActiveIndicator activeKey={activeRoute} />
+      <ActiveIndicator
+        variant="surface"
+        activeSelector='[data-sidebar="menu-button"][data-active="true"]'
+        className="rounded-lg"
+      />
       {MenuItems.map((menu) => (
         <Fragment key={menu.group}>
           {/* Let section gaps shrink before the menu needs to scroll. */}

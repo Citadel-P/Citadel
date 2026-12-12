@@ -369,7 +369,7 @@ In **Config → Files**, browse the deployed commit and the selected repository 
 
 Under **Config → Files**, choose **Add environment file** or **Upload files** to supply a private env file that is intentionally absent from Git. With a working directory of `apps/api`, attach `.env` to stage `apps/api/.env`. Repository file selections are still relative to the repository root. Private project selections follow them, then explicit Bindings take precedence.
 
-Browser drafts keep attachment paths and simple reference-only templates. Save before reloading to keep private values. See [file drafts and previews](/resources/stacks/web-editor) for details.
+Private file edits can survive a reload in the same tab while you stay signed in. Save before closing the tab or signing out. See [file drafts and previews](/resources/stacks/web-editor) for details.
 
 Only private attachments support [links inside files](/guides/variables-and-secrets#bindings-in-workload-files) on a Git Stack. Check the service paths in each commit. Citadel rechecks them on Apply and leaves committed text unchanged.
 

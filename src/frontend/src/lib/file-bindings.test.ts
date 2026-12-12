@@ -116,3 +116,14 @@ it.each(['Environment', 'Config'])('prunes only removed %s links on save', (kind
   expect(fileForSave({ ...saved, bindings: [] }).bindings).toEqual([]);
   expect(fileForSave({ ...saved, content: 'OTHER=${TOKEN}' }).bindings).toEqual([link]);
 });
+
+it.each(['Stack', 'Deployment', 'SwarmService', 'Global'])(
+  'labels only inherited sources in %s editor details',
+  (scope) => {
+    const binding = { ...source, scope };
+    const label = scope === 'Global' ? 'Global secret' : 'Secret';
+    const review = bindingReview(fileReferences('PASS=${TOKEN}', true), [{ ...lookup[0], binding }], [], true);
+    expect(review.detail('TOKEN', 1)).toBe(label);
+    expect(review.detail('TOKEN', 1, true)).toBe('Not linked · ' + label);
+  },
+);

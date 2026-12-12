@@ -19,7 +19,8 @@ const getTabHash = (label: string) => label.toLowerCase().replace(/\s+/g, '-');
 
 export const resourceTabBarClassName = 'flex min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-sidebar';
 export const resourceTabTriggerClassName =
-  'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none px-2 after:inset-x-2 after:h-0.5 after:rounded-none data-[state=active]:text-primary sm:px-4 sm:text-sm sm:after:inset-x-4';
+  'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none px-2 sm:px-4 sm:text-sm';
+export const resourceTabIndicatorClassName = 'rounded-none';
 
 export const ResourceTabs = <T extends RequiredFormFields>({
   localKey,
@@ -84,7 +85,8 @@ export const ResourceTabs = <T extends RequiredFormFields>({
       <div className={cn(resourceTabBarClassName, 'sticky top-0 z-30')}>
         <TabsList
           aria-label="Resource sections"
-          className="h-auto min-w-0 flex-auto gap-0 overflow-x-auto border-0 sm:gap-1">
+          className="h-auto min-w-0 flex-auto gap-0 overflow-x-auto border-0 sm:gap-1"
+          indicatorClassName={resourceTabIndicatorClassName}>
           {visibleTabs.map((tab) => (
             <TabsTrigger
               key={tab.label}

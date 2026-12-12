@@ -1,22 +1,34 @@
 import * as React from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 
+import { ActiveIndicator } from '@/components/ui/active-indicator';
 import { cn } from '@/lib/utils';
 
 function Tabs({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) {
   return <TabsPrimitive.Root data-slot="tabs" className={cn('flex flex-col gap-2', className)} {...props} />;
 }
 
-function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) {
+function TabsList({
+  className,
+  indicatorClassName,
+  children,
+  ...props
+}: React.ComponentProps<typeof TabsPrimitive.List> & { indicatorClassName?: string }) {
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        'inline-flex h-9 items-center justify-start overflow-y-hidden rounded-none border-b border-border bg-transparent p-0 text-muted-foreground',
+        'relative inline-flex h-9 items-center justify-start overflow-y-hidden rounded-none border-b border-border bg-transparent p-0 text-foreground',
         className,
       )}
-      {...props}
-    />
+      {...props}>
+      <ActiveIndicator
+        variant="underline"
+        activeSelector='[data-slot="tabs-trigger"][data-state="active"]'
+        className={indicatorClassName}
+      />
+      {children}
+    </TabsPrimitive.List>
   );
 }
 
@@ -25,7 +37,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "relative inline-flex h-9 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-0 text-sm font-normal whitespace-nowrap text-muted-foreground shadow-none transition-colors duration-150 after:absolute after:inset-x-2 after:bottom-0 after:h-0.75 after:origin-center after:scale-x-0 after:rounded-full after:bg-primary after:transition-transform after:duration-150 after:ease-out hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-none data-[state=active]:after:scale-x-100 data-[state=active]:hover:bg-transparent motion-reduce:transition-none motion-reduce:after:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative inline-flex h-9 items-center justify-center gap-2 rounded-none bg-transparent px-3 py-0 text-sm font-normal whitespace-nowrap text-foreground shadow-none transition-colors duration-150 hover:bg-muted/30 focus-visible:bg-muted/30 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-none data-[state=active]:hover:bg-transparent motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}

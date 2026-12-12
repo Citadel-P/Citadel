@@ -19,7 +19,7 @@ In **Config → Files**, select existing Docker Configs or choose **Add configur
 
 When adopting a Service, finish adoption before adding files or importing an environment file.
 
-Citadel-managed configuration files support [variable links](/guides/variables-and-secrets#bindings-in-workload-files). Review `${NAME}` below the editor. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
+In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Use Citadel variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
 
 Choose **Import .env** under **Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
 
