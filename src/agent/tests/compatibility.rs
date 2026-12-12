@@ -17,6 +17,7 @@ use citadel_contracts::citadel::{
     stacks::v1::*,
     swarm::v1::*,
 };
+use citadel_platforms::security::PolicyMode;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{StreamExt, stream::BoxStream};
 use prost::Message;
@@ -900,7 +901,7 @@ volumes:
             "    tmpfs: [/etc/example.conf/nested]\n    volumes:",
         )
         .into_bytes();
-    check_failed_apply(wire, invalid, StackApplyEventType::PreflightRejected).await;
+    check_failed_apply(wire, invalid, StackApplyEventType::PreflightRejected, None).await;
     docker(&[
         "exec",
         container,
@@ -910,7 +911,8 @@ volumes:
     ])
     .await;
 
-    // A full Apply can replace cache before a dependent worker fails to start.
+    // The same private input is denied before execution in Enforced mode,
+    // but Evaluate lets cache change before the dependent worker fails.
     let mut partial = request;
     partial.source_files[2].content = b"TAG=service-only-changed".to_vec();
     partial.source_files[0].content = compose
@@ -921,13 +923,35 @@ volumes:
     image: redis:7-alpine
     network_mode: none
     cgroup: private
-    security_opt: ["no-new-privileges:true"]
     depends_on: [cache]
     entrypoint: ["/missing-worker"]
 volumes:"#,
         )
         .into_bytes();
-    check_failed_apply(wire, partial, StackApplyEventType::CommandCompleted).await;
+    check_failed_apply(
+        wire,
+        partial.clone(),
+        StackApplyEventType::CommandCompleted,
+        Some(PolicyMode::Enforced),
+    )
+    .await;
+    docker(&[
+        "exec",
+        container,
+        "sh",
+        "-ec",
+        r#"test "$TAG" = service-only"#,
+    ])
+    .await;
+    admission.policy.mode = PolicyMode::Evaluate;
+    partial.workload_admission_json = serde_json::to_string(&admission).unwrap();
+    check_failed_apply(
+        wire,
+        partial,
+        StackApplyEventType::CommandCompleted,
+        Some(PolicyMode::Evaluate),
+    )
+    .await;
     let project_filter = format!("label=com.docker.compose.project={project}");
     let cache = docker(&[
         "ps",
@@ -979,12 +1003,34 @@ volumes:"#,
     docker(&["exec",&deployed.container_id,"sh","-ec",r#"test "$(cat /etc/one.conf)" = revision-one && test "$(cat /etc/two.conf)" = revision-one"#]).await;
     docker(&["rm", "-fv", &deployed.container_id]).await;
     docker(&["volume", "rm", &name]).await;
+
+    if docker(&["info", "--format", "{{.Swarm.ControlAvailable}}"]).await == "true" {
+        // The second service cannot reserve the first service's ingress port.
+        let project = format!("swarm-files-{}", id.simple());
+        let service = "{image: redis:7-alpine, ports: ['39481:80'], deploy: {replicas: 0}}";
+        admission.policy = citadel_platforms::security::WorkloadPolicy::for_new_platform(true);
+        let request = StackApplyRequest {
+            stack_name: project.clone(),
+            orchestration_mode: StackOrchestrationMode::DockerSwarm as i32,
+            private_environment: true,
+            workload_admission_json: serde_json::to_string(&admission).unwrap(),
+            compose_file_content: Some(format!(
+                "services:\n  web: {service}\n  other: {service}\n"
+            )),
+            ..Default::default()
+        };
+        check_failed_apply(wire, request, StackApplyEventType::CommandCompleted, None).await;
+        let services = docker(&["stack", "services", "-q", &project]).await;
+        assert_eq!(services.lines().count(), 1);
+        swarm::remove_stack(&project).await;
+    }
 }
 
 async fn check_failed_apply(
     wire: &Wire,
     request: StackApplyRequest,
     expected: StackApplyEventType,
+    finding_mode: Option<PolicyMode>,
 ) {
     let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
         .stream(
@@ -994,14 +1040,27 @@ async fn check_failed_apply(
         )
         .await;
     let mut last = None;
+    let mut findings = Vec::new();
     while let Some(frame) = stream.next().await {
         let frame = frame.unwrap();
         assert!(!format!("{frame:?}").contains("service-only"));
-        assert!(frame.policy_rule_json.is_none(), "{frame:?}");
+        assert!(frame.policy_service.is_none());
+        if frame.r#type == StackApplyEventType::PolicyFinding as i32 {
+            findings.push(frame.policy_rule_json.clone().unwrap());
+        }
         last = Some(frame);
     }
     let completion = last.unwrap();
     assert_eq!(completion.r#type, expected as i32, "{completion:?}");
     assert_eq!(completion.stack_status.as_deref(), Some("Failed"));
     assert_eq!(completion.exit_code, Some(1));
+    let rule = serde_json::to_string(&citadel_stacks::StackPolicyRule::NoNewPrivileges).unwrap();
+    assert_eq!(
+        findings,
+        vec![rule.clone(); usize::from(finding_mode.is_some())]
+    );
+    assert_eq!(
+        completion.policy_rule_json,
+        (finding_mode == Some(PolicyMode::Enforced)).then_some(rule)
+    );
 }

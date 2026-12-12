@@ -418,6 +418,8 @@ impl LocalStackApply {
                 }
                 args.push(self.project_name.clone());
                 prepend_docker_config(&mut args, docker_config.as_deref());
+                // Swarm can create some services before stack deploy fails.
+                submitted = true;
                 let result = match tokio::time::timeout(
                     std::time::Duration::from_secs(300),
                     run_process(

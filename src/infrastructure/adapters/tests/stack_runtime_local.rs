@@ -904,6 +904,12 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database and a Swarm manager"]
 async fn local_swarm_partial_first_apply_pins_project_until_delete() {
+    for private_environment in [false, true] {
+        check_partial_swarm_apply(private_environment).await;
+    }
+}
+
+async fn check_partial_swarm_apply(private_environment: bool) {
     use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
     use citadel_stacks::{StackError, StackRepository};
 
@@ -920,6 +926,7 @@ async fn local_swarm_partial_first_apply_pins_project_until_delete() {
     );
     let collision = format!("services:\n  web: {service}\n  other: {service}\n");
     let mut partial = fixture.source();
+    partial.private_environment = private_environment;
     partial.files[1].content = create_ownership_labels_override(
         std::slice::from_ref(&collision),
         fixture.stack_id,
@@ -940,6 +947,9 @@ async fn local_swarm_partial_first_apply_pins_project_until_delete() {
         "{:?}",
         failed.messages
     );
+    if private_environment {
+        assert!(failed.messages.is_empty());
+    }
     let retained: bool = sqlx::query_scalar("SELECT applyingreleaseid IS NULL FROM stackswarmnamespacereservations WHERE stackid=$1 AND namespace=$2")
         .bind(fixture.stack_id).bind(&fixture.project_name).fetch_one(&fixture.pool).await.unwrap();
     assert!(

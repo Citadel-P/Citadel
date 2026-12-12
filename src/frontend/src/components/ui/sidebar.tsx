@@ -275,6 +275,9 @@ function SidebarSeparator({ className, ...props }: React.ComponentProps<typeof S
   );
 }
 
+const sidebarActiveSurfaceClass =
+  'bg-sidebar-foreground/[0.07] shadow-[inset_0_1px_2px_rgb(0_0_0/0.1),inset_0_0_0_1px_rgb(0_0_0/0.04)] dark:bg-black/30 dark:shadow-[inset_0_1px_3px_rgb(0_0_0/0.6),inset_0_0_0_1px_rgb(0_0_0/0.3),0_1px_0_rgb(255_255_255/0.04)]';
+
 function SidebarContent({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
@@ -366,7 +369,7 @@ function SidebarMenuButton({
         'focus-visible:ring-2 focus-visible:ring-sidebar-ring',
         isMobile && 'min-h-10',
         isActive
-          ? 'bg-sidebar-foreground/10 font-medium text-sidebar-foreground'
+          ? cn(sidebarActiveSurfaceClass, 'font-medium text-sidebar-foreground')
           : 'hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5',
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
@@ -490,6 +493,7 @@ function SidebarMenuSubButton({
 }
 
 export {
+  sidebarActiveSurfaceClass,
   Sidebar,
   SidebarContent,
   SidebarFooter,

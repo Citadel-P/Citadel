@@ -15,14 +15,19 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { isSidebarRouteActive } from './sidebar-routes';
+import { SidebarActiveIndicator } from './sidebar-active-indicator';
 
 export const SidebarMenu = () => {
   const { pathname } = useLocation();
   const { unresolvedAlertCount } = useAppContext();
   const { state, isMobile } = useSidebar();
   const sidebarMinimized = state === 'collapsed' && !isMobile;
+  const activeRoute = MenuItems.flatMap((menu) => menu.items).find((item) =>
+    isSidebarRouteActive(pathname, item.route),
+  )?.route;
   return (
     <>
+      <SidebarActiveIndicator activeKey={activeRoute} />
       {MenuItems.map((menu) => (
         <Fragment key={menu.group}>
           {/* Let section gaps shrink before the menu needs to scroll. */}
@@ -77,7 +82,11 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
         asChild
         tooltip={description ? `${item.label} · ${description}` : item.label}
         isActive={item.active}
-        className={hasBadge && !minimized ? 'pr-12' : undefined}>
+        className={cn(
+          hasBadge && !minimized && 'pr-12',
+          // The shared indicator draws the active surface so it can slide between rows.
+          item.active && 'bg-transparent shadow-none dark:bg-transparent dark:shadow-none',
+        )}>
         <Link
           to={item.route ?? '/'}
           aria-label={item.label}

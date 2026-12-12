@@ -2797,17 +2797,24 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
         status: StackReleaseStatus::Healthy,
         messages: vec![],
     };
-    for (outcome, scoped) in [
-        ("success", true),
-        ("failed", true),
-        ("rejected", true),
-        ("expired", true),
-        ("failed", false),
-        ("rejected", false),
-        ("expired", false),
+    let swarm = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///run/swarm-files.sock','Local',1,0,1048576,$2,0,'{"$type":"DockerSwarm","controlAvailable":true}'::json,'Online',0)"#)
+        .bind(swarm).bind(format!("files-{swarm}")).execute(&pool).await.unwrap();
+    for (platform, outcome, scoped) in [
+        (id, "success", true),
+        (id, "failed", true),
+        (id, "rejected", true),
+        (id, "expired", true),
+        (id, "failed", false),
+        (id, "rejected", false),
+        (id, "expired", false),
+        (swarm, "failed", false),
+        (swarm, "rejected", false),
+        (swarm, "expired", false),
     ] {
         let mut mixed_input = input.clone();
-        mixed_input.name = format!("mixed-{outcome}-{scoped}-{id}");
+        mixed_input.platform_id = platform;
+        mixed_input.name = format!("mixed-{outcome}-{scoped}-{platform}");
         let mut mixed = store.create(actor, true, &mixed_input).await.unwrap();
         let claim = store
             .claim_apply(actor, true, mixed.id, None, None)

@@ -250,13 +250,9 @@ export const MonacoEditor = ({
 
   useEffect(() => {
     return () => {
-      if (editorInstance) {
-        const model = editorInstance.getModel();
-        if (model) {
-          monaco.editor.setModelMarkers(model, markersOwner, []);
-        }
-        editorInstance.dispose();
-      }
+      // @monaco-editor/react needs the attached model to dispose it on unmount.
+      const model = editorInstance?.getModel();
+      if (model) monaco.editor.setModelMarkers(model, markersOwner, []);
     };
   }, [editorInstance, markersOwner]);
 
