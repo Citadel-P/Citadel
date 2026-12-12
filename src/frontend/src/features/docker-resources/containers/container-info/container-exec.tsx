@@ -4,11 +4,13 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useAppearance } from '@/lib/appearance/appearance-context';
-import { normalizeContainerReference, normalizeDockerId } from '@/lib/utils';
+import { TabActions } from '@/components/custom/tab-actions';
+import { StateIndicator } from '@/components/custom/state-indicator';
+import { cn, normalizeContainerReference, normalizeDockerId } from '@/lib/utils';
 import { nanoid } from 'nanoid';
 import '@xterm/xterm/css/xterm.css';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Power, PowerOff } from 'lucide-react';
+import { Eraser, Power, PowerOff, SquareTerminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 type Shell = 'bash' | 'sh';
@@ -22,8 +24,8 @@ interface ExecTerminalProps {
   terminalRef: React.RefObject<HTMLDivElement | null>;
   shell: Shell;
   setShell: (shell: Shell) => void;
-  isLoading: boolean;
-  isConnected: boolean;
+  status: 'Disconnected' | 'Connecting' | 'Connected' | 'Closed' | 'Failed';
+  clearTerminal: () => void;
   disabled?: boolean;
   toolbarStart?: ReactNode;
   toggleConnection: () => void;
@@ -66,52 +68,96 @@ const ExecTerminal: React.FC<ExecTerminalProps> = ({
   terminalRef,
   shell,
   setShell,
-  isLoading,
-  isConnected,
+  status,
+  clearTerminal,
   disabled,
   toolbarStart,
   toggleConnection,
 }) => {
-  return (
-    <div className="flex flex-col w-full h-[60vh]">
-      <div className="flex items-center justify-between border-b px-4 py-1.5">
-        <div className="flex flex-row items-center gap-2">
+  const connecting = status === 'Connecting';
+  const connected = status === 'Connected';
+  const active = connected || connecting;
+  const idle = status === 'Disconnected';
+  const controls = (
+    <>
+      {toolbarStart && (
+        <div className="flex min-w-0 max-w-full items-center @sm:border-l @sm:pl-3 @max-sm:w-[calc(100%-8.25rem)] @max-sm:*:w-full">
           {toolbarStart}
-          <Select value={shell} disabled={isConnected || isLoading} onValueChange={(value) => setShell(value as Shell)}>
-            <SelectTrigger className="h-7 w-24 rounded-sm px-2.5 text-xs shadow-none">
-              <SelectValue placeholder="Select a shell" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {SHELLS.map((s) => (
-                  <SelectItem key={s.value} value={s.value}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <Button
-            disabled={disabled || isLoading}
-            variant="outline"
-            className="h-7 rounded-sm px-2.5 text-xs font-normal shadow-none"
-            onClick={toggleConnection}>
-            {isConnected ? (
-              <span className="flex items-center gap-1.5">
-                Disconnect
-                <PowerOff className="size-3" />
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5">
-                Connect
-                <Power className="size-3" />
-              </span>
-            )}
-          </Button>
         </div>
+      )}
+      <div className="flex items-center gap-2 @max-sm:gap-1">
+        <Select value={shell} disabled={disabled || active} onValueChange={(value) => setShell(value as Shell)}>
+          <SelectTrigger
+            aria-label="Shell"
+            className="h-8 w-22 shrink-0 px-2.5 text-xs shadow-none @max-sm:w-18 @max-sm:px-2">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {SHELLS.map((s) => (
+                <SelectItem key={s.value} value={s.value}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          disabled={disabled}
+          variant={active ? 'outline' : 'default'}
+          size="sm"
+          className="h-8 text-xs"
+          onClick={toggleConnection}>
+          {active ? <PowerOff /> : <Power />}
+          {connecting ? 'Cancel' : connected ? 'Disconnect' : 'Connect'}
+        </Button>
+        <Button
+          type="button"
+          disabled={disabled || idle || connecting}
+          variant="ghost"
+          size="icon-sm"
+          className="size-8 text-muted-foreground"
+          aria-label="Clear terminal"
+          title="Clear terminal"
+          onClick={clearTerminal}>
+          <Eraser />
+        </Button>
       </div>
-      {!disabled && <div ref={terminalRef} className="min-h-0 w-full flex-1 bg-(--terminal-background) p-2" />}
+      <div role="status" className="ml-auto flex items-center gap-1.5 pr-1 text-xs text-muted-foreground">
+        <StateIndicator
+          decorative
+          value={connected}
+          isProcessing={connecting}
+          tooltip={disabled ? 'Unavailable' : status}
+          className="mr-0"
+        />
+        <span className="@max-md:sr-only">{disabled ? 'Unavailable' : status}</span>
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      data-slot="exec-terminal"
+      className={cn('flex min-h-0 w-full flex-col', !disabled && (idle ? 'h-56' : 'h-[60vh]'))}>
+      {toolbarStart ? (
+        <TabActions>{controls}</TabActions>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">{controls}</div>
+      )}
+      {!disabled && (
+        <div className="relative min-h-0 flex-1 bg-(--terminal-background) px-2 py-3">
+          <div ref={terminalRef} className={cn('h-full w-full', idle && 'invisible')} />
+          {idle && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
+              <SquareTerminal className="size-6 text-muted-foreground" aria-hidden="true" />
+              <p className="text-sm font-medium">Ready to connect</p>
+              <p className="text-xs text-muted-foreground">Choose a shell and select Connect to start a session.</p>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -130,7 +176,9 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
   const { effectiveMode } = useAppearance();
   const terminalMode = useRef(effectiveMode);
   const [shell, setShell] = useState<Shell>('bash');
-  const [isActive, setIsActive] = useState(false);
+  const [status, setStatus] = useState<ExecTerminalProps['status']>('Disconnected');
+  const isActive = status === 'Connecting' || status === 'Connected';
+  if (disabled && status !== 'Disconnected') setStatus('Disconnected');
 
   const sessionId = useMemo(() => nanoid(), []);
   const groupId =
@@ -150,6 +198,7 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hubRef = useRef<RealtimeConnection | null>(null);
   const execStartedRef = useRef(false);
+  const pendingStart = useRef<Promise<unknown> | null>(null);
 
   useEffect(() => {
     if (disabled || !containerRef.current || !containerId) return;
@@ -161,7 +210,8 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
       cursorBlink: true,
       convertEol: true,
       fontFamily: 'monospace',
-      fontSize: 13,
+      fontSize: 14,
+      lineHeight: 1.25,
       theme: THEMES[terminalMode.current],
     });
 
@@ -225,7 +275,8 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
     (closedGroup: string) => {
       if (closedGroup !== groupId) return;
       execStartedRef.current = false;
-      setIsActive(false);
+      pendingStart.current = null;
+      setStatus('Closed');
     },
     [groupId],
   );
@@ -244,6 +295,9 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
       hub.off('SendContainerExec', handleExecOutput);
       hub.off('ContainerExecClosed', handleExecClosed);
       hubRef.current = null;
+      pendingStart.current = null;
+      execStartedRef.current = false;
+      setStatus((current) => (current === 'Connected' ? 'Connecting' : current));
     },
     [handleExecOutput, handleExecClosed],
   );
@@ -252,46 +306,67 @@ export const useContainerExecTerminal = (options: UseContainerExecOptions) => {
     async (hub: RealtimeConnection) => {
       if (!groupId || targetIds.some((targetId) => !targetId)) return;
 
+      const start = hub.invoke(startExecProcess, ...targetIds, sessionId, shell);
+      pendingStart.current = start;
       try {
-        await hub.invoke(startExecProcess, ...targetIds, sessionId, shell);
-        execStartedRef.current = true;
-
-        if (termRef.current) {
-          await hub.invoke(resizeExec, ...targetIds, sessionId, termRef.current.cols, termRef.current.rows);
-        }
+        await start;
       } catch {
-        termRef.current?.writeln('\r\n\x1b[31m[failed to start process]\x1b[0m');
+        if (pendingStart.current !== start) return;
+        termRef.current?.writeln(`\r\nCould not start ${shell}. Try another shell or reconnect.`);
+        setStatus('Failed');
+        return;
       }
+      if (pendingStart.current !== start || !termRef.current) return;
+      execStartedRef.current = true;
+      setStatus('Connected');
+      const { cols, rows } = termRef.current;
+      hub.invoke(resizeExec, ...targetIds, sessionId, cols, rows).catch(console.error);
     },
     [groupId, targetIds, sessionId, shell, startExecProcess, resizeExec],
   );
 
-  const { isLoading, isConnected } = useRealtimeGroup({
+  useRealtimeGroup({
     groupName: groupId,
     enabled: isActive && !disabled,
     skip: !groupId || disabled,
     setupEventListeners,
     removeEventListeners,
     onJoinedGroup,
+    onSubscriptionError: () => {
+      termRef.current?.writeln('\r\nCould not connect to the terminal. Try again.');
+      setStatus('Failed');
+    },
   });
 
-  const toggleConnection = useCallback(() => {
-    if (isConnected) {
-      setIsActive(false);
+  useEffect(() => {
+    if (status !== 'Connected') return;
+    const focus = () => termRef.current?.focus();
+    focus();
+    document.addEventListener('fullscreenchange', focus);
+    return () => document.removeEventListener('fullscreenchange', focus);
+  }, [status]);
+
+  const clearTerminal = () => {
+    termRef.current?.clear();
+    termRef.current?.focus();
+  };
+
+  const toggleConnection = () => {
+    if (isActive) {
+      pendingStart.current = null;
       execStartedRef.current = false;
-      termRef.current?.writeln('\r\n\x1b[31m[disconnected]\x1b[0m');
+      setStatus('Closed');
+      termRef.current?.writeln('\r\n[disconnected]');
     } else {
-      execStartedRef.current = false;
       termRef.current?.clear();
-      termRef.current?.focus();
-      setIsActive(true);
+      setStatus('Connecting');
     }
-  }, [isConnected]);
+  };
 
   return {
     terminalRef: containerRef,
-    isLoading,
-    isConnected,
+    status,
+    clearTerminal,
     shell,
     setShell,
     toggleConnection,

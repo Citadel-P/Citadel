@@ -49,7 +49,7 @@ export const ServiceTerminal = ({ platformId, tasks, tasksLoading }: ServiceTerm
   );
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex h-full min-w-0 flex-col gap-3">
       {!selectedTask && taskSelect}
       {!hasTerminalPermission && (
         <AlertMessage title="Terminal permission required" type="warning">

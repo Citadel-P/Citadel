@@ -367,7 +367,7 @@ function SidebarMenuButton({
         isMobile && 'min-h-10',
         isActive
           ? 'bg-sidebar-foreground/10 font-medium text-sidebar-foreground'
-          : 'hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5 [&>[data-sidebar-icon]]:text-muted-foreground',
+          : 'hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5',
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
       )}

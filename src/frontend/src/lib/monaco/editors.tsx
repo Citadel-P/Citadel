@@ -166,6 +166,7 @@ function useThemeEditor() {
 }
 
 export interface MonacoEditorProps {
+  options?: monaco.editor.IEditorOptions;
   modelPath?: string;
   onModel?: (model: monaco.editor.ITextModel) => void;
   value: string | undefined;
@@ -190,6 +191,7 @@ export interface MonacoEditorProps {
 }
 
 export const MonacoEditor = ({
+  options,
   value = '',
   onValueChange,
   language = 'yaml',
@@ -441,7 +443,6 @@ export const MonacoEditor = ({
       occurrencesHighlight: 'singleFile',
       renderValidationDecorations: 'on',
       renderLineHighlightOnlyWhenFocus: true,
-      readOnly,
       tabSize: 2,
       detectIndentation: true,
       quickSuggestions: true,
@@ -451,6 +452,8 @@ export const MonacoEditor = ({
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       fontLigatures: true,
       letterSpacing: 0.5,
+      ...options,
+      readOnly,
       ...(readOnly && {
         stickyScroll: { enabled: false },
         scrollbar: { useShadows: false },
@@ -459,7 +462,7 @@ export const MonacoEditor = ({
         overviewRulerLanes: 0,
       }),
     }),
-    [folding, fontSize, minimap, readOnly],
+    [folding, fontSize, minimap, options, readOnly],
   );
   const containerStyle = useMemo(
     () => (fillHeight ? { height: '100%', minHeight: `${minHeight ?? 240}px` } : { height: `${containerHeight}px` }),

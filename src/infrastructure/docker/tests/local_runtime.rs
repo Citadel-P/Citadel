@@ -926,21 +926,28 @@ fn compose_config_fixture() -> Fixture {
 async fn managed_mount_conflicts_stop_before_compose_removal() {
     let socket = std::env::var("CITADEL_FILES_TEST_SOCKET").unwrap();
     assert!(socket.starts_with("/tmp/"));
-    for separate in [false, true] {
+    for (target, separate) in [
+        ("/${CONFIG_PATH}", None),
+        ("/app/config", Some(false)),
+        ("/app/config", Some(true)),
+    ] {
         let fixture = compose_config_fixture();
         let mut source = stack_source();
         let mut base = String::from(
-            "volumes:\n  citadel-file-first: {external: true}\n  citadel-file-second: {external: true}\nservices:\n  web:\n    image: nginx:alpine\n    volumes:\n      - {type: volume, source: citadel-file-first, target: /app/config, read_only: true, volume: {subpath: content}}\n",
+            "volumes:\n  citadel-file-first: {external: true}\n  citadel-file-second: {external: true}\nservices:\n  web:\n    image: nginx:alpine\n    volumes:\n      - {type: volume, source: citadel-file-first, target: 'TARGET', read_only: true, volume: {subpath: content}}\n",
         );
-        let extra = "      - {type: volume, source: citadel-file-second, target: '${DEST}/extra.conf', read_only: true, volume: {subpath: content}}\n";
-        if separate {
-            source.compose_paths.push("override.yml".into());
-            source.files.push(StackSourceFile {
-                relative_path: "override.yml".into(),
-                content: format!("services:\n  web:\n    volumes:\n{extra}").into_bytes(),
-            });
-        } else {
-            base.push_str(extra);
+        base = base.replace("TARGET", target);
+        if let Some(separate) = separate {
+            let extra = "      - {type: volume, source: citadel-file-second, target: '${DEST}/extra.conf', read_only: true, volume: {subpath: content}}\n";
+            if separate {
+                source.compose_paths.push("override.yml".into());
+                source.files.push(StackSourceFile {
+                    relative_path: "override.yml".into(),
+                    content: format!("services:\n  web:\n    volumes:\n{extra}").into_bytes(),
+                });
+            } else {
+                base.push_str(extra);
+            }
         }
         source.files[0].content = base.into_bytes();
         let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
@@ -966,22 +973,37 @@ async fn managed_mount_conflicts_stop_before_compose_removal() {
             });
             source.config_volumes.insert(path.into(), name);
         }
-        let err = runtime
-            .apply(
-                &source,
-                &["DEST=/app/config".into()],
-                None,
-                &CancellationToken::new(),
-                None,
+        let (invalid, valid, expected) = if separate.is_some() {
+            (
+                vec!["DEST=/app/config"],
+                "DEST=/app/config-cache",
+                "at or below",
             )
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("at or below"), "{err}");
-        assert!(!fixture.0.join("mutation").exists());
+        } else {
+            (
+                vec!["CONFIG_PATH=", "CONFIG_PATH=."],
+                "CONFIG_PATH=app/app.conf",
+                "non-root",
+            )
+        };
+        for value in invalid {
+            let err = runtime
+                .apply(
+                    &source,
+                    &[value.into()],
+                    None,
+                    &CancellationToken::new(),
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains(expected), "{value}: {err}");
+            assert!(!fixture.0.join("mutation").exists());
+        }
         runtime
             .apply(
                 &source,
-                &["DEST=/app/config-cache".into()],
+                &[valid.into()],
                 None,
                 &CancellationToken::new(),
                 None,

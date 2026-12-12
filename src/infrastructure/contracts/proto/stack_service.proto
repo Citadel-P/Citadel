@@ -97,4 +97,6 @@ enum StackApplyEventType {
     SystemMessage = 3;
     CommandCompleted = 4;
     PolicyFinding = 5;
+    // Terminal validation failure before service execution.
+    PreflightRejected = 6;
 }

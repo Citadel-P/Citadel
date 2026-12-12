@@ -1,6 +1,6 @@
 use super::{Runtime, stack_source};
 use citadel_contracts::citadel::stacks::v1::{
-    StackApplyRequest, StackApplyResponse, stack_service_server::StackService,
+    StackApplyEventType, StackApplyRequest, StackApplyResponse, stack_service_server::StackService,
 };
 use citadel_docker::stacks::LocalStackApply;
 use citadel_stacks::{StackCommand, StackOrchestrationMode, StackProgress, StackReleaseStatus};
@@ -98,6 +98,15 @@ impl StackService for Runtime {
                     yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
                 }
                 Err(citadel_stacks::StackError::Cancelled)=>Err(Status::cancelled("Stack apply cancelled"))?,
+                Err(citadel_stacks::StackError::Validation(message)) => {
+                    yield StackApplyResponse {
+                        r#type: StackApplyEventType::PreflightRejected as i32,
+                        message: Some(message),
+                        exit_code: Some(1),
+                        stack_status: Some("Failed".into()),
+                        ..Default::default()
+                    };
+                }
                 Err(error)=>{
                     yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
                     yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};

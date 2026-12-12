@@ -157,6 +157,10 @@ async fn compose_and_post_deploy_failures_remain_failed() {
                 .any(|r| r.as_ref().unwrap().exit_code == Some(7))
         );
         let completed = responses.last().unwrap().as_ref().unwrap();
+        assert_eq!(
+            completed.r#type,
+            StackApplyEventType::CommandCompleted as i32
+        );
         assert_eq!(completed.exit_code, Some(1));
         assert_eq!(completed.stack_status.as_deref(), Some("Failed"));
         assert!(
@@ -222,6 +226,10 @@ async fn socket_denial_reaches_the_agent_stream_as_a_terminal_failure() {
             .iter()
             .filter_map(|f| f.message.as_deref())
             .all(|m| !m.contains("fixture-secret") && !m.contains("Started"))
+    );
+    assert_eq!(
+        frames.last().unwrap().r#type,
+        StackApplyEventType::PreflightRejected as i32
     );
     assert_eq!(
         frames.last().unwrap().stack_status.as_deref(),

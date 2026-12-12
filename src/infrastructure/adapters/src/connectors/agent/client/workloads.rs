@@ -147,11 +147,15 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
     }
 }
 
+pub(crate) fn stack_transport_error(error: RuntimeCapabilityError) -> citadel_stacks::StackError {
+    citadel_stacks::StackError::Runtime(error.to_string())
+}
+
 pub(crate) async fn consume_stack_stream<S>(
     mut stream: S,
     cancellation: &CancellationToken,
     progress: Option<&citadel_stacks::StackProgress>,
-) -> Result<citadel_stacks::StackRuntimeResult, RuntimeCapabilityError>
+) -> Result<citadel_stacks::StackRuntimeResult, citadel_stacks::StackError>
 where
     S: futures_util::Stream<
             Item = Result<citadel_contracts::citadel::stacks::v1::StackApplyResponse, Status>,
@@ -165,11 +169,20 @@ where
     loop {
         let next = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(cancelled_error()),
+            () = cancellation.cancelled() => return Err(citadel_stacks::StackError::Cancelled),
             item = stream.next() => item,
         };
         let Some(item) = next else { break };
-        let item = item.map_err(normalize_status)?;
+        let item = item
+            .map_err(normalize_status)
+            .map_err(stack_transport_error)?;
+        if item.r#type == ProtoStackApplyEventType::PreflightRejected as i32 {
+            let message = item
+                .message
+                .filter(|m| !m.is_empty() && m.len() <= 256 * 1024)
+                .unwrap_or_else(|| "The Agent rejected the Stack before deployment.".into());
+            return Err(citadel_stacks::StackError::Validation(message));
+        }
         // A later successful cleanup/rollback command must not erase a
         // failed Apply. Docker acceptance and rollback are not Apply success.
         failed |= item.exit_code.is_some_and(|code| code != 0)
@@ -177,9 +190,7 @@ where
         if let Some(value) = item.stack_status.as_deref() {
             status = value
                 .parse::<citadel_stacks::StackReleaseStatus>()
-                .map_err(|error| {
-                    RuntimeCapabilityError::new(RuntimeErrorKind::Remote, error.to_string(), false)
-                })?;
+                .map_err(|error| citadel_stacks::StackError::Runtime(error.to_string()))?;
         } else if item.exit_code == Some(0) {
             status = citadel_stacks::StackReleaseStatus::Healthy;
         }
@@ -305,6 +316,40 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.status, citadel_stacks::StackReleaseStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn only_explicit_stack_preflight_rejection_excludes_partial_execution() {
+        for rejected in [true, false] {
+            let event = if rejected {
+                ProtoStackApplyEventType::PreflightRejected
+            } else {
+                ProtoStackApplyEventType::CommandCompleted
+            };
+            let replies = [Ok(StackApplyResponse {
+                r#type: event as i32,
+                message: Some("invalid destination".into()),
+                exit_code: Some(1),
+                stack_status: Some("Failed".into()),
+                ..Default::default()
+            })];
+            let outcome = consume_stack_stream(
+                futures_util::stream::iter(replies),
+                &CancellationToken::new(),
+                None,
+            )
+            .await;
+            if rejected {
+                assert!(
+                    matches!(outcome, Err(citadel_stacks::StackError::Validation(reason)) if reason == "invalid destination")
+                );
+            } else {
+                assert_eq!(
+                    outcome.unwrap().status,
+                    citadel_stacks::StackReleaseStatus::Failed
+                );
+            }
+        }
     }
 
     #[tokio::test]

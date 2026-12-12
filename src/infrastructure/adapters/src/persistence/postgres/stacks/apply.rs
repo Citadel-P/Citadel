@@ -442,8 +442,9 @@ impl PostgresStackRepository {
                         .bind(citadel_stacks::stack_webhook_fingerprint(&claim.spec)?).bind(commit)
                         .execute(&mut *tx).await.map_err(storage)?;
                 }
+            } else {
+                mark_mixed_files(&mut tx, claim).await?;
             }
-            mark_mixed_files(&mut tx, claim).await?;
             if !claim.service_names.is_empty()
                 && result.status == StackReleaseStatus::Healthy
                 && let Some(ids) = container_ids
@@ -661,15 +662,13 @@ async fn release_pending_namespace(
     Ok(())
 }
 
-// A scoped rollout can replace one service before another fails. Only a
+// Any rollout can replace one service before another fails. Only a
 // successful full Apply can prove all services use the same file set again.
 async fn mark_mixed_files(
     tx: &mut Transaction<'_, Postgres>,
     claim: &StackOperationClaim,
 ) -> Result<(), StackError> {
-    if !claim.service_names.is_empty() {
-        sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
-            .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut **tx).await.map_err(storage)?;
-    }
+    sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
+        .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut **tx).await.map_err(storage)?;
     Ok(())
 }

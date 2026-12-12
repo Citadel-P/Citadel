@@ -677,6 +677,16 @@ fn check_file_targets(name: &str, service: &serde_json::Value) -> Result<(), Sta
             continue;
         }
         let target = Path::new(file["target"].as_str().ok_or_else(unreadable)?);
+        if !target.is_absolute()
+            || target.parent().is_none()
+            || target
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(StackError::Validation(format!(
+                "Service {name}: choose an absolute, non-root destination without '..' for the managed configuration file."
+            )));
+        }
         let check = |path: &Path| {
             if path.starts_with(target)
                 || path
@@ -931,6 +941,27 @@ mod tests {
             "/run/user/example",
         ] {
             assert!(!exposes_socket(path, &endpoint).unwrap(), "{path}");
+        }
+    }
+
+    #[test]
+    fn single_managed_file_requires_an_absolute_non_root_rendered_target() {
+        for target in [
+            "",
+            "/",
+            "/.",
+            "///./",
+            "app.conf",
+            "/app/../app.conf",
+            "/app/app.conf",
+        ] {
+            let service = json!({"volumes":[{"type":"volume","source":"citadel-file-test",
+                "target":target,"volume":{"subpath":"content"}}]});
+            assert_eq!(
+                check_file_targets("web", &service).is_ok(),
+                target == "/app/app.conf",
+                "{target:?}"
+            );
         }
     }
 

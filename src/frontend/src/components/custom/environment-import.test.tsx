@@ -2,6 +2,17 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { renderCitadel } from '@/test/render-citadel';
 import { EnvironmentImportDialog } from './environment-import';
 
+vi.mock('@/lib/monaco', () => ({
+  MonacoEditor: ({ options, value, onValueChange, readOnly }: import('@/lib/monaco/editors').MonacoEditorProps) => (
+    <textarea
+      aria-label={options?.ariaLabel}
+      value={value}
+      readOnly={readOnly}
+      onChange={(event) => onValueChange?.(event.target.value)}
+    />
+  ),
+}));
+
 async function openImport() {
   const onChange = vi.fn();
   const { user } = renderCitadel(
@@ -19,7 +30,7 @@ function fileWith(source: string) {
 
 it('reviews pasted keys without values, keeps duplicates disabled and stages only the chosen bindings', async () => {
   const { user, onChange } = await openImport();
-  const paste = screen.getByRole('textbox', { name: /paste assignments/i });
+  const paste = screen.getByRole('textbox', { name: 'Or paste .env content' });
   const preview = screen.getByRole('button', { name: 'Preview import' });
   expect(preview).toBeDisabled();
   fireEvent.change(paste, { target: { value: 'PORT=8080\nDB_TOKEN=test-sensitive\nA=one\na=two' } });
@@ -40,6 +51,22 @@ it('reviews pasted keys without values, keeps duplicates disabled and stages onl
     { name: 'PORT', value: '8080', secret: false, overrideInherited: true },
     { name: 'DB_TOKEN', value: 'test-sensitive', secret: true, overrideInherited: false },
   ]);
+});
+
+it('keeps pasted text on a line error and clears it after a successful preview', async () => {
+  const { user } = await openImport();
+  const paste = screen.getByRole('textbox');
+  const preview = screen.getByRole('button', { name: 'Preview import' });
+  const input = 'TOKEN=test-sensitive\ninvalid';
+  fireEvent.change(paste, { target: { value: input } });
+  await user.click(preview);
+  expect(screen.getByRole('alert')).toHaveTextContent('Expected KEY=value on line 2.');
+  expect(paste).toHaveValue(input);
+  fireEvent.change(paste, { target: { value: 'TOKEN=test-sensitive\nPORT=8080' } });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await user.click(preview);
+  await user.click(screen.getByRole('button', { name: 'Start over' }));
+  expect(screen.getByRole('textbox')).toHaveValue('');
 });
 
 it('previews a picked file immediately and clears the source on start over and cancel', async () => {

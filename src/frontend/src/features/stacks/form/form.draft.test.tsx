@@ -336,6 +336,39 @@ it('sends restored files and re-entered values only through the private save pat
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
+it('waits for the initial attachment set before accepting Compose edits', () => {
+  const view = () => (
+    <Routes>
+      <Route path="/stacks/edit/:id" element={<StackForm mode="edit" />} />
+    </Routes>
+  );
+  const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
+  live.version = 13;
+  live.loading = true;
+  try {
+    const { rerender } = renderCitadel(view(), { route: '/stacks/edit/shared', auth: { accessToken: token } });
+    expect(editor()).toHaveAttribute('readonly');
+    expect(screen.getByText('Loading Stack files…')).toBeVisible();
+    live.loading = false;
+    rerender(view());
+    expect(editor()).not.toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: 'b.conf' })).toBeVisible();
+    fireEvent.change(editor(), { target: { value: 'services: {} # local' } });
+    live.loading = true;
+    rerender(view());
+    expect(editor()).not.toHaveAttribute('readonly');
+    fireEvent.change(editor(), { target: { value: 'services: {} # local edit' } });
+    live.loading = false;
+    rerender(view());
+    expect(editor()).toHaveValue('services: {} # local edit');
+    const key = scopedDraftKey('stack:shared', token, 'http://localhost')!;
+    expect(JSON.parse(localStorage.getItem(key)!).update.spec.composeFile).toBe('services: {} # local edit');
+  } finally {
+    live.version = 12;
+    live.loading = false;
+  }
+});
+
 it('keeps unsaved Compose and file edits pinned during a second editor’s file refresh', async () => {
   const view = () => (
     <Routes>

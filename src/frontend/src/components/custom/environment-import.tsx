@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { ArrowRight, CircleAlert, CloudUpload, FileKey, LockKeyhole, TriangleAlert, Upload } from 'lucide-react';
 import type { EnvironmentImport } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
@@ -12,11 +12,21 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { MonacoEditor } from '@/lib/monaco';
 import { cn } from '@/lib/utils';
 import { parseAssignments, type Assignment, type Choice } from '@/lib/environment-import';
+
+const pasteOptions = {
+  ariaLabel: 'Or paste .env content',
+  placeholder: 'LOG_LEVEL=info\nPORT=8080',
+  lineNumbersMinChars: 3,
+  tabFocusMode: true,
+  links: false,
+  quickSuggestions: false,
+  suggestOnTriggerCharacters: false,
+  suggest: { showWords: false },
+};
 
 const destinations = [
   { value: 'Variable', label: 'Variable' },
@@ -88,7 +98,6 @@ function ImportContent({
   stage: (entries: EnvironmentImport[]) => void;
 }) {
   const [rows, setRows] = useState<Assignment[]>([]);
-  const id = useId();
   const [error, setError] = useState('');
   const [source, setSource] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -182,25 +191,25 @@ function ImportContent({
             </span>
             <span className="text-xs text-muted-foreground">UTF-8 · Up to 256 KiB and 100 keys</span>
           </label>
-          <div className="space-y-2">
+          <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label htmlFor={id}>Or paste assignments</Label>
+              <span className="text-sm font-medium">{pasteOptions.ariaLabel}</span>
               <span className="text-xs text-muted-foreground">One KEY=value per line</span>
             </div>
-            <Textarea
-              id={id}
-              placeholder={'LOG_LEVEL=info\nPORT=8080'}
-              className="field-sizing-fixed min-h-32 font-mono leading-relaxed md:text-xs"
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              disabled={reading}
-              value={source}
-              onChange={(event) => {
-                setSource(event.target.value);
-                setError('');
-              }}
-            />
+            <div className="h-44 overflow-hidden rounded-md border focus-within:ring-2 focus-within:ring-ring/50">
+              <MonacoEditor
+                language="key_value"
+                options={pasteOptions}
+                fillHeight
+                minHeight={0}
+                readOnly={reading}
+                value={source}
+                onValueChange={(text) => {
+                  setSource(text);
+                  setError('');
+                }}
+              />
+            </div>
           </div>
         </>
       ) : (

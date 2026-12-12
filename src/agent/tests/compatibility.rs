@@ -868,7 +868,7 @@ volumes:
         .stream(
             Kind::StackApplyWithAdmissionStream,
             "/citadel.stacks.v1.StackService/ApplyWithAdmission",
-            request,
+            request.clone(),
         )
         .await;
     let mut healthy = false;
@@ -891,7 +891,67 @@ volumes:
     let container = container.trim();
     docker(&["restart", "-t", "1", container]).await;
     docker(&["exec",container,"sh","-ec",r#"test -f /etc/passwd && test "$(cat /etc/example.conf)" = revision-one && test "$TAG" = service-only && test "$SITE_NAME" = demo && test "$APP_MODE" = production"#]).await;
-    docker(&["rm", "-fv", container]).await;
+    // A scoped preflight rejection leaves the original container in place.
+    let mut invalid = request.clone();
+    invalid.service_names = vec!["cache".into()];
+    invalid.source_files[0].content = compose
+        .replace(
+            "    volumes:",
+            "    tmpfs: [/etc/example.conf/nested]\n    volumes:",
+        )
+        .into_bytes();
+    check_failed_apply(wire, invalid, StackApplyEventType::PreflightRejected).await;
+    docker(&[
+        "exec",
+        container,
+        "sh",
+        "-ec",
+        r#"test "$APP_MODE" = production"#,
+    ])
+    .await;
+
+    // A full Apply can replace cache before a dependent worker fails to start.
+    let mut partial = request;
+    partial.source_files[2].content = b"TAG=service-only-changed".to_vec();
+    partial.source_files[0].content = compose
+        .replace(
+            "\nvolumes:",
+            r#"
+  worker:
+    image: redis:7-alpine
+    network_mode: none
+    cgroup: private
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [cache]
+    entrypoint: ["/missing-worker"]
+volumes:"#,
+        )
+        .into_bytes();
+    check_failed_apply(wire, partial, StackApplyEventType::CommandCompleted).await;
+    let project_filter = format!("label=com.docker.compose.project={project}");
+    let cache = docker(&[
+        "ps",
+        "-q",
+        "--filter",
+        &project_filter,
+        "--filter",
+        "label=com.docker.compose.service=cache",
+    ])
+    .await;
+    docker(&[
+        "exec",
+        &cache,
+        "sh",
+        "-ec",
+        r#"test "$TAG" = service-only-changed"#,
+    ])
+    .await;
+    for member in docker(&["ps", "-aq", "--filter", &project_filter])
+        .await
+        .lines()
+    {
+        docker(&["rm", "-fv", member]).await;
+    }
     use citadel_contracts::citadel::deployments::v1::{
         ApplyDeploymentRequest, ApplyDeploymentResponse, DeploymentSpec,
     };
@@ -919,4 +979,29 @@ volumes:
     docker(&["exec",&deployed.container_id,"sh","-ec",r#"test "$(cat /etc/one.conf)" = revision-one && test "$(cat /etc/two.conf)" = revision-one"#]).await;
     docker(&["rm", "-fv", &deployed.container_id]).await;
     docker(&["volume", "rm", &name]).await;
+}
+
+async fn check_failed_apply(
+    wire: &Wire,
+    request: StackApplyRequest,
+    expected: StackApplyEventType,
+) {
+    let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
+        .stream(
+            Kind::StackApplyWithAdmissionStream,
+            "/citadel.stacks.v1.StackService/ApplyWithAdmission",
+            request,
+        )
+        .await;
+    let mut last = None;
+    while let Some(frame) = stream.next().await {
+        let frame = frame.unwrap();
+        assert!(!format!("{frame:?}").contains("service-only"));
+        assert!(frame.policy_rule_json.is_none(), "{frame:?}");
+        last = Some(frame);
+    }
+    let completion = last.unwrap();
+    assert_eq!(completion.r#type, expected as i32, "{completion:?}");
+    assert_eq!(completion.stack_status.as_deref(), Some("Failed"));
+    assert_eq!(completion.exit_code, Some(1));
 }

@@ -710,7 +710,7 @@ const GitDiscoveredPathsField = ({
 export const StackForm = ({
   mode,
   metadataChanged,
-  disabled,
+  disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
@@ -836,7 +836,7 @@ export const StackForm = ({
     setLiveFiles(undefined);
     setFileEpoch((n) => n + 1);
   }, []);
-  const canWriteFiles = !disabled && !duplicateFrom && !isComposeImport;
+  const canWriteFiles = !readOnly && !duplicateFrom && !isComposeImport;
   const canWriteEnv = canWriteFiles && (!id || !!stackView?.capabilities?.canWriteFiles);
   const canReadEnv = !id || !!stackView?.capabilities?.canViewResourceBindings;
   const canReveal = canReadEnv && !!stackView?.capabilities?.canRevealPrivateEnvFiles;
@@ -857,6 +857,10 @@ export const StackForm = ({
   const original = baseline.config;
   const fileSetId = original.spec?.fileSetId;
   const attachments = baseline.attachments ?? (fileSetId === latestSetId ? attachedFiles?.data : undefined);
+  // FormShell resets edits when its draft key changes. Wait for the initial
+  // baseline, but keep a pinned draft editable during background refreshes.
+  const waitingForBaseline = !!id && (!resource || !stackView || (!!fileSetId && !attachments));
+  const disabled = readOnly || waitingForBaseline;
   const savedFiles = useMemo(() => {
     const metadata = fileSetId ? (attachments ?? []) : [];
     return canReadEnv ? metadata : metadata.filter((file) => file.kind === 'Config');
@@ -884,7 +888,7 @@ export const StackForm = ({
       files,
       saved: savedFiles,
       lookup: resourceBindingLookupData?.data,
-      canWrite: canWriteFiles && (!fileSetId || (!loadingFiles && !fileError)),
+      canWrite: canWriteFiles && !waitingForBaseline && !fileError,
       canReveal,
       canWriteEnv,
       excluded,
@@ -895,8 +899,7 @@ export const StackForm = ({
       canWriteFiles,
       canWriteEnv,
       excluded,
-      fileSetId,
-      loadingFiles,
+      waitingForBaseline,
       fileError,
       canReveal,
       savedFiles,
@@ -2363,6 +2366,12 @@ export const StackForm = ({
           The Stack changed while you were editing. Copy your edits, then reset the form to load the latest version.
         </AlertMessage>
       )}
+      {waitingForBaseline && fileSetId && !fileError && (
+        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Loading Stack files…
+        </div>
+      )}
       {fileSetId && fileError && (
         <AlertMessage type="error" title="Files unavailable">
           Attached files could not be loaded.
@@ -2424,9 +2433,7 @@ export const StackForm = ({
               ? confirmSave
               : undefined
         }
-        draftKey={
-          duplicateFrom || (id && (!resource || !stackView || (fileSetId && !attachments))) ? undefined : formDraftKey
-        }
+        draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
         draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />
       {copyReview.review}

@@ -2797,9 +2797,17 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
         status: StackReleaseStatus::Healthy,
         messages: vec![],
     };
-    for outcome in ["success", "failed", "rejected", "expired"] {
+    for (outcome, scoped) in [
+        ("success", true),
+        ("failed", true),
+        ("rejected", true),
+        ("expired", true),
+        ("failed", false),
+        ("rejected", false),
+        ("expired", false),
+    ] {
         let mut mixed_input = input.clone();
-        mixed_input.name = format!("mixed-{outcome}-{id}");
+        mixed_input.name = format!("mixed-{outcome}-{scoped}-{id}");
         let mut mixed = store.create(actor, true, &mixed_input).await.unwrap();
         let claim = store
             .claim_apply(actor, true, mixed.id, None, None)
@@ -2863,7 +2871,11 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
                         .unwrap();
                 assert_eq!(count, 1);
                 let options = citadel_stacks::StackApplyOptions {
-                    service_names: vec!["web".into(), "worker".into()],
+                    service_names: if scoped {
+                        vec!["web".into(), "worker".into()]
+                    } else {
+                        vec![]
+                    },
                     ..Default::default()
                 };
                 let claim = store

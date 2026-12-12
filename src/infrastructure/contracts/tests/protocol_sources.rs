@@ -19,6 +19,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Managed files add Deployment admission fields 2–3, target-to-volume map 10,
     // and Stack Apply fields 27–28. Swarm update fields 9–10 select Scale or
     // Force Update without sending a pending task spec.
+    // Stack Apply event 6 distinguishes preflight rejection from a failed rollout.
     let sources = [
         (
             "script_service.proto",
@@ -53,7 +54,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "c7e2a3465671d9b97a70fab962f48ed0a6ec36b001c172f001dc0d6814021254",
+            "e1307a192ed261072f1230e7d7b1ed3cf2a2d1deebc54543f908c8fca2f9c1c3",
         ),
         (
             "image_service.proto",

@@ -1215,19 +1215,22 @@ impl AgentClient {
         registry: Option<&AgentStackRegistry>,
         cancellation: &CancellationToken,
         progress: Option<&citadel_stacks::StackProgress>,
-    ) -> Result<citadel_stacks::StackRuntimeResult, RuntimeCapabilityError> {
-        let request = self.signer.sign(
-            workloads::stack_request(admission, claim, source, environment, registry),
-            APPLY_STACK_METHOD,
-            None,
-        )?;
+    ) -> Result<citadel_stacks::StackRuntimeResult, citadel_stacks::StackError> {
+        let request = self
+            .signer
+            .sign(
+                workloads::stack_request(admission, claim, source, environment, registry),
+                APPLY_STACK_METHOD,
+                None,
+            )
+            .map_err(workloads::stack_transport_error)?;
         let mut client = self.stack_client();
         let response = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(cancelled_error()),
+            () = cancellation.cancelled() => return Err(citadel_stacks::StackError::Cancelled),
             result = tokio::time::timeout(self.operation_timeout, client.apply_with_admission(request)) => {
-                result.map_err(|_| timeout_error("opening the Agent Stack Apply stream"))?
-                    .map_err(normalize_status)?
+                result.map_err(|_| workloads::stack_transport_error(timeout_error("opening the Agent Stack Apply stream")))?
+                    .map_err(normalize_status).map_err(workloads::stack_transport_error)?
             }
         };
         workloads::consume_stack_stream(response.into_inner(), cancellation, progress).await
