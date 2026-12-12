@@ -3,7 +3,7 @@ title: "Nginx in Docker"
 description: "Serve Citadel and Edge Agent connections over HTTPS using Docker Compose and Nginx."
 ---
 
-This example adds Nginx to the [standard Compose installation](/getting-started/install).
+This example adds Nginx to the [standard Compose installation](/getting-started/quick-start#manual).
 One hostname serves the browser, API, and Edge Agent gRPC endpoint. TLS ends at
 Nginx; traffic to Core stays on a dedicated Docker network.
 

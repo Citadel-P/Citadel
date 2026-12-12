@@ -113,14 +113,17 @@ The progress log can also say that Docker will choose the cgroup namespace and t
 
 ## Ports
 
-Ports publish container ports on the Docker host.
-
-Examples:
+For an external image, enter one mapping per line in **Ports**. The first number is the host port
+and the second is the container port.
 
 ```text
 8080:80/tcp
-127.0.0.1:5432:5432/tcp
+5353:53/udp
 ```
+
+A container port alone, such as `80/tcp`, does not publish a host port.
+The Deployment editor does not support a host IP prefix. To bind a port to
+`127.0.0.1`, use a [Compose Stack](/getting-started/first-stack).
 
 For local images, Citadel can detect exposed image ports and pre-fill mappings. Review the mappings before deploying; exposed image metadata does not always match the ports you want public on the host.
 
@@ -149,13 +152,25 @@ Under **Config → Files**, choose **Add configuration file** to name a file and
 
 When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
 
-Enter `${NAME}`, expand **Variable references** below the editor and select **Use Citadel variable**. A green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files). Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
+To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Use Citadel variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
+
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
+
+Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
 
 Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.
 
 ## Container Variables
 
 Use **Container Variables** to inject environment variables into the container. Choose **Import .env** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments) in one save.
+
+In **Review import**, keep `LOG_LEVEL` as a **Variable** and mark `DB_PASSWORD` as a **Secret**. Here `API_HOST` already exists. Leave it on **Skip** to keep using the inherited value.
+
+![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import.png)
+![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import-dark.png)
+
+Select **Stage 2 keys**, then save the Deployment to create the bindings.
 
 You can either expose a matching binding by name:
 

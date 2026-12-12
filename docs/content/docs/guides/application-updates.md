@@ -43,6 +43,13 @@ or the [Build-to-deployment workflow](/resources/builds#deploy-the-image)
 for those sources. To change a fixed image version, edit its tag explicitly;
 digest-pinned images do not follow a moving tag.
 
+In this Web Editor Stack, the `web` service still uses `nginx:stable-alpine`.
+The digest on the left identifies the applied image. The digest on the right
+identifies the newer image published under the same tag.
+
+![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](/screenshots/stack-image-update.png)
+![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](/screenshots/stack-image-update-dark.png)
+
 Pulling an image downloads it to the host. Workload checks still compare against
 what each workload has applied, so its update remains available until it is deployed
 through its own update policy. Changes only to other architectures or image
@@ -59,8 +66,13 @@ Enable automatic deployment only for the resources and tags you intend to follow
 Automatic operations require the capabilities described in each resource guide.
 An accepted webhook or successful Build is not proof that the application is ready.
 
-Choose the scope deliberately: Docker Standalone Stacks support service-scoped
-updates; Swarm Stacks apply the complete Stack and use Swarm's rollout settings.
+In a Standalone Web Editor Stack, **Auto Deploy Services** redeploys only the
+services with newer images. **Auto Deploy Stack** redeploys the whole Stack.
+Swarm Stacks always apply the full Stack using Swarm’s rollout settings.
+
+![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](/screenshots/stack-update-policy.png)
+![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](/screenshots/stack-update-policy-dark.png)
+
 See [Stack update behavior](/resources/stacks/web-editor#update-behavior).
 
 ## Handle drift separately

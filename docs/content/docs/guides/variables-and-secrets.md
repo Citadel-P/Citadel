@@ -7,9 +7,9 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 
 ## Supply a secret to an application
 
-1. Open the Stack, Deployment, or managed Swarm Service's **Bindings** tab and select **Create stored secret**.
+1. Open the Stack, Deployment, or managed Swarm Service's **Bindings** tab and select **Add Binding → Create stored secret**.
    Create a local secret with a descriptive name, such as `production-api-token`.
-2. Select **Add secret key**, name it `API_TOKEN`, and choose that stored secret.
+2. Select **Add Binding → Add secret key**, name it `API_TOKEN`, and choose that stored secret.
    Use **Environment variable** delivery.
 3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service's `environment`,
    or enter `API_TOKEN` in a Deployment's **Container Variables** or a managed
@@ -59,17 +59,10 @@ Examples:
 - `API_KEY`
 - `JWT_SIGNING_KEY`
 
-Secrets have two parts in Citadel:
+In **Bindings**, the secret key `POSTGRES_PASSWORD` points to the stored secret `prod-db-password`. The table shows variable values and masks the password.
 
-1. Stored secret: where the secret value comes from.
-2. Secret key: the runtime name your stack or deployment uses.
-
-For example:
-
-```text
-Stored secret: prod-db-password
-Secret key: POSTGRES_PASSWORD
-```
+![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](/screenshots/stack-bindings.png)
+![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](/screenshots/stack-bindings-dark.png)
 
 Your compose file references the secret key:
 
@@ -133,7 +126,12 @@ DB_PORT=5432
 DB_PASSWORD=${POSTGRES_PASSWORD}
 ```
 
-Link both names. Check that the secret goes to `DB_PASSWORD`. Reference the file only on the API service.
+Under **Variable references**, link both names. Check that `DB_HOST` uses the global variable and that the Stack secret `POSTGRES_PASSWORD` maps to `DB_PASSWORD`.
+
+![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env.png)
+![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env-dark.png)
+
+Reference the file only on the API service. The editor shows **Used by api** once you add the `env_file` entry.
 
 ```yaml
 services:

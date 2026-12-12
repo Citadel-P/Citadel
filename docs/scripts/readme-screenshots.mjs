@@ -1,7 +1,9 @@
 // Demonstration data rendered by the real frontend, never a live installation.
+import { prepareSecurity } from "./resource-guide-screenshots.mjs";
+import { registerFiles } from "./workload-file-screenshots.mjs";
 import { MIN_SCREENSHOT_WIDTH, saveScreenshot } from "./screenshot-output.mjs";
 
-function prepareDashboard({ routes, fixture, id, platform, capturedAt }) {
+export function prepareDashboard({ routes, fixture, id, platform, capturedAt }) {
   const name = "Production overview";
   const tags = [
     ["Production", "#dbeafe"],
@@ -283,55 +285,40 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
       canConfigureBindMount: true,
       hasResourcePolicy: status === "Protected",
     });
-  const containers = [
-    "storefront-web",
-    "storefront-cache",
-    "forgejo",
-    "metrics",
-    "worker",
-  ].map((name, i) =>
+  const storefront = [
+    { service: "web", image: "ghcr.io/example/storefront", tag: "1.4.2", networks: ["frontend", "application"] },
+    { service: "proxy", image: "caddy", tag: "2-alpine", networks: ["frontend"] },
+    { service: "api", image: "ghcr.io/example/api", tag: "1.4.2", networks: ["application", "backend"] },
+    { service: "cache", image: "redis", tag: "7-alpine", networks: ["backend"] },
+    { service: "postgres", image: "postgres", tag: "17-alpine", networks: ["backend"] },
+  ];
+  const containers = storefront.map(({ service, image, tag }, i) =>
     fixture("ContainerView", {
       id: id(30 + i),
       containerId: `${["a78c9e41bf05", "8a917bcc73d2", "734cf90a2e1b", "451bf809ead3", "ea938abd210f"][i]}e89011223`,
-      name,
-      stackId: i < 2 ? id(2) : null,
-      deploymentId: i === 2 ? id(70) : null,
-      hasCitadelOwnershipLabels: i < 3,
+      name: `storefront-${service}`,
+      stackId: id(2),
+      hasCitadelOwnershipLabels: true,
       state: "Running",
       health: fixture("ContainerHealthView", {
-        status: i < 3 ? "Healthy" : "NoCheck",
+        status: "Healthy",
         observedAt: capturedAt,
-        lastCheckAt: i < 3 ? new Date(capturedAt).toISOString() : null,
-        failingStreak: i < 3 ? 0 : null,
-        reason: i < 3 ? "The configured health check is passing." : "No health check configured.",
+        lastCheckAt: new Date(capturedAt).toISOString(),
+        failingStreak: 0,
+        reason: "The configured health check is passing.",
       }),
       platformId: id(1),
       controlState: "Idle",
       created: 1791705600000,
       updated: capturedAt,
       capabilities: caps,
-      imageView: fixture("ImageView", {
-        name: [
-          "nginx",
-          "redis",
-          "codeberg.org/forgejo/forgejo",
-          "prom/prometheus",
-          "ghcr.io/example/worker",
-        ][i],
-        tags: [i < 2 ? "alpine" : "latest"],
-        id: id(50 + i),
-      }),
-      ports:
-        i === 0 ? { "80/tcp": [{ hostIp: "0.0.0.0", hostPort: "8080" }] } : {},
-      backupCoverage: backup(
-        ["NotApplicable", "Protected", "Protected", "Warning", "Unprotected"][
-          i
-        ],
-      ),
+      imageView: fixture("ImageView", { name: image, tags: [tag], id: id(50 + i) }),
+      ports: service === "proxy" ? { "80/tcp": [{ hostIp: "0.0.0.0", hostPort: "8080" }] } : {},
+      backupCoverage: backup(["web", "postgres"].includes(service) ? "Protected" : "NotApplicable"),
       lastStats: fixture("ContainerStatView", {
         containerId: id(30 + i),
         cpuUsage: [0.8, 0.2, 1.6, 0.9, 0.4][i],
-        memoryActive: [24, 18, 128, 96, 42][i] * 1024 ** 2,
+        memoryActive: [64, 18, 128, 42, 256][i] * 1024 ** 2,
         memoryLimit: 16 * 1024 ** 3,
       }),
     }),
@@ -397,8 +384,12 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
     }),
   );
   routes["/swarmServices"] = { swarmServices: services, capabilities: caps };
-  for (const service of services)
+  for (const service of services) {
     routes[`/swarmServices/${service.id}`] = service;
+    routes[`/platforms/${service.platformId}/security/workloads/SwarmService/${service.id}`] = {
+      policy: { mode: "Disabled", protections: [], restrictLimits: false },
+    };
+  }
   for (const type of ["networks", "secrets", "configs"])
     routes[`/platforms/${id(2)}/swarm/${type}`] = {
       items: [],
@@ -407,19 +398,19 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
   const stack = routes[`/stacks/${id(2)}`];
   Object.assign(stack, {
     name: "Storefront",
-    description: "Web application and persistent session cache",
+    description: "Storefront web app, API, Redis and PostgreSQL behind a Caddy reverse proxy.",
     status: "Healthy",
     probeHealth: fixture("WorkloadHealth", {
       status: "Healthy", coverageComplete: true,
-      counts: fixture("HealthCounts", { healthy: 2 }),
-      observed: 2, expected: 2, missing: 0,
+      counts: fixture("HealthCounts", { healthy: containers.length }),
+      observed: containers.length, expected: containers.length, missing: 0,
       observedAt: capturedAt, evaluatedAt: capturedAt,
       reason: "All configured checks are passing.",
-      members: containers.slice(0, 2).map((container) => fixture("HealthMember", {
+      members: containers.map((container, i) => fixture("HealthMember", {
         status: "Healthy", available: true,
         containerId: container.id, dockerContainerId: container.containerId,
         platformId: container.platformId, name: container.name,
-        service: container.name === "storefront-web" ? "web" : "cache",
+        service: storefront[i].service,
         state: container.state,
         observation: fixture("ContainerHealthObservation", {
           configuration: "Enabled", result: "Healthy",
@@ -441,19 +432,35 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
       canViewStats: true,
       canViewReleases: true,
       canViewResourceBindings: true,
+      canWriteFiles: true,
+      canRevealPrivateEnvFiles: true,
     },
     backupCoverage: backup("Protected"),
     spec: {
       $type: "WebEditor",
-      composeFile:
-        'services:\n  web:\n    image: nginx:alpine\n    healthcheck:\n      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]\n    ports:\n      - "8080:80"\n    restart: unless-stopped\n\n  cache:\n    image: redis:alpine\n    healthcheck:\n      test: ["CMD", "redis-cli", "ping"]\n    volumes:\n      - cache_data:/data\n    restart: unless-stopped\n\nvolumes:\n  cache_data:\n',
+      fileSetId: stack.id,
+      composeFile: [
+        "services:",
+        ...storefront.flatMap(({ service, image, tag, networks }) => [
+          `  ${service}:`,
+          `    image: ${image}:${tag}`,
+          `    networks: [${networks.join(", ")}]`,
+          ...(service === "proxy" ? [
+            '    ports: ["8080:80"]',
+            '    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]',
+          ] : []),
+          ...(service === "api" ? ["    env_file: [./env/api.env]"] : []),
+          ...(service === "postgres" ? ["    env_file: [./env/db.env]"] : []),
+        ]),
+        "networks:", "  frontend:", "  application:", "  backend:", "    internal: true",
+      ].join("\n"),
       updateBehavior: "Notify",
       environmentVariables: [],
       registryId: null,
     },
   });
   routes[`/stacks/${stack.id}/data`] = {
-    containers: containers.slice(0, 2).map((container) =>
+    containers: containers.map((container) =>
       fixture("ContainerRuntimeView", {
         ...container,
         id: container.containerId,
@@ -467,7 +474,47 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
     ),
   };
   const dashboard = prepareDashboard({ routes, fixture, id, platform: platforms[0], capturedAt });
-  return { platforms, services, stack, preferences, dashboard };
+  const observed = new Date(capturedAt - 180_000).toISOString();
+  const swarm = platforms[1];
+  swarm.platformDescriptor.securityObservedAt = observed;
+  swarm.platformDescriptor.security = {
+    kernelVersion: "6.8.0-60-generic", cgroupVersion: "2", cgroupDriver: "systemd",
+    cpuCfsQuota: true, memoryLimit: true,
+    securityOptions: ["name=apparmor", "name=seccomp,profile=builtin"], authorizationPlugins: [],
+  };
+  routes[`/platforms/${swarm.id}/node-agent-coverage`] = fixture("SwarmNodeAgentCoverage", {
+    state: "Complete", isInstalled: true, totalNodes: 3, eligibleNodes: 3, coveredNodes: 3, connectedNodes: 3,
+    nodes: ["manager-01", "manager-02", "manager-03"].map((hostname, i) => fixture("NodeAgentCoverage", {
+      hostname, dockerNodeId: `demo-node-${i}`, role: "Manager", eligible: true, compatible: true,
+      dockerReachable: true, agentConnectionState: "Connected",
+      hostUpdates: { queriedAt: observed, refreshedAt: observed, total: i === 1 ? 2 : 0 },
+    })),
+  });
+  prepareSecurity({ routes, platform: swarm, id, capturedAt });
+  const host = { name: "DB_HOST", scope: "Global", kind: "Variable", bindingId: id(93) };
+  const password = { name: "POSTGRES_PASSWORD", scope: "Stack", kind: "Secret", bindingId: id(94), secretRef: id(96) };
+  const cache = { name: "REDIS_URL", scope: "Stack", kind: "Variable", bindingId: id(95) };
+  lookups.ResourceBinding = [host, password, cache].map(binding => ({ id: binding.bindingId, name: binding.name, binding }));
+  registerFiles(routes, stack.id, [
+    {
+      path: "env/api.env", kind: "Environment", revision: id(101), project: false,
+      content: [
+        "APP_ENV=production", "LOG_LEVEL=info", "PORT=8080", "",
+        'DB_HOST=${DB_HOST}', "DB_PORT=5432", "DB_NAME=storefront", 'DB_PASSWORD=${POSTGRES_PASSWORD}',
+        "", 'REDIS_URL=${REDIS_URL}',
+      ].join("\n"),
+      bindings: [host, { ...password, destinations: ["DB_PASSWORD"] }, cache],
+    },
+    {
+      path: "env/db.env", kind: "Environment", revision: id(102), project: false,
+      content: 'POSTGRES_DB=storefront\nPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}', bindings: [password],
+    },
+    {
+      path: "Caddyfile", kind: "Config", revision: id(103), project: false,
+      content: ":80 {\n  reverse_proxy web:3000\n}",
+    },
+  ]);
+  return { platforms, services, stack, preferences, dashboard, storefront };
 }
 
 export async function mockScreenshotRealtime(context, snapshots = {}) {
@@ -488,12 +535,14 @@ export async function mockScreenshotRealtime(context, snapshots = {}) {
           send({ kind: "event", ...snapshots[message.arguments[0]] });
         if (message.target === "StartStackLogs") {
           const logs = [
-            "2026-10-13T12:00:00Z [storefront-cache] Ready to accept connections tcp",
-            "2026-10-13T12:00:01Z [storefront-web] Configuration complete; ready for start up",
-            "2026-10-13T12:00:01Z [storefront-web] Starting worker processes",
-            "2026-10-13T12:00:08Z [storefront-web] GET / HTTP/1.1 200",
-            "2026-10-13T12:00:12Z [storefront-web] GET /assets/app.css HTTP/1.1 200",
-            "2026-10-13T12:00:18Z [storefront-web] GET /health HTTP/1.1 200",
+            "2026-10-18T11:58:00Z [storefront-postgres] database system is ready to accept connections",
+            "2026-10-18T11:58:01Z [storefront-cache] Ready to accept connections tcp",
+            "2026-10-18T11:58:02Z [storefront-api] Connected to PostgreSQL and Redis",
+            "2026-10-18T11:58:03Z [storefront-web] Listening on port 3000",
+            "2026-10-18T11:58:04Z [storefront-proxy] Serving initial configuration",
+            "2026-10-18T11:59:08Z [storefront-proxy] GET / HTTP/1.1 200",
+            "2026-10-18T11:59:09Z [storefront-api] GET /products HTTP/1.1 200",
+            "2026-10-18T11:59:18Z [storefront-web] GET /health HTTP/1.1 200",
           ].join("\n");
           send({
             kind: "event",
@@ -523,6 +572,26 @@ export async function expectDashboardCapture(page, expect) {
   expect(activity.y + activity.height).toBeLessThanOrEqual(page.viewportSize().height);
 }
 
+export async function showStackFiles(page, expect) {
+  const editor = page.locator("#manual_stack_source");
+  await editor.getByRole("button", { name: "env/api.env", exact: true }).click();
+  await expect(editor.getByText("Linked to Citadel")).toBeVisible();
+  await expect(editor.locator(".file-secret").first()).toBeVisible();
+  const files = page.getByRole("link", { name: "Files", exact: true });
+  await files.click();
+  await expect(files).toHaveAttribute("aria-current", "location");
+  await expect(editor.locator(".file-variable").first()).toBeVisible();
+  await expect(editor.getByText("Linked to Citadel")).toBeInViewport();
+}
+
+export async function showSecurity(page, expect) {
+  await page.getByRole("button", { name: /Container privileges/ }).click();
+  await page.getByRole("button", { name: "Policy findings for Storefront" }).click();
+  await expect(page.getByText(/No-new-privileges is off/)).toBeVisible();
+  await expect(page.getByText("3/3 nodes checked", { exact: false })).toBeVisible();
+  await page.getByRole("tablist").first().evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+}
+
 export async function captureReadme({
   page,
   origin,
@@ -548,8 +617,9 @@ export async function captureReadme({
     ],
     ["stacks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
     ["platforms-dark", "/platforms", "Production Docker"],
-    ["platform-stats", `/platforms/edit/${data.platforms[0].id}/#stats`, "Production Docker"],
-    ["platform-stats-dark", `/platforms/edit/${data.platforms[0].id}/#stats`, "Production Docker"],
+    ["platform-containers-dark", `/platforms/${data.platforms[0].id}/containers`, "storefront-postgres"],
+    ["stack-files-dark", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
+    ["platform-security-dark", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
   ]) {
     data.preferences.theme = name.endsWith("-dark") ? "Dark" : "Light";
     if (page.url() === origin + path)
@@ -564,13 +634,9 @@ export async function captureReadme({
         page.getByText("Ready to accept connections tcp", { exact: false }),
       ).toBeVisible();
     }
-    if (name.startsWith("platform-stats")) {
-      await expect(page.locator(".recharts-area-curve").first()).toBeVisible();
-      await page.getByRole("tablist").scrollIntoViewIfNeeded();
-      await page.getByRole("tablist").evaluate((element) =>
-        element.scrollIntoView({ block: "start", behavior: "instant" }),
-      );
-    }
+    if (name === "stack-files-dark") await showStackFiles(page, expect);
+    if (name === "platform-security-dark") await showSecurity(page, expect);
+    await page.mouse.move(0, 0);
     await expect(
       page.getByText("Live updates unavailable", { exact: false }),
     ).toHaveCount(0);

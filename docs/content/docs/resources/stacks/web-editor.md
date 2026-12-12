@@ -70,28 +70,35 @@ Citadel injects ownership labels during apply. Do not manually define labels res
 
 ## Attach project files
 
-In **Config → Files**, open `compose.yml` and paste your project. Choose **Add file → Environment file** for private values or **Add file → Configuration file** for text that Stack readers can see. Enter the relative path used in the YAML, then paste the contents. You can also select **Upload files** to import existing files. For example, this project needs two environment files and one read-only config.
+In **Config → Files**, paste the example below into `compose.yml`. It sets the Caddy image tag from a private file and the application mode from a Stack binding.
 
 ```yaml
 services:
   web:
     image: caddy:${TAG}
-    env_file: [.env, ./env/web.env]
+    env_file: [./env/web.env]
     environment:
-      APP_MODE: production
+      APP_MODE: ${APP_MODE}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
 ```
 
-1. Create `.env` with `TAG=2-alpine`. Select **Compose interpolation**.
-2. Add `env/web.env` with `APP_MODE=development`. Leave the selection off. The service receives the file entries and its explicit `APP_MODE` wins.
-3. Add `Caddyfile` with the server configuration. Choose **Save**, then deploy. After a later edit, save and redeploy to replace the running version.
+1. In **Bindings**, add the variable `APP_MODE` with the value `production`.
+2. In **Files**, choose **Add file → Environment file**. Create `.env` with `TAG=2-alpine` and turn on **Compose interpolation**.
+3. Add `env/web.env` with `APP_MODE=development`. Leave **Compose interpolation** off. The service reads this file through `env_file`, but its explicit `environment` setting takes precedence.
+4. Choose **Add file → Configuration file** and add `Caddyfile` with your server configuration. You can also use **Upload files** for existing files.
+5. Return to `compose.yml` and check **Variable references**. Choose **Save**, then deploy.
+
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references.png)
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references-dark.png)
+
+The service runs `caddy:2-alpine` with `APP_MODE=production`. Only `env/web.env` is passed to the container through `env_file`.
 
 Use **Variable references** to [link variables and secrets](/guides/variables-and-secrets#bindings-in-workload-files) in a private env file. To link a secret, leave **Compose interpolation** off and reference the file through the intended service’s `env_file`. Configuration files accept variable links only.
 
-Selected files supply project variables in order. A later selection wins, followed by explicit Bindings for referenced keys. A service receives file entries only through its own `env_file` list. Keep the generated Bindings path empty unless you need a separate project file.
+If several files supply the same Compose variable, the last selected file wins. Explicit Bindings take precedence over all selected files.
 
-In `compose.yml`, use `${NAME}` for Citadel bindings. Compose references resolve automatically. Expand **Variable references** to [check the source of each name](/guides/variables-and-secrets#compose-references). A warning icon and count flag missing values. **Checked on deploy** means an unopened private file may provide the value.
+If you see **Missing** or **Checked on deploy**, [check the source of each name](/guides/variables-and-secrets#compose-references).
 
 Select an attached file and use **File actions** to change its position, rename it or remove it. Update any affected Compose references before saving. Citadel leaves ordinary data directory mounts alone.
 

@@ -4,10 +4,19 @@ description: "Create a Deployment and open a simple website."
 ---
 
 A **Deployment** runs one container from an image. You need an online Docker
-Standalone Platform; connect one using
-[connect a Docker host](/getting-started/first-platform).
+Standalone Platform. [Connect a Docker host](/getting-started/first-platform)
+if you don’t have one yet.
+
+Already deployed `hello-web` in the [Quick start](/getting-started/quick-start)?
+[Check its logs](#view-logs-or-change-the-application) or continue to the
+[Stack walkthrough](/getting-started/first-stack).
 
 ## Create and deploy
+
+Docker normally publishes this port on
+[all host addresses](https://docs.docker.com/engine/network/port-publishing/).
+If you only want the website available on the Docker host, use the
+[loopback Stack example](/getting-started/first-stack).
 
 1. Open **Deployments** and select **Add Deployment**.
 2. Name it `hello-web` and select your Platform.
@@ -15,16 +24,18 @@ Standalone Platform; connect one using
 4. Under **Networks**, select `bridge`.
 5. In the **Ports** editor, enter `8080:80/tcp` to publish host port `8080` to container port `80`. Choose another host port if `8080` is in use.
 6. Select **Save**, then **Deploy**. Enter `hello-web` in the confirmation dialog, select **Deploy**, and wait for the operation to finish.
-7. Open `http://YOUR-DOCKER-HOST:8080`. For a local host, use [http://localhost:8080](http://localhost:8080).
+7. Open [http://localhost:8080](http://localhost:8080) on the Docker host. From another machine, replace `localhost` with the Docker host’s reachable address. If you changed the host port, use that port in the URL.
 
-**Success looks like:** the container is running and the browser shows the
-Nginx welcome page. The host firewall determines who can reach port `8080`.
+You should see the Nginx welcome page.
 
 ## View logs or change the application
 
-Open the Deployment to view its container, logs, and configuration. Saving a
-change updates Citadel's settings. Select **Deploy** or **Redeploy** to send the
-reviewed configuration to Docker; this can recreate the container.
+Open **Deployments → hello-web → Container → Logs**. Refresh the website and
+look for a new request in the logs.
+
+Saving a change updates Citadel’s settings. Select **Redeploy** to apply the
+new configuration to Docker. This can recreate the container. Select **Stop**
+when you finish to free the host port.
 
 If deployment fails, read the error in the operation panel before retrying.
 A port already in use or an image pull failure are common causes.

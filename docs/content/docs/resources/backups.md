@@ -271,6 +271,7 @@ integrations. File presence alone does not verify database or application
 recovery. Record the snapshot tested, application version, and result.
 
 ![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](/screenshots/backup-restore-selection.png)
+![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](/screenshots/backup-restore-selection-dark.png)
 
 This demo backup contains two volume snapshots. **Snapshot Volume** selects the
 one to restore; **Target Platform** and **Target Volume** specify where it goes.
@@ -411,6 +412,7 @@ Supported sources:
 - **Swarm service storage**: backs up supported local Docker volumes and bind mounts on the Nodes running the managed Service’s current Tasks.
 
 ![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](/screenshots/backup-policy-source-destination.png)
+![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](/screenshots/backup-policy-source-destination-dark.png)
 
 Example policy using demo resources. Review the resolved volume and Node under
 **Source**, then choose the repository and retention under **Destination**.
@@ -647,8 +649,14 @@ archival actions, and backup runs being queued, started, and completed. Use
 
 Scheduled backups require Team's `Automated Operations` capability.
 
-Configure the policy schedule and timezone when Citadel should queue backups
-without an operator. If the capability becomes unavailable, Citadel preserves
+To run a backup every day at 02:00 UTC, open the policy’s **Config → Schedule**,
+turn on **Enabled**, enter `0 2 * * *` in **Cron**, and choose **Coordinated
+Universal Time** under **Time Zone**. Save the policy.
+
+![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](/screenshots/backup-schedule.png)
+![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](/screenshots/backup-schedule-dark.png)
+
+If the capability becomes unavailable, Citadel preserves
 the schedule but does not queue new scheduled runs. Manual backup and restore
 remain available.
 

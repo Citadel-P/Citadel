@@ -15,7 +15,7 @@ for (const file of await walk(contentRoot)) {
   const text = withoutCodeBlocks(await readFile(file, 'utf8'));
   pages.set(`/${route}`, {
     relative,
-    anchors: headingAnchors(text),
+    anchors: pageAnchors(text),
   });
 }
 
@@ -102,9 +102,12 @@ function validateAnchor(page, route, anchor, source = page.relative) {
   }
 }
 
-function headingAnchors(text) {
+function pageAnchors(text) {
   const seen = new Map();
   const anchors = new Set();
+  for (const match of text.matchAll(/^[ \t]*<Tab\s+[^>]*?\bid=["']([^"']+)["']/gm)) {
+    anchors.add(match[1]);
+  }
   for (const match of text.matchAll(/^#{2,6}\s+(.+)$/gm)) {
     const base = match[1]
       .replace(/<[^>]+>/g, '')

@@ -8,6 +8,7 @@ Open **Dashboard** for a live view of your resources. On a new instance, the **O
 Use the dashboard name above the widgets to switch views. Open **Configuration → Dashboards** to browse all the dashboards you can read or create your own.
 
 ![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](/screenshots/dashboard.png)
+![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](/screenshots/dashboard-dark.png)
 
 ## Create an application dashboard
 
@@ -53,13 +54,23 @@ Tag filters also affect which events and counts appear.
 
 ## Customize the layout
 
-Choose **Edit dashboard** to open the widget library. Select a widget on the canvas to change its settings. The back arrow beside **Widget settings** returns to the library.
+Choose **Edit dashboard**. Search for **Metric chart** in the **Widget library** and select **+** to add it, or drag it to an open spot on the canvas.
+
+![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](/screenshots/dashboard-library.png)
+![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](/screenshots/dashboard-library-dark.png)
+
+Select a widget on the canvas to change its settings. The back arrow beside **Widget settings** returns to the library.
 
 - To track another measurement, add **Metric chart**, choose a **Resource type** and **Target resource**, then select CPU, memory, network, or disk I/O. Use **Show legend** to identify series such as network traffic received and sent.
 - For an update review, set **Needs attention → Default tab** to **Updates** and choose the resource types you maintain. **Visible rows** sets how many entries appear in the widget.
 - To keep recovery instructions close at hand, add **Notes and links** and paste a Markdown link to the runbook.
 
 On a wide screen, drag a widget to the highlighted grid cells or resize it by its corner. You can also choose a size preset or enter its position and size in **Widget settings**. A board can hold 24 widgets, including up to eight metric charts.
+
+Here the CPU chart takes up half the row. Expand **Advanced position & size** to set its width to six columns and place a second chart beside it.
+
+![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](/screenshots/dashboard-layout.png)
+![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](/screenshots/dashboard-layout-dark.png)
 
 **Preview** lets you try the draft. **Save changes** saves the entire layout. If another editor saves first, **Save as private copy** keeps your draft. To start from an existing board, choose **Duplicate** beneath its name.
 

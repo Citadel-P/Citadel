@@ -147,12 +147,23 @@ node docs/scripts/capture-guide-screenshots.mjs
 node docs/scripts/capture-guide-screenshots.mjs readme
 node docs/scripts/capture-guide-screenshots.mjs restore access failure
 node docs/scripts/capture-guide-screenshots.mjs network health volume
+node docs/scripts/capture-guide-screenshots.mjs files security deployment
+node docs/scripts/capture-guide-screenshots.mjs git backup restore
+node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
 ```
 
 Set `CITADEL_SCREENSHOT_BASE_URL` for a different frontend address. The runner uses
 a fresh browser context, fixed clock, Blue accent and intercepted API/realtime
 fixtures; no backend or login is needed. Writes and unknown API requests are
 blocked. Refresh the public capability fixture when permissions change.
+
+The last three commands capture both themes. The `adoption` group intercepts
+the Compose source comparison locally and cancels the confirmation dialog.
+The `dashboard` group captures the editor. Run `readme` for the main dashboard,
+Stack files, network map, security and containers. The gallery also uses the
+`rollback` and `backup` guide images. Capture those separately at guide density.
+For theme-aware zoom, put two Markdown images with the same alt text on
+consecutive lines in one paragraph, `name.png` first and `name-dark.png` second.
 
 Inspect the resulting `docs/public/screenshots` images and captions at desktop
 and mobile widths, then validate documentation. These captures demonstrate UI

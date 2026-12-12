@@ -86,7 +86,10 @@ Create a provider with:
 - `Scopes`: usually `openid profile email`
 - `Enabled`: whether users can see and use this provider on the login page
 
-Use `Test discovery` before enabling the provider. It fetches issuer metadata
+![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](/screenshots/oidc-provider.png)
+![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](/screenshots/oidc-provider-dark.png)
+
+Select **Test** beside **Issuer** before enabling the provider. It fetches issuer metadata
 and checks the required authorization, token, and JWKS endpoints. It does not
 validate the client ID/secret, callback registration, or claim policy. After
 saving, complete a real sign-in with an approved non-admin account; repeat this
@@ -195,16 +198,12 @@ Use domains as a broad safety check. For tighter control, also use a required cl
 
 ## Required Claims
 
-A required claim lets you restrict login to users with a provider claim value.
+Under **Claims**, set **Required Claim Name** to `groups` and **Required Claim Values**
+to `citadel-users`. With **Allowed Email Domains** set to `example.com`, the user
+must meet both conditions. This check restricts sign-in. It does not assign a Citadel role.
 
-Example:
-
-```text
-Claim name: groups
-Required values: citadel-users
-```
-
-Only users whose `groups` claim contains `citadel-users` pass the gate.
+![Claims settings requiring an example.com email address and membership in the citadel-users group](/screenshots/oidc-claims.png)
+![Claims settings requiring an example.com email address and membership in the citadel-users group](/screenshots/oidc-claims-dark.png)
 
 For Keycloak, configure a protocol mapper to emit a **top-level** string or
 string-array claim in the **ID token**, for example:
@@ -213,7 +212,7 @@ string-array claim in the **ID token**, for example:
 { "roles": ["citadel-users"] }
 ```
 
-Set **Claim name** to `roles` and **Required values** to `citadel-users`.
+Set **Required Claim Name** to `roles` and **Required Claim Values** to `citadel-users`.
 Citadel performs exact top-level claim-name lookup; it does not traverse nested
 objects such as `realm_access.roles` or `resource_access.<client-id>.roles`.
 A literal top-level key containing dots is a different claim, not a nested path.

@@ -9,7 +9,7 @@ ports. For a containerized proxy, use [Nginx in Docker](/operations/reverse-prox
 
 ## Before you start
 
-- Prepare the [standard Compose installation](/getting-started/install).
+- Prepare the [standard Compose installation](/getting-started/quick-start#manual).
 - Install Nginx with HTTP/2 and gRPC support. The configuration below uses
   Nginx 1.25.1 or later.
 - Point `citadel.example.com` to this host and allow public traffic on ports

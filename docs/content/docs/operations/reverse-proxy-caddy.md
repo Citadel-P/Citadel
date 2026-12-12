@@ -3,7 +3,7 @@ title: "Reverse proxy with Caddy"
 description: "Serve Citadel and Edge Agent connections over HTTPS using Docker Compose and Caddy."
 ---
 
-This example adds Caddy to the [standard Compose installation](/getting-started/install).
+This example adds Caddy to the [standard Compose installation](/getting-started/quick-start#manual).
 One hostname serves the browser, API, and Edge Agent gRPC endpoint. Caddy handles
 certificates; Citadel's internal listeners remain on a private Docker network.
 

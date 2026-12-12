@@ -5,25 +5,38 @@ description: "Check the machine, tools, storage, and network access you need."
 
 ## For a local trial
 
-- A Linux Docker host with Docker running.
-- Docker Compose **2.30 or newer**; the supplied file uses raw environment-file values.
-- curl to download the installation files and a text editor to configure `.env`.
+- A Linux host running rootful Docker Standalone and access to `sudo`. On Windows, follow the [WSL 2 instructions in Quick start](/getting-started/quick-start#windows) to try Citadel with Docker Desktop.
+- Docker Compose **2.30 or newer** to read raw environment-file values.
+- curl for downloads. The Quick start installer also uses OpenSSL to generate a database password and `sha256sum` to verify the Compose file.
 - Internet access to download the installation files and container images.
 - Persistent disk space for PostgreSQL, Citadel settings, and your applications.
 
-Check the tools with `docker --version`, `docker compose version`, and
-`curl --version`. Follow the [quick start](/getting-started/quick-start)
-when these are available.
+If you’re unsure which tools are installed, run these optional checks. Use `sudo docker info`
+if Docker requires root access.
+
+```bash
+docker info
+docker compose version
+curl --version
+openssl version
+```
+
+Check that `docker info` shows a **Server** section. The
+[Quick start](/getting-started/quick-start) uses port `18000` for Citadel and
+`8080` for the sample Deployment. The optional Stack example uses `8081`.
+You can choose other available ports in the walkthroughs.
 
 Citadel receives administrative access to the local Docker host through its
 Docker socket. Install it on a host you control and protect administrator access.
+
+For [rootless Docker](/operations/upgrade-and-rollback#enable-in-app-updates), use the daemon user’s directory and socket mounts without `sudo`. The automatic installer requires rootful Docker.
 
 ## For a shared installation
 
 Also prepare an HTTPS hostname, certificates or an HTTPS reverse proxy, a
 backup destination, and the required [network connections](/reference/network-ports).
 Edge Agents need a reachable HTTP/2 gRPC endpoint as well as the normal browser
-address. The [installation guide](/getting-started/install) explains the choices.
+address. [Advanced installation](/getting-started/install) explains the choices.
 
 ## Versions and compatibility
 

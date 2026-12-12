@@ -26,7 +26,7 @@ You need a connected Platform and a repository that has synced successfully in
 1. In **Repositories**, [connect the repository](/resources/git-repositories#connect-a-repository)
    and confirm its initial sync succeeds. For private source, configure its Git Account first.
 2. Open **Stacks**, select **Add Stack**, enter a name, and choose **Git** as the source.
-3. Select the Platform, repository, and branch. Leave **Commit** empty to track
+3. Select the Platform, repository, and branch. Leave **Pin Commit SHA** empty to track
    that branch, or enter a commit SHA for a fixed revision.
 4. Select the application's Compose paths in order: base file first, then
    overrides. Select any repository environment files it requires. The
@@ -40,6 +40,12 @@ You need a connected Platform and a repository that has synced successfully in
 
 Pulling new Git code does not automatically deploy it unless an automatic update
 policy is enabled. Start with manual deployment while you check the configuration.
+
+Storefront loads its base Compose file before the production override.
+Both Compose paths and the environment file path start at the repository root.
+
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source.png)
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source-dark.png)
 
 ## Review and deploy an update
 
@@ -61,16 +67,10 @@ It can trigger other Stacks whose automatic deployment policies are enabled.
    the deployed commit in source details after the operation succeeds.
 
 A branch can advance between the check and deployment. To apply precisely the
-revision you reviewed, set **Commit** to its SHA and save before deploying.
-A pinned Stack does not track later branch updates until you clear **Commit**.
+revision you reviewed, set **Pin Commit SHA** to its SHA and save before deploying.
+A pinned Stack does not track later branch updates until you clear **Pin Commit SHA**.
 For recovery, follow [Rollback](#rollback); a saved release alone does not pin
 an otherwise unpinned branch to its historical commit.
-
-![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source.png)
-
-Example configuration for a demo Storefront application. The base Compose file
-comes before its production override; the environment file belongs to the same
-application. Paths are relative to the repository root. Select the image to enlarge it.
 
 ## Simple Repository
 
@@ -223,6 +223,7 @@ stacks/demo-app/compose.override.yml
 ```
 
 ![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths.png)
+![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths-dark.png)
 
 This demo Stack explicitly watches its application folder and `shared/**`.
 Add shared paths only when changes there should mark the Stack outdated; leave
@@ -336,23 +337,28 @@ Citadel accepts GitHub `X-Hub-Signature-256` signatures and the GitHub-compatibl
 
 ## Rollback
 
-Rollback reloads the selected healthy release's saved Stack configuration,
-including its repository, branch, Compose paths, and any explicit **Commit**.
-Rollback does not automatically use the deployed commit
-recorded in release source metadata. If the selected release was tracking a
-branch with **Commit** empty, rollback can deploy that branch's current head.
+Open **Releases** to compare previous healthy configurations. Each Git release
+shows its branch and a shortened commit SHA. Use the eye icon (**Preview Config**)
+beside a release to check its source files before choosing **Rollback**.
 
-To redeploy an exact earlier revision:
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases.png)
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases-dark.png)
 
-1. Open **Releases** and find the healthy release you want to recover. Copy its
-   deployed commit SHA from source details.
-2. In **Config**, set **Commit** to that SHA. Review the repository, Compose paths,
-   environment files, and bindings needed by that revision, then save.
+**Rollback** restores the saved configuration. If **Pin Commit SHA** was empty,
+the branch may now point to a newer commit. To recover the exact code from v3,
+check its commit in the preview and pin that revision explicitly.
+
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source.png)
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source-dark.png)
+
+1. Hover over the short commit in the release details to see the full SHA.
+   Match it to the commit in your repository and copy the full SHA.
+2. In **Config**, set **Pin Commit SHA** to that SHA. Review the repository,
+   Compose paths, environment files, and bindings, then save.
 3. Select **Deploy** or **Redeploy**. The commit must still be available to Citadel.
-4. Verify service health and application behavior, then confirm the deployed
-   commit matches the selected SHA.
+4. Verify service health and confirm the deployed commit in **Source files**.
 
-Keep **Commit** pinned while diagnosing the regression. Clear it and save only
+Keep the commit pinned while diagnosing the regression. Clear it and save only
 when you intend to resume branch tracking and the configured update policy.
 
 Rollback does not restore application volumes or historical secret values.
