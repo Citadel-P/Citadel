@@ -11,9 +11,11 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // empty/default responses never prove deletion and ordinary settlement remains unchanged.
     // Volume system classification adds field 14; existing field numbers are unchanged.
     // Image requests add opt-in identity-only reads. Volume inspect adds a read mode with Details as the default.
-    // Admission responses add the container grant deadline, Stack service and Swarm notices.
+    // The override model retires Container and Deployment grant deadlines and Stack host requests.
+    // Their wire numbers are reserved. Stack service and Swarm notices retain their numbers.
     // Deployment Apply adds private cgroup selection (6) and Stack Apply adds optional rule details (7).
     // Configured network IDs use repeated field 23. Missing IDs provide no ownership evidence.
+    // WorkloadObservation retires the unused host-deviation labels and reserves field 10.
     let sources = [
         (
             "script_service.proto",
@@ -28,7 +30,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "shared_models.proto",
             include_str!("../proto/shared_models.proto"),
-            "59b133ea4a33db2cb97a75dd73432e9d48da0b9b1b79784a2a36eb5950f875bf",
+            "53f30f2c2cb7b45821c64fd0c434e534122c4f74f2915bdb781f52728b43f097",
         ),
         (
             "platform_service.proto",
@@ -38,17 +40,17 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "container_service.proto",
             include_str!("../proto/container_service.proto"),
-            "27eecf1a25c5a92eb94719211be55bb46dd98c5139ae75eaea11c8a507108eba",
+            "292b95ee86c59dd77d0d357797d1dac3a368686dbd664921880203cf1e4bc6fe",
         ),
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "e0e7fb68733cc0d2f4cb73a468806a061fb9c3aa434f86d26ead68dc95c2a44f",
+            "80ad3642959d5368919eb9e3b1bec57c4b8298895921b4ca342746ff854da691",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "c750f0753e5c95ff23c7cdaea96615ea7ce34a985e32b796ac12726f1fabf4c6",
+            "1965b9fb745643898959d62fe4d6f83aa59301338b570bf934e37f05df75ce2e",
         ),
         (
             "image_service.proto",

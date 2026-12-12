@@ -619,34 +619,28 @@ describe('RealtimeProvider', () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes open workload approval requests when platform findings change', async () => {
+  it('refreshes an open override list only when the Platform policy revision advances', async () => {
     const fake = new FakeRealtimeConnection();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const read = vi
       .fn()
-      .mockResolvedValueOnce('empty')
-      .mockResolvedValueOnce('first request')
-      .mockResolvedValueOnce('updated request')
-      .mockResolvedValueOnce('cleared');
-    function OpenRequests() {
-      const { data } = useQuery({
-        queryKey: ['listWorkloadLimitExceptions', { id: 'p1', kind: 'Stack', resourceId: 's1' }],
-        queryFn: read,
-      });
-      return <span>{data as string}</span>;
+      .mockResolvedValueOnce({ data: { revision: 1 } })
+      .mockResolvedValueOnce({ data: { revision: 2 } });
+    function OverrideList() {
+      const { data } = useQuery({ queryKey: ['listPlatformWorkloadOverrides', { id: 'p1' }], queryFn: read });
+      return <span>Revision {data?.data.revision}</span>;
     }
     render(
       <RealtimeTestRoot fake={fake} queryClient={client}>
-        <OpenRequests />
+        <OverrideList />
       </RealtimeTestRoot>,
     );
-    expect(await screen.findByText('empty')).toBeVisible();
-    act(() => fake.emit('PlatformFindingsChanged', 'another-platform'));
-    for (const result of ['first request', 'updated request', 'cleared']) {
-      act(() => fake.emit('PlatformFindingsChanged', 'p1'));
-      expect(await screen.findByText(result)).toBeVisible();
-    }
-    expect(read).toHaveBeenCalledTimes(4);
+    expect(await screen.findByText('Revision 1')).toBeVisible();
+    act(() => fake.emit('PlatformUpdated', { id: 'other', policyRevision: 2 }));
+    act(() => fake.emit('PlatformUpdated', { id: 'p1', policyRevision: 1 }));
+    act(() => fake.emit('PlatformUpdated', { id: 'p1', policyRevision: 2 }));
+    expect(await screen.findByText('Revision 2')).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('refreshes application info on connection, release changes, and reconnect', async () => {

@@ -77,6 +77,7 @@ database_string_enum! {
         InstanceUpdatePostponed,
         InstanceUpdateRecovered,
 
+        DeploymentSecurityOverridesChanged,
         DeploymentRuntimeFindingsChanged,
         DeploymentCreated,
         DeploymentDuplicated,
@@ -131,6 +132,7 @@ database_string_enum! {
         ScriptRunCancelled,
         ScriptRunRejected,
         ScriptWebhookReceived,
+        StackSecurityOverridesChanged,
         StackRuntimeFindingsChanged,
         StackCreated,
         StackDuplicated,
@@ -215,6 +217,7 @@ database_string_enum! {
         BackupRunStarted,
         BackupRunCompleted,
         BackupPolicyWebhookReceived,
+        SwarmServiceSecurityOverridesChanged,
         SwarmServiceRuntimeFindingsChanged,
         SwarmServiceCreated,
         SwarmServiceAdopted,
@@ -247,7 +250,8 @@ impl ActivityEventType {
     #[must_use]
     pub const fn resource_type(self) -> ActivityResourceType {
         match self {
-            Self::DeploymentRuntimeFindingsChanged
+            Self::DeploymentSecurityOverridesChanged
+            | Self::DeploymentRuntimeFindingsChanged
             | Self::DeploymentCreated
             | Self::DeploymentDuplicated
             | Self::DeploymentUpdated
@@ -301,7 +305,8 @@ impl ActivityEventType {
             | Self::ScriptRunCancelled
             | Self::ScriptRunRejected
             | Self::ScriptWebhookReceived => ActivityResourceType::Script,
-            Self::StackRuntimeFindingsChanged
+            Self::StackSecurityOverridesChanged
+            | Self::StackRuntimeFindingsChanged
             | Self::StackCreated
             | Self::StackDuplicated
             | Self::StackUpdated
@@ -398,7 +403,8 @@ impl ActivityEventType {
             | Self::BackupRunStarted
             | Self::BackupRunCompleted
             | Self::BackupPolicyWebhookReceived => ActivityResourceType::BackupPolicy,
-            Self::SwarmServiceRuntimeFindingsChanged
+            Self::SwarmServiceSecurityOverridesChanged
+            | Self::SwarmServiceRuntimeFindingsChanged
             | Self::SwarmServiceCreated
             | Self::SwarmServiceAdopted
             | Self::SwarmServiceUpdated

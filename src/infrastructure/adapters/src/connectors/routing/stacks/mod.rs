@@ -255,9 +255,6 @@ impl StackRuntimeRouter {
                     }
                     return Err(StackError::RuntimeRejected(reason));
                 }
-                if let Some(end) = decision.grant_deadline_ms {
-                    prepared.grant_deadlines_ms.insert(decision.id.clone(), end);
-                }
                 findings.push((decision.id, decision.findings));
             }
         }
@@ -329,6 +326,7 @@ impl StackRuntime for StackRuntimeRouter {
                 claim.stack_id,
                 &claim.project_name,
                 claim.platform_type,
+                project_ownership::ProjectOperation::Apply,
                 cancellation,
             )
             .await?;
@@ -370,17 +368,6 @@ impl StackRuntime for StackRuntimeRouter {
             if result.status != StackReleaseStatus::Healthy {
                 self.retain_deployed_project(claim, cancellation).await?;
             }
-            let mut requests = Vec::new();
-            result.messages.retain_mut(|item| {
-                if let Some(mut request) = item.host_request.take() {
-                    if requests.len() < 64 {
-                        request.checked_commit = source.resolved_commit_sha.clone();
-                        requests.push(request);
-                    }
-                    return false;
-                }
-                true
-            });
             let mut checked = false;
             let mut findings = Vec::new();
             let mut services = std::collections::BTreeMap::new();
@@ -430,7 +417,6 @@ impl StackRuntime for StackRuntimeRouter {
                         checked_at,
                         (
                             &findings,
-                            &requests,
                             (!claim.service_names.is_empty())
                                 .then_some(claim.service_names.as_slice()),
                             Some(&services),
@@ -549,6 +535,7 @@ impl StackRuntime for StackRuntimeRouter {
                     claim.stack_id,
                     &claim.project_name,
                     claim.platform_type,
+                    project_ownership::ProjectOperation::Delete,
                     cancellation,
                 )
                 .await?;
@@ -676,8 +663,6 @@ impl StackRuntime for StackRuntimeRouter {
                 };
                 let mut results = stream::iter(ids.clone())
                     .map(|id| async move {
-                        let grant_deadline = prepared.grant_deadlines_ms.get(&id).copied()
-                            .map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
                         let _permit = self.local_calls.acquire().await.map_err(|_| {
                             citadel_platforms::RuntimeCapabilityError::new(
                                 citadel_platforms::RuntimeErrorKind::Cancelled,
@@ -685,7 +670,7 @@ impl StackRuntime for StackRuntimeRouter {
                                 false,
                             )
                         })?;
-                        self.docker.change_container_state_with_stop_options(&id, action, grant_deadline, (None, None), Some(deadline))
+                        self.docker.change_container_state_with_stop_options(&id, action, (None, None), Some(deadline))
                             .await.map_err(citadel_docker::client::runtime::normalize_docker_error)
                     })
                     .buffer_unordered(CONTAINER_IO_CONCURRENCY);
@@ -732,17 +717,9 @@ impl StackRuntime for StackRuntimeRouter {
                 };
                 let agent = self.agent_for(&target, cancellation).await?;
                 agent
-                    .change_containers_state_before(
+                    .change_containers_state(
                         ids,
                         action,
-                        ids.iter()
-                            .filter_map(|id| {
-                                prepared
-                                    .grant_deadlines_ms
-                                    .get(id)
-                                    .map(|&end| (id.clone(), end))
-                            })
-                            .collect(),
                         cancellation,
                     )
                     .await

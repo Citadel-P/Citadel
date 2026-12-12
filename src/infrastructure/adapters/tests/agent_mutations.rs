@@ -402,7 +402,6 @@ impl AgentStackService for MutationFixture {
             StackApplyResponse {
                 policy_service: None,
                 policy_rule_json: None,
-                host_request_json: None,
                 r#type: StackApplyEventType::CommandCompleted as i32,
                 message: Some("done".to_owned()),
                 exit_code: Some(0),
@@ -820,7 +819,6 @@ fn network_input() -> CreateRuntimeNetwork {
 
 fn deployment_command() -> RuntimeDeploymentCommand {
     RuntimeDeploymentCommand {
-        admission_deadline_ms: None,
         no_new_privileges: false,
         private_cgroup_namespace: false,
         deployment_id: uuid::Uuid::now_v7(),
@@ -1113,7 +1111,7 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         *gate.container.lock().unwrap() = Some(container);
         assert!(matches!(
             stacks.delete(&claim, &cancel).await,
-            Err(citadel_stacks::StackError::Conflict(_))
+            Err(citadel_stacks::StackError::ProjectOwnership { .. })
         ));
         assert_eq!(deletes.load(Ordering::Relaxed), 0);
     }

@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn ownership_conflict() -> StackError {
+    StackError::ProjectOwnership {
+        resource: "Network",
+        detail: "Network \"private_default\" already exists. Check its owner.".into(),
+    }
+}
+
 pub(super) async fn verify(
     app: &Router,
     pool: &sqlx::PgPool,
@@ -86,6 +93,9 @@ pub(super) async fn verify(
             .to_string()
             .contains("port 8080 is already allocated")
     );
+    runtime.ownership_conflict.store(true, Ordering::Relaxed);
+    verify_ownership_visibility(app, pool, admin, platform_id, id).await;
+    runtime.ownership_conflict.store(false, Ordering::Relaxed);
     assert_eq!(
         request(
             app,
@@ -98,4 +108,65 @@ pub(super) async fn verify(
         .status(),
         StatusCode::NO_CONTENT,
     );
+}
+
+async fn verify_ownership_visibility(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+    stack: Uuid,
+) {
+    let actor = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(actor)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,4,$2,2,$3)")
+        .bind(actor).bind(stack).bind(citadel_primitives::SpecificPermission::Apply as i32)
+        .execute(pool).await.unwrap();
+    let operator = ActorPrincipal {
+        subject_id: actor,
+        actor_id: ActorId::new(actor),
+        name: "Stack operator".into(),
+        principal_type: AuthenticatedPrincipalType::User,
+        credential_id: None,
+        roles: vec![],
+    };
+    for (principal, visible) in [(admin, true), (&operator, false), (&operator, true)] {
+        if visible && principal.actor_id == operator.actor_id {
+            sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,1,$2,0,0)")
+                .bind(actor).bind(platform).execute(pool).await.unwrap();
+        }
+        let response = request(
+            app,
+            Method::POST,
+            "/api/v1/stacks/apply",
+            Some(principal.clone()),
+            Some(json!({"id":stack})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let progress = response_json(response).await;
+        let message = &progress.as_array().unwrap().last().unwrap()["message"];
+        assert!(message.as_str().unwrap().contains("Network"), "{progress}");
+        assert_eq!(progress.to_string().contains("private_default"), visible);
+        let stored: String = sqlx::query_scalar("SELECT info::jsonb->'Result'->>'Message' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied' ORDER BY createdat DESC LIMIT 1")
+            .bind(stack).fetch_one(pool).await.unwrap();
+        assert_eq!(stored, ownership_conflict().to_string());
+
+        let response = request(
+            app,
+            Method::DELETE,
+            "/api/v1/stacks",
+            Some(principal.clone()),
+            Some(json!([stack])),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = response_json(response).await.to_string();
+        assert!(body.contains("Network"), "{body}");
+        assert_eq!(body.contains("private_default"), visible);
+    }
 }

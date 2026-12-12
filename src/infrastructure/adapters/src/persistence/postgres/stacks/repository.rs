@@ -13,6 +13,16 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn can_read_platform(
+        &self,
+        actor: ActorId,
+        platform: Uuid,
+    ) -> BoxFuture<'_, Result<bool, StackError>> {
+        Box::pin(authorization::can_read_platform(
+            &self.pool, actor, platform,
+        ))
+    }
+
     fn update_check_candidates(
         &self,
         after: Uuid,
@@ -162,14 +172,14 @@ impl StackRepository for PostgresStackRepository {
 
     fn update<'a>(
         &'a self,
-        actor: ActorId,
+        caller: citadel_stacks::StackCaller,
         administrator: bool,
         id: Uuid,
         expected_row_version: i64,
         input: &'a UpdateStack,
         spec: &'a StackSpec,
     ) -> BoxFuture<'a, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
-        self.update_impl(actor, administrator, id, expected_row_version, input, spec)
+        self.update_impl(caller, administrator, id, expected_row_version, input, spec)
     }
 
     fn update_metadata<'a>(

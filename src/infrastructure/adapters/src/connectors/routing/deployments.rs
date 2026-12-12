@@ -258,7 +258,6 @@ impl DeploymentRuntimeRouter {
         command: &RuntimeDeploymentCommand,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeDeploymentResult, DeploymentError> {
-        citadel_deployments::check_deployment_admission_deadline(command.admission_deadline_ms)?;
         self.docker
             .apply_container_config(
                 &command.name,
@@ -286,7 +285,6 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             )
             .await
             .map_err(|error| DeploymentError::Storage(error.to_string()))?;
-            command.admission_deadline_ms = None;
             let security = command.spec.security_spec.unwrap_or_default();
             command.no_new_privileges = security.no_new_privileges;
             command.private_cgroup_namespace = security.private_cgroup_namespace;
@@ -354,7 +352,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     .await
                     .map_err(agent_runtime)?;
             }
-            let policy = admission.effective_policy(None, chrono::Utc::now());
+            let policy = &admission.policy;
             if policy.mode == PolicyMode::Enforced {
                 command.private_cgroup_namespace |=
                     policy.protections.contains(&Protection::HostNamespaces);
@@ -397,33 +395,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             if unsupported_security {
                 violations.push(("platformId", linux_required.into()));
             }
-            let mut requests = Vec::new();
-            let has_volume = mounts.clone().any(|mount| mount["Type"] == "volume");
-            let mut host_approved = false;
-            if policy.protections.contains(&Protection::HostStorage) {
-                for mount in mounts.clone().filter(|mount| mount["Type"] == "bind") {
-                    let access = citadel_platforms::security::bind_access(
-                        mount["Source"].as_str().unwrap_or_default(),
-                        mount["Target"].as_str().unwrap_or_default(),
-                        mount["ReadOnly"] == true,
-                    );
-                    if let Some(request) = admission.host_request(
-                        citadel_platforms::security::ExceptionKind::HostPath,
-                        None,
-                        &access,
-                        &command.image_id,
-                        &body,
-                        has_volume,
-                    ) {
-                        let approved = admission.approves_host_request(&request);
-                        requests.push(request);
-                        if approved {
-                            host_approved = true;
-                            continue;
-                        }
-                    }
-                    violations.push(("spec.volumes", "Volumes: this Deployment requests an unapproved host bind mount. Use a named volume or have an administrator review the exact attachment.".into()));
-                }
+            if policy.protections.contains(&Protection::HostStorage)
+                && mounts.clone().any(|mount| mount["Type"] == "bind")
+            {
+                violations.push((
+                    "spec.volumes",
+                    "Volumes: this Deployment requests a host bind mount. Use a named volume."
+                        .into(),
+                ));
             }
             if policy.protections.contains(&Protection::HostNamespaces) {
                 use citadel_platforms::NetworkObservationPort;
@@ -432,22 +411,6 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                         continue;
                     }
                     if network == "host" {
-                        let network_request = admission.host_request(
-                            citadel_platforms::security::ExceptionKind::HostNetwork,
-                            None,
-                            "Host networking",
-                            &command.image_id,
-                            &body,
-                            has_volume,
-                        );
-                        let network_approved = network_request
-                            .as_ref()
-                            .is_some_and(|r| admission.approves_host_request(r));
-                        requests.extend(network_request);
-                        if network_approved {
-                            host_approved = true;
-                            continue;
-                        }
                         violations
                             .push(("spec.networks", "Networks: this Deployment shares the host network. Choose an isolated Docker network.".into()));
                         break;
@@ -509,7 +472,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 command.deployment_id,
                 revision,
                 started,
-                (&findings, requests.as_slice(), None, None),
+                (&findings, None, None),
             )
             .await
             .map_err(|e| DeploymentError::Conflict(e.to_string()))?;
@@ -538,26 +501,6 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 if let Some((field, message)) = violations.into_iter().next() {
                     return Err(DeploymentError::FieldValidation { field, message });
                 }
-                if host_approved
-                    || policy.uses_raised_limit(
-                        &admission.policy,
-                        config["NanoCpus"].as_i64(),
-                        config["Memory"].as_i64(),
-                        &admission.support,
-                    )
-                {
-                    messages.push(DeploymentAdmissionMessage::Grant(
-                        citadel_platforms::security::LIMIT_EXCEPTION_NOTICE.into(),
-                    ));
-                }
-                command.admission_deadline_ms = admission
-                    .required_grant_deadline(
-                        None,
-                        config["NanoCpus"].as_i64(),
-                        config["Memory"].as_i64(),
-                        &requests,
-                    )
-                    .map(|d| d.timestamp_millis());
             }
             Ok(messages)
         })
@@ -1042,7 +985,6 @@ mod tests {
 
     fn command() -> RuntimeDeploymentCommand {
         RuntimeDeploymentCommand {
-            admission_deadline_ms: None,
             no_new_privileges: false,
             private_cgroup_namespace: false,
             deployment_id: Uuid::from_u128(0x1234),

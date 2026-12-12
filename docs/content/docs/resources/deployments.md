@@ -45,6 +45,8 @@ The sections below explain the other settings. Saving alone does not update the 
 
 ## Security
 
+The protection shield shows effective settings for this Deployment. See [workload overrides](/resources/platforms/security#workload-overrides).
+
 Open **Config → Advanced → Security** to set protections for a Deployment on Docker Standalone.
 
 | Setting | What to select |

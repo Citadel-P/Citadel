@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// Repaint when a displayed observation or allowance expires. No server request is needed.
+// Repaint when a displayed observation expires. No server request is needed.
 export function useExpiryClock(deadlines: number[]) {
   const [now, setNow] = useState(Date.now);
   const next = deadlines.reduce((first, at) => (at > now ? Math.min(first, at) : first), Infinity);

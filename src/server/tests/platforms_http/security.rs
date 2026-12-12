@@ -242,83 +242,99 @@ async fn policy_ceilings_respect_minimums_and_standalone_capacity() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn finite_workload_exception_is_authorized_scoped_and_revocable() {
+async fn removed_exception_endpoint_cannot_create_a_grant() {
     let fixture = fixture().await;
-    let admin = fixture.administrator.clone();
-    let workload = Uuid::now_v7();
-    sqlx::query("INSERT INTO deployments(id,name,platformid,createdbyactorid,spec,status) VALUES($1,$2,$3,$4,$5,'Created')")
-        .bind(workload)
-        .bind(workload.to_string())
-        .bind(fixture.platform_id)
-        .bind(fixture.actor_id)
-        .bind(json!({"image":{"$type":"Local","imageId":"sha256:test"},"updateBehavior":"Disabled"}))
-        .execute(&fixture.pool)
-        .await
-        .unwrap();
-    let policy_url = format!("/api/v1/platforms/{}/security", fixture.platform_id);
-    let inherited = format!("{policy_url}/workloads/Deployment/{workload}");
-    let exceptions = format!("{inherited}/exceptions");
-    let mut policy =
-        json_body(send(&fixture, &policy_url, Some(admin.clone())).await).await["policy"].clone();
-    policy["restrictLimits"] = json!(true);
-    policy["maxMemoryBytes"] = json!(64 << 20);
-    assert_eq!(
-        send_json(
-            &fixture,
-            Method::PUT,
-            &policy_url,
-            admin.clone(),
-            json!({"revision":0,"policy":policy})
+    let url = format!(
+        "/api/v1/platforms/{}/security/workloads/Deployment/{}/exceptions",
+        fixture.platform_id,
+        Uuid::now_v7()
+    );
+    let response = send_json(
+        &fixture,
+        Method::POST,
+        &url,
+        fixture.administrator.clone(),
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn override_writes_check_the_license_target_and_workload_reader_separately() {
+    for team in [false, true] {
+        let f = fixture_with_license(String::new(), team).await;
+        let id = Uuid::now_v7();
+        let admin = f.administrator.clone();
+        let base = format!("/api/v1/platforms/{}/security", f.platform_id);
+        let path = format!("{base}/workloads/Deployment/{id}");
+        let editor = format!("{path}/overrides");
+        sqlx::query("INSERT INTO deployments(id,name,spec,status,createdbyactorid,platformid) VALUES($1,$2,'{}','Stopped',$3,$4)")
+            .bind(id).bind(id.to_string()).bind(f.actor_id).bind(f.platform_id).execute(&f.pool).await.unwrap();
+        sqlx::query("INSERT INTO workloadsecurityoverrides(id,deploymentid,platformid,settings) VALUES($1,$1,$2,$3)")
+            .bind(id).bind(f.platform_id).bind(json!({"protections":{"NonRoot":"On"}})).execute(&f.pool).await.unwrap();
+        let read = json_body(send(&f, &editor, Some(admin.clone())).await).await;
+        assert_eq!(read["canEdit"], team);
+        assert_eq!(read["canReset"], true);
+        assert_eq!(read["overrides"]["protections"]["NonRoot"], "On");
+        let body =
+            json!({"revision":0,"overrides":{"protections":{"ReadOnlyRoot":"On","NonRoot":"On"}}});
+        let write = |actor, body| send_json(&f, Method::PUT, &editor, actor, body);
+        let reader = ActorPrincipal {
+            roles: vec![],
+            actor_id: ActorId::new(f.actor_id),
+            subject_id: f.actor_id,
+            ..admin.clone()
+        };
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,2,$2,1,0)")
+            .bind(f.actor_id).bind(id).execute(&f.pool).await.unwrap();
+        assert_eq!(
+            send(&f, &path, Some(reader.clone())).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            write(reader, body.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            write(admin.clone(), body).await.status(),
+            if team {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::FORBIDDEN
+            }
+        );
+        let revision = i64::from(team);
+        if team {
+            for overrides in [
+                json!({"mode":"Disabled"}),
+                json!({"protections":{"EngineControlMount":"On"}}),
+                json!({"memory":{"state":"Off","maximum":1}}),
+            ] {
+                assert_eq!(
+                    write(
+                        admin.clone(),
+                        json!({"revision":revision,"overrides":overrides})
+                    )
+                    .await
+                    .status(),
+                    StatusCode::BAD_REQUEST
+                );
+            }
+        }
+        let reset = json!({"revision":revision,"overrides":{},"reason":"Restore Platform policy"});
+        assert_eq!(write(admin, reset).await.status(), StatusCode::NO_CONTENT);
+        let list = json_body(
+            send(
+                &f,
+                &format!("{base}/overrides"),
+                Some(f.administrator.clone()),
+            )
+            .await,
         )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let grant = json!({"revision":1,"metric":"Memory","maximum":128 << 20,"scope":"AuthorizedWorkloadExecutions","reason":"Import window"});
-    let reader = ActorPrincipal {
-        roles: vec![],
-        actor_id: ActorId::new(fixture.actor_id),
-        subject_id: fixture.actor_id,
-        ..admin.clone()
-    };
-    assert_eq!(
-        send_json(&fixture, Method::POST, &exceptions, reader, grant.clone())
-            .await
-            .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        send_json(
-            &fixture,
-            Method::POST,
-            &exceptions,
-            admin.clone(),
-            grant.clone()
-        )
-        .await
-        .status(),
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        send_json(&fixture, Method::POST, &exceptions, admin.clone(), grant)
-            .await
-            .status(),
-        StatusCode::CONFLICT
-    );
-    let data = json_body(send(&fixture, &inherited, Some(admin.clone())).await).await;
-    assert_eq!(data["policy"]["maxMemoryBytes"], 64 << 20);
-    assert_eq!(data["exceptions"][0]["maximum"], 128 << 20);
-    let id = data["exceptions"][0]["id"].as_str().unwrap();
-    let url = format!("{exceptions}/{id}?revision=2");
-    assert_eq!(
-        send_json(&fixture, Method::DELETE, &url, admin.clone(), json!({}))
-            .await
-            .status(),
-        StatusCode::NO_CONTENT
-    );
-    let data = json_body(send(&fixture, &inherited, Some(admin.clone())).await).await;
-    assert_eq!(data["exceptions"], json!([]));
-    let history = json_body(send(&fixture, &exceptions, Some(admin)).await).await;
-    assert!(history["items"][0]["revokedAt"].is_string());
-    assert_eq!(history["revision"], 3);
+        .await;
+        assert_eq!(list["items"], json!([]));
+        assert_eq!(list["revision"], revision + 1);
+    }
 }

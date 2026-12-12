@@ -1039,16 +1039,6 @@ impl AgentClient {
         action: AgentContainerAction,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
-        self.change_containers_state_before(ids, action, Default::default(), cancellation)
-            .await
-    }
-    pub async fn change_containers_state_before(
-        &self,
-        ids: &[String],
-        action: AgentContainerAction,
-        grant_deadlines_ms: std::collections::HashMap<String, i64>,
-        cancellation: &CancellationToken,
-    ) -> Result<(), RuntimeCapabilityError> {
         if ids.is_empty()
             || ids.len() > 1_000
             || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
@@ -1077,14 +1067,9 @@ impl AgentClient {
         let timeout = self
             .operation_timeout
             .saturating_add(Duration::from_secs(grace_seconds * ids.len() as u64));
-        let request = self.signer.sign(
-            ContainerIds {
-                ids: ids.to_vec(),
-                grant_deadlines_ms,
-            },
-            method,
-            Some(timeout),
-        )?;
+        let request =
+            self.signer
+                .sign(ContainerIds { ids: ids.to_vec() }, method, Some(timeout))?;
         let mut client = self.container_client();
         tokio::select! {
             biased;

@@ -51,8 +51,10 @@ const AUTHORIZED_ACTIVITY_CTES: &str = concat!(
         WHEN 'SwarmService' THEN 20
         WHEN 'ServiceAccount' THEN 21
     END)) AS permission(resourcetype)
-    WHERE ($2::uuid IS NULL OR activity.resourceid = $2)
-      AND ($3::text IS NULL OR activity.resourcetype = $3)
+    WHERE ((($2::uuid IS NULL OR activity.resourceid = $2)
+             AND ($3::text IS NULL OR activity.resourcetype = $3))
+        OR ($3='Platform' AND ($2 IS NULL OR activity.platformid=$2) AND activity.eventtype IN
+            ('DeploymentSecurityOverridesChanged','StackSecurityOverridesChanged','SwarmServiceSecurityOverridesChanged')))
       AND ($4::text IS NULL OR activity.eventtype = $4)
       AND ($6::text IS NULL OR activity.status = $6)
       AND CASE WHEN activity.resourcetype='Dashboard' THEN

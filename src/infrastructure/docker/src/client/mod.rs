@@ -16,7 +16,6 @@ mod volume_observations;
 pub use endpoint::DockerEndpoint;
 
 mod finite;
-pub use finite::ContainerGrantDeadline;
 mod mapping;
 pub mod projection;
 

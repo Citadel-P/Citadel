@@ -1,4 +1,4 @@
-use super::limit_exceptions::WorkloadLimitExceptionView;
+use crate::api::resources::schema_models::platforms::OverridesSchema;
 use crate::api::resources::schema_models::platforms::WorkloadPolicySchema;
 use citadel_platforms::host_updates::HostUpdates;
 use citadel_platforms::security::{StoredPolicy, WorkloadFinding, WorkloadPolicy};
@@ -35,7 +35,10 @@ pub(crate) fn policy_view(value: StoredPolicy, can_manage: bool) -> PlatformSecu
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct InheritedProtections {
-    pub exceptions: Vec<WorkloadLimitExceptionView>,
+    #[schema(value_type=OverridesSchema)]
+    pub overrides: citadel_platforms::security::WorkloadOverrides,
+    #[schema(value_type=WorkloadPolicySchema)]
+    pub platform: WorkloadPolicy,
     #[schema(value_type=WorkloadPolicySchema)]
     pub(crate) policy: WorkloadPolicy,
     pub(crate) revision: i64,
@@ -160,7 +163,6 @@ pub struct RuntimeScanFinding {
     pub name: String,
     pub state: String,
     pub template: bool,
-    pub raised_limits: bool,
     pub revision: Option<i64>,
     pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub last_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -178,7 +180,6 @@ impl From<citadel_platforms::security::RuntimeScanFinding> for RuntimeScanFindin
             name: v.name,
             state: v.state,
             template: v.template,
-            raised_limits: v.raised_limits,
             revision: v.revision,
             observed_at: v.observed_at,
             last_attempt_at: v.last_attempt_at,

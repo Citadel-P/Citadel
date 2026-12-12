@@ -250,7 +250,10 @@ export function networkGraph(
     for (const entry of entries) {
       if (entry.relationship !== 'SavedReference' || !entry.workloadId || !entry.workloadKind) continue;
       const id = identity('reference', entry.workloadKind, entry.workloadId);
-      refs.set(id, [...(refs.get(id) ?? []), entry]);
+      // The owner graph merges references from several networks. Retain the
+      // network name for project matches without changing the saved evidence.
+      const member = entry.reference == null ? { ...entry, reference: network.name } : entry;
+      refs.set(id, [...(refs.get(id) ?? []), member]);
     }
     for (const [id, values] of [...refs].sort(([a], [b]) => a.localeCompare(b))) {
       nodes.push({

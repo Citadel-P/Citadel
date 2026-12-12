@@ -213,6 +213,9 @@ Citadel records the Docker IDs of imported containers and Swarm services. After 
 
 If an older, empty network blocks a retry because Citadel cannot verify ownership, open **Platform → Docker Resources → Networks**. Verify the network ID, Compose labels and attachments against the original Stack. An administrator can remove the confirmed unused network there and retry Apply. A project name alone is insufficient to identify its owner.
 
+If you want to delete the Stack, you can leave that empty local Compose network in place.
+Citadel skips it during Stack deletion. Review it separately under [Networks](/resources/docker/networks).
+
 Citadel rejects Compose `pre_start` init containers in every policy mode. Remove those steps before applying the Stack. Their separate container permissions cannot currently be assessed.
 
 This option is available only for Docker Standalone Stacks. Enable it when the

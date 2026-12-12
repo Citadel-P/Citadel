@@ -19,13 +19,12 @@ pub struct ImagePullProgress {
 pub enum DeploymentAdmissionMessage {
     Violation(String),
     Advisory(String),
-    Grant(String),
 }
 
 impl DeploymentAdmissionMessage {
     pub fn text(&self) -> &str {
         match self {
-            Self::Violation(message) | Self::Advisory(message) | Self::Grant(message) => message,
+            Self::Violation(message) | Self::Advisory(message) => message,
         }
     }
     pub fn is_violation(&self) -> bool {
@@ -109,7 +108,6 @@ pub struct ResolvedDeploymentBuild {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeDeploymentCommand {
-    pub admission_deadline_ms: Option<i64>,
     pub no_new_privileges: bool,
     pub private_cgroup_namespace: bool,
     pub deployment_id: Uuid,
@@ -117,15 +115,6 @@ pub struct RuntimeDeploymentCommand {
     pub image_id: String,
     pub spec: DeploymentSpec,
     pub environment_variables: Vec<String>,
-}
-
-pub fn check_deployment_admission_deadline(
-    deadline_ms: Option<i64>,
-) -> Result<(), crate::DeploymentError> {
-    if deadline_ms.is_some_and(|end| end <= chrono::Utc::now().timestamp_millis()) {
-        return Err(crate::DeploymentError::Conflict("A required workload exception expired. Review the Platform protections and retry Apply.".into()));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

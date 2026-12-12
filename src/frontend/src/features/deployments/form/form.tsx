@@ -1,4 +1,4 @@
-import { PlatformProtectionSummary, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
+import { ResourceLimitWarning, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
 import { useFormDraftKey } from '@/lib/form-drafts';
@@ -863,6 +863,11 @@ export const DeploymentForm = ({
               }
               return (
                 <div className="flex flex-col gap-2">
+                  {disabled && (
+                    <AlertMessage type={'warning'} title={''}>
+                      <span className=" font-normal">{warningMsg}</span>
+                    </AlertMessage>
+                  )}
                   <ItemSelector
                     collection={licensedUpdateBehaviors}
                     value={value}
@@ -876,11 +881,6 @@ export const DeploymentForm = ({
                       }));
                     }}
                   />
-                  {disabled && (
-                    <AlertMessage type={'warning'} title={''}>
-                      <span className=" font-normal">{warningMsg}</span>
-                    </AlertMessage>
-                  )}
                 </div>
               );
             },
@@ -911,10 +911,8 @@ export const DeploymentForm = ({
                 }));
               return (
                 <div className="space-y-3">
-                  <PlatformProtectionSummary
-                    platformId={currentPlatformId}
-                    kind="Deployment"
-                    resourceId={protectionResourceId}
+                  <ResourceLimitWarning
+                    policy={policy}
                     limits={{ cpuCores: Number(value?.nanoCpus || 0), memoryMiB: Number(value?.memoryLimit || 0) }}
                   />
                   <ResourceProfileSelector
@@ -1048,7 +1046,6 @@ export const DeploymentForm = ({
             id: 'security',
             label: 'Security',
             title: 'Security',
-            description: 'Save and redeploy to apply these settings.',
             items: [
               defineField({
                 key: 'spec.securitySpec.privateCgroupNamespace',
@@ -1154,7 +1151,7 @@ export const DeploymentForm = ({
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
       currentPlatformId,
-      protectionResourceId,
+      policy,
       cgroupRequired,
       noNewPrivilegesRequired,
       currentImage,

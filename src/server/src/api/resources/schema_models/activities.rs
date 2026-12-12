@@ -574,6 +574,11 @@ pub enum ActivityEventInfoSchema {
         registry: citadel_activities::RegistryActivitySnapshot,
     },
 
+    DeploymentSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
+    },
     DeploymentRuntimeFindingsChanged {
         revision: i64,
         findings: Vec<String>,
@@ -692,6 +697,11 @@ pub enum ActivityEventInfoSchema {
         result: citadel_activities::DeploymentResultActivitySnapshot,
     },
 
+    StackSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
+    },
     StackRuntimeFindingsChanged {
         revision: i64,
         findings: Vec<String>,
@@ -792,6 +802,11 @@ pub enum ActivityEventInfoSchema {
         service_names: Vec<String>,
     },
 
+    SwarmServiceSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
+    },
     SwarmServiceRuntimeFindingsChanged {
         revision: i64,
         findings: Vec<String>,
@@ -1645,6 +1660,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::RegistryDeleted { registry } => {
                 Self::RegistryDeleted { registry }
             }
+            citadel_activities::ActivityEventInfo::DeploymentSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
+            } => Self::DeploymentSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
+            },
             citadel_activities::ActivityEventInfo::DeploymentRuntimeFindingsChanged {
                 revision,
                 findings,
@@ -1736,6 +1760,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::DeploymentApplied { deployment, result } => {
                 Self::DeploymentApplied { deployment, result }
             }
+            citadel_activities::ActivityEventInfo::StackSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
+            } => Self::StackSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
+            },
             citadel_activities::ActivityEventInfo::StackRuntimeFindingsChanged {
                 revision,
                 findings,
@@ -1805,6 +1838,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 stack,
                 project_name,
                 service_names,
+            },
+            citadel_activities::ActivityEventInfo::SwarmServiceSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
+            } => Self::SwarmServiceSecurityOverridesChanged {
+                previous,
+                current,
+                reason,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceRuntimeFindingsChanged {
                 revision,
@@ -2226,6 +2268,7 @@ enum_schema!(
     "ActivityEventType",
     citadel_activities::ActivityEventType,
     [
+        DeploymentSecurityOverridesChanged,
         DeploymentRuntimeFindingsChanged,
         DeploymentCreated,
         DeploymentDuplicated,
@@ -2280,6 +2323,7 @@ enum_schema!(
         ScriptRunCancelled,
         ScriptRunRejected,
         ScriptWebhookReceived,
+        StackSecurityOverridesChanged,
         StackRuntimeFindingsChanged,
         StackCreated,
         StackDuplicated,
@@ -2374,6 +2418,7 @@ enum_schema!(
         BackupRunStarted,
         BackupRunCompleted,
         BackupPolicyWebhookReceived,
+        SwarmServiceSecurityOverridesChanged,
         SwarmServiceRuntimeFindingsChanged,
         SwarmServiceCreated,
         SwarmServiceAdopted,

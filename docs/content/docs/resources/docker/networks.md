@@ -94,9 +94,19 @@ Select **View connections** next to **Visible attachments** to open the network 
 If applications cannot communicate, check that they share the intended network
 and use the application's container port.
 
-**Delete** is unavailable for system networks, networks in use, visible saved
-references or service memberships, and Node-specific network inventory. Remove workload references and redeploy affected workloads
-before deleting an unused network. For Swarm, also check Service attachments.
+**Delete** is unavailable for system networks, Stack-owned networks, networks in use,
+visible explicit network references or service memberships, and Node-specific network inventory.
+Remove explicit references and redeploy affected workloads before deleting an unused
+network. For Swarm, also check Service attachments.
+
+**Compose project only** means the network matches a Stack's project label,
+but Citadel found no explicit reference in the saved Compose file or connected
+containers. If Citadel cannot read or parse that file, the project match alone
+is insufficient to enable **Delete**.
+
+Stopped containers can still use a local Compose network even when Docker
+reports no active connections. Check the network ID and labels before removing
+it. You can delete the Stack first and review any remaining network separately.
 
 Citadel's network form creates networks; it does not edit an existing network's
 configuration. Create a replacement when its settings need to change.

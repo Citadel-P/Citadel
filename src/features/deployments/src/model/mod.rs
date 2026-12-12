@@ -9,7 +9,7 @@ pub use operations::{
     DeploymentApplyError, DeploymentBindingSnapshot, DeploymentProgress, ImagePullProgress,
     PreparedDeploymentImage, ResolvedDeploymentBinding, ResolvedDeploymentBindings,
     ResolvedDeploymentBuild, RuntimeContainerState, RuntimeDeploymentCommand,
-    RuntimeDeploymentResult, check_deployment_admission_deadline,
+    RuntimeDeploymentResult,
 };
 pub use resource::{Deployment, DeploymentError};
 pub use spec::{

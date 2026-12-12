@@ -487,7 +487,7 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
-async fn local_swarm_dispatch_rechecks_grant_expiry_after_persistence() {
+async fn local_swarm_dispatch_applies_resolved_service_override() {
     use citadel_swarm_services::{
         ServiceOperationKind, ServiceOperationRequest, SwarmServiceRepository, SwarmServiceRuntime,
     };
@@ -558,40 +558,11 @@ async fn local_swarm_dispatch_rechecks_grant_expiry_after_persistence() {
         assert_eq!(claim.docker_service_id.is_some(), existing);
         store.mark_attempted(&claim).await.unwrap();
 
-        // Block the assessment write after Docker admission, then release it
-        // after the only covering grant expires.
-        let mut gate = f.pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE workloadassessments IN SHARE MODE")
-            .execute(&mut *gate)
-            .await
-            .unwrap();
-        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&mut *gate)
-            .await
-            .unwrap();
-        let expiry = Utc::now() + Duration::seconds(3);
-        sqlx::query("INSERT INTO workloadlimitexceptions(id,platformid,swarmserviceid,metric,maximum,reason,createdby,expiresat) VALUES($1,$2,$3,'Memory',$4,'Fixture limit',$5,$6)")
-            .bind(Uuid::now_v7()).bind(f.platform_id).bind(id).bind(128_i64 << 20).bind(f.administrator.actor_id.value()).bind(expiry).execute(&f.pool).await.unwrap();
-        let (result, ()) = tokio::join!(router.apply(&claim, &cancel), async {
-            tokio::time::timeout(StdDuration::from_secs(8), async {
-                loop {
-                    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))")
-                        .bind(pid).fetch_one(&mut *gate).await.unwrap();
-                    if blocked { break; }
-                    tokio::time::sleep(StdDuration::from_millis(10)).await;
-                }
-            }).await.unwrap();
-            tokio::time::sleep(
-                (expiry - Utc::now()).to_std().unwrap_or_default() + StdDuration::from_millis(1),
-            )
-            .await;
-            gate.commit().await.unwrap();
-        });
-        assert!(
-            matches!(result, Err(citadel_swarm_services::SwarmServiceError::Validation(ref reason)) if reason.contains("expired")),
-            "{result:?}"
-        );
-        assert!(daemon.lock().await.mutations.is_empty());
+        sqlx::query("INSERT INTO workloadsecurityoverrides(id,platformid,swarmserviceid,settings) VALUES($1,$2,$1,jsonb_build_object('memory',jsonb_build_object('state','On','maximum',134217728)))")
+            .bind(id).bind(f.platform_id).execute(&f.pool).await.unwrap();
+        let before = daemon.lock().await.mutations.len();
+        router.apply(&claim, &cancel).await.unwrap();
+        assert_eq!(daemon.lock().await.mutations.len(), before + 1);
     }
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(f.docker_socket).await;

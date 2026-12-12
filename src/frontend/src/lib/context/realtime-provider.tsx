@@ -64,8 +64,8 @@ const liveBackedQueryKeys = new Set([
   'getWorkloadProtections',
   'getHostUpdates',
   'getPlatformFindings',
-  'listWorkloadLimitExceptions',
-  'listPlatformExceptionWorkloads',
+  'getWorkloadOverrides',
+  'listPlatformWorkloadOverrides',
   'getPlatfom',
   'getStackStats',
   'getStackDrift',
@@ -261,7 +261,6 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       });
 
       conn.on('PlatformFindingsChanged', (id: string) => {
-        void queryClient.invalidateQueries({ queryKey: ['listWorkloadLimitExceptions', { id }] });
         void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id }] });
       });
 
@@ -291,12 +290,15 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         ]);
         if (previous?.data?.revision !== undefined && previous.data.revision < platform.policyRevision) {
           void queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id: platform.id }] });
+          void queryClient.invalidateQueries({
+            queryKey: ['listActivities', { query: { ResourceType: 'Platform', ResourceId: platform.id } }],
+          });
         }
         for (const resource of [
           'getPlatformSecurity',
           'getWorkloadProtections',
-          'listWorkloadLimitExceptions',
-          'listPlatformExceptionWorkloads',
+          'getWorkloadOverrides',
+          'listPlatformWorkloadOverrides',
         ]) {
           void queryClient.invalidateQueries({
             queryKey: [resource, { id: platform.id }],
@@ -309,6 +311,8 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       });
 
       conn.on('LicenseStateChanged', () => {
+        void queryClient.invalidateQueries({ queryKey: ['getWorkloadOverrides'] });
+        void queryClient.invalidateQueries({ queryKey: ['listPlatformWorkloadOverrides'] });
         void queryClient.invalidateQueries({ queryKey: ['getPlatformSecurity'] });
         void queryClient.invalidateQueries({ queryKey: ['getLicenseEntitlements'] });
         void queryClient.invalidateQueries({ queryKey: ['getLicense'] });

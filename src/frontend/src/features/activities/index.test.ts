@@ -85,3 +85,12 @@ it('keeps Instance administrator-only and separate from Updates', () => {
     ActivityEventType.InstanceConfigurationUpdated,
   );
 });
+
+it('includes workload override events in the Platform filter and hides the retired exception filter', () => {
+  const platformEvents = getActivityEventOptions(ActivityResourceType.Platform);
+  for (const kind of ['Deployment', 'Stack', 'SwarmService']) {
+    expect(platformEvents).toContain(kind + 'SecurityOverridesChanged');
+  }
+  expect(platformEvents).not.toContain('PlatformLimitExceptionChanged');
+  expect(getActivityEventOptions('All')).not.toContain('PlatformLimitExceptionChanged');
+});

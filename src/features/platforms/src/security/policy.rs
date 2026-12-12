@@ -1,5 +1,4 @@
 //! Workload admission settings owned by a logical Platform.
-use super::LimitAllowance;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -106,7 +105,6 @@ impl WorkloadPolicy {
     }
 }
 
-pub const LIMIT_EXCEPTION_NOTICE: &str = "An approved workload exception was used.";
 pub const NO_NEW_PRIVILEGES_NOTICE: &str = "Citadel will leave no-new-privileges unchanged.";
 
 /// Admission notices are informational; every other admission message is a warning.
@@ -114,7 +112,7 @@ pub const NO_NEW_PRIVILEGES_NOTICE: &str = "Citadel will leave no-new-privileges
 pub fn is_admission_notice(message: &str) -> bool {
     matches!(
         message,
-        LIMIT_EXCEPTION_NOTICE | NO_NEW_PRIVILEGES_NOTICE
+        NO_NEW_PRIVILEGES_NOTICE
         // Saved Swarm operations may still carry the previous notice.
         | "Security options: no-new-privileges would be applied in Enforced mode."
     )
@@ -156,23 +154,6 @@ impl WorkloadPolicy {
             return Err("Set a CPU or memory ceiling before restricting resource limits.");
         }
         Ok(())
-    }
-
-    /// Called after checking the effective policy. Record use only when the actual
-    /// value needed the higher allowance and the runtime supports the limit.
-    pub fn uses_raised_limit(
-        &self,
-        base: &Self,
-        cpu: Option<i64>,
-        memory: Option<i64>,
-        support: &crate::DockerSecurityObservation,
-    ) -> bool {
-        self.mode == PolicyMode::Enforced && self.restrict_limits && [
-            (base.max_nano_cpus, self.max_nano_cpus, cpu, support.cpu_cfs_quota),
-            (base.max_memory_bytes, self.max_memory_bytes, memory, support.memory_limit),
-        ].into_iter().any(|(base, effective, actual, supported)| {
-            matches!((base, effective, actual), (Some(base), Some(max), Some(value)) if supported == Some(true) && base < value && value <= max)
-        })
     }
 
     /// Check only enabled ceilings, against the effective per-container hard limits.
@@ -433,6 +414,8 @@ pub struct StoredPolicy {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
+    #[error("A Team license is required to add or replace workload overrides.")]
+    TeamRequired,
     #[error("Platform not found.")]
     NotFound,
     #[error("The Platform protections changed. Review the current policy and try again.")]
@@ -459,10 +442,6 @@ pub struct WorkloadAdmission {
     pub worker_volumes: Vec<WorkerVolumes>,
     pub policy: WorkloadPolicy,
     pub support: crate::DockerSecurityObservation,
-    #[serde(default)]
-    pub allowances: Vec<LimitAllowance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review_key: Option<uuid::Uuid>,
     pub storage: WorkloadStorageAccess,
 }
 

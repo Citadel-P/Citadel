@@ -55,15 +55,6 @@ impl PostgresDeploymentRepository {
                 ));
             }
             let next_spec = spec.to_storage_value()?;
-            if old_spec != next_spec {
-                crate::persistence::postgres::platforms::security::clear_host_requests(
-                    &mut tx,
-                    citadel_primitives::ResourceType::Deployment,
-                    id,
-                )
-                .await
-                .map_err(storage)?;
-            }
             sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id)
                 .bind(&next_spec)

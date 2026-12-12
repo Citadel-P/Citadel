@@ -1,12 +1,14 @@
 import { FindingReason, RuntimeFindings } from './runtime-findings';
-import { useExpiryClock } from './use-expiry-clock';
-import { LimitExceptions, exceptionLimit } from './limit-exceptions';
+import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useId, useState, type ReactNode } from 'react';
+import { useContext, useId, useState, type ReactNode } from 'react';
 import {
-  BadgeCheck,
+  ArrowRight,
   BookOpen,
+  Check,
+  LockKeyhole,
+  Minus,
   ChevronDown,
   ClipboardList,
   CornerDownRight,
@@ -18,16 +20,18 @@ import {
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
+import { Link } from 'react-router';
+import { AppContext } from '@/lib/context/app-context';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { StateBadge } from '@/components/custom/state-badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { DetailSection } from '@/components/custom/resource-detail';
-import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityResourceType,
-  ExceptionMetric,
   PlatformPolicyMode,
   PlatformProtection,
+  type InheritedProtections,
   type PlatformSecurityView,
   type PlatformView,
   type PlatformWorkloadPolicy,
@@ -37,7 +41,8 @@ import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error'
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ResourceLimitInput, SecurityRuleRow } from './security-fields';
+import { limitCeilingErrors, ResourceLimitInput, SecurityRuleRow } from './security-fields';
+import { lockedProtection, protectionGroups, ruleDescriptions, rules } from './protection-rules';
 import { Switch } from '@/components/ui/switch';
 import { DescribedSelect, type DescribedOption } from '@/components/custom/described-select';
 import Loader from '@/components/ui/loader';
@@ -47,64 +52,15 @@ import { StatusPopover, type StatusAppearance } from '@/components/custom/status
 import { cn } from '@/lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
-const rules: Record<PlatformProtection, string> = {
-  Privileged: 'Block privileged execution',
-  EngineControlMount: 'Block engine-control mounts',
-  HostNamespaces: 'Isolate host namespaces',
-  HostDevices: 'Block host devices',
-  HostStorage: 'Restrict host storage',
-  AdditionalCapabilities: 'Block added Linux capabilities',
-  ConfinementOverride: 'Keep runtime confinement',
-  NoNewPrivileges: 'Require no-new-privileges',
-  NonRoot: 'Require a non-root user',
-  ReadOnlyRoot: 'Require a read-only root filesystem',
-  UnsafeSysctls: 'Restrict unsafe sysctls',
-};
-
-const ruleDescriptions: Partial<Record<PlatformProtection, string>> = {
-  EngineControlMount: 'Protects access to the Docker engine socket.',
-  HostStorage: 'Covers bind mounts and inherited mounts.',
-  HostNamespaces: 'Also covers namespaces of other containers.',
-  UnsafeSysctls: 'Allows only supported namespaced kernel settings.',
-  ConfinementOverride: 'Covers seccomp, AppArmor and SELinux overrides.',
-  NoNewPrivileges: 'Stops processes gaining privileges through setuid binaries.',
-  NonRoot: 'The user must be a numeric UID other than 0.',
-};
-
-const lockedProtection = PlatformProtection.EngineControlMount;
 const configurableRules = Object.values(PlatformProtection).filter((rule) => rule !== lockedProtection);
 const baselines = [
   { value: 'standard', label: 'Standard' },
   { value: 'strict', label: 'Strict' },
 ] as const;
 
-const protectionGroups = [
-  {
-    title: 'Host access',
-    rules: [
-      PlatformProtection.EngineControlMount,
-      PlatformProtection.HostStorage,
-      PlatformProtection.HostDevices,
-      PlatformProtection.HostNamespaces,
-      PlatformProtection.UnsafeSysctls,
-    ],
-  },
-  {
-    title: 'Container privileges',
-    rules: [
-      PlatformProtection.Privileged,
-      PlatformProtection.AdditionalCapabilities,
-      PlatformProtection.ConfinementOverride,
-      PlatformProtection.NoNewPrivileges,
-      PlatformProtection.NonRoot,
-      PlatformProtection.ReadOnlyRoot,
-    ],
-  },
-] as const satisfies readonly { title: string; rules: readonly PlatformProtection[] }[];
-
 const modeDescription: Record<PlatformPolicyMode, string> = {
   Enforced: 'Blocks operations that violate a protection.',
-  Evaluate: 'Warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation.',
+  Evaluate: 'Violations generate warnings. Built-in safeguards can still block the operation.',
   Disabled: 'Skips configurable rules and resource limits.',
 };
 
@@ -146,173 +102,143 @@ export function useWorkloadProtections(platformId: string | null | undefined, ki
   );
   const read = resourceId ? workload : platform;
   const policy = canShowCachedResource(read.error) ? read.data?.data?.policy : undefined;
-  const grants = resourceId && policy ? (workload.data?.data?.exceptions ?? []) : [];
-  const now = useExpiryClock(grants.map((grant) => Date.parse(grant.expiresAt ?? '')));
-  const activeGrants = grants.filter(
-    (grant) => !grant.revokedAt && (!grant.expiresAt || Date.parse(grant.expiresAt) > now),
-  );
-  return { policy, activeGrants, isLoading: read.isLoading, error: read.error };
+  const settings = resourceId && policy ? workload.data?.data : undefined;
+  return { policy, settings, isLoading: read.isLoading, error: read.error };
 }
 
-function ProtectionDetails({
-  policy,
-  activeGrants,
-}: {
-  policy: PlatformWorkloadPolicy;
-  activeGrants: ReturnType<typeof useWorkloadProtections>['activeGrants'];
-}) {
-  const formatDateTime = useProfileDateTimeFormatter();
-  if (policy.mode === PlatformPolicyMode.Disabled) {
-    return <p className="text-sm">Access to engine sockets and protected Citadel storage remains restricted.</p>;
+function ProtectionDetails({ settings }: { settings: InheritedProtections }) {
+  const { policy, overrides } = settings;
+  const disabled = policy.mode === PlatformPolicyMode.Disabled;
+  const limits = [
+    { metric: 'cpu', Icon: Cpu, label: 'CPU', maximum: policy.maxNanoCpus },
+    { metric: 'memory', Icon: MemoryStick, label: 'Memory', maximum: policy.maxMemoryBytes },
+  ] as const;
+  const visibleLimits = limits.filter(
+    ({ metric, maximum }) => overrides?.[metric] || (policy.restrictLimits && maximum),
+  );
+  if (disabled) {
+    const hasOverrides = Object.keys(overrides?.protections ?? {}).length || overrides?.cpu || overrides?.memory;
+    return (
+      <div className="space-y-1 py-3 text-xs text-muted-foreground">
+        <p>Access to engine sockets and protected Citadel storage remains restricted.</p>
+        {hasOverrides && <p>Workload overrides are inactive while Platform security is disabled.</p>}
+      </div>
+    );
   }
-  const limits = policy.restrictLimits
-    ? [
-        policy.maxNanoCpus && { Icon: Cpu, label: 'CPU', value: `${policy.maxNanoCpus / 1e9} cores` },
-        policy.maxMemoryBytes && {
-          Icon: MemoryStick,
-          label: 'Memory',
-          value: `${policy.maxMemoryBytes / 1048576} MiB`,
-        },
-      ].filter((limit) => !!limit)
-    : [];
   return (
-    <div className="space-y-4">
+    <>
       {protectionGroups.map((group) => {
         const active = group.rules.filter((rule) => policy.protections.includes(rule));
-        if (!active.length) return null;
+        const visible = group.rules.filter((rule) => active.includes(rule) || overrides?.protections?.[rule]);
+        if (!visible.length) return null;
         return (
-          <section key={group.title} aria-label={group.title}>
-            <h3 className={groupHeadingClassName}>{group.title}</h3>
-            <ul className={cardListClassName}>
-              {active.map((rule) => (
-                <li key={rule} className={cardRowClassName}>
-                  <ShieldCheck className={cardIconClassName} aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="text-sm">{rules[rule]}</p>
-                    {ruleDescriptions[rule] && (
-                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{ruleDescriptions[rule]}</p>
+          <section className="py-2.5" key={group.title} aria-label={group.title}>
+            <h3 className={groupHeadingClassName}>
+              {group.title}
+              <span className="tabular-nums" aria-label={`${active.length} active`}>
+                {active.length}
+              </span>
+            </h3>
+            <ul>
+              {visible.map((rule) => {
+                const enabled = active.includes(rule);
+                const Icon = enabled ? Check : Minus;
+                const override = overrides?.protections?.[rule];
+                const description = ruleDescriptions[rule];
+                return (
+                  <li key={rule} className={cardRowClassName}>
+                    <Icon
+                      className={cn('size-3.5 shrink-0', enabled ? 'text-status-success' : 'text-muted-foreground')}
+                      aria-hidden="true"
+                    />
+                    {description ? (
+                      <Tooltip delayDuration={300}>
+                        <TooltipTrigger
+                          type="button"
+                          className="cursor-help rounded-sm text-left underline-offset-4 hover:underline hover:decoration-dotted focus-visible:ring-2 focus-visible:ring-ring">
+                          {rules[rule]}
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-64">
+                          {description}
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <span>{rules[rule]}</span>
                     )}
-                  </div>
-                </li>
-              ))}
+                    {rule === lockedProtection && (
+                      <LockKeyhole className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label="Always on" />
+                    )}
+                    {override && (
+                      <StateBadge
+                        className="ml-auto min-h-5 px-1.5 font-normal"
+                        value={`Override ${override}`}
+                        tone="info"
+                        title={`Platform ${settings.platform.protections.includes(rule) ? 'On' : 'Off'}`}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         );
       })}
-      {limits.length > 0 && (
-        <section aria-label="Resource limits">
+      {!!visibleLimits.length && (
+        <section className="py-2.5" aria-label="Resource limits">
           <h3 className={groupHeadingClassName}>Resource limits</h3>
-          <ul className={cardListClassName}>
-            {limits.map(({ Icon, label, value }) => (
-              <li key={label} className={cn(cardRowClassName, 'items-center')}>
-                <Icon className={cn(cardIconClassName, 'mt-0')} aria-hidden="true" />
-                <span className="min-w-0 flex-1 text-sm">{label}</span>
-                <span className="text-xs text-muted-foreground">{value} per container</span>
+          <ul>
+            {visibleLimits.map(({ metric, label, Icon, maximum }) => (
+              <li key={metric} className={cardRowClassName}>
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {label}
+                {overrides?.[metric] && (
+                  <StateBadge
+                    value="Override"
+                    tone="info"
+                    className="min-h-5 px-1.5 font-normal"
+                    title={`Platform ${ceilingText(settings.platform, metric)}`}
+                  />
+                )}
+                <span className="ml-auto text-right text-xs tabular-nums">
+                  {ceilingText(policy, metric)}
+                  {policy.restrictLimits && maximum ? ' per container' : ''}
+                </span>
               </li>
             ))}
           </ul>
         </section>
       )}
-      {activeGrants.length > 0 && (
-        <section aria-label="Approved exceptions">
-          <h3 className={groupHeadingClassName}>Approved exceptions</h3>
-          <ul className={cardListClassName}>
-            {activeGrants.map((grant) => (
-              <li key={grant.id} className={cardRowClassName}>
-                <BadgeCheck className={cardIconClassName} aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="text-sm">
-                    {grant.access ??
-                      `${grant.metric === ExceptionMetric.Cpu ? 'CPU' : 'Memory'} up to ${exceptionLimit(grant)}`}
-                  </p>
-                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                    {grant.service && <span>Service {grant.service}</span>}
-                    <span>
-                      {grant.expiresAt ? (
-                        <>
-                          Expires{' '}
-                          <Timestamp value={grant.expiresAt} formatDateTime={formatDateTime} className="text-inherit" />
-                        </>
-                      ) : (
-                        'No expiry'
-                      )}
-                    </span>
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
+    </>
   );
 }
 
-const cardListClassName = 'divide-y rounded-lg border px-3';
-const cardRowClassName = 'flex items-start gap-2 py-2.5';
-const cardIconClassName = 'mt-0.5 size-3.5 shrink-0 text-muted-foreground';
+const cardRowClassName = 'flex min-h-6 items-center gap-2 py-0.5 text-sm';
 
-/**
- * Inline protections for a workload form. With a saved workload on its current Platform the
- * details live in the workload's tab actions, so only draft limit violations are shown here.
- */
-export function PlatformProtectionSummary({
-  platformId,
-  kind,
-  resourceId,
+export function ResourceLimitWarning({
+  policy,
   limits,
 }: {
-  platformId?: string | null;
-  kind: WorkloadKind;
-  resourceId?: string;
-  limits?: { cpuCores: number; memoryMiB: number };
+  policy?: PlatformWorkloadPolicy;
+  limits: { cpuCores: number; memoryMiB: number };
 }) {
-  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
-  if (!platformId) return null;
+  if (!policy?.restrictLimits || policy.mode === 'Disabled') return null;
   const violations: string[] = [];
-  if (limits && policy?.restrictLimits && policy.mode !== 'Disabled') {
-    for (const [metric, base, scale, unit, value] of [
-      ['Cpu', policy.maxNanoCpus, 1e9, 'cores', limits.cpuCores],
-      ['Memory', policy.maxMemoryBytes, 1048576, 'MiB', limits.memoryMiB],
-    ] as const) {
-      if (!base) continue;
-      const maximum =
-        activeGrants.reduce(
-          (bound, grant) => (grant.metric === metric && !grant.service ? Math.max(bound, grant.maximum ?? 0) : bound),
-          base,
-        ) / scale;
-      if (!(value > 0 && value <= maximum))
-        violations.push(metric + ' limit: choose a finite value of ' + maximum + ' ' + unit + ' or less.');
-    }
+  for (const [metric, base, scale, unit, value] of [
+    ['Cpu', policy.maxNanoCpus, 1e9, 'cores', limits.cpuCores],
+    ['Memory', policy.maxMemoryBytes, 1048576, 'MiB', limits.memoryMiB],
+  ] as const) {
+    if (!base) continue;
+    const maximum = base / scale;
+    if (!(value > 0 && value <= maximum))
+      violations.push(metric + ' limit: choose a finite value of ' + maximum + ' ' + unit + ' or less.');
   }
+  if (!violations.length) return null;
   return (
-    <>
-      {violations.length > 0 && (
-        <AlertMessage type="warning" title="Resource limits">
-          {violations.map((reason) => (
-            <p key={reason}>{reason}</p>
-          ))}
-        </AlertMessage>
-      )}
-      {!resourceId && (
-        <details className="rounded-md border px-4 py-3 text-sm">
-          <summary className="cursor-pointer">
-            Platform protections · {policy?.mode ?? (isLoading ? 'Loading…' : 'Unavailable')}
-          </summary>
-          {!policy && error && <p className="mt-2">{requestErrorMessage(error)}</p>}
-          {policy && (
-            <div className="mt-3 space-y-4">
-              <ProtectionDetails policy={policy} activeGrants={activeGrants} />
-              <Link
-                className="table-link inline-flex text-xs font-medium text-foreground"
-                to={'/platforms/edit/' + platformId + '#security'}>
-                View Platform protections
-              </Link>
-            </div>
-          )}
-        </details>
-      )}
-    </>
+    <AlertMessage type="warning" title="Resource limits">
+      {violations.map((reason) => (
+        <p key={reason}>{reason}</p>
+      ))}
+    </AlertMessage>
   );
 }
 
@@ -321,15 +247,17 @@ const modeAppearance: Record<PlatformPolicyMode, StatusAppearance> = {
     Icon: ShieldCheck,
     className: 'text-muted-foreground',
     cardClassName: 'text-status-success',
+    badgeTone: 'success',
     label: 'Enforced',
   },
   Evaluate: {
     Icon: ShieldHalf,
     className: 'text-muted-foreground',
     cardClassName: 'text-status-warning',
+    badgeTone: 'warning',
     label: 'Evaluate',
   },
-  Disabled: { Icon: ShieldOff, className: 'text-muted-foreground', label: 'Disabled' },
+  Disabled: { Icon: ShieldOff, className: 'text-muted-foreground', badgeTone: 'neutral', label: 'Disabled' },
 };
 
 /** Platform protections that apply to a saved workload, shown with its other tab diagnostics. */
@@ -342,7 +270,8 @@ export function WorkloadProtectionsIndicator({
   kind: WorkloadKind;
   resourceId: string;
 }) {
-  const { policy, activeGrants, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
+  const { policy, settings, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
+  const platforms = useContext(AppContext)?.platforms;
   if (!platformId) return null;
   const appearance = policy
     ? modeAppearance[policy.mode]
@@ -354,20 +283,26 @@ export function WorkloadProtectionsIndicator({
       appearance={appearance}
       compact={false}
       showLabel={!!policy}>
-      {policy ? (
-        <div className="space-y-4">
-          <div className="space-y-1">
+      {settings && policy ? (
+        <div className="-my-1 divide-y">
+          <div className="space-y-1 pb-2.5">
             <p className="text-sm font-medium" role="status">
               {policy.mode === PlatformPolicyMode.Disabled
                 ? 'Built-in safeguards only'
                 : protectionCount(policy.protections.length)}
-              {policy.mode !== PlatformPolicyMode.Disabled &&
-                activeGrants.length > 0 &&
-                ` · ${activeGrants.length} approved ${activeGrants.length === 1 ? 'exception' : 'exceptions'}`}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">{modeDescription[policy.mode]}</p>
           </div>
-          <ProtectionDetails policy={policy} activeGrants={activeGrants} />
+          <ProtectionDetails settings={settings} />
+          {platforms?.some((platform) => platform.id === platformId) && (
+            <div className="pt-2.5">
+              <Link
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                to={`/platforms/edit/${platformId}#security`}>
+                View platform security <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          )}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -385,7 +320,8 @@ export function WorkloadProtectionsIndicator({
 const protectionCount = (count: number) =>
   count ? `${count} ${count === 1 ? 'protection' : 'protections'} active` : 'No protections active';
 
-const groupHeadingClassName = 'mb-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground';
+const groupHeadingClassName =
+  'mb-1 flex items-center justify-between text-2xs font-medium uppercase tracking-wide text-muted-foreground';
 const ruleListClassName = 'divide-y overflow-hidden rounded-md border';
 const ruleRowClassName = 'px-3 py-2';
 const limitInputClassName = 'text-xs text-muted-foreground [&_input]:text-foreground';
@@ -555,7 +491,7 @@ function Protections({
             <div className={ruleListClassName}>
               <SecurityRuleRow
                 label="Restrict resource limits"
-                description="Per-container CPU and memory ceilings. Approved exceptions can raise them."
+                description="Per-container CPU and memory ceilings. Workloads inherit these ceilings by default."
                 className="px-3 py-2.5">
                 {(id, descriptionId) => (
                   <Switch
@@ -616,44 +552,6 @@ const samePolicy = (a: PlatformWorkloadPolicy, b: PlatformWorkloadPolicy) =>
   a.protections.length === b.protections.length &&
   a.protections.every((rule) => b.protections.includes(rule));
 
-const minimumNanoCpus = 10_000_000;
-const minimumMemoryBytes = 6 * 1048576;
-
-/**
- * Docker's smallest container limits, and the host's capacity on standalone Docker.
- * Saved ceilings are not rechecked, so a policy saved before a host shrank stays editable.
- */
-function limitCeilingErrors(
-  policy: PlatformWorkloadPolicy,
-  saved: PlatformWorkloadPolicy,
-  capacity?: { cpuCores?: number; memoryBytes?: number },
-) {
-  const changed = (value: number | null | undefined, previous: number | null | undefined) =>
-    value != null && (!saved.restrictLimits || value !== previous) ? value : null;
-  const cpu = changed(policy.maxNanoCpus, saved.maxNanoCpus);
-  const memory = changed(policy.maxMemoryBytes, saved.maxMemoryBytes);
-  return {
-    missing:
-      policy.maxNanoCpus == null && policy.maxMemoryBytes == null ? 'Set a CPU or memory ceiling to save.' : undefined,
-    cpu:
-      cpu == null
-        ? undefined
-        : cpu < minimumNanoCpus
-          ? 'Use at least 0.01 cores.'
-          : capacity?.cpuCores && cpu > capacity.cpuCores * 1e9
-            ? `Use ${capacity.cpuCores} cores or less, this host's capacity.`
-            : undefined,
-    memory:
-      memory == null
-        ? undefined
-        : memory < minimumMemoryBytes
-          ? 'Use at least 6 MiB.'
-          : capacity?.memoryBytes && memory > capacity.memoryBytes
-            ? `Use ${Math.floor(capacity.memoryBytes / 1048576)} MiB or less, this host's capacity.`
-            : undefined,
-  };
-}
-
 function ProtectionGroup({
   title,
   enabled,
@@ -706,12 +604,11 @@ function PolicyFindings({
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
+  const runtimeIssues =
+    findings?.runtime?.items.filter((row) => row.findings.length > 0 || row.state === 'Unverified') ?? [];
   const operations =
     findings?.items.filter(
-      (op) =>
-        !findings.runtime?.items.some(
-          (row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType,
-        ),
+      (op) => !runtimeIssues.some((row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType),
     ) ?? [];
   const count = operations.length;
   return (
@@ -732,6 +629,7 @@ function PolicyFindings({
       {findings?.runtime && (
         <RuntimeFindings
           runtime={findings.runtime}
+          issues={runtimeIssues}
           operations={findings.items}
           platformId={platform.id}
           canCheck={canCheck && mode != null}
@@ -871,6 +769,9 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
         : 'Not reported';
   const recordedAt = descriptor && descriptor.$type !== 'Kubernetes' ? descriptor.securityObservedAt : undefined;
   const swarm = descriptor?.$type === 'DockerSwarm';
+  const capacity = swarm
+    ? undefined
+    : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined };
   return (
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -891,13 +792,16 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
                 platformId={platform.id}
                 settings={settings}
                 swarm={swarm}
-                capacity={
-                  swarm
-                    ? undefined
-                    : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined }
-                }
+                capacity={capacity}
               />
-              {settings.canManage && <LimitExceptions key={platform.id} platformId={platform.id} swarm={swarm} />}
+              {settings.canManage && (
+                <WorkloadOverridesSection
+                  capacity={capacity}
+                  key={platform.id}
+                  platformId={platform.id}
+                  swarm={swarm}
+                />
+              )}
             </>
           ) : (
             <AlertMessage title="Platform protections unavailable" type="error">

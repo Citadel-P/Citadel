@@ -1,6 +1,5 @@
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
-import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
@@ -2228,11 +2227,6 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
-      <PlatformProtectionSummary
-        platformId={currentPlatformId}
-        kind="Stack"
-        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
-      />
       <FormShell
         mode={mode}
         schema={schema}

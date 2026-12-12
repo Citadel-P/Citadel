@@ -147,11 +147,11 @@ async fn check_upgraded_import(replace_container: bool) {
             f.runtime
                 .apply(&claim, &source, &[], &f.cancellation, None)
                 .await,
-            Err(citadel_stacks::StackError::Conflict(_))
+            Err(citadel_stacks::StackError::ProjectOwnership { .. })
         ));
         assert!(matches!(
             f.runtime.delete(&deleting, &f.cancellation).await,
-            Err(citadel_stacks::StackError::Conflict(_))
+            Err(citadel_stacks::StackError::ProjectOwnership { .. })
         ));
         assert!(
             f.docker
@@ -314,11 +314,11 @@ async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgra
         if let Some(id) = replacement {
             assert!(matches!(
                 applied,
-                Err(citadel_stacks::StackError::Conflict(_))
+                Err(citadel_stacks::StackError::ProjectOwnership { .. })
             ));
             assert!(matches!(
                 deleted,
-                Err(citadel_stacks::StackError::Conflict(_))
+                Err(citadel_stacks::StackError::ProjectOwnership { .. })
             ));
             assert!(live.iter().any(|s| s.id == id));
             remove(id).await;

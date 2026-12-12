@@ -98,10 +98,9 @@ async fn runtime_checks_preserve_evidence_and_fence_delayed_results() {
             .findings,
         ["Test finding"]
     );
-    // Expiration alone does not advance the policy revision.
+    // Evidence can age out even when the policy revision is unchanged.
     let mut expired = claim(&pool, &store, platform, workload).await;
-    expired.progress.oldest = Some(chrono::Utc::now());
-    expired.expires = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+    expired.progress.oldest = Some(chrono::Utc::now() - chrono::Duration::hours(2));
     store.finish(&expired, "Complete").await.unwrap();
     let retained = scan::summary(&pool, platform, ActorId::new(actor), true)
         .await
@@ -172,6 +171,11 @@ async fn native_scan_tracks_current_projection_and_invalidates_both_owners() {
     }
     sqlx::query("INSERT INTO swarmserviceprojections(platformid,dockerserviceid,name,mode,image,runningtaskcount,desiredtaskcount,updatestate,ports,networkids,secretids,configids,labels,observedat,versionindex,swarmserviceid,ownership)
         VALUES($1,'original','original','Replicated','example',0,0,'','[]','[]','[]','[]','{}',now(),40,$2,'CitadelService')").bind(platform).bind(owner).execute(&pool).await.unwrap();
+    let rule = citadel_platforms::security::Protection::NoNewPrivileges;
+    sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}','[]'), policyrevision=policyrevision+1 WHERE id=$1")
+        .bind(platform).execute(&pool).await.unwrap();
+    sqlx::query(r#"INSERT INTO workloadsecurityoverrides(id,platformid,swarmserviceid,settings) VALUES($1,$2,$1,'{"protections":{"NoNewPrivileges":"On"}}')"#)
+        .bind(owner).bind(platform).execute(&pool).await.unwrap();
     for version in 40..=42_i64 {
         if version > 40 {
             sqlx::query("UPDATE swarmserviceprojections SET versionindex=$2 WHERE platformid=$1")
@@ -186,6 +190,7 @@ async fn native_scan_tracks_current_projection_and_invalidates_both_owners() {
             assert!(pending);
         }
         let mut work = claim(&pool, &store, platform, owner).await;
+        assert!(work.policy.protections.contains(&rule));
         assert_eq!(work.targets.len(), 1);
         assert_eq!(work.targets[0].version, Some(version));
         work.progress.oldest = Some(chrono::Utc::now());
@@ -242,6 +247,7 @@ async fn native_scan_tracks_current_projection_and_invalidates_both_owners() {
     );
     for id in [owner, other] {
         let missing = claim(&pool, &store, platform, id).await;
+        assert_eq!(missing.policy.protections.contains(&rule), id == owner);
         assert!(missing.targets.is_empty());
         store.finish(&missing, "Unverified").await.unwrap();
     }
@@ -258,18 +264,18 @@ async fn native_scan_tracks_current_projection_and_invalidates_both_owners() {
 
 #[tokio::test]
 #[ignore = "requires a disposable CITADEL_PLATFORM_DATABASE_URL"]
-async fn publication_follows_policy_and_exception_writers_lock_order() {
+async fn publication_follows_policy_and_override_writers_lock_order() {
     let (pool, platform) = platform_fixture("Docker").await;
     let workload = Uuid::now_v7();
     let actor = citadel_identity::SYSTEM_ACTOR_ID;
     sqlx::query("INSERT INTO deployments(id,name,spec,status,createdbyactorid,platformid) VALUES($1,$4,'{}','Stopped',$2,$3)").bind(workload).bind(actor).bind(platform).bind(format!("lock-order-{workload}")).execute(&pool).await.unwrap();
     let store = PostgresPlatformSecurity(pool.clone());
-    for exception in [false, true] {
+    for overridden in [false, true] {
         let mut work = claim(&pool, &store, platform, workload).await;
         work.progress.oldest = Some(chrono::Utc::now());
         work.progress
             .reasons
-            .insert(format!("Changed finding {exception}"));
+            .insert(format!("Changed finding {overridden}"));
         let mut writer = pool.begin().await.unwrap();
         let pid: i32 =
             sqlx::query_scalar("SELECT pg_backend_pid() FROM platforms WHERE id=$1 FOR UPDATE")
@@ -294,9 +300,9 @@ async fn publication_follows_policy_and_exception_writers_lock_order() {
         })
         .await
         .expect("publication waiting on the Platform");
-        if exception {
-            sqlx::query("INSERT INTO workloadlimitexceptions(id,platformid,deploymentid,metric,maximum,reason,createdby) VALUES($1,$2,$3,'Cpu',1000,'Test exception',$4)")
-                .bind(Uuid::now_v7()).bind(platform).bind(workload).bind(actor).execute(&mut *writer).await.unwrap();
+        if overridden {
+            sqlx::query("INSERT INTO workloadsecurityoverrides(id,platformid,deploymentid,settings) VALUES($1,$2,$1,jsonb_build_object('protections',jsonb_build_object('NonRoot','On')))")
+                .bind(workload).bind(platform).execute(&mut *writer).await.unwrap();
         }
         sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
             .bind(platform)
@@ -306,11 +312,18 @@ async fn publication_follows_policy_and_exception_writers_lock_order() {
         writer.commit().await.unwrap();
         publishing.await.unwrap().unwrap();
         let mut fresh = claim(&pool, &store, platform, workload).await;
+        assert_eq!(
+            fresh
+                .policy
+                .protections
+                .contains(&citadel_platforms::security::Protection::NonRoot),
+            overridden
+        );
         fresh.progress.oldest = Some(chrono::Utc::now());
         fresh
             .progress
             .reasons
-            .insert(format!("Current finding {exception}"));
+            .insert(format!("Current finding {overridden}"));
         store.finish(&fresh, "Complete").await.unwrap();
     }
     let events: i64 = sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1")

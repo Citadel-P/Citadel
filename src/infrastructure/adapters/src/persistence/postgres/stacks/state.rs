@@ -22,12 +22,31 @@ impl PostgresStackRepository {
                     policy::ChangeStackState::REQUIREMENT,
                 )
                 .await?;
-                let row = sqlx::query("SELECT s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r FOR SHARE OF p")
+            }
+            // Moves and rollbacks lock Platforms in ID order before locking Stacks.
+            let platforms: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT p.id FROM platforms p WHERE p.id IN (
+                    SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+                    WHERE s.id=ANY($1::uuid[])
+                ) ORDER BY p.id FOR SHARE OF p",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+            for id in &ids {
+                let row = sqlx::query("SELECT s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                     .bind(id)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(storage)?
                     .ok_or(StackError::NotFound)?;
+                let platform_id = row.try_get("platformid").map_err(storage)?;
+                if !platforms.contains(&platform_id) {
+                    return Err(StackError::Conflict(
+                        "The Stack Platform changed before the state operation. Retry the operation.".into(),
+                    ));
+                }
                 ensure_idle(&row)?;
                 if row
                     .try_get::<String, _>("platform_status")
@@ -60,7 +79,7 @@ impl PostgresStackRepository {
                     operation_id: Some(operation_id),
                     stack_id: *id,
                     release_id: row.try_get("currentstackreleaseid").map_err(storage)?,
-                    platform_id: row.try_get("platformid").map_err(storage)?,
+                    platform_id,
                     name: name.clone(),
                     project_name: spec
                         .common()

@@ -11,6 +11,12 @@ import { useActivityQuery, type ActivityQueryState } from '@/lib/atoms';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 
+const overrideEvents = new Set<ActivityEventType>([
+  ActivityEventType.DeploymentSecurityOverridesChanged,
+  ActivityEventType.StackSecurityOverridesChanged,
+  ActivityEventType.SwarmServiceSecurityOverridesChanged,
+]);
+
 export const useActivitiesGroup = (
   resourceId?: string | undefined,
   resourceType?: `${ActivityResourceType}` | undefined,
@@ -60,8 +66,11 @@ const useActivityResults = (
       (activity) =>
         (!eventType || activity.eventType === eventType) &&
         (!status || activity.status === status) &&
-        (!selectedResourceType || activity.resourceType === selectedResourceType) &&
-        (!selectedResourceId || activity.resourceId === selectedResourceId),
+        (((!selectedResourceType || activity.resourceType === selectedResourceType) &&
+          (!selectedResourceId || activity.resourceId === selectedResourceId)) ||
+          (selectedResourceType === 'Platform' &&
+            (!selectedResourceId || activity.platformId === selectedResourceId) &&
+            overrideEvents.has(activity.eventType))),
     );
     if (matchingLiveActivities.length === 0 || query.page !== 1) return base;
 

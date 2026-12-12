@@ -51,7 +51,6 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
     let cancellation = CancellationToken::new();
     let mut command = RuntimeDeploymentCommand {
-        admission_deadline_ms: None,
         no_new_privileges: false,
         private_cgroup_namespace: false,
         deployment_id,

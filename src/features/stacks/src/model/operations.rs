@@ -16,7 +16,6 @@ pub struct ResolvedStackBuildImageBinding {
 pub struct StackProgressItem {
     pub service: Option<String>,
     pub policy_rule: Option<StackPolicyRule>,
-    pub host_request: Option<citadel_platforms::security::HostRequest>,
     pub event_type: StackApplyEventType,
     pub message: Option<String>,
     pub exit_code: Option<i32>,
@@ -59,7 +58,6 @@ impl StackProgressItem {
         Self {
             service: None,
             policy_rule: None,
-            host_request: None,
             event_type: StackApplyEventType::SystemMessage,
             message: Some(message.into()),
             exit_code: None,
@@ -73,7 +71,6 @@ impl StackProgressItem {
         Self {
             service: None,
             policy_rule: None,
-            host_request: None,
             event_type: StackApplyEventType::CommandCompleted,
             message: Some(message.into()),
             exit_code: Some(if status == StackReleaseStatus::Healthy {
@@ -177,7 +174,6 @@ pub struct StackStateClaim {
 #[derive(Default)]
 pub struct PreparedStackState {
     pub policy_revision: Option<i64>,
-    pub grant_deadlines_ms: std::collections::HashMap<String, i64>,
     pub ids: Vec<String>,
     pub findings: Vec<citadel_platforms::containers::ContainerPolicyFindings>,
 }

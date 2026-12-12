@@ -464,7 +464,7 @@ function OwnerMemberDetails({ node, platformId }: { node: MapNode; platformId: s
               {entry.serviceName || 'Open service'}
             </Link>
           ) : (
-            <span>{entry.reference}</span>
+            <span>{entry.reference ?? 'Matching project label'}</span>
           )}
           {entry.relationship === 'SavedReference' && (
             <p className="text-xs text-muted-foreground">Configured use; connection not confirmed.</p>

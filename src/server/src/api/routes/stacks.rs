@@ -376,9 +376,9 @@ fn stack_error(error: StackError) -> ApiError {
         StackError::NotFound => ApiError::NotFound,
         StackError::Forbidden => ApiError::Forbidden,
         StackError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),
-        StackError::ProjectInUse | StackError::ProjectIdentityChanged => {
-            ApiError::Conflict(error.to_string())
-        }
+        StackError::ProjectInUse
+        | StackError::ProjectIdentityChanged
+        | StackError::ProjectOwnership { .. } => ApiError::Conflict(error.to_string()),
         StackError::Conflict(message)
         | StackError::RuntimeRejected(message)
         | StackError::PartialState(message)
@@ -746,6 +746,33 @@ async fn create(
     ))
 }
 
+async fn stack_move_caller(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
+    may_move: bool,
+    headers: &HeaderMap,
+) -> HttpResult<citadel_stacks::StackCaller> {
+    let caller = caller
+        .map(|Extension(value)| value)
+        .filter(|value| value.actor() == principal.actor_id)
+        .unwrap_or_else(|| principal.actor_id.into());
+    if may_move
+        && !principal.is_administrator()
+        && principal.is_human()
+        && matches!(caller, citadel_stacks::StackCaller::Principal(_))
+        && api_result(
+            state.identity.platform_security_delegation_enabled().await,
+            headers,
+        )?
+    {
+        return Ok(citadel_stacks::StackCaller::SecurityDelegate(
+            principal.actor_id,
+        ));
+    }
+    Ok(caller)
+}
+
 #[utoipa::path(
     patch,
     path = "/api/v1/stacks/{id}",
@@ -776,18 +803,18 @@ async fn update(
         actor_and_id::<policy::WriteStack>(&state, principal, path, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_git_patch_source(&state, &principal, input.spec.as_ref(), &headers).await?;
+    let caller = stack_move_caller(
+        &state,
+        &principal,
+        caller,
+        input.platform_id.is_some(),
+        &headers,
+    )
+    .await?;
     let value = api_result(
         state
             .stacks
-            .update(
-                caller
-                    .map(|Extension(value)| value)
-                    .filter(|c| c.actor() == principal.actor_id)
-                    .unwrap_or_else(|| principal.actor_id.into()),
-                principal.is_administrator(),
-                id,
-                input.into(),
-            )
+            .update(caller, principal.is_administrator(), id, input.into())
             .await
             .map_err(stack_error),
         &headers,
@@ -1059,17 +1086,11 @@ async fn rollback(
     let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::RollbackStack>(&state, &principal, input.stack_id, &headers).await?;
+    let caller = stack_move_caller(&state, &principal, caller, true, &headers).await?;
     let receiver = api_result(
         state
             .stacks
-            .rollback(
-                caller
-                    .map(|Extension(value)| value)
-                    .filter(|c| c.actor() == principal.actor_id)
-                    .unwrap_or_else(|| principal.actor_id.into()),
-                principal.is_administrator(),
-                input.into(),
-            )
+            .rollback(caller, principal.is_administrator(), input.into())
             .await
             .map_err(stack_error),
         &headers,

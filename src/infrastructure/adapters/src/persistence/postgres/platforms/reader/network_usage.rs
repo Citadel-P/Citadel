@@ -125,7 +125,7 @@ pub(super) async fn read(
                 }
                 // Explicit references and Docker's project identity describe
                 // configured use, even without containers or running Swarm tasks.
-                let reference = references.iter().find(|reference| {
+                let reference = references.iter().flatten().find(|reference| {
                     !reference.contains('$')
                         && (*reference == &network.id || *reference == &network.name)
                 });
@@ -134,7 +134,13 @@ pub(super) async fn read(
                 });
                 if reference.is_some() || project_matches {
                     let mut entry = (*entry).clone();
-                    entry.reference = Some(reference.unwrap_or(&network.name).clone());
+                    // Only a checked local Compose file can establish that the
+                    // project label is the sole match. Keep uncertain references.
+                    entry.reference = if network.scope == "local" && references.is_some() {
+                        reference.cloned()
+                    } else {
+                        Some(reference.unwrap_or(&network.name).clone())
+                    };
                     push(&mut result[batch_index * 100 + index], entry);
                 }
             }
@@ -160,7 +166,7 @@ impl<'a> From<&'a NetworkUsageQuery> for BoundedNetwork<'a> {
         }
     }
 }
-type SavedReference = (NetworkUsageEntry, Vec<String>, Option<String>);
+type SavedReference = (NetworkUsageEntry, Option<Vec<String>>, Option<String>);
 fn saved_reference(
     row: PgRow,
     platform: Uuid,
@@ -204,29 +210,28 @@ fn saved_reference(
         .map_err(storage)?
     {
         let admitted: bool = row.try_get("admitted").map_err(storage)?;
-        if row.try_get::<bool, _>("cached").map_err(storage)? {
+        let names = if row.try_get::<bool, _>("cached").map_err(storage)? {
             let doc = &snapshot[&id];
             project = doc.project.clone();
-            if admitted {
-                references.extend(doc.names.iter().cloned());
-            }
+            if admitted { doc.names.clone() } else { None }
         } else if admitted {
-            let names: Vec<_> = row
+            let names = row
                 .try_get::<Option<String>, _>("compose")
                 .map_err(storage)?
                 .and_then(|compose| citadel_stacks::parse_compose(&[compose]).ok())
-                .map(|model| model.network_names.into_values().collect())
-                .unwrap_or_default();
-            references.extend(names.iter().cloned());
+                .map(|model| model.network_names.into_values().collect::<Vec<_>>());
             cache.remember(
                 id,
                 platform,
                 row.try_get("revision").map_err(storage)?,
                 row.try_get("bytes").map_err(storage)?,
                 project.clone(),
-                names,
+                names.clone(),
             );
-        }
+            names
+        } else {
+            None
+        };
         project = project.or_else(|| {
             entry
                 .workload_name
@@ -234,8 +239,9 @@ fn saved_reference(
                 .zip(entry.workload_id)
                 .map(|(name, id)| citadel_stacks::normalize_project_name(name, id))
         });
+        return Ok((entry, names, project));
     }
-    Ok((entry, references, project))
+    Ok((entry, Some(references), project))
 }
 
 fn push(usage: &mut NetworkUsage, entry: NetworkUsageEntry) {

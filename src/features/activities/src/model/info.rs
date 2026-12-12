@@ -435,6 +435,11 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Registry")]
         registry: RegistryActivitySnapshot,
     },
+    DeploymentSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
+    },
     DeploymentRuntimeFindingsChanged {
         revision: i64,
         findings: Vec<String>,
@@ -532,6 +537,11 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Result")]
         result: DeploymentResultActivitySnapshot,
     },
+    StackSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
+    },
     StackRuntimeFindingsChanged {
         revision: i64,
         findings: Vec<String>,
@@ -606,6 +616,11 @@ pub enum ActivityEventInfo {
         project_name: String,
         #[serde(rename = "ServiceNames", default)]
         service_names: Vec<String>,
+    },
+    SwarmServiceSecurityOverridesChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+        reason: String,
     },
     SwarmServiceRuntimeFindingsChanged {
         revision: i64,
@@ -1568,6 +1583,9 @@ impl ActivityEventInfo {
             Self::BackupPolicyRenamed { .. } => ActivityEventType::BackupPolicyRenamed,
             Self::BackupPolicyUpdated { .. } => ActivityEventType::BackupPolicyUpdated,
             Self::RegistryDeleted { .. } => ActivityEventType::RegistryDeleted,
+            Self::DeploymentSecurityOverridesChanged { .. } => {
+                ActivityEventType::DeploymentSecurityOverridesChanged
+            }
             Self::DeploymentRuntimeFindingsChanged { .. } => {
                 ActivityEventType::DeploymentRuntimeFindingsChanged
             }
@@ -1590,6 +1608,9 @@ impl ActivityEventInfo {
             Self::StackOperationRejected { .. } => ActivityEventType::StackOperationRejected,
             Self::StackDegraded { .. } => ActivityEventType::StackDegraded,
             Self::DeploymentApplied { .. } => ActivityEventType::DeploymentApplied,
+            Self::StackSecurityOverridesChanged { .. } => {
+                ActivityEventType::StackSecurityOverridesChanged
+            }
             Self::StackRuntimeFindingsChanged { .. } => {
                 ActivityEventType::StackRuntimeFindingsChanged
             }
@@ -1606,6 +1627,9 @@ impl ActivityEventInfo {
             Self::StackImported { .. } => ActivityEventType::StackImported,
             Self::StackDriftDetected { .. } => ActivityEventType::StackDriftDetected,
             Self::StackDriftResolved { .. } => ActivityEventType::StackDriftResolved,
+            Self::SwarmServiceSecurityOverridesChanged { .. } => {
+                ActivityEventType::SwarmServiceSecurityOverridesChanged
+            }
             Self::SwarmServiceRuntimeFindingsChanged { .. } => {
                 ActivityEventType::SwarmServiceRuntimeFindingsChanged
             }

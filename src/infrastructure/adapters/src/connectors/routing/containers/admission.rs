@@ -11,19 +11,12 @@ impl ContainerRuntimeRouter {
         targets: &[ContainerTarget],
         action: ContainerAction,
         cancel: &CancellationToken,
-    ) -> Result<
-        (
-            Vec<ContainerPolicyFindings>,
-            std::collections::HashMap<uuid::Uuid, i64>,
-        ),
-        ContainerBatchError,
-    > {
+    ) -> Result<Vec<ContainerPolicyFindings>, ContainerBatchError> {
         let before_dispatch = |reason| ContainerBatchError::BeforeDispatch {
             target_id: None,
             reason,
         };
         let mut revisions = std::collections::BTreeMap::new();
-        let mut deadlines = std::collections::HashMap::new();
         let mut report = Vec::new();
         for ((platform, _), members) in groups(targets) {
             let evaluated_at = chrono::Utc::now();
@@ -43,10 +36,7 @@ impl ContainerRuntimeRouter {
             let ids = members.iter().map(|member| member.id).collect::<Vec<_>>();
             let mut contexts =
                 crate::persistence::postgres::platforms::security::container_policy_contexts(
-                    &self.pool,
-                    platform,
-                    actor.value(),
-                    &ids,
+                    &self.pool, platform, &ids,
                 )
                 .await
                 .map_err(|_| {
@@ -56,13 +46,11 @@ impl ContainerRuntimeRouter {
                         false,
                     ))
                 })?;
-            let mut admission = WorkloadAdmission {
+            let admission = WorkloadAdmission {
                 workload_kind: None,
                 stack_storage: None,
                 worker_volumes: Vec::new(),
-                policy: stored.policy,
-                allowances: Vec::new(),
-                review_key: None,
+                policy: stored.policy.clone(),
                 storage:
                     crate::persistence::postgres::platforms::security::workload_storage_access(
                         &self.pool,
@@ -87,20 +75,32 @@ impl ContainerRuntimeRouter {
             let policies = members
                 .iter()
                 .map(|target| {
-                    let context = contexts.remove(&target.id).unwrap_or_default();
-                    admission.workload_kind = context.owner;
-                    admission.allowances = context.allowances;
-                    (target.docker_id.clone(), admission.clone())
+                    let unavailable = || {
+                        before_dispatch(RuntimeCapabilityError::new(
+                            RuntimeErrorKind::Unavailable,
+                            "Could not resolve container policy.",
+                            false,
+                        ))
+                    };
+                    let context = contexts.remove(&target.id).ok_or_else(unavailable)?;
+                    Ok((
+                        target.docker_id.clone(),
+                        WorkloadAdmission {
+                            workload_kind: context.owner,
+                            policy: context
+                                .settings
+                                .resolve(&stored.policy)
+                                .map_err(|_| unavailable())?,
+                            ..admission.clone()
+                        },
+                    ))
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, ContainerBatchError>>()?;
             let decisions = runtime
                 .check_container_batch(&policies, cancel)
                 .await
                 .map_err(before_dispatch)?;
             for (target, decision) in members.into_iter().zip(decisions) {
-                if let Some(deadline) = decision.grant_deadline_ms {
-                    deadlines.insert(target.id, deadline);
-                }
                 let findings = decision.findings;
                 for finding in &findings {
                     tracing::warn!(platform_id=%platform,container_id=%target.id,policy_revision=stored.revision,%finding,"Platform protection finding");
@@ -171,7 +171,7 @@ impl ContainerRuntimeRouter {
         .await
         .map_err(before_dispatch)?;
         report.retain(|entry| !entry.violations.is_empty());
-        Ok((report, deadlines))
+        Ok(report)
     }
 }
 impl Runtime<'_> {

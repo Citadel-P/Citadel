@@ -8,6 +8,9 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackCaller {
     Principal(citadel_primitives::ActorId),
+    /// A human principal with licensed access to delegated Platform security.
+    /// The repository checks the grant on the source Platform inside the move.
+    SecurityDelegate(citadel_primitives::ActorId),
     Action {
         actor: citadel_primitives::ActorId,
         run: Uuid,
@@ -24,6 +27,7 @@ impl StackCaller {
         match self {
             Self::Principal(actor)
             | Self::InteractiveAdministrator(actor)
+            | Self::SecurityDelegate(actor)
             | Self::Action { actor, .. } => actor,
         }
     }

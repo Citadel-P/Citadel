@@ -630,10 +630,7 @@ impl IdentityService {
             .store
             .resource_permission(principal.actor_id, ResourceType::Platform, platform)
             .await?
-            .is_some_and(|grant| {
-                grant.level.grants(PermissionLevel::Write)
-                    && grant.has_specific(SpecificPermission::ManagePlatformSecurity)
-            });
+            .is_some_and(|grant| grant.allows(crate::permissions::MANAGE_PLATFORM_SECURITY));
         if !granted {
             return Ok(false);
         }

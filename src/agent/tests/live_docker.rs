@@ -424,7 +424,6 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
         .apply_with_admission(sign(
             "7fb4c244-485a-4b80-9611-b29e456adf65",
             ApplyDeploymentRequest {
-                admission_deadline_ms: None,
                 no_new_privileges: false,
                 private_cgroup_namespace: false,
                 image_id: "redis:latest".into(),

@@ -225,7 +225,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
     );
     let updated = store
         .update(
-            actor,
+            actor.into(),
             true,
             created.id,
             current.row_version,
@@ -822,6 +822,21 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .await
         .unwrap();
     let resolved_commit = "a".repeat(40);
+    let first_source = StackReleaseSource {
+        source_type: StackSource::Git,
+        git_repository_id: Some(git_repository_id),
+        git_repository_name: Some("repository".to_owned()),
+        branch: Some("main".to_owned()),
+        requested_commit_sha: None,
+        resolved_commit_sha: resolved_commit.clone(),
+        compose_paths: vec!["compose.yml".to_owned()],
+        env_file_paths: Vec::new(),
+        git_repository_url: Some("https://example.test/repository.git".to_owned()),
+        working_directory: Some(".".to_owned()),
+        watch_paths: Some(Vec::new()),
+        compose_env_files_from_repo: Some(Vec::new()),
+        compose_digest: Some("sha256:git-fixture".to_owned()),
+    };
     store
         .complete_apply(
             actor,
@@ -831,21 +846,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 messages: Vec::new(),
             },
             &[],
-            Some(&StackReleaseSource {
-                source_type: StackSource::Git,
-                git_repository_id: Some(git_repository_id),
-                git_repository_name: Some("repository".to_owned()),
-                branch: Some("main".to_owned()),
-                requested_commit_sha: None,
-                resolved_commit_sha: resolved_commit.clone(),
-                compose_paths: vec!["compose.yml".to_owned()],
-                env_file_paths: Vec::new(),
-                git_repository_url: Some("https://example.test/repository.git".to_owned()),
-                working_directory: Some(".".to_owned()),
-                watch_paths: Some(Vec::new()),
-                compose_env_files_from_repo: Some(Vec::new()),
-                compose_digest: Some("sha256:git-fixture".to_owned()),
-            }),
+            Some(&first_source),
             None,
         )
         .await
@@ -870,6 +871,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .remote_commit_sha
             .is_none()
     );
+    verify_git_stack_override(&pool, &store, actor, &git_stack, &first_source).await;
     let git_delete = store
         .claim_delete(actor, true, &[git_stack.id])
         .await
@@ -902,6 +904,116 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+async fn verify_git_stack_override(
+    pool: &sqlx::PgPool,
+    stacks: &PostgresStackRepository,
+    actor: ActorId,
+    stack: &citadel_stacks::Stack,
+    first_source: &StackReleaseSource,
+) {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{Protection, scan::ScanStore};
+    let platform = stack.platform_id.unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    sqlx::query(
+        "INSERT INTO workloadsecurityoverrides(id,stackid,platformid,settings) VALUES($1,$1,$2,$3)",
+    )
+    .bind(stack.id)
+    .bind(platform)
+    .bind(json!({"protections":{"NonRoot":"On"}}))
+    .execute(pool)
+    .await
+    .unwrap();
+    let current = stacks.get_authorized(actor, true, stack.id).await.unwrap();
+    let mut definition = current.spec.clone().unwrap();
+    let StackSpec::Git { compose_paths, .. } = &mut definition else {
+        panic!("expected Git Stack")
+    };
+    compose_paths.push("worker.yml".into());
+    stacks
+        .update(
+            actor.into(),
+            true,
+            stack.id,
+            current.row_version,
+            &UpdateStack {
+                name: None,
+                platform_id: None,
+                description: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(current.row_version),
+            },
+            &definition,
+        )
+        .await
+        .unwrap();
+    let add_member = |name| {
+        sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,state,updated,composeservicename) VALUES(gen_random_uuid(),0,$1,'img',$1,$2,'[]',$3,'Running',0,$1)")
+        .bind(name).bind(platform).bind(stack.id).execute(pool)
+    };
+    add_member("web").await.unwrap();
+    for rollback in [false, true] {
+        let release = if rollback {
+            Some(stacks.releases(actor, true, stack.id).await.unwrap()[0].id)
+        } else {
+            None
+        };
+        let claim = stacks
+            .claim_apply(actor, true, stack.id, release, None)
+            .await
+            .unwrap();
+        let mut source = first_source.clone();
+        if rollback {
+            sqlx::query("DELETE FROM containers WHERE stackid=$1 AND composeservicename='worker'")
+                .bind(stack.id)
+                .execute(pool)
+                .await
+                .unwrap();
+        } else {
+            source.resolved_commit_sha = "b".repeat(40);
+            source.compose_paths.push("worker.yml".into());
+            add_member("worker").await.unwrap();
+        }
+        stacks
+            .complete_apply(
+                actor,
+                &claim,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                Some(&source),
+                None,
+            )
+            .await
+            .unwrap();
+        sqlx::query("UPDATE workloadsecuritychecks SET dueat=now() WHERE id=$1")
+            .bind(stack.id)
+            .execute(pool)
+            .await
+            .unwrap();
+        let check = security.claim(platform, stack.id).await.unwrap().unwrap();
+        assert!(check.policy.protections.contains(&Protection::NonRoot));
+        let members: Vec<_> = check
+            .targets
+            .iter()
+            .map(|t| t.service.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            if rollback {
+                vec!["web"]
+            } else {
+                vec!["web", "worker"]
+            }
+        );
+        security.finish(&check, "Complete").await.unwrap();
+    }
 }
 
 fn spec(image: &str, project_name: Option<&str>) -> StackSpec {
@@ -1149,7 +1261,7 @@ async fn failed_project_change_keeps_the_deployed_reservation() {
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     let result = store
         .update(
-            actor,
+            actor.into(),
             true,
             stack.id,
             current.row_version,
@@ -1243,7 +1355,7 @@ async fn stack_completion_records_findings_and_notices_separately() {
         status: StackReleaseStatus::Healthy,
         messages: vec![
             citadel_stacks::StackProgressItem::system(
-                citadel_platforms::security::LIMIT_EXCEPTION_NOTICE,
+                citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE,
             ),
             citadel_stacks::StackProgressItem::system("Pulling images."),
         ],
@@ -1267,7 +1379,7 @@ async fn stack_completion_records_findings_and_notices_separately() {
     );
     assert_eq!(
         info["Result"]["Notices"],
-        json!([citadel_platforms::security::LIMIT_EXCEPTION_NOTICE])
+        json!([citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE])
     );
 }
 
@@ -2129,7 +2241,7 @@ async fn grouped_drift_discards_successful_reply_from_replaced_edge_session() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
-async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
+async fn stack_checks_each_container_before_edge_restart() {
     use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
     use citadel_contracts::citadel::{
         containers::v1::{
@@ -2147,7 +2259,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
         .await
         .unwrap();
     let project = citadel_stacks::normalize_project_name(&stack.name, stack.id);
-    for id in ["needs-grant", "sibling"] {
+    for id in ["first-service", "sibling"] {
         sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stackid,stack,state,updated) VALUES($1,0,$2,'image',$2,$3,'[]',$4,$5,'Running',0)")
             .bind(Uuid::now_v7()).bind(id).bind(platform).bind(stack.id).bind(&project)
             .execute(&pool).await.unwrap();
@@ -2159,7 +2271,6 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
     let docker = DockerClient::new("/unused", Duration::from_secs(2)).unwrap();
     let runtime = StackRuntimeRouter::new(pool.clone(), docker, None).with_edge(edge);
     let cancel = CancellationToken::new();
-    let deadline = chrono::Utc::now().timestamp_millis() - 1;
     let operation = Uuid::now_v7();
     let claim = StackStateClaim {
         operation_id: Some(operation),
@@ -2208,7 +2319,6 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
                     .targets
                     .into_iter()
                     .map(|target| ContainerAdmissionDecision {
-                        grant_deadline_ms: (target.id == "needs-grant").then_some(deadline),
                         id: target.id,
                         ..Default::default()
                     })
@@ -2223,11 +2333,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
         };
         assert_eq!(command.kind, EdgeCommandKind::ContainerRestart as i32);
         let request = ContainerIds::decode(command.payload.as_slice()).unwrap();
-        assert_eq!(request.ids, ["needs-grant", "sibling"]);
-        assert_eq!(
-            request.grant_deadlines_ms,
-            [("needs-grant".into(), deadline)].into()
-        );
+        assert_eq!(request.ids, ["first-service", "sibling"]);
         session.complete(Uuid::parse_str(&envelope.command_id).unwrap(), true);
     };
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -2236,7 +2342,7 @@ async fn stack_sends_only_the_required_container_grant_deadline_to_edge() {
     .await
     .unwrap();
     let prepared = citadel_stacks::PreparedStackState {
-        ids: vec!["needs-grant".into(), "sibling".into()],
+        ids: vec!["first-service".into(), "sibling".into()],
         ..Default::default()
     };
     for code in ["failed_precondition", "aborted", "unavailable"] {
@@ -2335,6 +2441,9 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
                 move |axum::extract::Path((id, action)): axum::extract::Path<(String, String)>| {
                     let recorded = recorded.clone();
                     async move {
+                        if id == "missing" {
+                            return axum::http::StatusCode::NOT_FOUND;
+                        }
                         recorded.lock().unwrap().push((id, action));
                         tokio::time::sleep(Duration::from_millis(350)).await;
                         axum::http::StatusCode::NO_CONTENT
@@ -2367,10 +2476,7 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         )
         .await
         .unwrap();
-    prepared.ids.push("expired".into());
-    prepared
-        .grant_deadlines_ms
-        .insert("expired".into(), chrono::Utc::now().timestamp_millis() - 1);
+    prepared.ids.push("missing".into());
     let error = runtime
         .change_state(
             platform,
@@ -2381,9 +2487,7 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         )
         .await
         .unwrap_err();
-    assert!(
-        matches!(error, StackError::PartialState(message) if message.contains("1 of 2") && message.contains("expired"))
-    );
+    assert!(matches!(error, StackError::PartialState(message) if message.contains("1 of 2")));
     assert_eq!(
         *calls.lock().unwrap(),
         [
@@ -2392,4 +2496,274 @@ async fn local_stack_lifecycle_uses_its_budget_and_reports_partial_execution() {
         ]
     );
     daemon.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let original = stack.platform_id.unwrap();
+    let destination = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
+        .bind(destination).bind(destination.to_string()).bind(original).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO workloadsecurityoverrides(id,stackid,platformid,settings) VALUES($1,$1,$2,$3)",
+    )
+    .bind(stack.id)
+    .bind(original)
+    .bind(json!({"protections":{"NonRoot":"On"}}))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let editor = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(editor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(gen_random_uuid(),$1,4,$2,2,$5),(gen_random_uuid(),$1,1,$3,0,0),(gen_random_uuid(),$1,1,$4,0,0)")
+        .bind(editor.value()).bind(stack.id).bind(original).bind(destination)
+        .bind(citadel_primitives::SpecificPermission::Apply as i32).execute(&pool).await.unwrap();
+    let delegate = citadel_stacks::StackCaller::SecurityDelegate(editor);
+    let definition = spec("nginx:alpine", None);
+    let move_to = async |platform, caller, version| {
+        store
+            .update(
+                caller,
+                false,
+                stack.id,
+                version,
+                &UpdateStack {
+                    name: None,
+                    description: None,
+                    platform_id: Some(platform),
+                    stack_source: None,
+                    spec: None,
+                    drift_policy: None,
+                    row_version: Some(version),
+                },
+                &definition,
+            )
+            .await
+    };
+    let release = Uuid::now_v7();
+    sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid)
+        SELECT $1,$2,$3,'Healthy','v0',spec,now(),$4 FROM stackreleases WHERE stackid=$2")
+        .bind(release).bind(stack.id).bind(destination).bind(actor.value()).execute(&pool).await.unwrap();
+    let rollback = || {
+        store.claim_apply_versioned(
+            editor,
+            false,
+            stack.id,
+            Some(release),
+            None,
+            citadel_stacks::StackApplyOptions {
+                caller: Some(delegate),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(matches!(
+        move_to(destination, delegate, stack.row_version).await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    assert!(matches!(
+        rollback().await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    sqlx::query("UPDATE resourceaccesses SET permissionlevel=2,specificpermissions=$3 WHERE actorid=$1 AND resourceid=$2")
+        .bind(editor.value()).bind(original).bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
+        .execute(&pool).await.unwrap();
+    // A grant without licensed delegation still cannot clear the override.
+    assert!(matches!(
+        move_to(destination, editor.into(), stack.row_version).await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    let applying = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO deployments(id,name,platformid,spec,status,controlstate,createdbyactorid)
+        VALUES($1,$2,$3,'{}','Applying','Processing',$4)",
+    )
+    .bind(applying)
+    .bind(applying.to_string())
+    .bind(original)
+    .bind(actor.value())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        move_to(destination, delegate, stack.row_version).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert!(matches!(
+        rollback().await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(
+        (current.platform_id, current.row_version),
+        (Some(original), stack.row_version)
+    );
+    let before: (i64,serde_json::Value,i64) = sqlx::query_as("SELECT policyrevision,settings,
+        (SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='StackSecurityOverridesChanged')
+        FROM platforms JOIN workloadsecurityoverrides o ON o.platformid=platforms.id WHERE o.stackid=$1")
+        .bind(stack.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(before, (0, json!({"protections":{"NonRoot":"On"}}), 0));
+    sqlx::query("UPDATE deployments SET controlstate='Idle',status='Healthy' WHERE id=$1")
+        .bind(applying)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Only the first move resets settings. The return move needs Stack access alone.
+    for (platform, caller) in [(destination, delegate), (original, editor.into())] {
+        let current = store.get_authorized(actor, true, stack.id).await.unwrap();
+        move_to(platform, caller, current.row_version)
+            .await
+            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM workloadsecurityoverrides WHERE id=$1")
+                .bind(stack.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+    let reasons:Vec<String>=sqlx::query_scalar("SELECT info::jsonb->>'reason' FROM activityevents WHERE resourceid=$1 AND eventtype='StackSecurityOverridesChanged'").bind(stack.id).fetch_all(&pool).await.unwrap();
+    assert_eq!(reasons, [format!("Moved to Platform {destination}.")]);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn bulk_state_locks_platforms_in_id_order_before_stacks() {
+    let (pool, store, actor, first) = concurrency_fixture().await;
+    let (_, _, _, second) = concurrency_fixture().await;
+    let mut ids = [first.id, second.id];
+    ids.sort_unstable();
+    let mut platforms = [first.platform_id.unwrap(), second.platform_id.unwrap()];
+    platforms.sort_unstable();
+    let [low, high] = platforms;
+    // The first Stack by ID belongs to the last Platform by ID.
+    sqlx::query("UPDATE stackreleases SET platformid=CASE WHEN stackid=$1 THEN $2 ELSE $3 END WHERE stackid=ANY($4)")
+        .bind(ids[0]).bind(high).bind(low).bind(ids.as_slice()).execute(&pool).await.unwrap();
+
+    let mut moving = pool.begin().await.unwrap();
+    let pid: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
+            .bind(low)
+            .fetch_one(&mut *moving)
+            .await
+            .unwrap();
+    let finish_move = async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                .bind(pid).fetch_one(&pool).await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("bulk Start should wait on the first Platform");
+        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE NOWAIT")
+            .bind(high)
+            .execute(&mut *moving)
+            .await
+            .expect("the move must be able to lock the second Platform");
+        sqlx::query("SELECT id FROM stacks WHERE id=ANY($1) FOR NO KEY UPDATE NOWAIT")
+            .bind(ids.as_slice())
+            .execute(&mut *moving)
+            .await
+            .expect("bulk Start must not hold any Stack yet");
+        moving.commit().await.unwrap();
+    };
+    let start = store.claim_state(actor, true, &ids, citadel_stacks::StackAction::Start);
+    let ((), claims) = tokio::join!(finish_move, start);
+    let claims = claims.unwrap();
+    assert_eq!(claims.len(), 2);
+    assert_eq!(claims[0].platform_id, high);
+    assert_eq!(claims[1].platform_id, low);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn platform_security_writers_allow_an_edit_to_finish_its_foreign_key_check() {
+    use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
+    use citadel_platforms::security::{
+        PlatformSecurityRepository, Protection, RuleOverride, WorkloadOverrides, WorkloadTarget,
+    };
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    let destination = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
+        .bind(destination).bind(destination.to_string()).bind(platform).execute(&pool).await.unwrap();
+    let deployment = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid) VALUES($1,$2,$3,'{}','Healthy',$4)")
+        .bind(deployment).bind(deployment.to_string()).bind(platform).bind(actor.value()).execute(&pool).await.unwrap();
+
+    let finish_edit = async |mut edit: sqlx::Transaction<'_, sqlx::Postgres>| {
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *edit)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                .bind(pid).fetch_one(&pool).await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("writer should be waiting for the workload row");
+        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR KEY SHARE NOWAIT")
+            .bind(platform)
+            .execute(&mut *edit)
+            .await
+            .expect("activity and configuration foreign keys must remain available");
+        edit.commit().await.unwrap();
+    };
+
+    let mut edit = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM deployments WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(deployment)
+        .execute(&mut *edit)
+        .await
+        .unwrap();
+    let security = PostgresPlatformSecurity(pool.clone());
+    let write = security.replace_overrides(
+        WorkloadTarget {
+            platform,
+            kind: citadel_primitives::ResourceType::Deployment,
+            id: deployment,
+        },
+        actor.value(),
+        0,
+        WorkloadOverrides {
+            protections: [(Protection::NonRoot, RuleOverride::On)].into(),
+            ..Default::default()
+        },
+        String::new(),
+        true,
+    );
+    let ((), result) = tokio::join!(finish_edit(edit), write);
+    assert!(result.unwrap());
+
+    let mut edit = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM stacks WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(stack.id)
+        .execute(&mut *edit)
+        .await
+        .unwrap();
+    let patch = UpdateStack {
+        platform_id: Some(destination),
+        name: None,
+        description: None,
+        stack_source: None,
+        spec: None,
+        drift_policy: None,
+        row_version: Some(stack.row_version),
+    };
+    let write = store.update(
+        actor.into(),
+        true,
+        stack.id,
+        stack.row_version,
+        &patch,
+        stack.spec.as_ref().unwrap(),
+    );
+    let ((), result) = tokio::join!(finish_edit(edit), write);
+    assert_eq!(result.unwrap().platform_id, Some(destination));
 }

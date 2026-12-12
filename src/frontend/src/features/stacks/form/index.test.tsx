@@ -13,7 +13,7 @@ import {
   StackSource,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { StackFormComponents } from '.';
 
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
@@ -235,6 +235,32 @@ describe('Stack subheader', () => {
     expect(screen.queryByText('Docker rejected the stack update')).not.toBeInTheDocument();
   });
 
+  it('summarizes the runtime check separately from the last operation and expands its findings', () => {
+    const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    const findings = ['counter — Set a memory limit.', 'redis — Enable no-new-privileges.'];
+    renderCitadel(
+      <SubHeader
+        resource={{
+          ...stack(PlatformType.Docker),
+          status: StackReleaseStatus.Healthy,
+          latestActivityView: {
+            ...failedApply,
+            eventType: ActivityEventType.StackRuntimeFindingsChanged,
+            status: ActivityStatus.Warning,
+            info: { $type: 'StackRuntimeFindingsChanged', revision: 8, findings, truncated: false },
+          },
+        }}
+      />,
+    );
+    expect(screen.queryByText('Last operation warning')).not.toBeInTheDocument();
+    expect(screen.getByText('Runtime security check')).toBeVisible();
+    const summary = screen.getByText(/2 policy findings/);
+    fireEvent.click(summary);
+    for (const message of findings) expect(screen.getByText(message)).toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByText(findings[0])).not.toBeVisible();
+  });
+
   it('keeps policy findings in the last-operation warning', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
     renderCitadel(
@@ -251,7 +277,7 @@ describe('Stack subheader', () => {
               result: {
                 message: 'Stack deployment completed.',
                 warnings: ['web — Set a memory ceiling.'],
-                notices: ['An approved workload exception was used.'],
+                notices: ['Citadel will leave no-new-privileges unchanged.'],
               },
             },
           },
@@ -261,7 +287,7 @@ describe('Stack subheader', () => {
     expect(screen.getByText('Last operation warning')).toBeVisible();
     const detail = screen.getByText(/Stack deployment completed\./);
     expect(detail).toHaveTextContent('web — Set a memory ceiling.');
-    expect(detail).not.toHaveTextContent('An approved workload exception was used.');
+    expect(detail).not.toHaveTextContent('Citadel will leave no-new-privileges unchanged.');
   });
 
   it.each(['StackDegraded', 'StackDriftDetected'] as const)('clears a %s warning when runtime recovers', (type) => {

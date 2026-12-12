@@ -307,67 +307,6 @@ pub(super) async fn check(
     Ok(())
 }
 
-/// A placeholder in an unrelated service can make Compose reject its entire
-/// unexpanded model. Recover only literal review fields from flat definitions.
-/// Includes and inheritance require Compose's own unexpanded render.
-pub(super) async fn literal_review_fields(files: &[PathBuf]) -> Option<serde_json::Value> {
-    use serde_json::{Value as Json, json};
-    let mut result = json!({"services": {}});
-    let mut ambiguous = HashSet::new();
-    let mut budget = 12 * 1024 * 1024;
-    for file in files {
-        let input = environment::read_source(file, budget).await.ok()?;
-        budget -= input.len();
-        let mut yaml: Value = serde_yaml_ng::from_slice(&input).ok()?;
-        yaml.apply_merge().ok()?;
-        if yaml.get("include").is_some() {
-            return None;
-        }
-        for (name, service) in yaml["services"].as_mapping().into_iter().flatten() {
-            let name = name.as_str()?;
-            if service.get("extends").is_some() {
-                ambiguous.insert(name.to_owned());
-            }
-            for field in ["image", "network_mode", "devices", "volumes"] {
-                let Some(raw) = service.get(field) else {
-                    continue;
-                };
-                if !result["services"][name][field].is_null() {
-                    ambiguous.insert(name.to_owned());
-                }
-                let mut value = serde_json::to_value(raw).ok()?;
-                // A missing or interpolated mount option must never become literal evidence.
-                if value.to_string().contains('$') {
-                    value = Json::String("$".into());
-                }
-                if field == "volumes"
-                    && let Some(mounts) = value.as_array_mut()
-                {
-                    for mount in mounts.iter_mut() {
-                        if let Some(short) = mount.as_str() {
-                            let parts = short.split(':').collect::<Vec<_>>();
-                            *mount = match parts.as_slice() {
-                                [src, dst] | [src, dst, "rw"] if src.starts_with('/') => {
-                                    json!({"type":"bind", "source":src, "target":dst})
-                                }
-                                [src, dst, "ro"] if src.starts_with('/') => {
-                                    json!({"type":"bind", "source":src, "target":dst, "read_only":true})
-                                }
-                                _ => Json::Null,
-                            };
-                        }
-                    }
-                }
-                result["services"][name][field] = value;
-            }
-        }
-    }
-    for name in ambiguous {
-        result["services"].as_object_mut()?.remove(&name);
-    }
-    Some(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

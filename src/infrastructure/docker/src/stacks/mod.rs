@@ -40,11 +40,7 @@ pub struct LocalStackApply {
 }
 
 impl LocalStackApply {
-    fn check_admission_deadlines(
-        &self,
-        valid_until: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> Result<(), StackError> {
-        // Grant writes serialize with the release claim, but deadlines advance on the daemon clock.
+    fn check_worker_evidence(&self) -> Result<(), StackError> {
         let now = chrono::Utc::now();
         if self.admission.worker_volumes.iter().any(|evidence| {
             evidence.checked_at > now || now - evidence.checked_at > chrono::Duration::minutes(2)
@@ -53,9 +49,6 @@ impl LocalStackApply {
                 "Swarm worker storage verification expired. Retry to recheck the owning node."
                     .into(),
             ));
-        }
-        if valid_until.is_some_and(|end| end <= now) {
-            return Err(StackError::Validation("A workload exception expired during Apply. Review the current policy and retry the release.".into()));
         }
         Ok(())
     }
@@ -261,13 +254,11 @@ impl LocalStackApply {
                 .map_err(runtime_io)?;
                 labels_override = Some(path);
             }
-            let mut compose_deadline = None;
             if !swarm || convert_compose_to_swarm {
                 let config = compose_config(labels_override.as_deref());
                 let findings = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerCompose,
-                    &source_paths,
                     ownership.as_ref(),
                     config,
                     &working_directory,
@@ -275,7 +266,6 @@ impl LocalStackApply {
                     cancellation,
                 )
                 .await?;
-                compose_deadline = findings.valid_until;
                 if let Some(rejected) =
                     report_assessment(findings, &self.admission, &mut messages, progress).await
                 {
@@ -297,7 +287,6 @@ impl LocalStackApply {
                 let findings = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerSwarm,
-                    &source_paths,
                     ownership.as_ref(),
                     config,
                     &working_directory,
@@ -305,7 +294,6 @@ impl LocalStackApply {
                     cancellation,
                 )
                 .await?;
-                let swarm_deadline = findings.valid_until;
                 if let Some(rejected) =
                     report_assessment(findings, &self.admission, &mut messages, progress).await
                 {
@@ -328,8 +316,7 @@ impl LocalStackApply {
                         &["down"],
                     );
                     prepend_docker_config(&mut down, docker_config.as_deref());
-                    self.check_admission_deadlines(compose_deadline)?;
-                    self.check_admission_deadlines(swarm_deadline)?;
+                    self.check_worker_evidence()?;
                     let stopped = run_process(
                         &self.docker,
                         &down,
@@ -342,7 +329,7 @@ impl LocalStackApply {
                     let failed = stopped.status != StackReleaseStatus::Healthy;
                     append_messages_bounded(&mut messages, stopped.messages);
                     if failed {
-                        self.check_admission_deadlines(compose_deadline)?;
+                        self.check_worker_evidence()?;
                         let restored = run_process(
                             &self.docker,
                             &restore,
@@ -359,7 +346,7 @@ impl LocalStackApply {
                         });
                     }
                 }
-                self.check_admission_deadlines(swarm_deadline)?;
+                self.check_worker_evidence()?;
                 let mut args = vec![
                     "stack".to_owned(),
                     "deploy".to_owned(),
@@ -396,7 +383,6 @@ impl LocalStackApply {
                         let item = StackProgressItem {
                             service: None,
                             policy_rule: None,
-                            host_request: None,
                             event_type: StackApplyEventType::StdErr,
                             message: Some("Swarm deployment timed out after 5 minutes.".into()),
                             exit_code: None,
@@ -421,7 +407,7 @@ impl LocalStackApply {
                             ))
                             .await;
                     }
-                    self.check_admission_deadlines(compose_deadline)?;
+                    self.check_worker_evidence()?;
                     let restored = run_process(
                         &self.docker,
                         &restore,
@@ -450,7 +436,7 @@ impl LocalStackApply {
                     );
                     let mut remove = remove;
                     prepend_docker_config(&mut remove, docker_config.as_deref());
-                    self.check_admission_deadlines(compose_deadline)?;
+                    self.check_worker_evidence()?;
                     let remove_result = run_process(
                         &self.docker,
                         &remove,
@@ -489,7 +475,7 @@ impl LocalStackApply {
                     up.extend(self.service_names.iter().cloned());
                 }
                 prepend_docker_config(&mut up, docker_config.as_deref());
-                self.check_admission_deadlines(compose_deadline)?;
+                self.check_worker_evidence()?;
                 let mut result = run_process(
                     &self.docker,
                     &up,
@@ -672,7 +658,6 @@ pub(crate) async fn run_stack_commands(
         let item = StackProgressItem {
             service: None,
             policy_rule: None,
-            host_request: None,
             event_type: StackApplyEventType::StdErr,
             message: Some(format!("Command path '{}' does not exist.", command.path)),
             exit_code: None,
@@ -731,19 +716,12 @@ async fn report_assessment(
     let findings = assessment.findings;
     if assessment.truncated {
         let notice = StackProgressItem::system(
-            "This check exceeded the reporting limit. Up to 64 policy findings and 64 host-access requests are shown.",
+            "This check exceeded the reporting limit. Up to 64 policy findings are shown.",
         );
         if let Some(progress) = progress {
             progress.send(notice.clone()).await;
         }
         messages.push(notice);
-    }
-    if assessment.used_exception && findings.is_empty() {
-        let item = StackProgressItem::system(citadel_platforms::security::LIMIT_EXCEPTION_NOTICE);
-        if let Some(progress) = progress {
-            progress.send(item.clone()).await;
-        }
-        messages.push(item);
     }
     let denial = findings
         .first()
@@ -756,18 +734,6 @@ async fn report_assessment(
     } else {
         findings.into_iter().map(Some).collect()
     };
-    for request in assessment.requests.into_iter().take(64) {
-        messages.push(StackProgressItem {
-            service: None,
-            policy_rule: None,
-            host_request: Some(request),
-            event_type: StackApplyEventType::PolicyFinding,
-            message: None,
-            exit_code: None,
-            stack_status: None,
-            severity: None,
-        });
-    }
     for finding in items {
         let message = finding
             .as_ref()
@@ -776,7 +742,6 @@ async fn report_assessment(
         let item = StackProgressItem {
             service,
             policy_rule,
-            host_request: None,
             event_type: StackApplyEventType::PolicyFinding,
             severity: message.as_ref().map(|_| "warning".to_string()),
             message,
@@ -919,7 +884,6 @@ pub(crate) async fn collect_process(
     let completed = StackProgressItem {
         service: None,
         policy_rule: None,
-        host_request: None,
         event_type: StackApplyEventType::CommandCompleted,
         message: None,
         exit_code: status.code(),
@@ -994,7 +958,6 @@ pub(crate) async fn emit_process_line(
     let item = StackProgressItem {
         service: None,
         policy_rule: None,
-        host_request: None,
         event_type,
         message: Some(line.into_owned()),
         exit_code: None,

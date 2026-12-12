@@ -16,7 +16,7 @@ message ApplyDeploymentRequest {
     string Name = 2;
     DeploymentSpec spec = 3;
     bool no_new_privileges = 4;
-    optional int64 admission_deadline_ms = 5;
+    reserved 5;
     bool private_cgroup_namespace = 6;
 }
 

@@ -4,6 +4,7 @@ use citadel_platforms::security::PolicyError;
 
 fn error(e: PolicyError) -> ApiError {
     match e {
+        PolicyError::TeamRequired => ApiError::LicenseRequired("custom-access-control"),
         PolicyError::NotFound => ApiError::NotFound,
         PolicyError::Conflict | PolicyError::ApplyingWorkload => ApiError::Conflict(e.to_string()),
         PolicyError::Invalid(reason) => ApiError::Validation(reason.into()),
@@ -71,7 +72,7 @@ pub(super) async fn set_policy(
 
 #[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}",operation_id="getWorkloadProtections",summary="Get workload protections",tag="Platforms",
     params(("id"=Uuid,Path),("kind"=String,Path,description="Deployment, Stack or SwarmService"),("resourceId"=Uuid,Path)),
-    responses((status=200,description="Policy inherited by the authorized workload",body=InheritedProtections),crate::openapi::errors::ResourceErrors),
+    responses((status=200,description="Effective policy for the authorized workload",body=InheritedProtections),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
 pub(super) async fn workload_policy(
     State(state): State<PlatformsHttpState>,
@@ -87,7 +88,7 @@ pub(super) async fn workload_policy(
             .await
             .map_err(|e| crate::api::error::HttpError::from_parts(e, &headers))?;
     }
-    let policy = api_result(
+    let (stored, overrides) = api_result(
         state
             .security
             .workload_policy(platform, kind, id)
@@ -95,20 +96,13 @@ pub(super) async fn workload_policy(
             .map_err(error),
         &headers,
     )?;
-    let target = WorkloadTarget { platform, kind, id };
-    let exceptions = api_result(
-        state
-            .security
-            .limit_exceptions(target, actor.actor_id.value(), false)
-            .await
-            .map_err(error),
-        &headers,
-    )?;
+    let policy = api_result(overrides.resolve(&stored.policy).map_err(error), &headers)?;
     Ok(no_store(
         Json(InheritedProtections {
-            exceptions: exceptions.into_iter().map(Into::into).collect(),
-            policy: policy.policy,
-            revision: policy.revision,
+            overrides,
+            platform: stored.policy,
+            policy,
+            revision: stored.revision,
         })
         .into_response(),
     ))
@@ -216,9 +210,9 @@ pub(super) async fn host_updates(
     ))
 }
 
-pub(super) mod exceptions;
+pub(super) mod overrides;
 use citadel_platforms::security::WorkloadTarget;
-use exceptions::workload_kind;
+use overrides::workload_kind;
 
 #[utoipa::path(post,path="/api/v1/platforms/{id}/security/scan",operation_id="scanPlatformWorkloads",summary="Request a managed workload security check",tag="Platforms",
     params(("id"=Uuid,Path)),responses((status=202,description="Runtime check queued"),crate::openapi::errors::ResourceErrors),

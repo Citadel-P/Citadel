@@ -153,7 +153,7 @@ export function NetworkDetailsBody({
               <li key={`${entry.workloadKind}:${entry.workloadId}:${entry.reference}`} className="space-y-1 py-3">
                 <WorkloadLink entry={entry} />
                 <p className="text-xs text-muted-foreground">
-                  {entry.workloadKind} · {entry.reference}
+                  {entry.workloadKind} · {entry.reference ?? 'Matching project label'}
                 </p>
               </li>
             ))}

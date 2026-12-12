@@ -1,7 +1,8 @@
 use super::*;
 use citadel_platforms::{
-    CreateRuntimeNetwork, CreateRuntimeVolume, CreatedRuntimeNetwork, NetworkMutationPort,
-    NetworkObservationPort, RuntimeCapabilityError, RuntimeErrorKind, VolumeMutationPort,
+    CreateRuntimeNetwork, CreateRuntimeVolume, CreatedRuntimeNetwork, NetworkInventoryPort,
+    NetworkMutationPort, NetworkObservationPort, RuntimeCapabilityError, RuntimeErrorKind,
+    VolumeMutationPort,
     resource_mutations::{self, NetworkDeletionError},
 };
 use futures_util::future::BoxFuture;
@@ -12,6 +13,15 @@ struct Runtime {
     inspected: std::sync::Mutex<Vec<String>>,
     deleted: std::sync::Mutex<Vec<String>>,
     protected: Option<RuntimeNetworkSummary>,
+    inventory: Vec<RuntimeNetworkSummary>,
+}
+impl NetworkInventoryPort for Runtime {
+    fn list_networks<'a>(
+        &'a self,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<RuntimeNetworkSummary>, RuntimeCapabilityError>> {
+        Box::pin(async move { Ok(self.inventory.clone()) })
+    }
 }
 impl NetworkObservationPort for Runtime {
     fn inspect_network<'a>(
@@ -25,6 +35,7 @@ impl NetworkObservationPort for Runtime {
                 self.protected.clone().unwrap()
             } else {
                 RuntimeNetworkSummary {
+                    id: id.into(),
                     name: id.into(),
                     scope: "local".into(),
                     ..Default::default()
@@ -101,6 +112,12 @@ async fn resource_deletion_preflights_networks_and_reports_only_confirmed_remova
             false,
             "local",
         ),
+        (
+            BTreeMap::from([("com.citadel.system-role".into(), "core".into())]),
+            0,
+            false,
+            "local",
+        ),
         (BTreeMap::new(), 1, false, "local"),
         (
             BTreeMap::from([("com.docker.stack.namespace".into(), "app".into())]),
@@ -120,6 +137,7 @@ async fn resource_deletion_preflights_networks_and_reports_only_confirmed_remova
     ] {
         let runtime = Runtime {
             protected: Some(RuntimeNetworkSummary {
+                id: "protected".into(),
                 name: "protected".into(),
                 labels,
                 container_count: count,
@@ -148,6 +166,49 @@ async fn resource_deletion_preflights_networks_and_reports_only_confirmed_remova
             runtime.deleted.lock().unwrap().is_empty(),
             "full preflight must precede deletion"
         );
+    }
+    // Docker Inspect omits stopped containers. Check the same network ID
+    // against inventory before removing anything in the batch.
+    let compose = RuntimeNetworkSummary {
+        id: "original".into(),
+        name: "counter_default".into(),
+        scope: "local".into(),
+        labels: BTreeMap::from([
+            ("com.docker.compose.project".into(), "counter".into()),
+            ("com.docker.compose.network".into(), "default".into()),
+        ]),
+        ..Default::default()
+    };
+    for (id, count, allowed) in [
+        ("original", 1, false),
+        ("replacement", 0, false),
+        ("original", 0, true),
+    ] {
+        let runtime = Runtime {
+            protected: Some(compose.clone()),
+            inventory: vec![RuntimeNetworkSummary {
+                id: id.into(),
+                container_count: count,
+                ..compose.clone()
+            }],
+            ..Default::default()
+        };
+        let result = resource_mutations::delete_networks(
+            reads,
+            &runtime,
+            f.platform_id,
+            false,
+            &["first".into(), "protected".into()],
+            &cancel,
+            |_| {},
+        )
+        .await;
+        assert_eq!(result.is_ok(), allowed);
+        if allowed {
+            assert_eq!(*runtime.deleted.lock().unwrap(), ["first", "original"]);
+        } else {
+            assert!(runtime.deleted.lock().unwrap().is_empty());
+        }
     }
     let ids = vec![
         "first".into(),

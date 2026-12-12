@@ -394,6 +394,44 @@ function MessageAlerts({
   );
 }
 
+function FindingsList({ findings, truncated }: { findings: string[]; truncated?: boolean }) {
+  return (
+    <>
+      <ul className="mt-1 list-disc space-y-1.5 pl-4 break-words marker:text-status-warning">
+        {findings.map((finding, index) => (
+          <li key={index} className="whitespace-pre-wrap">
+            {finding}
+          </li>
+        ))}
+      </ul>
+      {truncated && <p className="mt-2">Additional findings were omitted.</p>}
+    </>
+  );
+}
+
+function FindingsAlert({
+  findings = [],
+  runtime = false,
+  truncated = false,
+}: {
+  findings?: string[];
+  runtime?: boolean;
+  truncated?: boolean;
+}) {
+  if (!findings.length && !truncated) return null;
+  const label = runtime ? 'Runtime' : 'Policy';
+  const count = findings.length;
+  return (
+    <AlertMessage
+      type="warning"
+      title={`${label} ${count === 1 && !truncated ? 'finding' : 'findings'} · ${count}${truncated ? '+' : ''}`}
+      className="my-1"
+      defaultExpanded>
+      <FindingsList findings={findings} truncated={truncated} />
+    </AlertMessage>
+  );
+}
+
 function StackResultAlerts({
   result,
   activity,
@@ -411,7 +449,7 @@ function StackResultAlerts({
           <span className="whitespace-pre-wrap break-words">{result.message}</span>
         </AlertMessage>
       )}
-      <MessageAlerts type="warning" title="Policy finding" messages={result.warnings} />
+      <FindingsAlert findings={result.warnings} />
       <MessageAlerts type="info" title="Notice" messages={result.notices} />
     </div>
   );
@@ -422,7 +460,25 @@ function renderPolicyEvaluation(info: InfoOf<'DeploymentPolicyEvaluated' | 'Stac
     <div className="flex flex-col gap-3">
       <RequestedCommand command={info.action} />
       {info.outcome && <InlineDetail label="Outcome" value={info.outcome} />}
-      <MessageAlerts type="warning" title="Policy finding" messages={info.findings} />
+      <FindingsAlert findings={info.findings} />
+    </div>
+  );
+}
+
+function renderRuntimeFindings(
+  info: InfoOf<
+    'DeploymentRuntimeFindingsChanged' | 'StackRuntimeFindingsChanged' | 'SwarmServiceRuntimeFindingsChanged'
+  >,
+) {
+  return (
+    <div className="flex flex-col gap-3">
+      <InlineDetail label="Policy revision" value={info.revision} />
+      <FindingsAlert findings={info.findings} truncated={info.truncated} runtime />
+      {!info.findings.length && !info.truncated && (
+        <AlertMessage type="success" defaultExpanded>
+          The runtime check found no policy violations.
+        </AlertMessage>
+      )}
     </div>
   );
 }
@@ -450,6 +506,15 @@ function renderSwarmServiceCompleted(
       {info.$type !== 'SwarmServiceScaled' && info.warnings.length === 0 && !info.notices?.length && (
         <p className="text-sm text-muted-foreground">Completed without warnings.</p>
       )}
+    </div>
+  );
+}
+
+function overrideChanges(info: Pick<InfoOf<'DeploymentSecurityOverridesChanged'>, 'reason' | 'previous' | 'current'>) {
+  return (
+    <div className="space-y-3">
+      {info.reason && <InlineDetail label="Reason" value={info.reason} />}
+      <MonacoDiff original={info.previous} modified={info.current} format="yaml" title="Workload override changes" />
     </div>
   );
 }
@@ -566,6 +631,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   DeploymentPolicyEvaluated: renderPolicyEvaluation,
   StackPolicyEvaluated: renderPolicyEvaluation,
+  DeploymentRuntimeFindingsChanged: renderRuntimeFindings,
+  StackRuntimeFindingsChanged: renderRuntimeFindings,
+  SwarmServiceRuntimeFindingsChanged: renderRuntimeFindings,
   DeploymentOperationRejected: renderOperationRejected,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
@@ -873,6 +941,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Initial configuration" />
   ),
 
+  DeploymentSecurityOverridesChanged: overrideChanges,
+  StackSecurityOverridesChanged: overrideChanges,
+  SwarmServiceSecurityOverridesChanged: overrideChanges,
   PlatformProtectionsChanged: (info) => (
     <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
   ),
@@ -1048,25 +1119,33 @@ export function ActivityAlertZone({
   action,
   expanded,
 }: {
-  info:
-    | InfoOf<'GitRepoPulled'>
-    | InfoOf<'GitRepoCloned'>
-    | InfoOf<'DeploymentApplied'>
-    | InfoOf<'DeploymentOperationRejected'>
-    | InfoOf<'StackOperationRejected'>
-    | InfoOf<'SwarmServiceOperationFailed'>
-    | InfoOf<'StackApplied'>
-    | InfoOf<'StackRollback'>
-    | null
-    | undefined;
-  activity: ActivityView | null | undefined;
+  info: PublicActivityEventInfo | null | undefined;
+  activity: Pick<ActivityView, 'status'> | null | undefined;
   title?: string;
-  date?: any;
+  date?: Date | number | string;
   action?: ReactNode;
   expanded?: boolean;
 }) {
   if (!activity || !info) return null;
   if (!(activity.status === ActivityStatus.Failure || activity.status === ActivityStatus.Warning)) return null;
+  if ('findings' in info && info.findings.length) {
+    const runtime = 'truncated' in info;
+    const truncated = runtime && info.truncated;
+    const count = info.findings.length;
+    return (
+      <AlertMessage type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'} date={date} defaultExpanded>
+        <details open={expanded}>
+          <summary className="cursor-pointer">
+            <span className="font-medium text-foreground">{runtime ? 'Runtime security check' : title}</span>
+            {' · '}
+            {count}
+            {truncated ? '+' : ''} policy {count === 1 && !truncated ? 'finding' : 'findings'}
+          </summary>
+          <FindingsList findings={info.findings} truncated={truncated} />
+        </details>
+      </AlertMessage>
+    );
+  }
   return (
     <AlertMessage
       title={title}
@@ -1074,13 +1153,16 @@ export function ActivityAlertZone({
       action={action}
       defaultExpanded={expanded}
       type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'}>
-      <span className="whitespace-pre-wrap break-words">{activityAlertText(info)}</span>
+      <span className="whitespace-pre-wrap break-words">
+        {activityAlertText(info) || formatActivityEvent(info.$type)}
+      </span>
     </AlertMessage>
   );
 }
 
-function activityAlertText(info: NonNullable<Parameters<typeof ActivityAlertZone>[0]['info']>) {
+function activityAlertText(info: PublicActivityEventInfo) {
   if ('reason' in info) return info.reason;
+  if (!('result' in info)) return;
   const warnings = info.$type === 'StackApplied' || info.$type === 'StackRollback' ? (info.result.warnings ?? []) : [];
   return [info.result?.message, ...warnings].filter(Boolean).join('\n');
 }

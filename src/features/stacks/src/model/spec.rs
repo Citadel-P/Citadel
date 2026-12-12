@@ -706,6 +706,14 @@ pub enum StackError {
     LicenseRequired(&'static str),
     #[error("{0}")]
     Conflict(String),
+    // Activities and background task errors are visible beyond the initiating operator.
+    #[error(
+        "{resource} ownership conflict. Ask a Platform administrator to check the Docker project before retrying."
+    )]
+    ProjectOwnership {
+        resource: &'static str,
+        detail: String,
+    },
     #[error(
         "The Docker project is already owned by another Stack. Choose a different project name."
     )]

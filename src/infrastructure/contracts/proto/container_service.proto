@@ -66,7 +66,7 @@ message ContainerAdmissionDecision {
     string id = 1;
     repeated string findings = 2;
     optional string denial = 3;
-    optional int64 grant_deadline_ms = 4;
+    reserved 4;
     bool authorization_denied = 5;
 }
 message CheckAdmissionResponse { repeated ContainerAdmissionDecision decisions = 1; }
@@ -88,7 +88,7 @@ message StreamLogsMessage {
 
 message ContainerIds {
     repeated string ids = 1;
-    map<string, int64> grant_deadlines_ms = 2;
+    reserved 2;
 }
 
 message ContainersActionReply {

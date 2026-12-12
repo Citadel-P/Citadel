@@ -118,7 +118,10 @@ export const ActivityComponents: RequiredComponents = {
 };
 
 export function getActivityEventOptions(resourceType: ActivityFiltersState['resourceType']) {
-  const all = Object.values(ActivityEventType);
+  // Historical exception events remain readable in the audit trail.
+  const all = Object.values(ActivityEventType).filter(
+    (event) => event !== ActivityEventType.PlatformLimitExceptionChanged,
+  );
   const eventPrefix = resourceType === 'All' ? '' : activityEventPrefixes[resourceType];
   const events =
     resourceType === 'All'
@@ -126,6 +129,7 @@ export function getActivityEventOptions(resourceType: ActivityFiltersState['reso
       : all.filter(
           (e) =>
             (e.startsWith(eventPrefix) ||
+              (resourceType === ActivityResourceType.Platform && e.endsWith('SecurityOverridesChanged')) ||
               (resourceType === ActivityResourceType.Updates &&
                 (e.startsWith('InstanceUpdate') || e.startsWith('AgentUpdate')))) &&
             (resourceType !== ActivityResourceType.Build || !e.startsWith('BuildAgentPool')) &&

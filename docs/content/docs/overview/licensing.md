@@ -71,6 +71,7 @@ not revoked.
 | Intended for | Personal self-hosting and internal business production use with manual operation | Teams needing unattended operations or advanced collaboration | Future organizational governance, resilience, and formal assurance |
 | Resource counts | No license-enforced limits | No license-enforced limits | No license-enforced limits |
 | Users and teams | Included | Included | Included |
+| Workload security | Platform policies, findings and periodic checks. Administrators can remove retained overrides. | Pin individual protections and CPU or memory ceilings per workload | Team capability |
 | Custom access control | Existing custom access and retained Service Accounts remain visible and removable after downgrade, but expansion, machine authentication, and run-as use are unavailable | Custom roles, scoped access, non-human identities, API tokens, and run-as execution | Team capability plus future organizational identity and access governance |
 | Authentication | Local authentication, MFA, and existing OIDC | Same as Community | Future enterprise identity lifecycle, such as SCIM and enforced organizational SSO |
 | Scripts | Define, test, and run manually on Core or a specific Agent | Automatic Agent selection plus manual, scheduled, and webhook-triggered execution | Team capabilities plus future approval and change-control policies |

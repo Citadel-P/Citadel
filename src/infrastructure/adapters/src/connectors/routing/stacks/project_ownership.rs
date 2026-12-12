@@ -4,6 +4,11 @@ use crate::persistence::postgres::stacks::runtime_inventory::{self, ProjectEvide
 use citadel_platforms::{NetworkInventoryPort, PlatformKind, SwarmInventoryPort};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) enum ProjectOperation {
+    Apply,
+    Delete,
+}
+
 impl StackRuntimeRouter {
     /// Keep the original target through failure settlement or interrupted Apply
     /// recovery. Delete still verifies every live object before removing it.
@@ -18,6 +23,7 @@ impl StackRuntimeRouter {
                 claim.stack_id,
                 &claim.project_name,
                 claim.platform_type,
+                ProjectOperation::Apply,
                 cancel,
             )
             .await
@@ -29,7 +35,7 @@ impl StackRuntimeRouter {
             }
             // Mixed ownership makes the outcome ambiguous. Keep the namespace
             // reserved so editing the Stack cannot abandon any owned resources.
-            Ok(_) | Err(StackError::Conflict(_)) => {
+            Ok(_) | Err(StackError::Conflict(_) | StackError::ProjectOwnership { .. }) => {
                 runtime_inventory::retain_applied_project(&self.pool, claim).await
             }
             Err(error) => Err(StackError::Runtime(format!(
@@ -46,6 +52,7 @@ impl StackRuntimeRouter {
         stack: Uuid,
         project: &str,
         kind: PlatformKind,
+        operation: ProjectOperation,
         cancel: &CancellationToken,
     ) -> Result<(Vec<String>, Vec<String>, Vec<String>), StackError> {
         let owner = stack.to_string();
@@ -103,7 +110,12 @@ impl StackRuntimeRouter {
                     && container_owner(&service.labels)
                         .is_ok_and(|owner| owner == evidence.former_owner.map(Owner::Stack));
                 if !owned && !imported {
-                    return Err(ownership_conflict());
+                    return Err(ownership_conflict(
+                        "Swarm service",
+                        &service.name,
+                        &service.id,
+                        "shares this Stack's namespace, but Citadel cannot verify ownership. Check the service's Stack labels and namespace before retrying.",
+                    ));
                 }
                 configured_network_ids.extend(service.network_ids);
                 service_ids.push(service.id);
@@ -143,7 +155,19 @@ impl StackRuntimeRouter {
                     _ => false,
                 };
                 if container.is_system || container.is_swarm_task || !owned {
-                    return Err(ownership_conflict());
+                    let reason = if container.is_system {
+                        "is protected by Citadel. Use a separate Compose project for this Stack."
+                    } else if container.is_swarm_task {
+                        "is a Swarm task. Check its parent service for a conflicting Compose project label."
+                    } else {
+                        "shares this Compose project, but Citadel cannot verify ownership. Check the container's project and Stack labels before retrying."
+                    };
+                    return Err(ownership_conflict(
+                        "Container",
+                        &container.name,
+                        &container.id,
+                        reason,
+                    ));
                 }
                 configured_network_ids.extend(container.network_ids);
                 container_ids.push(container.id);
@@ -169,16 +193,18 @@ impl StackRuntimeRouter {
             .filter(|n| n.labels.get(namespace).is_some_and(|p| p == project))
         {
             let network_owner = network.labels.get("com.citadel.stack-id");
+            let outside_container = kind == PlatformKind::Docker
+                && network
+                    .containers
+                    .keys()
+                    .any(|id| !container_ids.contains(id));
             let verified_compose = kind == PlatformKind::Docker
                 && (network_owner.is_none() || network_owner == former_label.as_ref())
                 && network.labels.contains_key("com.docker.compose.network")
                 && (evidence.networks.contains(&network.id)
                     || configured_network_ids.contains(&network.id)
                     || !network.containers.is_empty())
-                && network
-                    .containers
-                    .keys()
-                    .all(|id| container_ids.contains(id));
+                && !outside_container;
             let verified_swarm = kind == PlatformKind::DockerSwarm
                 && former_label.is_some()
                 && network_owner == former_label.as_ref()
@@ -186,14 +212,50 @@ impl StackRuntimeRouter {
                 && (configured_network_ids.contains(&network.id)
                     || evidence.networks.contains(&network.id));
             let verified_import = verified_compose || verified_swarm;
-            if network.labels.contains_key("com.citadel.system")
-                || network.labels.contains_key("com.citadel.system-role")
+            let protected = network.labels.contains_key("com.citadel.system")
+                || network.labels.contains_key("com.citadel.system-role");
+            // Docker would reject removing an owned network with external
+            // endpoints after the Stack's own containers were already removed.
+            let shared = outside_container || other_service_networks.contains(&network.id);
+            if protected
+                || (matches!(operation, ProjectOperation::Delete)
+                    && shared
+                    && network_owner == Some(&owner))
                 || (!verified_import && network_owner.is_some_and(|id| id != &owner))
                 || (!verified_import
                     && network_owner.is_none()
                     && (kind == PlatformKind::Docker || service_ids.is_empty()))
             {
-                return Err(ownership_conflict());
+                let reason = if protected {
+                    "is protected by Citadel. Use a separate Docker project for this Stack."
+                } else if shared {
+                    "has connections outside this Stack. Review the attached workloads before retrying."
+                } else if network_owner.is_some() {
+                    "is labeled for another Stack. Check the network's owner and project name before retrying."
+                } else if kind == PlatformKind::Docker
+                    && network.container_count == 0
+                    && network.containers.is_empty()
+                    && !configured_network_ids.contains(&network.id)
+                {
+                    // Apply could reuse this network. Delete only removes captured
+                    // IDs, so it can leave an unverified Compose network in Docker.
+                    if matches!(operation, ProjectOperation::Delete)
+                        && network.scope == "local"
+                        && network.labels.contains_key("com.docker.compose.network")
+                        && !network.labels.contains_key("com.docker.stack.namespace")
+                    {
+                        continue;
+                    }
+                    "already exists, but Citadel cannot verify ownership. Remove it only if you confirm it is unused, then retry."
+                } else {
+                    "has no verified Stack owner. Check the network's labels and attached workloads before retrying."
+                };
+                return Err(ownership_conflict(
+                    "Network",
+                    &network.name,
+                    &network.id,
+                    reason,
+                ));
             }
             if verified_import {
                 network_ids_to_remember.push(network.id.clone());
@@ -219,8 +281,13 @@ impl StackRuntimeRouter {
     }
 }
 
-fn ownership_conflict() -> StackError {
-    StackError::Conflict("Docker project ownership could not be verified for this Stack.".into())
+fn ownership_conflict(kind: &'static str, name: &str, id: &str, reason: &str) -> StackError {
+    let name = name.trim_start_matches('/');
+    let identifier = if name.is_empty() { id } else { name };
+    StackError::ProjectOwnership {
+        resource: kind,
+        detail: format!("{kind} {identifier:?} {reason}"),
+    }
 }
 
 /// A pre-upgrade import records exact Docker IDs before it knows the old label.

@@ -1,6 +1,41 @@
 //! Actor-visible network relationships. Configuration/project references are not attachments.
+use crate::{
+    NetworkInventoryPort, NetworkObservationPort, RuntimeCapabilityError, RuntimeErrorKind,
+    RuntimeNetworkSummary,
+};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+/// Inspect omits stopped containers. Check apparently empty Compose networks
+/// against the list's configured usage, sharing one inventory per delete batch.
+pub async fn inspect_with_usage(
+    runtime: &(impl NetworkObservationPort + NetworkInventoryPort + ?Sized),
+    id: &str,
+    cancel: &CancellationToken,
+    inventory: &mut Option<Vec<RuntimeNetworkSummary>>,
+) -> Result<RuntimeNetworkSummary, RuntimeCapabilityError> {
+    let mut network = runtime.inspect_network(id, cancel).await?;
+    if network.scope == "local"
+        && network.container_count == 0
+        && network.containers.is_empty()
+        && network.labels.contains_key("com.docker.compose.project")
+        && !network.labels.contains_key("com.citadel.stack-id")
+    {
+        let networks = match inventory {
+            Some(networks) => networks,
+            None => inventory.insert(runtime.list_networks(cancel).await?),
+        };
+        let listed = networks.iter().find(|item| item.id == network.id && !network.id.is_empty())
+            .ok_or_else(|| RuntimeCapabilityError::new(
+                RuntimeErrorKind::Conflict,
+                "The network changed while checking its usage. Refresh the network list and retry.",
+                false,
+            ))?;
+        network.container_count = listed.container_count.max(listed.containers.len());
+    }
+    Ok(network)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NetworkUsageQuery {

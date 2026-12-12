@@ -1,7 +1,7 @@
 use super::record_workload_check;
-use citadel_platforms::security::{ExceptionKind, HostRequest, PolicyError};
+use citadel_platforms::security::PolicyError;
 use citadel_primitives::ResourceType;
-use sqlx::{PgPool, types::Json};
+use sqlx::PgPool;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -38,15 +38,6 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         (findings[0].clone(), scope("api", "common remedy")),
         (findings[1].clone(), scope("worker", "common remedy")),
     ]);
-    let request = HostRequest {
-        metric: ExceptionKind::HostNetwork,
-        service: Some("worker".into()),
-        access: "Host networking".into(),
-        image: "worker".into(),
-        fingerprint: "fixture".into(),
-        checked_commit: None,
-        checked_definition: None,
-    };
     record_workload_check(
         &pool,
         platform,
@@ -54,12 +45,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         stack,
         0,
         started,
-        (
-            &findings,
-            std::slice::from_ref(&request),
-            None,
-            Some(&services),
-        ),
+        (&findings, None, Some(&services)),
     )
     .await
     .unwrap();
@@ -70,7 +56,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         stack,
         0,
         started + chrono::Duration::seconds(1),
-        (&[], &[], Some(&["api".into()]), None),
+        (&[], Some(&["api".into()]), None),
     )
     .await
     .unwrap();
@@ -82,27 +68,18 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
             stack,
             0,
             started,
-            (&[], &[], None, None)
+            (&[], None, None)
         )
         .await,
         Err(PolicyError::Conflict)
     ));
-    let (remaining, requests, complete): (Vec<String>, Json<Vec<HostRequest>>, bool) =
-        sqlx::query_as(
-            "SELECT findings,hostrequests,complete FROM workloadassessments WHERE stackid=$1",
-        )
-        .bind(stack)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (remaining, complete): (Vec<String>, bool) =
+        sqlx::query_as("SELECT findings,complete FROM workloadassessments WHERE stackid=$1")
+            .bind(stack)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(remaining, ["worker finding"]);
-    let [checked] = requests.0.as_slice() else {
-        panic!("expected one checked Stack request")
-    };
-    assert!(checked.checked_definition.is_some());
-    let mut request = request;
-    request.checked_definition = checked.checked_definition.clone();
-    assert_eq!(checked, &request);
     assert!(!complete);
     sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
         .bind(platform)
@@ -111,38 +88,6 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         .unwrap();
     use citadel_platforms::security::PlatformSecurityRepository;
     let store = super::PostgresPlatformSecurity(pool.clone());
-    let target = citadel_platforms::security::WorkloadTarget {
-        platform,
-        kind: ResourceType::Stack,
-        id: stack,
-    };
-    sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec::jsonb,'{BuildImageBindings,0,AppliedAt}',to_jsonb(now())) WHERE id=$1")
-        .bind(release).execute(&pool).await.unwrap();
-    assert_eq!(
-        store.host_requests(target).await.unwrap(),
-        vec![request.clone()]
-    );
-    sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec::jsonb,'{ComposeFile}',to_jsonb('services: {new: {image: nginx}}'::text)) WHERE id=$1")
-        .bind(release).execute(&pool).await.unwrap();
-    assert!(store.host_requests(target).await.unwrap().is_empty());
-    let old_request = citadel_platforms::security::ExceptionChange::Grant {
-        allowance: Box::new(citadel_platforms::security::LimitAllowance {
-            metric: request.metric,
-            maximum: None,
-            host_request: Some(request.clone()),
-            service: request.service.clone(),
-            expires_at: None,
-        }),
-        principal: None,
-        reason: "Reviewed configuration".into(),
-    };
-    assert!(matches!(
-        store.change_exception(target, actor, 1, old_request).await,
-        Err(PolicyError::Invalid(
-            "The workload request changed. Review the latest check."
-        ))
-    ));
-
     let report = store
         .findings(platform, citadel_primitives::ActorId::new(actor), true)
         .await
@@ -169,7 +114,6 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
             started + chrono::Duration::seconds(offset),
             (
                 findings,
-                &[],
                 Some(&[service.into()]),
                 (!findings.is_empty()).then_some(&api_scope),
             ),
@@ -180,18 +124,6 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
             .findings(platform, citadel_primitives::ActorId::new(actor), true)
             .await
             .unwrap();
-        let Json(requests) = sqlx::query_scalar::<_, Json<Vec<HostRequest>>>(
-            "SELECT hostrequests FROM workloadassessments WHERE stackid=$1",
-        )
-        .bind(stack)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if offset == 2 {
-            assert_eq!(requests.as_slice(), std::slice::from_ref(&request));
-        } else {
-            assert!(requests.is_empty());
-        }
         match offset {
             2 => {
                 assert!(report.items[0].mixed_revisions);
@@ -220,7 +152,7 @@ async fn clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full
         stack,
         1,
         started + chrono::Duration::seconds(5),
-        (&[], &[], Some(&["api".into()]), None),
+        (&[], Some(&["api".into()]), None),
     )
     .await
     .unwrap();

@@ -42,16 +42,28 @@ impl PostgresStackRepository {
                 },
             )
             .await?;
-            let platforms: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT p.id FROM platforms p WHERE p.id IN (
-                SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.stackid=s.id
-                WHERE s.id=$1 AND (r.id=s.currentstackreleaseid OR r.id=$2))
-                ORDER BY p.id FOR SHARE",
-            )
-            .bind(id)
-            .bind(rollback_release_id)
-            .fetch_all(&mut *tx)
-            .await
+            let platforms: Vec<Uuid> = if let Some(release) = rollback_release_id {
+                // A rollback can move the Stack and clear its overrides. Lock both
+                // platforms in order before claiming the Stack.
+                sqlx::query_scalar(
+                    "SELECT p.id FROM platforms p WHERE p.id IN (
+                    SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.stackid=s.id
+                    WHERE s.id=$1 AND (r.id=s.currentstackreleaseid OR r.id=$2))
+                    ORDER BY p.id FOR NO KEY UPDATE",
+                )
+                .bind(id)
+                .bind(release)
+                .fetch_all(&mut *tx)
+                .await
+            } else {
+                sqlx::query_scalar(
+                    "SELECT p.id FROM platforms p JOIN stackreleases r ON r.platformid=p.id
+                    JOIN stacks s ON s.currentstackreleaseid=r.id WHERE s.id=$1 FOR SHARE OF p",
+                )
+                .bind(id)
+                .fetch_all(&mut *tx)
+                .await
+            }
             .map_err(storage)?;
             let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
@@ -136,15 +148,6 @@ impl PostgresStackRepository {
                     .bind(id)
                     .bind(platform_id)
                     .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-                }
-                if restored != spec || platform_id != current_platform {
-                    crate::persistence::postgres::platforms::security::clear_host_requests(
-                        &mut tx,
-                        citadel_primitives::ResourceType::Stack,
-                        id,
-                    )
                     .await
                     .map_err(storage)?;
                 }
@@ -268,6 +271,19 @@ impl PostgresStackRepository {
             }
             // Rollback can change the platform without passing through the Stack edit path.
             if platform_id != current_platform {
+                crate::persistence::postgres::platforms::security::reset_moved_stack(
+                    &mut tx,
+                    id,
+                    row.try_get("name").map_err(storage)?,
+                    current_platform,
+                    platform_id,
+                    options
+                        .caller
+                        .filter(|caller| caller.actor() == actor)
+                        .unwrap_or_else(|| actor.into()),
+                    administrator,
+                )
+                .await?;
                 sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)

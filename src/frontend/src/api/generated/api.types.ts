@@ -318,6 +318,11 @@ export enum S3BucketLookup {
   Dns = "Dns",
 }
 
+export enum RuleChoice {
+  On = "On",
+  Off = "Off",
+}
+
 export enum RoleType {
   System = "System",
   Custom = "Custom",
@@ -730,19 +735,6 @@ export enum GitAuthType {
   Basic = "Basic",
   Token = "Token",
   SshKey = "SshKey",
-}
-
-export enum ExceptionScope {
-  AuthorizedWorkloadExecutions = "AuthorizedWorkloadExecutions",
-  SelectedPrincipal = "SelectedPrincipal",
-}
-
-export enum ExceptionMetric {
-  Cpu = "Cpu",
-  Memory = "Memory",
-  HostNetwork = "HostNetwork",
-  HostDevice = "HostDevice",
-  HostPath = "HostPath",
 }
 
 export enum DeploymentStatus {
@@ -1205,6 +1197,7 @@ export enum ActivityResourceType {
 }
 
 export enum ActivityEventType {
+  DeploymentSecurityOverridesChanged = "DeploymentSecurityOverridesChanged",
   DeploymentRuntimeFindingsChanged = "DeploymentRuntimeFindingsChanged",
   DeploymentCreated = "DeploymentCreated",
   DeploymentDuplicated = "DeploymentDuplicated",
@@ -1259,6 +1252,7 @@ export enum ActivityEventType {
   ScriptRunCancelled = "ScriptRunCancelled",
   ScriptRunRejected = "ScriptRunRejected",
   ScriptWebhookReceived = "ScriptWebhookReceived",
+  StackSecurityOverridesChanged = "StackSecurityOverridesChanged",
   StackRuntimeFindingsChanged = "StackRuntimeFindingsChanged",
   StackCreated = "StackCreated",
   StackDuplicated = "StackDuplicated",
@@ -1353,6 +1347,7 @@ export enum ActivityEventType {
   BackupRunStarted = "BackupRunStarted",
   BackupRunCompleted = "BackupRunCompleted",
   BackupPolicyWebhookReceived = "BackupPolicyWebhookReceived",
+  SwarmServiceSecurityOverridesChanged = "SwarmServiceSecurityOverridesChanged",
   SwarmServiceRuntimeFindingsChanged = "SwarmServiceRuntimeFindingsChanged",
   SwarmServiceCreated = "SwarmServiceCreated",
   SwarmServiceAdopted = "SwarmServiceAdopted",
@@ -2546,6 +2541,16 @@ export interface BuildSecretSpec {
   /** @format uuid */
   secretId: string;
 }
+
+export type CeilingChoice =
+  | {
+      /** @format int64 */
+      maximum: number;
+      state: "On";
+    }
+  | {
+      state: "Off";
+    };
 
 export interface ChangeCurrentPasswordRequest {
   currentPassword: string;
@@ -4193,22 +4198,6 @@ export interface GlobalSearchStatus {
   tone: SearchStatusTone;
 }
 
-export interface GrantLimitException {
-  /** @format date-time */
-  expiresAt?: string | null;
-  fingerprint?: string | null;
-  /** @format int64 */
-  maximum?: number | null;
-  metric: ExceptionMetric;
-  /** @format uuid */
-  principal?: string | null;
-  reason: string;
-  /** @format int64 */
-  revision: number;
-  scope: ExceptionScope;
-  service?: string | null;
-}
-
 export interface HealthCounts {
   /** @min 0 */
   completed: number;
@@ -4351,15 +4340,6 @@ export interface HostPackageView {
 export interface HostPortBinding {
   hostIP?: string | null;
   hostPort?: string | null;
-}
-
-export interface HostRequestView {
-  access: string;
-  checkedCommit?: string | null;
-  fingerprint: string;
-  image: string;
-  metric: ExceptionMetric;
-  service?: string | null;
 }
 
 export interface HostUpdatesSummary {
@@ -4617,7 +4597,8 @@ export interface ImportRequest {
 }
 
 export interface InheritedProtections {
-  exceptions: WorkloadLimitExceptionView[];
+  overrides: WorkloadOverrides;
+  platform: PlatformWorkloadPolicy;
   policy: PlatformWorkloadPolicy;
   /** @format int64 */
   revision: number;
@@ -5618,6 +5599,22 @@ export interface OidcProvidersView {
   providers: OidcProviderView[];
 }
 
+export interface OverrideWorkload {
+  /** @min 0 */
+  count: number;
+  /** @format uuid */
+  id: string;
+  kind: string;
+  name: string;
+}
+
+export interface OverrideWorkloads {
+  canEdit: boolean;
+  items: OverrideWorkload[];
+  /** @format int64 */
+  revision: number;
+}
+
 export interface PagedActivityView {
   items: ActivityView[];
   /** @format int32 */
@@ -6018,12 +6015,6 @@ export type PlatformDescriptor =
   | (KubernetesPlatformDescriptor & {
       $type: "Kubernetes";
     });
-
-export interface PlatformExceptionWorkloads {
-  items: WorkloadExceptionSummaryView[];
-  /** @format int64 */
-  revision: number;
-}
 
 export interface PlatformFinding {
   /** @format date-time */
@@ -6651,6 +6642,12 @@ export type PublicActivityEventInfo =
       registry: RegistryActivitySnapshot;
     }
   | {
+      $type: "DeploymentSecurityOverridesChanged";
+      current: any;
+      previous: any;
+      reason: string;
+    }
+  | {
       $type: "DeploymentRuntimeFindingsChanged";
       findings: string[];
       /** @format int64 */
@@ -6747,6 +6744,12 @@ export type PublicActivityEventInfo =
       result: DeploymentResultActivitySnapshot;
     }
   | {
+      $type: "StackSecurityOverridesChanged";
+      current: any;
+      previous: any;
+      reason: string;
+    }
+  | {
       $type: "StackRuntimeFindingsChanged";
       findings: string[];
       /** @format int64 */
@@ -6813,6 +6816,12 @@ export type PublicActivityEventInfo =
       projectName: string;
       serviceNames?: string[];
       stack: StackActivitySnapshot;
+    }
+  | {
+      $type: "SwarmServiceSecurityOverridesChanged";
+      current: any;
+      previous: any;
+      reason: string;
     }
   | {
       $type: "SwarmServiceRuntimeFindingsChanged";
@@ -7453,6 +7462,13 @@ export interface ReplaceResourceTagsInput {
   tagIds?: string[];
 }
 
+export interface ReplaceWorkloadOverrides {
+  overrides: WorkloadOverrides;
+  reason?: string | null;
+  /** @format int64 */
+  revision: number;
+}
+
 export interface RepoCommand {
   commands?: string[];
   path?: string;
@@ -7838,7 +7854,6 @@ export interface RuntimeScanFinding {
   name: string;
   /** @format date-time */
   observedAt?: string | null;
-  raisedLimits: boolean;
   /** @format uuid */
   resourceId: string;
   resourceType: string;
@@ -9886,15 +9901,6 @@ export interface WebhookView {
   provider: WebhookProvider;
 }
 
-export interface WorkloadExceptionSummaryView {
-  /** @format date-time */
-  expiresAt?: string | null;
-  /** @format uuid */
-  id: string;
-  kind: string;
-  name: string;
-}
-
 export interface WorkloadHealth {
   attention: HealthAttention[];
   counts: HealthCounts;
@@ -9921,31 +9927,18 @@ export interface WorkloadHealth {
   validUntil?: number | null;
 }
 
-export interface WorkloadLimitExceptionView {
-  access?: string | null;
-  /** @format date-time */
-  createdAt: string;
-  /** @format uuid */
-  creator: string;
-  /** @format date-time */
-  expiresAt?: string | null;
-  /** @format uuid */
-  id: string;
-  /** @format int64 */
-  maximum?: number | null;
-  metric: ExceptionMetric;
-  /** @format uuid */
-  principal?: string | null;
-  reason: string;
-  /** @format date-time */
-  revokedAt?: string | null;
-  service?: string | null;
+export interface WorkloadOverrides {
+  cpu?: CeilingChoice | null;
+  memory?: CeilingChoice | null;
+  protections?: Record<string, RuleChoice>;
 }
 
-export interface WorkloadLimitExceptions {
-  canDelegate: boolean;
-  items: WorkloadLimitExceptionView[];
-  requests: HostRequestView[];
+export interface WorkloadOverridesView {
+  canEdit: boolean;
+  canReset: boolean;
+  overrides: WorkloadOverrides;
+  platform: PlatformWorkloadPolicy;
+  policy: PlatformWorkloadPolicy;
   /** @format int64 */
   revision: number;
 }
@@ -17253,32 +17246,6 @@ export class Api<
      * No description
      *
      * @tags Platforms
-     * @name ListPlatformExceptionWorkloads
-     * @summary List platform exception workloads
-     * @request GET:/api/v1/platforms/{id}/security/exceptions
-     * @secure
-     * @response `200` `PlatformExceptionWorkloads` Visible workloads with active exceptions
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    listPlatformExceptionWorkloads: (id: string, params: RequestParams = {}) =>
-      this.request<PlatformExceptionWorkloads, ProblemDetails>({
-        path: `/api/v1/platforms/${id}/security/exceptions`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Platforms
      * @name GetPlatformFindings
      * @summary Get platform findings
      * @request GET:/api/v1/platforms/{id}/security/findings
@@ -17363,6 +17330,32 @@ export class Api<
      * No description
      *
      * @tags Platforms
+     * @name ListPlatformWorkloadOverrides
+     * @summary List platform workload overrides
+     * @request GET:/api/v1/platforms/{id}/security/overrides
+     * @secure
+     * @response `200` `OverrideWorkloads` Visible workloads with explicit overrides
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listPlatformWorkloadOverrides: (id: string, params: RequestParams = {}) =>
+      this.request<OverrideWorkloads, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/overrides`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
      * @name ScanPlatformWorkloads
      * @summary Request a managed workload security check
      * @request POST:/api/v1/platforms/{id}/security/scan
@@ -17392,7 +17385,7 @@ export class Api<
      * @summary Get workload protections
      * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}
      * @secure
-     * @response `200` `InheritedProtections` Policy inherited by the authorized workload
+     * @response `200` `InheritedProtections` Effective policy for the authorized workload
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -17419,11 +17412,11 @@ export class Api<
      * No description
      *
      * @tags Platforms
-     * @name ListWorkloadLimitExceptions
-     * @summary List workload exceptions
-     * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
+     * @name GetWorkloadOverrides
+     * @summary Get workload overrides
+     * @request GET:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/overrides
      * @secure
-     * @response `200` `WorkloadLimitExceptions` Active and recent workload exceptions
+     * @response `200` `WorkloadOverridesView` Effective settings and edit permissions
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -17432,14 +17425,14 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    listWorkloadLimitExceptions: (
+    getWorkloadOverrides: (
       id: string,
       kind: string,
       resourceId: string,
       params: RequestParams = {},
     ) =>
-      this.request<WorkloadLimitExceptions, ProblemDetails>({
-        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions`,
+      this.request<WorkloadOverridesView, ProblemDetails>({
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/overrides`,
         method: "GET",
         secure: true,
         format: "json",
@@ -17450,11 +17443,11 @@ export class Api<
      * No description
      *
      * @tags Platforms
-     * @name GrantWorkloadLimitException
-     * @summary Grant workload exception
-     * @request POST:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions
+     * @name ReplaceWorkloadOverrides
+     * @summary Replace workload overrides
+     * @request PUT:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/overrides
      * @secure
-     * @response `204` `void` Exception granted
+     * @response `204` `void` Overrides saved
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -17463,55 +17456,19 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    grantWorkloadLimitException: (
+    replaceWorkloadOverrides: (
       id: string,
       kind: string,
       resourceId: string,
-      data: GrantLimitException,
+      data: ReplaceWorkloadOverrides,
       params: RequestParams = {},
     ) =>
       this.request<void, ProblemDetails>({
-        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions`,
-        method: "POST",
+        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/overrides`,
+        method: "PUT",
         body: data,
         secure: true,
         type: ContentType.Json,
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Platforms
-     * @name RevokeWorkloadLimitException
-     * @summary Revoke workload exception
-     * @request DELETE:/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/exceptions/{exceptionId}
-     * @secure
-     * @response `204` `void` Exception revoked
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    revokeWorkloadLimitException: (
-      id: string,
-      kind: string,
-      resourceId: string,
-      exceptionId: string,
-      query: {
-        /** @format int64 */
-        revision: number;
-      },
-      params: RequestParams = {},
-    ) =>
-      this.request<void, ProblemDetails>({
-        path: `/api/v1/platforms/${id}/security/workloads/${kind}/${resourceId}/exceptions/${exceptionId}`,
-        method: "DELETE",
-        query: query,
-        secure: true,
         ...params,
       }),
 

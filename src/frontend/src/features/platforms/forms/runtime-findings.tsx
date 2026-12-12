@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ChevronDown, Clock, CornerDownRight, Play } from 'lucide-react';
-import { ActivityResourceType, type RuntimeScanSummary, type PlatformFinding } from '@/api/generated/api.types';
+import {
+  ActivityResourceType,
+  type RuntimeScanFinding,
+  type RuntimeScanSummary,
+  type PlatformFinding,
+} from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { TargetCell } from '@/components/custom/common';
@@ -29,23 +34,55 @@ export function FindingReason({ reason }: { reason: string }) {
   );
 }
 
-function ReasonList({ reasons }: { reasons: string[] }) {
+const servicePrefix = /^(?:Service ([\w.-]+): |([\w.-]+) — )/;
+const remedySplit = /^(.*?[.!?])\s+([A-Z].*)$/s;
+
+function groupByService(reasons: string[]) {
+  const groups = new Map<string, string[]>();
+  for (const reason of reasons) {
+    const match = servicePrefix.exec(reason);
+    const service = match ? (match[1] ?? match[2]) : '';
+    const text = match ? reason.slice(match[0].length) : reason;
+    groups.set(service, [...(groups.get(service) ?? []), text]);
+  }
+  return [...groups];
+}
+
+function FindingList({ reasons }: { reasons: string[] }) {
   return (
-    <ul className="space-y-1.5">
-      {reasons.map((reason) => (
-        <li key={reason} className="flex items-start gap-2">
-          <CornerDownRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0">
-            <FindingReason reason={reason} />
-          </span>
-        </li>
+    <div className="space-y-2">
+      {groupByService(reasons).map(([service, items]) => (
+        <div key={service} className="space-y-1">
+          {service && <p className="font-medium text-foreground">{service}</p>}
+          <ul className="space-y-1">
+            {items.map((reason) => {
+              const [, issue, remedy] = remedySplit.exec(reason) ?? [reason, reason];
+              return (
+                <li key={reason} className="flex items-start gap-2">
+                  <CornerDownRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="text-foreground">
+                      <FindingReason reason={issue} />
+                    </span>
+                    {remedy && (
+                      <span className="block">
+                        <FindingReason reason={remedy} />
+                      </span>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ))}
-    </ul>
+    </div>
   );
 }
 
 export function RuntimeFindings({
   runtime,
+  issues,
   operations,
   platformId,
   canCheck,
@@ -53,6 +90,7 @@ export function RuntimeFindings({
   online,
 }: {
   runtime: RuntimeScanSummary;
+  issues: RuntimeScanFinding[];
   operations: PlatformFinding[];
   platformId: string;
   canCheck: boolean;
@@ -139,110 +177,86 @@ export function RuntimeFindings({
           {requestErrorMessage(request.error)}
         </p>
       )}
-      <ul className="divide-y border-y">
-        {runtime.items.map((row) => {
-          const op = operations.find(
-            (item) => item.resourceId === row.resourceId && item.resourceType === row.resourceType,
-          );
-          const state = disabled
-            ? 'Disabled'
-            : !online
-              ? 'Offline'
-              : row.state === 'Current' && row.validUntil && Date.parse(row.validUntil) <= now
-                ? 'Stale'
-                : row.state;
-          const attention = state === 'Current' && row.findings.length > 0;
-          return (
-            <Collapsible asChild key={row.resourceType + row.resourceId}>
-              <li className="space-y-2 py-2.5 text-sm">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <TargetCell
-                    resourceType={row.resourceType as ActivityResourceType}
-                    resourceId={row.resourceId}
-                    resourceName={row.name}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {row.template ? 'Service template' : 'Current runtime'}
-                  </span>
-                  <span
-                    className={cn(
-                      'ml-auto text-xs',
-                      attention
-                        ? 'text-status-warning-foreground'
-                        : state === 'Current'
-                          ? 'text-status-success-foreground'
-                          : 'text-muted-foreground',
-                    )}>
-                    {state === 'Current' ? (attention ? 'Needs attention' : 'No deviations') : state}
-                  </span>
-                  <CollapsibleTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      className="group text-muted-foreground"
-                      aria-label={`Policy findings for ${row.name}`}>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="size-4 transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
-                      />
-                    </Button>
-                  </CollapsibleTrigger>
-                </div>
-                <CollapsibleContent className="space-y-2 pl-5 text-xs leading-relaxed text-muted-foreground">
-                  {(row.completedAt || row.lastAttemptAt) && (
-                    <p className="flex flex-wrap items-center gap-x-2">
-                      {row.completedAt && (
-                        <>
-                          <span>
-                            Last complete check{' '}
-                            <Timestamp className="text-xs" value={row.completedAt} formatDateTime={formatDateTime} />
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>Revision {row.revision}</span>
-                        </>
-                      )}
-                      {row.completedAt && row.lastAttemptAt && <span aria-hidden="true">·</span>}
-                      {row.lastAttemptAt && (
-                        <span>
-                          Last attempt{' '}
-                          <Timestamp className="text-xs" value={row.lastAttemptAt} formatDateTime={formatDateTime} />
-                        </span>
-                      )}
-                    </p>
-                  )}
-                  {state === 'Unverified' && (
-                    <p>
-                      {row.attemptIssue ?? 'Citadel could not verify every target and enabled rule.'} Another check is
-                      scheduled.
-                    </p>
-                  )}
-                  {row.template && (
-                    <p>Checks cover the Service template. Individual replicas are outside this observation.</p>
-                  )}
-                  {row.raisedLimits && <p>An Everyone allowance raised the CPU or memory ceiling for this check.</p>}
-                  {row.findings.length > 0 && <ReasonList reasons={row.findings} />}
-                  {row.truncated && <p>Showing the first 64 findings.</p>}
-                  {op && (
-                    <div className="space-y-1.5 border-t pt-2">
-                      <p className="flex flex-wrap items-center gap-x-2">
-                        <span>
-                          Last operation check{' '}
-                          <Timestamp className="text-xs" value={op.evaluatedAt} formatDateTime={formatDateTime} />
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{op.mixedRevisions ? 'Multiple policy revisions' : `Revision ${op.revision}`}</span>
+      {issues.length > 0 ? (
+        <ul className="divide-y border-y">
+          {issues.map((row) => {
+            const op = operations.find(
+              (item) => item.resourceId === row.resourceId && item.resourceType === row.resourceType,
+            );
+            const state = disabled
+              ? 'Disabled'
+              : !online
+                ? 'Offline'
+                : row.state === 'Current' && row.validUntil && Date.parse(row.validUntil) <= now
+                  ? 'Stale'
+                  : row.state;
+            const current = state === 'Current';
+            const extra =
+              op?.reasons.filter((reason) => !row.findings.some((finding) => finding.startsWith(reason))) ?? [];
+            return (
+              <Collapsible asChild key={row.resourceType + row.resourceId}>
+                <li className="space-y-2 py-2.5 text-sm">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <TargetCell
+                      resourceType={row.resourceType as ActivityResourceType}
+                      resourceId={row.resourceId}
+                      resourceName={row.name}
+                    />
+                    {row.template && <span className="text-xs text-muted-foreground">Service template</span>}
+                    <span
+                      className={cn(
+                        'ml-auto text-xs',
+                        current ? 'text-status-warning-foreground' : 'text-muted-foreground',
+                      )}>
+                      {current
+                        ? `${row.findings.length}${row.truncated ? '+' : ''} ${row.findings.length === 1 && !row.truncated ? 'finding' : 'findings'}`
+                        : state}
+                    </span>
+                    <CollapsibleTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        className="group text-muted-foreground"
+                        aria-label={`Policy findings for ${row.name}`}>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="size-4 transition-transform group-data-[state=closed]:-rotate-90 motion-reduce:transition-none"
+                        />
+                      </Button>
+                    </CollapsibleTrigger>
+                  </div>
+                  <CollapsibleContent className="space-y-3 pl-5 text-xs leading-relaxed text-muted-foreground">
+                    {state === 'Unverified' && (
+                      <p>
+                        {row.attemptIssue ?? 'Citadel could not verify every target and enabled rule.'} Another check is
+                        scheduled.
                       </p>
-                      <ReasonList reasons={op.reasons} />
-                    </div>
-                  )}
-                </CollapsibleContent>
-              </li>
-            </Collapsible>
-          );
-        })}
-      </ul>
-      {runtime.truncated && (
+                    )}
+                    {row.template && (
+                      <p>Checks cover the Service template. Individual replicas are outside this observation.</p>
+                    )}
+                    {row.findings.length > 0 && <FindingList reasons={row.findings} />}
+                    {row.truncated && <p>Showing the first 64 findings.</p>}
+                    {extra.length > 0 && op && (
+                      <div className="space-y-2 border-t pt-2">
+                        <p>
+                          Also reported by the last operation check{' '}
+                          <Timestamp className="text-xs" value={op.evaluatedAt} formatDateTime={formatDateTime} />
+                        </p>
+                        <FindingList reasons={extra} />
+                      </div>
+                    )}
+                  </CollapsibleContent>
+                </li>
+              </Collapsible>
+            );
+          })}
+        </ul>
+      ) : operations.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No recorded findings</p>
+      ) : null}
+      {runtime.truncated && issues.length === runtime.items.length && (
         <p className="text-xs text-muted-foreground">
           Showing 50 workloads. Coverage includes all managed workloads you can view.
         </p>

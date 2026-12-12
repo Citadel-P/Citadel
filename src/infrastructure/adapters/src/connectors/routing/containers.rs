@@ -82,12 +82,10 @@ async fn change_local(
     permits: &tokio::sync::Semaphore,
     id: &str,
     action: ContainerAction,
-    deadline_ms: Option<i64>,
 ) -> Result<(), RuntimeCapabilityError> {
-    let deadline = deadline_ms.map(citadel_docker::client::ContainerGrantDeadline::from_unix_ms);
     let _permit = permits.acquire().await.map_err(|_| cancelled())?;
     docker
-        .change_container_state_before(id, action, deadline)
+        .change_container_state(id, action)
         .await
         .map_err(citadel_docker::client::runtime::normalize_docker_error)
 }
@@ -128,7 +126,7 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
         Box::pin(async move {
             let _mutation = RuntimeWork::ContainerMutation.start();
             RuntimeWork::ContainerMutation.units(targets.len() as u64);
-            let (findings, deadlines) = if matches!(
+            let findings = if matches!(
                 action,
                 ContainerAction::Start | ContainerAction::Restart | ContainerAction::Unpause
             ) {
@@ -147,16 +145,14 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                         continue;
                     }
                 };
-                let deadlines = &deadlines;
                 if let Runtime::Local(runtime) = runtime {
                     // No tasks are spawned; the shared permit also bounds concurrent
                     // operations on this Local daemon, including verification.
                     let local_targets: Vec<_> = targets.iter().map(|t| (*t).clone()).collect();
                     let mut pending = futures_util::stream::iter(local_targets).map(|target| {
                         let id = target.id;
-                        let deadline = deadlines.get(&id).copied();
                         async move {
-                            let work = change_local(runtime, &self.local_calls, &target.docker_id, action, deadline);
+                            let work = change_local(runtime, &self.local_calls, &target.docker_id, action);
                             let result = tokio::select! { biased; ()=cancellation.cancelled()=>Err(cancelled()), result=work=>result };
                             (id, result)
                         }
@@ -168,13 +164,7 @@ impl ContainerMutationRuntime for ContainerRuntimeRouter {
                     }
                 } else {
                     let ids: Vec<_> = targets.iter().map(|t| t.docker_id.clone()).collect();
-                    let grant_deadlines_ms = targets
-                        .iter()
-                        .filter_map(|t| deadlines.get(&t.id).map(|d| (t.docker_id.clone(), *d)))
-                        .collect();
-                    let result =
-                        mutate_remote(&runtime, ids, action, grant_deadlines_ms, cancellation)
-                            .await;
+                    let result = mutate_remote(&runtime, ids, action, cancellation).await;
                     // Protocols return a batch acknowledgement, not per-ID outcomes.
                     // A failed acknowledgement is ambiguous for every member; verify all.
                     if let Err(error) = result {
@@ -345,7 +335,6 @@ async fn mutate_remote(
     runtime: &Runtime<'_>,
     ids: Vec<String>,
     action: ContainerAction,
-    grant_deadlines_ms: std::collections::HashMap<String, i64>,
     cancellation: &CancellationToken,
 ) -> Result<(), RuntimeCapabilityError> {
     match runtime {
@@ -358,12 +347,7 @@ async fn mutate_remote(
             }
             _ => {
                 runtime
-                    .change_containers_state_before(
-                        &ids,
-                        agent_action(action),
-                        grant_deadlines_ms,
-                        cancellation,
-                    )
+                    .change_containers_state(&ids, agent_action(action), cancellation)
                     .await
             }
         },
@@ -397,10 +381,7 @@ async fn mutate_remote(
                 crate::connectors::agent::execution::unary::<_, ()>(
                     &runtime.session,
                     kind,
-                    ContainerIds {
-                        ids,
-                        grant_deadlines_ms,
-                    },
+                    ContainerIds { ids },
                     cancellation,
                 )
                 .await
@@ -446,54 +427,4 @@ fn cancelled() -> RuntimeCapabilityError {
         "Container operation cancelled.",
         false,
     )
-}
-
-#[cfg(all(test, unix))]
-mod deadline_tests {
-    use super::*;
-    use std::time::Duration;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    #[tokio::test]
-    async fn local_restart_cannot_outlive_a_grant_in_the_execution_queue() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("docker.sock");
-        let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        let daemon = tokio::spawn(async move {
-            let (mut connection, _) = listener.accept().await.unwrap();
-            let mut input = [0; 2048];
-            let length = connection.read(&mut input).await.unwrap();
-            assert!(input[..length].starts_with(b"GET /version "));
-            let body = r#"{"ApiVersion":"1.49","MinAPIVersion":"1.41"}"#;
-            connection
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-        });
-        let docker = DockerClient::new(path, Duration::from_secs(2)).unwrap();
-        let permits = tokio::sync::Semaphore::new(1);
-        let held = permits.acquire().await.unwrap();
-        tokio::time::pause();
-        let work = change_local(
-            &docker,
-            &permits,
-            "target",
-            ContainerAction::Restart,
-            Some(chrono::Utc::now().timestamp_millis() + 60000),
-        );
-        tokio::pin!(work);
-        assert!(futures_util::poll!(&mut work).is_pending());
-        tokio::time::advance(Duration::from_secs(61)).await;
-        tokio::time::resume();
-        drop(held);
-        let error = work.await.unwrap_err();
-        assert!(error.message.contains("expired"), "{error:?}");
-        daemon.await.unwrap();
-    }
 }

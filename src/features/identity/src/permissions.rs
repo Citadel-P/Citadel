@@ -1,5 +1,13 @@
 use citadel_primitives::{ActorId, PermissionLevel, ResourceType, SpecificPermission};
 use std::collections::BTreeMap;
+
+pub const MANAGE_PLATFORM_SECURITY: citadel_primitives::PermissionRequirement =
+    citadel_primitives::PermissionRequirement {
+        resource_type: ResourceType::Platform,
+        level: PermissionLevel::Write,
+        specific: Some(SpecificPermission::ManagePlatformSecurity),
+    };
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PermissionGrant {
     pub resource_type: ResourceType,

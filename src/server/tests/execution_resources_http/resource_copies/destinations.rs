@@ -518,7 +518,7 @@ async fn copied_stack_locks_its_platform_but_ordinary_drafts_remain_movable() {
     // A draft with ordinary configuration is still free to choose another host.
     let moved = stacks
         .update(
-            actor,
+            actor.into(),
             true,
             source.id,
             source.row_version,
@@ -530,7 +530,7 @@ async fn copied_stack_locks_its_platform_but_ordinary_drafts_remain_movable() {
     assert_eq!(moved.platform_id, Some(target.platform));
     stacks
         .update(
-            actor,
+            actor.into(),
             true,
             source.id,
             moved.row_version,
@@ -580,7 +580,7 @@ async fn copied_stack_locks_its_platform_but_ordinary_drafts_remain_movable() {
 
     let result = stacks
         .update(
-            actor,
+            actor.into(),
             true,
             copied_id,
             copied.row_version,
@@ -597,7 +597,7 @@ async fn copied_stack_locks_its_platform_but_ordinary_drafts_remain_movable() {
     // The lock only restricts relocation; normal configuration edits still work.
     let edited = stacks
         .update(
-            actor,
+            actor.into(),
             true,
             copied_id,
             copied.row_version,
