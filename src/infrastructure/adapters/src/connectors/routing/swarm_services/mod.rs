@@ -29,6 +29,7 @@ use citadel_docker::client::DockerError;
 
 const MANAGED_LABEL: &str = "com.citadel.managed";
 
+mod config_files;
 mod updates;
 
 const SERVICE_LABEL: &str = "com.citadel.service-id";
@@ -269,8 +270,9 @@ impl SwarmServiceRuntimeRouter {
 
     async fn mutate_local(
         &self,
+        submitted: &mut bool,
         claim: &ServiceOperationClaim,
-        _kind: ServiceOperationKind,
+        kind: ServiceOperationKind,
         force_increment: i64,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeServiceResult, SwarmServiceError> {
@@ -278,18 +280,37 @@ impl SwarmServiceRuntimeRouter {
             Some(id)=>Some(tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.inspect_swarm_service(id)=>result}.map_err(runtime)?),
             None=>None,
         };
-        let image = claim.spec.image.source_reference().ok_or_else(|| {
-            SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
-        })?;
-        let mut spec = docker_spec(
-            &claim.spec,
-            &claim.docker_name,
-            claim.id,
-            claim.operation_id,
-            image,
-            force_increment,
-            existing.as_ref().map(|value| &value.spec),
-        );
+        let mut spec = if kind == ServiceOperationKind::Apply {
+            let image = claim.spec.image.source_reference().ok_or_else(|| {
+                SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
+            })?;
+            docker_spec(
+                &claim.spec,
+                &claim.docker_name,
+                claim.id,
+                claim.operation_id,
+                image,
+                force_increment,
+                existing.as_ref().map(|value| &value.spec),
+            )
+        } else {
+            let live = existing
+                .as_ref()
+                .ok_or_else(|| SwarmServiceError::Validation("Apply the Service first.".into()))?;
+            citadel_docker::swarm::service_update::update_live(
+                live.spec.clone(),
+                &claim.id.to_string(),
+                &claim.operation_id.to_string(),
+                if kind == ServiceOperationKind::Scale {
+                    Some(claim.spec.replicas.ok_or_else(|| {
+                        SwarmServiceError::Validation("Replica count required.".into())
+                    })?)
+                } else {
+                    None
+                },
+            )
+            .map_err(|message| SwarmServiceError::Validation(message.into()))?
+        };
         let started = chrono::Utc::now();
         let (revision, admission) = self.admission(claim).await?;
         use citadel_docker::swarm::protections::AdmissionError;
@@ -315,6 +336,7 @@ impl SwarmServiceRuntimeRouter {
         let violations = report.violations;
         findings.extend(violations.iter().cloned());
         let target_hash = self.record_target(claim, &spec).await?;
+        *submitted = true;
         let response = if let Some(existing) = &existing {
             tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
         } else {
@@ -353,14 +375,17 @@ impl SwarmServiceRuntimeRouter {
 
     async fn mutate_agent(
         &self,
+        submitted: &mut bool,
         claim: &ServiceOperationClaim,
-        force_increment: i32,
+        kind: ServiceOperationKind,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeServiceResult, SwarmServiceError> {
         let agent = self.agent_for(claim.platform_id, cancellation).await?;
-        let image = claim.spec.image.source_reference().ok_or_else(|| {
-            SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
-        })?;
+        if kind != ServiceOperationKind::Apply && claim.docker_service_id.is_none() {
+            return Err(SwarmServiceError::Validation(
+                "Apply the Service first.".into(),
+            ));
+        }
         let started = chrono::Utc::now();
         let (revision, admission) = self.admission(claim).await?;
         let mut labels = std::collections::HashMap::from([
@@ -368,8 +393,15 @@ impl SwarmServiceRuntimeRouter {
             (SERVICE_LABEL.to_owned(), claim.id.to_string()),
             (OPERATION_LABEL.to_owned(), claim.operation_id.to_string()),
         ]);
-        labels.extend(claim.spec.labels.clone());
-        let spec = proto_spec(&claim.spec, image, force_increment);
+        let spec = if kind == ServiceOperationKind::Apply {
+            let image = claim.spec.image.source_reference().ok_or_else(|| {
+                SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
+            })?;
+            labels.extend(claim.spec.labels.clone());
+            Some(proto_spec(&claim.spec, image, 0))
+        } else {
+            None
+        };
         let workload_admission_json = serde_json::to_string(&admission).map_err(storage)?;
         let dispatch = |prepared| async {
             if let Some(service_id) = &claim.docker_service_id {
@@ -384,7 +416,13 @@ impl SwarmServiceRuntimeRouter {
                                 .docker_version_index
                                 .and_then(|value| u64::try_from(value).ok())
                                 .unwrap_or_default(),
-                            spec: Some(spec.clone()),
+                            spec: spec.clone(),
+                            scale_replicas: if kind == ServiceOperationKind::Scale {
+                                claim.spec.replicas
+                            } else {
+                                None
+                            },
+                            force_update: kind == ServiceOperationKind::ForceUpdate,
                             labels: labels.clone(),
                             registry_auth: String::new(),
                         },
@@ -399,7 +437,7 @@ impl SwarmServiceRuntimeRouter {
                             prepared,
                             operation_id: claim.operation_id.to_string(),
                             docker_name: claim.docker_name.clone(),
-                            spec: Some(spec.clone()),
+                            spec: spec.clone(),
                             labels: labels.clone(),
                             registry_auth: String::new(),
                         },
@@ -447,7 +485,11 @@ impl SwarmServiceRuntimeRouter {
         )
         .await?;
         let dispatch_started = chrono::Utc::now();
+        *submitted = true;
         let response = dispatch(Some(prepared)).await?;
+        if response.authorization_denial.is_some() || response.policy_denial.is_some() {
+            *submitted = false;
+        }
         if let Some(reason) = response.authorization_denial {
             return Err(SwarmServiceError::RuntimeRejected(reason));
         }
@@ -540,16 +582,7 @@ impl SwarmServiceRuntime for SwarmServiceRuntimeRouter {
             )
             .await
             .map_err(SwarmServiceError::Runtime)?;
-            match self.connector(claim.platform_id).await? {
-                citadel_platforms::ConnectorKind::Local => {
-                    self.mutate_local(claim, ServiceOperationKind::Apply, 0, cancellation)
-                        .await
-                }
-                citadel_platforms::ConnectorKind::Agent
-                | citadel_platforms::ConnectorKind::EdgeAgent => {
-                    self.mutate_agent(claim, 0, cancellation).await
-                }
-            }
+            self.apply_with_configs(claim, cancellation).await
         })
     }
     fn scale<'a>(
@@ -571,12 +604,19 @@ impl SwarmServiceRuntime for SwarmServiceRuntimeRouter {
             .map_err(SwarmServiceError::Runtime)?;
             match self.connector(claim.platform_id).await? {
                 citadel_platforms::ConnectorKind::Local => {
-                    self.mutate_local(claim, ServiceOperationKind::Scale, 0, cancellation)
-                        .await
+                    self.mutate_local(
+                        &mut false,
+                        claim,
+                        ServiceOperationKind::Scale,
+                        0,
+                        cancellation,
+                    )
+                    .await
                 }
                 citadel_platforms::ConnectorKind::Agent
                 | citadel_platforms::ConnectorKind::EdgeAgent => {
-                    self.mutate_agent(claim, 0, cancellation).await
+                    self.mutate_agent(&mut false, claim, ServiceOperationKind::Scale, cancellation)
+                        .await
                 }
             }
         })
@@ -599,12 +639,24 @@ impl SwarmServiceRuntime for SwarmServiceRuntimeRouter {
             .map_err(SwarmServiceError::Runtime)?;
             match self.connector(claim.platform_id).await? {
                 citadel_platforms::ConnectorKind::Local => {
-                    self.mutate_local(claim, ServiceOperationKind::ForceUpdate, 1, cancellation)
-                        .await
+                    self.mutate_local(
+                        &mut false,
+                        claim,
+                        ServiceOperationKind::ForceUpdate,
+                        1,
+                        cancellation,
+                    )
+                    .await
                 }
                 citadel_platforms::ConnectorKind::Agent
                 | citadel_platforms::ConnectorKind::EdgeAgent => {
-                    self.mutate_agent(claim, 1, cancellation).await
+                    self.mutate_agent(
+                        &mut false,
+                        claim,
+                        ServiceOperationKind::ForceUpdate,
+                        cancellation,
+                    )
+                    .await
                 }
             }
         })
@@ -1044,6 +1096,8 @@ mod tests {
             replicas: Some(1),
             command: Vec::new(),
             arguments: Vec::new(),
+            config_files: None,
+            environment_import: Vec::new(),
             environment: Vec::new(),
             labels: BTreeMap::new(),
             user: None,

@@ -189,7 +189,7 @@ the packaged image sets `CITADEL_STATIC_ROOT=/app/wwwroot` and accepts an overri
 | `CITADEL_HTTP_LISTEN_PORT` / `CITADEL_EDGE_GRPC_LISTEN_PORT` | `8000` / `8001` |
 | `CITADEL_HTTP_CORS_ORIGIN_<n>` | No origins; indexed list ordered numerically, sparse indices allowed; blank entries rejected |
 | `CITADEL_HTTP_FORWARDED_LIMIT` | `1` trusted hop |
-| `CITADEL_HTTP_BODY_LIMIT_BYTES` | `2097152` bytes |
+| `CITADEL_HTTP_BODY_LIMIT_BYTES` | `27262976` bytes (26 MiB). Workload Create and Update accept up to this size for JSON-encoded attachments. Other JSON endpoints retain their 2 MiB default. A lower configured limit also applies to attachments. |
 | `CITADEL_HTTP_REQUESTS_PER_MINUTE` | `600` |
 | <code id="citadel-database-max-connections" className="scroll-mt-24">CITADEL_DATABASE_MAX_CONNECTIONS</code> | `5`; overrides the saved Instance query-pool limit for this Core |
 | `CITADEL_DOCKER_SOCKET` | `/var/run/docker.sock` inside Core |

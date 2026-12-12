@@ -21,6 +21,8 @@ fn external_spec() -> DeploymentSpec {
         volumes: None,
         networks: None,
         command: None,
+        config_files: None,
+        environment_import: Vec::new(),
         environment_variables: None,
     }
 }

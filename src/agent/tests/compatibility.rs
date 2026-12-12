@@ -17,6 +17,7 @@ use citadel_contracts::citadel::{
     stacks::v1::*,
     swarm::v1::*,
 };
+use citadel_platforms::security::PolicyMode;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{StreamExt, stream::BoxStream};
 use prost::Message;
@@ -248,7 +249,12 @@ async fn start_agent(values: &HashMap<&str, String>) -> (tokio::process::Child, 
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     let address = format!("http://127.0.0.1:{port}");
-    let mut child = tokio::process::Command::new("/app/citadel-agent")
+    let mut child =
+        tokio::process::Command::new(if std::path::Path::new("/app/citadel-agent").exists() {
+            "/app/citadel-agent"
+        } else {
+            env!("CARGO_BIN_EXE_citadel-agent")
+        })
         .envs(values)
         .env("CITADEL_AGENT_ID", "7fb4c244-485a-4b80-9611-b29e456adf65")
         .env("CITADEL_AGENT_PORT", port.to_string())
@@ -278,6 +284,16 @@ async fn start_agent(values: &HashMap<&str, String>) -> (tokio::process::Child, 
 #[tokio::test]
 #[ignore = "requires test-agent-compatibility.sh; never run on a shared Docker daemon"]
 async fn direct_and_edge_build_pools_execute_real_docker_operations() {
+    check_profiles(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated compatibility daemon with redis:7-alpine and a disposable database"]
+async fn direct_and_edge_mount_managed_files() {
+    check_profiles(true).await;
+}
+
+async fn check_profiles(files_only: bool) {
     assert!(
         docker(&["info", "--format", "{{.Name}}"])
             .await
@@ -319,6 +335,9 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
     });
 
     for profile in ["direct", "edge-agent", "edge-build-agent"] {
+        if files_only && profile == "edge-build-agent" {
+            continue;
+        }
         let id = Uuid::now_v7();
         let target = if profile == "edge-build-agent" {
             EdgeTarget::build_pool(id)
@@ -422,6 +441,15 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             );
             Wire::Edge(next)
         };
+        if files_only {
+            check_files(&wire, id).await;
+            running.kill().await.unwrap();
+            if profile != "direct" {
+                store.revoke(&target).await.unwrap();
+            }
+            println!("{profile} verified managed files after restart");
+            continue;
+        }
         let ready: CheckBuildHostResponse = wire
             .unary(
                 Kind::ImageCheckBuildHost,
@@ -777,8 +805,262 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             "{profile}: build, secret, auth push/pull, stacks, Swarm mutation, timeout and cancellation passed"
         );
     }
-    swarm::check(&pool, &store, &registry, &core_url, &fixture.root).await;
+    if !files_only {
+        swarm::check(&pool, &store, &registry, &core_url, &fixture.root).await;
+    }
     fixture.stop.cancel();
     core.await.unwrap();
     pool.close().await;
+}
+
+async fn check_files(wire: &Wire, id: Uuid) {
+    let project = format!("files-{}", id.simple());
+    let name = format!("citadel-file-{}-{}", id.simple(), Uuid::now_v7().simple());
+    let compose = format!(
+        r#"services:
+  cache:
+    image: redis:${{TAG}}
+    network_mode: none
+    cgroup: private
+    security_opt: ["no-new-privileges:true"]
+    command: ["sleep","300"]
+    env_file: [.env, ./env/web.env]
+    environment:
+      APP_MODE: production
+    volumes:
+      - type: volume
+        source: {name}
+        target: /etc/example.conf
+        read_only: true
+        volume:
+          nocopy: true
+          subpath: content
+volumes:
+  {name}:
+    external: true
+"#
+    );
+    let mut admission = citadel_platforms::security::WorkloadAdmission::default();
+    admission.storage.read_existing = true;
+    let request = StackApplyRequest {
+        stack_name: project.clone(),
+        project_name: Some(project.clone()),
+        workload_admission_json: serde_json::to_string(&admission).unwrap(),
+        source_working_directory: Some(".".into()),
+        source_compose_file_paths: vec!["compose.yml".into()],
+        source_env_file_paths: vec![".env".into()],
+        config_volumes: [("example.conf".into(), name.clone())].into(),
+        private_environment: true,
+        source_files: [
+            ("compose.yml", compose.as_str()),
+            (".env", "TAG=7-alpine\nSITE_NAME=demo"),
+            ("env/web.env", "TAG=service-only\nAPP_MODE=dev"),
+            ("example.conf", "revision-one"),
+        ]
+        .into_iter()
+        .map(|(path, text)| StackSourceFile {
+            relative_path: path.into(),
+            content: text.as_bytes().into(),
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
+        .stream(
+            Kind::StackApplyWithAdmissionStream,
+            "/citadel.stacks.v1.StackService/ApplyWithAdmission",
+            request.clone(),
+        )
+        .await;
+    let mut healthy = false;
+    while let Some(item) = stream.next().await {
+        let item = item.unwrap();
+        assert!(!format!("{item:?}").contains("service-only"));
+        if item.r#type == 4 {
+            assert_eq!(item.exit_code, Some(0), "{item:?}");
+            healthy |= item.stack_status.as_deref() == Some("Healthy");
+        }
+    }
+    assert!(healthy);
+    let container = docker(&[
+        "ps",
+        "-q",
+        "--filter",
+        &format!("label=com.docker.compose.project={project}"),
+    ])
+    .await;
+    let container = container.trim();
+    docker(&["restart", "-t", "1", container]).await;
+    docker(&["exec",container,"sh","-ec",r#"test -f /etc/passwd && test "$(cat /etc/example.conf)" = revision-one && test "$TAG" = service-only && test "$SITE_NAME" = demo && test "$APP_MODE" = production"#]).await;
+    // A scoped preflight rejection leaves the original container in place.
+    let mut invalid = request.clone();
+    invalid.service_names = vec!["cache".into()];
+    invalid.source_files[0].content = compose
+        .replace(
+            "    volumes:",
+            "    tmpfs: [/etc/example.conf/nested]\n    volumes:",
+        )
+        .into_bytes();
+    check_failed_apply(wire, invalid, StackApplyEventType::PreflightRejected, None).await;
+    docker(&[
+        "exec",
+        container,
+        "sh",
+        "-ec",
+        r#"test "$APP_MODE" = production"#,
+    ])
+    .await;
+
+    // The same private input is denied before execution in Enforced mode,
+    // but Evaluate lets cache change before the dependent worker fails.
+    let mut partial = request;
+    partial.source_files[2].content = b"TAG=service-only-changed".to_vec();
+    partial.source_files[0].content = compose
+        .replace(
+            "\nvolumes:",
+            r#"
+  worker:
+    image: redis:7-alpine
+    network_mode: none
+    cgroup: private
+    depends_on: [cache]
+    entrypoint: ["/missing-worker"]
+volumes:"#,
+        )
+        .into_bytes();
+    check_failed_apply(
+        wire,
+        partial.clone(),
+        StackApplyEventType::CommandCompleted,
+        Some(PolicyMode::Enforced),
+    )
+    .await;
+    docker(&[
+        "exec",
+        container,
+        "sh",
+        "-ec",
+        r#"test "$TAG" = service-only"#,
+    ])
+    .await;
+    admission.policy.mode = PolicyMode::Evaluate;
+    partial.workload_admission_json = serde_json::to_string(&admission).unwrap();
+    check_failed_apply(
+        wire,
+        partial,
+        StackApplyEventType::CommandCompleted,
+        Some(PolicyMode::Evaluate),
+    )
+    .await;
+    let project_filter = format!("label=com.docker.compose.project={project}");
+    let cache = docker(&[
+        "ps",
+        "-q",
+        "--filter",
+        &project_filter,
+        "--filter",
+        "label=com.docker.compose.service=cache",
+    ])
+    .await;
+    docker(&[
+        "exec",
+        &cache,
+        "sh",
+        "-ec",
+        r#"test "$TAG" = service-only-changed"#,
+    ])
+    .await;
+    for member in docker(&["ps", "-aq", "--filter", &project_filter])
+        .await
+        .lines()
+    {
+        docker(&["rm", "-fv", member]).await;
+    }
+    use citadel_contracts::citadel::deployments::v1::{
+        ApplyDeploymentRequest, ApplyDeploymentResponse, DeploymentSpec,
+    };
+    let deployed: ApplyDeploymentResponse = wire
+        .unary(
+            Kind::DeploymentApplyWithAdmission,
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
+            ApplyDeploymentRequest {
+                name: format!("deploy-{id}"),
+                image_id: "redis:7-alpine".into(),
+                spec: Some(DeploymentSpec {
+                    command: vec!["sleep".into(), "300".into()],
+                    networks: vec!["none".into()],
+                    config_targets: [
+                        ("/etc/one.conf".into(), name.clone()),
+                        ("/etc/two.conf".into(), name.clone()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    docker(&["exec",&deployed.container_id,"sh","-ec",r#"test "$(cat /etc/one.conf)" = revision-one && test "$(cat /etc/two.conf)" = revision-one"#]).await;
+    docker(&["rm", "-fv", &deployed.container_id]).await;
+    docker(&["volume", "rm", &name]).await;
+
+    if docker(&["info", "--format", "{{.Swarm.ControlAvailable}}"]).await == "true" {
+        // The second service cannot reserve the first service's ingress port.
+        let project = format!("swarm-files-{}", id.simple());
+        let service = "{image: redis:7-alpine, ports: ['39481:80'], deploy: {replicas: 0}}";
+        admission.policy = citadel_platforms::security::WorkloadPolicy::for_new_platform(true);
+        let request = StackApplyRequest {
+            stack_name: project.clone(),
+            orchestration_mode: StackOrchestrationMode::DockerSwarm as i32,
+            private_environment: true,
+            workload_admission_json: serde_json::to_string(&admission).unwrap(),
+            compose_file_content: Some(format!(
+                "services:\n  web: {service}\n  other: {service}\n"
+            )),
+            ..Default::default()
+        };
+        check_failed_apply(wire, request, StackApplyEventType::CommandCompleted, None).await;
+        let services = docker(&["stack", "services", "-q", &project]).await;
+        assert_eq!(services.lines().count(), 1);
+        swarm::remove_stack(&project).await;
+    }
+}
+
+async fn check_failed_apply(
+    wire: &Wire,
+    request: StackApplyRequest,
+    expected: StackApplyEventType,
+    finding_mode: Option<PolicyMode>,
+) {
+    let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
+        .stream(
+            Kind::StackApplyWithAdmissionStream,
+            "/citadel.stacks.v1.StackService/ApplyWithAdmission",
+            request,
+        )
+        .await;
+    let mut last = None;
+    let mut findings = Vec::new();
+    while let Some(frame) = stream.next().await {
+        let frame = frame.unwrap();
+        assert!(!format!("{frame:?}").contains("service-only"));
+        assert!(frame.policy_service.is_none());
+        if frame.r#type == StackApplyEventType::PolicyFinding as i32 {
+            findings.push(frame.policy_rule_json.clone().unwrap());
+        }
+        last = Some(frame);
+    }
+    let completion = last.unwrap();
+    assert_eq!(completion.r#type, expected as i32, "{completion:?}");
+    assert_eq!(completion.stack_status.as_deref(), Some("Failed"));
+    assert_eq!(completion.exit_code, Some(1));
+    let rule = serde_json::to_string(&citadel_stacks::StackPolicyRule::NoNewPrivileges).unwrap();
+    assert_eq!(
+        findings,
+        vec![rule.clone(); usize::from(finding_mode.is_some())]
+    );
+    assert_eq!(
+        completion.policy_rule_json,
+        (finding_mode == Some(PolicyMode::Enforced)).then_some(rule)
+    );
 }

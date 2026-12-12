@@ -71,12 +71,15 @@ describe('useDeploymentGroup', () => {
     expect(button).toBeDisabled();
     await waitFor(() => expect(fake.listenerCount('DeploymentInfoUpdated')).toBe(1));
 
+    const configKey = ['getDeploymentConfig', { deploymentId }];
+    queryClient.setQueryData(configKey, { data: { rowVersion: 1, filesPending: true } });
     act(() => {
-      fake.emit('DeploymentInfoUpdated', afterRedeploy, 'update');
+      fake.emit('DeploymentInfoUpdated', { ...afterRedeploy, rowVersion: 2 }, 'update');
     });
 
     await waitFor(() => expect(screen.getByRole('button', { name: /check for updates/i })).toBeEnabled());
     await waitFor(() => expect(queryClient.isFetching({ queryKey: ['getDeployment', { deploymentId }] })).toBe(0));
+    expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(true);
     expect(requestCount).toBe(1);
   });
 
@@ -198,6 +201,7 @@ describe('mergeDeploymentInfo', () => {
 const createExternalDeployment = (resolvedDigest: string | null): DeploymentView =>
   ({
     probeHealth: createWorkloadHealth(),
+    rowVersion: 1,
     id: deploymentId,
     name: 'nginx',
     description: null,

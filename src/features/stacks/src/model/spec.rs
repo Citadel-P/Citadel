@@ -270,6 +270,10 @@ const fn disabled_update() -> StackUpdateBehavior {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSpecCommon {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_set_id: Option<Uuid>,
+    #[serde(default, skip_serializing)]
+    pub files: Option<Vec<crate::files::StackFile>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_deploy: Option<StackCommand>,
@@ -352,7 +356,20 @@ impl StackSpec {
         Ok(())
     }
 
+    pub fn validate_import_files(&self) -> Result<(), StackError> {
+        let common = self.common();
+        if common.file_set_id.is_some()
+            || common.files.as_ref().is_some_and(|files| !files.is_empty())
+        {
+            return Err(validation("Attach files after importing the Stack."));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), StackError> {
+        if let Some(files) = &self.common().files {
+            crate::files::validate(files, self)?;
+        }
         if let Some(project) = self.common().project_name.as_deref() {
             validate_project_name(project)?;
         }
@@ -469,6 +486,8 @@ impl StackSpec {
             }
         }
         let common = copy.common_mut();
+        common.files = None;
+        common.file_set_id = None;
         common.project_name = None;
         common.pre_deploy = None;
         common.post_deploy = None;

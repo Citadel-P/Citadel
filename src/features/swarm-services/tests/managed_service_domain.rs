@@ -18,6 +18,8 @@ fn spec() -> SwarmServiceSpec {
         replicas: Some(2),
         command: Vec::new(),
         arguments: Vec::new(),
+        config_files: None,
+        environment_import: Vec::new(),
         environment: vec!["B=2".to_owned(), "A=1".to_owned()],
         labels: BTreeMap::from([("Mixed.Key".to_owned(), "web".to_owned())]),
         user: None,

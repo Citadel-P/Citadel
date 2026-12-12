@@ -223,9 +223,50 @@ pub struct DeploymentSpec {
     pub command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_variables: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
+    #[serde(default, skip_serializing)]
+    pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
 }
 
 impl DeploymentSpec {
+    pub fn parse_volume(value: &str) -> Result<(Option<&str>, &str, bool), DeploymentError> {
+        let parts = value.split(':').collect::<Vec<_>>();
+        if parts.is_empty() || parts.len() > 3 || parts.iter().any(|part| part.is_empty()) {
+            return Err(DeploymentError::Validation(format!(
+                "Deployment volume '{value}' is invalid."
+            )));
+        }
+        let (source, target, read_only) = match parts.as_slice() {
+            [target] => (None, *target, false),
+            [source, target] => (Some(*source), *target, false),
+            [source, target, mode]
+                if mode.eq_ignore_ascii_case("ro") || mode.eq_ignore_ascii_case("rw") =>
+            {
+                (Some(*source), *target, mode.eq_ignore_ascii_case("ro"))
+            }
+            _ => {
+                return Err(DeploymentError::Validation(format!(
+                    "Deployment volume '{value}' is invalid."
+                )));
+            }
+        };
+        if !target.starts_with('/') {
+            return Err(DeploymentError::Validation(format!(
+                "Deployment volume target '{target}' must be an absolute container path."
+            )));
+        }
+        Ok((source, target, read_only))
+    }
+
+    pub fn volume_targets(&self) -> Result<Vec<String>, DeploymentError> {
+        self.volumes
+            .iter()
+            .flatten()
+            .map(|value| Self::parse_volume(value).map(|(_, target, _)| target.to_owned()))
+            .collect()
+    }
+
     pub fn validate(&self) -> Result<(), DeploymentError> {
         match &self.image {
             DeploymentImageInfo::Local { image_id } if image_id.trim().is_empty() => {
@@ -296,6 +337,8 @@ impl DeploymentSpec {
     #[must_use]
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
+        copy.config_files = None;
+        copy.environment_import.clear();
         copy.update_behavior = UpdateBehavior::Disabled;
         if let DeploymentImageInfo::Build {
             redeploy_on_build, ..
@@ -346,6 +389,12 @@ fn json_error(error: serde_json::Error) -> DeploymentError {
 
 #[derive(Serialize, Deserialize)]
 struct StoredDeploymentSpec {
+    #[serde(
+        default,
+        rename = "ConfigFiles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
     #[serde(rename = "Image", alias = "image")]
     image: StoredDeploymentImageInfo,
     #[serde(rename = "UpdateBehavior", alias = "updateBehavior")]
@@ -476,6 +525,7 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
             networks: value.networks.clone(),
             command: value.command.clone(),
             environment_variables: value.environment_variables.clone(),
+            config_files: citadel_primitives::config_file::metadata(&value.config_files),
         }
     }
 }
@@ -546,6 +596,8 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             networks: value.networks,
             command: value.command,
             environment_variables: value.environment_variables,
+            config_files: value.config_files,
+            environment_import: Vec::new(),
         }
     }
 }

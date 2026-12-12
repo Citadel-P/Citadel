@@ -1,0 +1,109 @@
+import { expect, it } from 'vitest';
+import { composeVariables, fileReferences } from './compose-files';
+it('distinguishes required files from optional env files and possible bind directories', () => {
+  const refs = fileReferences(`services:
+  app:
+    env_file: [./.env, {path: overrides.env, required: false}, "\${NAME}.env"]
+    configs: [app]
+    volumes: ['./data:/data', 'cache:/cache']
+configs:
+  app:
+    file: ./app.conf`);
+  expect(refs.map((r) => [r.path, r.optional, r.dynamic])).toEqual([
+    ['.env', false, false],
+    ['overrides.env', true, false],
+    ['${NAME}.env', false, true],
+    ['app.conf', false, false],
+    ['data', true, false],
+  ]);
+});
+
+it('reports later project files and explicit bindings without reading masked files', () => {
+  const env = [
+    { path: '.env', content: 'TAG=first\nSIZE=small', project: true },
+    { path: 'selected.env', content: 'TAG=second', project: true },
+    { path: 'service.env', content: 'TAG=service-only', project: false },
+  ];
+  const text = 'image: app:${TAG}\ncommand: echo ${SIZE} $$LITERAL';
+  expect(composeVariables(text, env, ['size']).sources).toMatchObject([
+    { key: 'TAG', source: 'selected.env' },
+    { key: 'SIZE', source: 'Bindings' },
+  ]);
+  expect(composeVariables(text, [...env, { path: 'hidden', project: true }], []).sources[0].source).toBe(
+    'Checked on deploy',
+  );
+});
+
+it('requires previously managed bind files but leaves data directories optional', () => {
+  const refs = fileReferences(
+    "services: {web: {volumes: ['./data:/data', {type: bind, source: ./dir/../Caddyfile, target: /etc/caddy}]}}",
+    [{ path: 'Caddyfile', kind: 'Config' }],
+  );
+  expect(refs.map((r) => [r.service, r.path, r.optional])).toEqual([
+    ['web', 'data', true],
+    ['web', 'Caddyfile', false],
+  ]);
+});
+
+it('distinguishes defaults and optional expressions from missing inputs and skips escapes', () => {
+  const { sources, diagnostics } = composeVariables(
+    [
+      'image: app:${TAG:-latest}',
+      'command: echo ${USER:?required} $PORT ${TAG} ${OPT:+yes} $$IGNORE $${SKIP}',
+      '# ${COMMENT}',
+    ].join('\n'),
+    [],
+    [],
+  );
+  expect(sources.map(({ key, status }) => [key, status])).toEqual([
+    ['TAG', 'missing'],
+    ['USER', 'missing'],
+    ['PORT', 'missing'],
+    ['OPT', 'conditional'],
+  ]);
+  expect(diagnostics.map((d) => d.lineNumber)).toEqual([2, 2, 2]);
+  expect(composeVariables('image: app:${TAG:-latest}', [], []).sources[0].status).toBe('default');
+  expect(composeVariables('image: app:${TAG}', [{ path: '.env', project: true }], []).diagnostics).toEqual([]);
+});
+
+it('counts all Compose references, retaining the most actionable source and every line', () => {
+  const { sources } = composeVariables(
+    ['image: app:${TAG:-latest}', 'command: echo $TAG ${TAG:+suffix} $TAG $$TAG', '# $TAG', 'entrypoint: $TAG'].join(
+      '\n',
+    ),
+    [],
+    [],
+  );
+  expect(sources).toMatchObject([{ key: 'TAG', status: 'missing', lines: [1, 2, 2, 2, 4] }]);
+});
+
+it('highlights only resolved references and keeps defaults, escapes and unknown sources quiet', () => {
+  const variable = { name: 'TAG', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
+  const secret = { name: 'KEY', bindingId: 's', scope: 'Global', kind: 'Secret' };
+  const text = [
+    'image: app:${TAG:-latest}-$TAG-${TAG}',
+    'command: echo ${KEY} ${KEY:?required} $PORT $$KEY $${TAG} $UNKNOWN',
+    '# comment: ${KEY}',
+  ];
+  const { highlights, diagnostics } = composeVariables(
+    text.join('\n'),
+    [{ path: '.env', project: true, content: 'TAG=other\nPORT=8080' }],
+    [],
+    [variable, secret].map((binding) => ({ id: binding.bindingId, name: binding.name, binding })),
+  );
+  expect(
+    highlights.map(({ lineNumber, startColumn, endColumn, binding }) => [
+      text[lineNumber - 1].slice(startColumn - 1, endColumn - 1),
+      binding?.kind,
+    ]),
+  ).toEqual([
+    ['$TAG', 'Variable'],
+    ['${TAG}', 'Variable'],
+    ['${KEY}', 'Secret'],
+    ['KEY', 'Secret'],
+    ['$PORT', undefined],
+  ]);
+  expect(diagnostics).toHaveLength(1);
+  expect(diagnostics[0].message).toContain('UNKNOWN');
+  expect(composeVariables('image: app:$TAG', [{ path: '.env', project: true }], []).highlights).toEqual([]);
+});

@@ -157,6 +157,10 @@ async fn compose_and_post_deploy_failures_remain_failed() {
                 .any(|r| r.as_ref().unwrap().exit_code == Some(7))
         );
         let completed = responses.last().unwrap().as_ref().unwrap();
+        assert_eq!(
+            completed.r#type,
+            StackApplyEventType::CommandCompleted as i32
+        );
         assert_eq!(completed.exit_code, Some(1));
         assert_eq!(completed.stack_status.as_deref(), Some("Failed"));
         assert!(
@@ -205,6 +209,50 @@ async fn cancelled_apply_does_not_report_completion() {
 }
 
 #[tokio::test]
+async fn private_policy_denial_keeps_the_rule_on_completion_only_when_enforced() {
+    use citadel_platforms::security::{PolicyMode, WorkloadAdmission};
+
+    let fixture = Fixture::new("healthy").await;
+    std::fs::write(
+        fixture.root.join("rendered.json"),
+        r#"{"services":{"counter":{"cgroup":"private","environment":{"TOKEN":"fixture-secret"}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(fixture.root.join("fail-up"), []).unwrap();
+    for mode in [PolicyMode::Enforced, PolicyMode::Evaluate] {
+        let mut request = fixture.request();
+        request.private_environment = true;
+        let mut admission = WorkloadAdmission::default();
+        admission.policy.mode = mode;
+        request.workload_admission_json = serde_json::to_string(&admission).unwrap();
+        let frames: Vec<_> = fixture
+            .apply(request)
+            .await
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].r#type, StackApplyEventType::PolicyFinding as i32);
+        assert!(frames[0].policy_rule_json.is_some());
+        assert_eq!(
+            frames[1].r#type,
+            StackApplyEventType::CommandCompleted as i32
+        );
+        assert_eq!(frames[1].exit_code, Some(1));
+        assert_eq!(
+            frames[1].policy_rule_json,
+            if mode == PolicyMode::Enforced {
+                frames[0].policy_rule_json.clone()
+            } else {
+                None
+            }
+        );
+        assert!(frames.iter().all(|f| f.policy_service.is_none()));
+        assert!(!format!("{frames:?}").contains("fixture-secret"));
+    }
+}
+
+#[tokio::test]
 async fn socket_denial_reaches_the_agent_stream_as_a_terminal_failure() {
     let fixture = Fixture::new("healthy").await;
     std::fs::write(fixture.root.join("rendered.json"),
@@ -222,6 +270,10 @@ async fn socket_denial_reaches_the_agent_stream_as_a_terminal_failure() {
             .iter()
             .filter_map(|f| f.message.as_deref())
             .all(|m| !m.contains("fixture-secret") && !m.contains("Started"))
+    );
+    assert_eq!(
+        frames.last().unwrap().r#type,
+        StackApplyEventType::PreflightRejected as i32
     );
     assert_eq!(
         frames.last().unwrap().stack_status.as_deref(),

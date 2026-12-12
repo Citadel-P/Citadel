@@ -4,15 +4,36 @@ use citadel_primitives::AuthorizedResource;
 #[derive(Clone)]
 pub struct PostgresStackRepository {
     pub(super) pool: PgPool,
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
 }
 
 impl PostgresStackRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protector: None,
+        }
+    }
+    #[must_use]
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        request: citadel_stacks::files::FileRequest,
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::files::StackFile>, StackError>> {
+        Box::pin(self.read_files(actor, administrator, id, request))
+    }
     fn can_read_platform(
         &self,
         actor: ActorId,
@@ -288,6 +309,22 @@ impl StackRepository for PostgresStackRepository {
         self.complete_apply_impl(actor, claim, result, bindings, source, container_ids)
     }
 
+    fn reject_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        self.fail_apply_impl(
+            actor,
+            claim,
+            message,
+            StackReleaseStatus::Failed,
+            Some("Stack webhook Apply failed."),
+            false,
+        )
+    }
+
     fn fail_apply<'a>(
         &'a self,
         actor: ActorId,
@@ -305,6 +342,7 @@ impl StackRepository for PostgresStackRepository {
                 StackReleaseStatus::Failed
             },
             (!unknown).then_some("Stack webhook Apply failed."),
+            true,
         )
     }
 
@@ -319,7 +357,7 @@ impl StackRepository for PostgresStackRepository {
         } else {
             StackReleaseStatus::Failed
         };
-        self.fail_apply_impl(actor, claim, message, status, None)
+        self.fail_apply_impl(actor, claim, message, status, None, true)
     }
 
     fn stale_apply_claims(

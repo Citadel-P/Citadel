@@ -1,3 +1,9 @@
+import { fileForSave } from '@/lib/file-bindings';
+import { ManagedFiles } from '@/components/custom/workload-files';
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
+import { EnvironmentImportDialog } from '@/components/custom/environment-import';
+import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
+import { importMappings, usePendingImport } from '@/lib/environment-import';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -49,7 +55,7 @@ import {
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { PackagePlus } from 'lucide-react';
 
-type FormValue = CreateSwarmServiceInput & { rowVersion?: number | string };
+type FormValue = CreateSwarmServiceInput & { rowVersion?: number };
 
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const NANO_CPUS_PER_CPU = 1_000_000_000;
@@ -157,6 +163,8 @@ export const SwarmServiceForm = ({
   const create = useMutate('createSwarmService');
   const adopt = useMutate('adoptSwarmService');
   const updateService = useMutate('updateSwarmService');
+  const reconcile = useWorkloadReconciliation('SwarmService', id);
+  const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<FormValue>>({});
   const platformsQuery = useRead('listPlatforms');
   const registriesQuery = useRead('listRegistries');
@@ -231,7 +239,7 @@ export const SwarmServiceForm = ({
     ),
   });
   const adoptionIssues = adoptionDraft?.issues ?? [];
-  const original = useMemo<FormValue>(
+  const latest = useMemo<FormValue>(
     () => ({
       name: resource?.name ?? '',
       description: resource?.description ?? '',
@@ -245,6 +253,11 @@ export const SwarmServiceForm = ({
       rowVersion: resource?.rowVersion,
     }),
     [requestedPlatformId, resource, swarmPlatforms],
+  );
+  const { original, stale } = useWorkloadDraft(
+    mode === 'edit' ? id : undefined,
+    latest,
+    pendingImport.length > 0 || Object.keys(update).length > 0,
   );
 
   useEffect(() => {
@@ -261,19 +274,22 @@ export const SwarmServiceForm = ({
     setUpdate(adoptionDraft.draft as Partial<FormValue>);
   }, [adoptFrom, adoptionDraft?.draft]);
 
-  const resolveAdoptionConfirmation = useCallback((confirmed: boolean) => {
-    const resolver = adoptionConfirmationResolver.current;
-    adoptionConfirmationResolver.current = null;
-    setAdoptionConfirmationOpen(false);
-    resolver?.(confirmed);
-  }, []);
+  const resolveAdoptionConfirmation = useCallback(
+    (confirmed: boolean) => {
+      const resolver = adoptionConfirmationResolver.current;
+      adoptionConfirmationResolver.current = null;
+      setAdoptionConfirmationOpen(false);
+      resolver?.(confirmed);
+    },
+    [setAdoptionConfirmationOpen],
+  );
   const confirmAdoption = useCallback(
     () =>
       new Promise<boolean>((resolve) => {
         adoptionConfirmationResolver.current = resolve;
         setAdoptionConfirmationOpen(true);
       }),
-    [],
+    [setAdoptionConfirmationOpen],
   );
 
   const currentSpec = { ...original.spec, ...(update.spec ?? {}) } as SwarmServiceSpec;
@@ -316,10 +332,15 @@ export const SwarmServiceForm = ({
       ? 'Build images do not support Registry update checks.'
       : 'Auto update is unavailable for an image pinned by digest.';
 
+  const importedSpec = () => ({
+    environmentImport: pendingImport,
+    environment: importMappings(currentSpec.environment ?? [], pendingImport),
+  });
   const { save, isPending } = useSaveResource<FormValue, any>({
     mode,
     basePath: currentPlatformId ? `platforms/${currentPlatformId}/services` : 'swarm-services',
     entityName: 'Swarm Service',
+    onRefresh: () => reconcile(pendingImport.length > 0),
     onCreate: (payload) => {
       if (adoptFrom && adoptionDraft) {
         return adopt.mutateAsync({
@@ -328,13 +349,26 @@ export const SwarmServiceForm = ({
           data: toAdoptInput(payload, adoptionDraft.previewFingerprint),
         });
       }
-      return create.mutateAsync({ data: toCreateInput(payload) });
+      const data = toCreateInput(payload);
+      if (pendingImport.length)
+        return create.savePrivate({
+          data: { ...data, spec: { ...data.spec, ...importedSpec() } },
+        });
+      return create.mutateAsync({ data });
     },
     onUpdate: (payload) =>
-      updateService.mutateAsync({
-        id: id!,
-        data: { spec: prepareSwarmServiceSpecForWrite(payload.spec), rowVersion: resource!.rowVersion },
-      }),
+      pendingImport.length
+        ? updateService.savePrivate({
+            id: id!,
+            data: {
+              spec: { ...prepareSwarmServiceSpecForWrite(payload.spec), ...importedSpec() },
+              rowVersion: original.rowVersion!,
+            },
+          })
+        : updateService.mutateAsync({
+            id: id!,
+            data: { spec: prepareSwarmServiceSpecForWrite(payload.spec), rowVersion: original.rowVersion! },
+          }),
   });
 
   const schema = useMemo(
@@ -704,6 +738,27 @@ export const SwarmServiceForm = ({
                   />
                 ),
               }),
+            ],
+          }),
+          defineGroupField<FormValue>({
+            id: 'files',
+            label: 'Files',
+            title: 'Files',
+            items: [
+              defineField<FormValue, 'spec.configFiles'>({
+                key: 'spec.configFiles',
+                ignoreFormDisabled: true,
+                label: 'Managed files',
+                render: (value, set) => (
+                  <ManagedFiles
+                    lookup={resourceBindingLookupData?.data}
+                    saved={original.spec?.configFiles}
+                    files={value}
+                    disabled={disabled || !!duplicateFrom || !!adoptFrom}
+                    onChange={(configFiles) => set((prev) => ({ spec: { ...prev.spec!, configFiles } }))}
+                  />
+                ),
+              }),
               defineField<FormValue, 'spec.configs'>({
                 key: 'spec.configs',
                 label: 'Configs',
@@ -736,17 +791,27 @@ export const SwarmServiceForm = ({
                 description:
                   'Select the environment keys injected into each task. Use KEY for a matching Citadel variable or KEY=${OTHER_KEY} to map a value.',
                 render: (value, set) => (
-                  <MonacoToArrayEditor
-                    value={value ?? []}
-                    helperText="# LOG_LEVEL=${LOG_LEVEL}"
-                    language="key_value"
-                    completionItems={configurationNames}
-                    completionItemDetail="Citadel variable or secret"
-                    validateItem={validateServiceEnvironmentVariable}
-                    onChange={(environment) =>
-                      set((previous) => ({ spec: { ...previous.spec!, environment: environment ?? [] } }))
-                    }
-                  />
+                  <>
+                    {!disabled && !adoptFrom && !duplicateFrom && (
+                      <EnvironmentImportDialog
+                        mappings={value ?? []}
+                        bindings={configurationNames}
+                        pending={pendingImport}
+                        onChange={setPendingImport}
+                      />
+                    )}
+                    <MonacoToArrayEditor
+                      value={value ?? []}
+                      helperText="# LOG_LEVEL=${LOG_LEVEL}"
+                      language="key_value"
+                      completionItems={configurationNames}
+                      completionItemDetail="Citadel variable or secret"
+                      validateItem={validateServiceEnvironmentVariable}
+                      onChange={(environment) =>
+                        set((previous) => ({ spec: { ...previous.spec!, environment: environment ?? [] } }))
+                      }
+                    />
+                  </>
                 ),
               }),
               defineField<FormValue, 'spec.labels'>({
@@ -1337,6 +1402,10 @@ export const SwarmServiceForm = ({
       swarmPlatforms,
       updateBehaviorUnavailable,
       updateBehaviorWarning,
+      original.spec?.configFiles,
+      resourceBindingLookupData?.data,
+      pendingImport,
+      setPendingImport,
       validateServiceEnvironmentVariable,
     ],
   );
@@ -1370,23 +1439,38 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
+      {stale && (
+        <AlertMessage type="warning" title="Configuration changed">
+          Your edits are still open. Copy them before discarding the draft to load the latest version.
+        </AlertMessage>
+      )}
       <FormShell
         schema={schema}
         original={original}
         update={update}
         setUpdate={setUpdate}
-        onSave={save}
+        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
+        pendingChanges={pendingImport.length > 0}
+        onReset={() => {
+          setPendingImport([]);
+          setUpdate({});
+        }}
+        onSave={async (value) => {
+          await save(value);
+          if (pendingImport.length) setPendingImport([]);
+        }}
         pending={isPending}
         disabled={disabled}
         mode={mode}
         saveDisabled={
+          stale ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft))
         }
         saveLabel={adoptFrom ? 'Adopt Service' : duplicateFrom ? 'Review copy' : 'Save'}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : formDraftKey}
-        draftVersion={resource?.rowVersion}
+        draftVersion={original.rowVersion}
       />
       {copyReview.review}
       <ActionWithDialog
@@ -1490,6 +1574,7 @@ export const prepareSwarmServiceSpecForWrite = (spec: SwarmServiceSpec): SwarmSe
   const imageType = $type ?? ('buildProjectId' in image ? 'Build' : 'External');
   return {
     ...spec,
+    ...(spec.configFiles && { configFiles: spec.configFiles.map(fileForSave) }),
     image: { $type: imageType, ...image } as SwarmServiceSpec['image'],
   };
 };

@@ -2,10 +2,12 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RealtimeContext } from '@/lib/context/realtime-context';
 import { RealtimeConnection, RealtimeConnectionState } from '@/lib/realtime-connection';
-import { ContainerExec } from './container-exec';
+import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
+import { ContainerExec, StackExec } from './container-exec';
 
 vi.mock('@/lib/appearance/appearance-context', () => ({ useAppearance: () => ({ effectiveMode: 'light' }) }));
 vi.mock('nanoid', () => ({ nanoid: () => 'terminal-session' }));
+const clearBuffer = vi.fn();
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     options = {};
@@ -19,7 +21,7 @@ vi.mock('@xterm/xterm', () => ({
     dispose() {}
     write() {}
     writeln() {}
-    clear() {}
+    clear = clearBuffer;
     focus() {}
   },
 }));
@@ -29,7 +31,7 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 
-function setup() {
+function setup(stack = false) {
   const handlers = new Map<string, (...args: unknown[]) => void>();
   const invoke = vi.fn().mockResolvedValue(undefined);
   const connection = {
@@ -55,7 +57,14 @@ function setup() {
         liveConnectionState: 'connected',
         retryConnection: async () => {},
       }}>
-      <ContainerExec containerId="eb2554d5-61e8-45b4-85b6-4276813ec6ce" />
+      {stack ? (
+        <TabActionsScope>
+          <TabActionsSlot />
+          <StackExec stackId="stack" containerId="98e398dd0b80" toolbarStart={<span>nginx</span>} />
+        </TabActionsScope>
+      ) : (
+        <ContainerExec containerId="eb2554d5-61e8-45b4-85b6-4276813ec6ce" />
+      )}
     </RealtimeContext.Provider>,
   );
   return { ...result, user: userEvent.setup(), handlers, invoke, leaveGroup, joinGroup };
@@ -94,4 +103,54 @@ it('releases an expired terminal and allows reconnecting without affecting anoth
   await waitFor(() => expect(f.leaveGroup).toHaveBeenCalledTimes(1));
   await f.user.click(screen.getByRole('button', { name: 'Connect' }));
   await waitFor(() => expect(f.invoke.mock.calls.filter(([method]) => method === 'StartExecProcess')).toHaveLength(2));
+});
+
+it('waits for the Stack shell to start and lets the user retry a failed launch with sh', async () => {
+  const f = setup(true);
+  let failStart!: (error: Error) => void;
+  f.invoke.mockReturnValueOnce(
+    new Promise<void>((_, reject) => {
+      failStart = reject;
+    }),
+  );
+  const shell = screen.getByRole('combobox', { name: 'Shell' });
+  expect(screen.getByText('Ready to connect')).toBeVisible();
+  await f.user.click(screen.getByRole('button', { name: 'Connect' }));
+  await waitFor(() =>
+    expect(f.invoke).toHaveBeenCalledWith('StartStackExecProcess', 'stack', '98e398dd0b80', 'terminal-session', 'bash'),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Connecting');
+  expect(shell).toBeDisabled();
+  await act(async () => failStart(new Error('bash is unavailable')));
+  await waitFor(() => expect(f.leaveGroup).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('status')).toHaveTextContent('Failed');
+  await f.user.click(shell);
+  await f.user.click(await screen.findByRole('option', { name: 'sh' }));
+  await f.user.click(screen.getByRole('button', { name: 'Connect' }));
+  await screen.findByRole('button', { name: 'Disconnect' });
+  expect(f.invoke).toHaveBeenCalledWith('StartStackExecProcess', 'stack', '98e398dd0b80', 'terminal-session', 'sh');
+  expect(screen.getByRole('status')).toHaveTextContent('Connected');
+  f.invoke.mockClear();
+  clearBuffer.mockClear();
+  await f.user.click(screen.getByRole('button', { name: 'Clear terminal' }));
+  expect(clearBuffer).toHaveBeenCalledOnce();
+  expect(f.invoke).not.toHaveBeenCalled();
+  expect(f.leaveGroup).toHaveBeenCalledTimes(1);
+});
+
+it('ignores a late shell start after cancelling the connection', async () => {
+  const f = setup(true);
+  let completeStart!: () => void;
+  f.invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      completeStart = resolve;
+    }),
+  );
+  await f.user.click(screen.getByRole('button', { name: 'Connect' }));
+  await waitFor(() => expect(f.invoke).toHaveBeenCalledOnce());
+  await f.user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await act(async () => completeStart());
+  expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  expect(f.leaveGroup).toHaveBeenCalledOnce();
+  expect(f.invoke).toHaveBeenCalledOnce();
 });

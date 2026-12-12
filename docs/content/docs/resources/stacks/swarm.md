@@ -138,3 +138,26 @@ visibility is also required; see [permissions](/reference/permissions).
 - [Swarm Services](/resources/swarm-services) explains Task logs and terminals.
 - [Cluster node coverage](/resources/platforms/docker-swarm#understand-cluster-node-coverage) enables runtime operations beyond the connected manager.
 - [Backups](/resources/backups#docker-swarm) describes Swarm Volume backup and restore limits.
+
+## File-backed Configs
+
+For [linked variables](/guides/variables-and-secrets#bindings-in-workload-files), a change in rendered content creates a new Docker Config on full Apply. Keep the original file destination. Private service env files can also link secrets. Use plain single-line assignments.
+
+Add a plain-text file named `app.conf` under **Config → Files** or commit it to the selected Git project. Reference it as a native Docker Config so that tasks on other nodes receive it.
+
+```yaml
+version: "3.8"
+services:
+  web:
+    image: nginx:alpine
+    configs:
+      - source: settings
+        target: /etc/nginx/conf.d/default.conf
+configs:
+  settings:
+    file: ./app.conf
+```
+
+A new file revision gets a new Docker Config name on Apply. Keep older Configs while tasks or rollback versions still use them. Put credentials in Secrets. Select project env files for interpolation and use the Swarm-compatible form of `env_file` for service inputs.
+
+Use resolved values in Swarm project env files. For example, write `TAG=repo-v1` instead of `TAG=${BASE}-v1`. Native Swarm deployment rejects variable expansion and double-quoted escape sequences in these files. Single quotes preserve literal dollar signs. You can still reference `${TAG}` in the Compose YAML.

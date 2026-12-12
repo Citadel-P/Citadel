@@ -86,6 +86,8 @@ pub struct StackCapabilities {
     pub can_pull: bool,
     pub can_apply: bool,
     pub can_view_resource_bindings: bool,
+    pub can_write_files: bool,
+    pub can_reveal_private_env_files: bool,
     pub can_view_releases: bool,
 }
 
@@ -219,6 +221,7 @@ pub struct StackConfigView {
     #[schema(value_type = crate::api::resources::schema_models::stacks::StackDriftPolicySchema)]
     pub drift_policy: StackDriftPolicy,
     pub row_version: i64,
+    pub files_pending: bool,
 }
 
 impl From<citadel_stacks::StackConfig> for StackConfigView {
@@ -234,6 +237,7 @@ impl From<citadel_stacks::StackConfig> for StackConfigView {
             stack_update_state: value.stack_update_state,
             drift_policy: value.drift_policy,
             row_version: value.row_version,
+            files_pending: value.files_pending,
         }
     }
 }
@@ -519,5 +523,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(value["canViewResourceBindings"], true);
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StackFileView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type=Option<Vec<crate::api::resources::schema_models::primitives::FileBindingSchema>>)]
+    pub bindings: Option<Vec<citadel_primitives::file_binding::FileBinding>>,
+    pub path: String,
+    #[schema(value_type=String)]
+    pub kind: citadel_stacks::files::FileKind,
+    pub project: bool,
+    pub revision: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+impl From<citadel_stacks::files::StackFile> for StackFileView {
+    fn from(file: citadel_stacks::files::StackFile) -> Self {
+        let citadel_stacks::files::StackFile {
+            path,
+            kind,
+            project,
+            bindings,
+            revision,
+            content,
+        } = file;
+        Self {
+            path,
+            kind,
+            project,
+            bindings,
+            revision,
+            content,
+        }
     }
 }

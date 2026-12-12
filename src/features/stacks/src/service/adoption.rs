@@ -338,6 +338,9 @@ impl StackService {
     ) -> Result<crate::StackApplySource, StackError> {
         match spec {
             StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![StackSourceFile {
                     relative_path: "compose.yml".to_owned(),
                     content: compose_file.as_bytes().to_vec(),
@@ -384,6 +387,7 @@ impl StackService {
 }
 
 fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackError> {
+    spec.validate_import_files()?;
     let name = &mut spec.common_mut().project_name;
     if name.as_deref().is_some_and(|name| name != project) {
         return Err(validation(

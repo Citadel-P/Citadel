@@ -131,11 +131,11 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
   const crumbs = useBreadcrumbItems();
   useDocumentTitle(...documentTitleParts(crumbs));
   const textClassName = compact
-    ? 'text-xs cursor-pointer max-w-40 truncate sm:max-w-64'
-    : 'hover:text-primary text-xs cursor-pointer';
+    ? 'text-sm cursor-pointer max-w-40 truncate sm:max-w-64'
+    : 'hover:text-primary text-sm cursor-pointer';
   const pageClassName = compact
-    ? 'text-foreground text-xs font-medium max-w-40 truncate sm:max-w-64'
-    : 'text-muted-foreground text-xs';
+    ? 'text-foreground text-sm font-medium max-w-40 truncate sm:max-w-64'
+    : 'text-muted-foreground text-sm';
 
   return (
     <Breadcrumb className={className}>

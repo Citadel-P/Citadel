@@ -160,6 +160,7 @@ vi.mock('@/lib/monaco', () => ({
   MonacoToDictionaryEditor: ({ helperText, value }: { helperText?: string; value?: Record<string, string> }) => (
     <textarea aria-label={helperText ?? 'Dictionary editor'} value={JSON.stringify(value ?? {})} readOnly />
   ),
+  MonacoEditor: () => null,
   MonacoDiff: () => null,
 }));
 
@@ -249,7 +250,8 @@ describe('SwarmServiceForm', () => {
     const webhookHeading = within(form).getByRole('heading', { name: 'Webhook' });
     expect(advancedHeading.compareDocumentPosition(webhookHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const navigation = screen.getByRole('navigation', { name: 'Form sections' });
-    expect(within(navigation).getAllByRole('link')).toHaveLength(12);
+    expect(within(navigation).getAllByRole('link')).toHaveLength(13);
+    expect(within(navigation).getByRole('link', { name: 'Files' })).toBeVisible();
     expect(within(navigation).queryByRole('link', { name: 'Mounts' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Auto Update' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Placement Constraints' })).not.toBeInTheDocument();
@@ -257,6 +259,32 @@ describe('SwarmServiceForm', () => {
       'LOG_LEVELs is not defined in Service or global variables.',
     );
   }, 10_000);
+
+  it('returns to a clean form after removing a newly added configuration file', async () => {
+    const resource = {
+      ...createManagedSwarmService(),
+      id: 'service-id',
+      platformId,
+      rowVersion: 1,
+      tags: [],
+      spec: { image: { $type: 'External', registryId: 'registry-1', imageTag: 'redis' } },
+    } as ManagedSwarmServiceView;
+    const { user } = renderCitadel(
+      <Routes>
+        <Route path="/services/edit/:id" element={<SwarmServiceForm mode="edit" resource={resource} />} />
+      </Routes>,
+      { route: '/services/edit/service-id' },
+    );
+    const button = (name: string) => screen.getByRole('button', { name });
+    expect(button('Preview Changes')).toBeDisabled();
+    await user.click(button('Add configuration file'));
+    await user.type(screen.getByLabelText('Filename'), 'app.json');
+    await user.click(button('Create file'));
+    expect(screen.getAllByRole('button', { name: 'Preview Changes' })[0]).toBeEnabled();
+    await user.click(button('File actions'));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove file' }));
+    expect(button('Preview Changes')).toBeDisabled();
+  });
 
   it('hydrates an external registry and image reference when editing', () => {
     const resource = {

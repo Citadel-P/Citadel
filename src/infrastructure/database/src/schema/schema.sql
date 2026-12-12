@@ -4100,3 +4100,68 @@ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
 WHEN ((OLD.mounts,OLD.controlstate,OLD.platformid,OLD.deploymentid,OLD.stackid,OLD.dockercontainerid,OLD.dockernodeid,OLD.composeservicename,OLD.projectionstalesince,OLD.issystem,OLD.isswarmtask)
 IS DISTINCT FROM (NEW.mounts,NEW.controlstate,NEW.platformid,NEW.deploymentid,NEW.stackid,NEW.dockercontainerid,NEW.dockernodeid,NEW.composeservicename,NEW.projectionstalesince,NEW.issystem,NEW.isswarmtask))
 EXECUTE FUNCTION dirty_workload_security_check();
+
+-- Releases retain an immutable file set. Content never enters release JSON.
+CREATE TABLE stackfilerevisions (
+    stackid uuid NOT NULL REFERENCES stacks(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    id uuid NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('Environment','Config')),
+    encryptedcontent text NOT NULL,
+    createdbyactorid uuid NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (stackid, id)
+);
+CREATE TABLE stackfilesets (
+    stackid uuid NOT NULL REFERENCES stacks(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    id uuid NOT NULL,
+    files jsonb NOT NULL CHECK (jsonb_typeof(files)='array'),
+    createdbyactorid uuid NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (stackid, id)
+);
+CREATE TABLE stackfileaudit (
+    id uuid PRIMARY KEY,
+    stackid uuid NOT NULL,
+    filesetid uuid,
+    actorid uuid NOT NULL,
+    action text NOT NULL CHECK (action IN ('Save','Reveal','Download')),
+    paths text[] NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workloadconfigfiles (
+    id uuid PRIMARY KEY,
+    deploymentid uuid REFERENCES deployments(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    swarmserviceid uuid REFERENCES swarmservices(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    content text NOT NULL CHECK (octet_length(content)<=512000),
+    CHECK (num_nonnulls(deploymentid,swarmserviceid)=1)
+);
+CREATE INDEX workloadconfigfiles_deployment ON workloadconfigfiles(deploymentid);
+CREATE INDEX workloadconfigfiles_service ON workloadconfigfiles(swarmserviceid);
+
+-- Only a successful full Apply acknowledges the desired attachment set.
+ALTER TABLE stacks ADD COLUMN lastappliedfilesetid uuid;
+
+-- Only an acknowledged Deployment Apply advances this metadata snapshot.
+ALTER TABLE deployments ADD COLUMN lastappliedconfigfiles jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Source choices belong to immutable revisions, never to public release summaries.
+ALTER TABLE stackfilerevisions ADD COLUMN encryptedbindings text;
+ALTER TABLE workloadconfigfiles ADD COLUMN bindings jsonb NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(bindings) = 'array');
+
+-- A partial Apply can leave several sets live until the next full Apply.
+ALTER TABLE stacks ADD COLUMN mixedfiles boolean NOT NULL DEFAULT false;
+
+-- Retain the acknowledged Service metadata to rehash a Scale without
+-- acknowledging unrelated edits. Unknown baselines stay unknown until Apply.
+ALTER TABLE swarmservices ADD COLUMN lastappliedspec jsonb;
+UPDATE swarmservices SET lastappliedspec=spec
+WHERE lastapplieddesiredspechash=desiredspechash AND controlstate='Idle';
+
+-- Older revisions have no claim history. Only new, never-claimed drafts
+-- may be collected when superseded.
+ALTER TABLE workloadconfigfiles ADD COLUMN claimed boolean NOT NULL DEFAULT true;
+ALTER TABLE workloadconfigfiles ALTER COLUMN claimed SET DEFAULT false;
+ALTER TABLE stackfilesets ADD COLUMN claimed boolean NOT NULL DEFAULT true;
+ALTER TABLE stackfilesets ALTER COLUMN claimed SET DEFAULT false;

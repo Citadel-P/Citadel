@@ -113,6 +113,10 @@ const STACK: &[(SpecificPermission, PermissionLevel)] = &[
     (SpecificPermission::Pull, PermissionLevel::Read),
     (SpecificPermission::ResourceBindings, PermissionLevel::Read),
     (SpecificPermission::Releases, PermissionLevel::Read),
+    (
+        SpecificPermission::RevealPrivateEnvFiles,
+        PermissionLevel::Read,
+    ),
     (SpecificPermission::Logs, PermissionLevel::Read),
     (SpecificPermission::Inspect, PermissionLevel::Read),
 ];

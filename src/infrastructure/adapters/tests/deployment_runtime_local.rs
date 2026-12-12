@@ -78,6 +78,8 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
             volumes: None,
             networks: None,
             command: Some(vec!["sleep".to_owned(), "30".to_owned()]),
+            config_files: None,
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         environment_variables: Vec::new(),

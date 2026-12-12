@@ -50,6 +50,9 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
                 .await
                 .map_err(|error| StackError::Runtime(error.to_string()))?;
             StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: snapshot
                     .files
                     .into_iter()
@@ -192,6 +195,8 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
                 }
             }
             Ok(StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false, generated_env_path:None,
                 files: snapshot
                     .files
                     .into_iter()

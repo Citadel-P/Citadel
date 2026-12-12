@@ -44,6 +44,8 @@ fn spec() -> DeploymentSpec {
         volumes: None,
         networks: None,
         command: None,
+        config_files: None,
+        environment_import: Vec::new(),
         environment_variables: None,
     }
 }
@@ -897,6 +899,47 @@ async fn recreate_preserves_existing_container_when_binding_resolution_fails() {
 }
 
 #[tokio::test]
+async fn recreate_rejects_overlapping_config_mounts_before_delete() {
+    for volume in [
+        "/app/config/cache",
+        "cache:/app/config:ro",
+        "/host:/app",
+        "/app/./config/",
+        "/app/temp/../config",
+    ] {
+        let id = Uuid::now_v7();
+        let failures = Arc::new(AtomicUsize::new(0));
+        let mut store = apply_store(id, Arc::default(), failures.clone());
+        let claim = store.apply_claim.as_mut().unwrap();
+        claim.existing_docker_container_id = Some("original".into());
+        claim.spec.volumes = Some(vec![volume.into()]);
+        claim.spec.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+            path: "config".into(),
+            target: "/app/config".into(),
+            revision: Some(Uuid::now_v7()),
+            content: Some("data".into()),
+            bindings: None,
+        }]);
+        let runtime = Arc::new(SuccessfulApplyRuntime::default());
+        let service = DeploymentService::new(
+            Arc::new(TestTasks::default()),
+            Arc::new(store),
+            runtime.clone(),
+            Arc::new(AllowEntitlements),
+            Arc::new(crate::EmptyDeploymentBindingResolver),
+            CancellationToken::new(),
+        );
+        let mut progress = service
+            .apply(ActorId::new(Uuid::now_v7()), true, id, true)
+            .await
+            .unwrap();
+        while progress.recv().await.is_some() {}
+        assert_eq!(runtime.deletions.load(Ordering::Relaxed), 0, "{volume}");
+        assert_eq!(failures.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[tokio::test]
 async fn recreate_requires_admission_before_delete_and_again_before_create() {
     for expected_deletions in [0, 1] {
         let id = Uuid::now_v7();
@@ -1138,6 +1181,8 @@ async fn create_rejects_new_auto_deploy_without_its_entitlement() {
             volumes: None,
             networks: None,
             command: None,
+            config_files: None,
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         tag_ids: Vec::new(),

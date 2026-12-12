@@ -1,6 +1,6 @@
 use super::{Runtime, stack_source};
 use citadel_contracts::citadel::stacks::v1::{
-    StackApplyRequest, StackApplyResponse, stack_service_server::StackService,
+    StackApplyEventType, StackApplyRequest, StackApplyResponse, stack_service_server::StackService,
 };
 use citadel_docker::stacks::LocalStackApply;
 use citadel_stacks::{StackCommand, StackOrchestrationMode, StackProgress, StackReleaseStatus};
@@ -94,10 +94,30 @@ impl StackService for Runtime {
                             prepared
                         }).await.map_err(|_| Status::internal("Stack secret retention task failed"))?;
                     }
-                    // Apply reports command completion. Core observes container health separately.
-                    yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:4,message:None,exit_code:Some(if result.status==StackReleaseStatus::Healthy{0}else{1}),stack_status:Some(result.status.as_str().into())};
+                    // Private progress omits the terminal denial. Only a rule on the
+                    // completion proves rejection before rollout, never a warning.
+                    let policy_rule_json = result.messages.last()
+                        .filter(|item| item.event_type == citadel_stacks::StackApplyEventType::CommandCompleted)
+                        .and_then(|item| item.policy_rule.as_ref())
+                        .and_then(|rule| serde_json::to_string(rule).ok());
+                    yield StackApplyResponse {
+                        r#type: StackApplyEventType::CommandCompleted as i32,
+                        policy_rule_json,
+                        exit_code: Some(if result.status == StackReleaseStatus::Healthy { 0 } else { 1 }),
+                        stack_status: Some(result.status.as_str().into()),
+                        ..Default::default()
+                    };
                 }
                 Err(citadel_stacks::StackError::Cancelled)=>Err(Status::cancelled("Stack apply cancelled"))?,
+                Err(citadel_stacks::StackError::Validation(message)) => {
+                    yield StackApplyResponse {
+                        r#type: StackApplyEventType::PreflightRejected as i32,
+                        message: Some(message),
+                        exit_code: Some(1),
+                        stack_status: Some("Failed".into()),
+                        ..Default::default()
+                    };
+                }
                 Err(error)=>{
                     yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:2,message:Some(error.to_string()),exit_code:None,stack_status:None};
                     yield StackApplyResponse{policy_service:None,policy_rule_json:None,r#type:4,message:None,exit_code:Some(1),stack_status:Some("Failed".into())};

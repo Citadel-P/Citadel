@@ -1,3 +1,4 @@
+import { mergeConfigFiles, refreshWorkloadBindings } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -55,10 +56,25 @@ export const useSwarmServiceGroup = (id: string) => {
   const onUpdated = useCallback(
     (service: ManagedSwarmServiceView, action: string) => {
       if (service.id !== id || action === 'delete') return;
-      queryClient.setQueryData<ResourceResponse<'getManagedSwarmService'>>(
-        ['getManagedSwarmService', { id }],
-        (current) => (current ? { ...current, data: normalizeManagedSwarmService(current.data, service) } : current),
-      );
+      const key = ['getManagedSwarmService', { id }];
+      const previous = queryClient.getQueryData<ResourceResponse<'getManagedSwarmService'>>(key)?.data;
+      if (previous && service.rowVersion < previous.rowVersion) return;
+      if (previous && service.rowVersion > previous.rowVersion) {
+        refreshWorkloadBindings(queryClient, 'SwarmService', id, service.spec.environment);
+      }
+      const files = mergeConfigFiles(previous?.spec?.configFiles, service.spec?.configFiles);
+      void queryClient.cancelQueries({ queryKey: key, exact: true });
+      if (files?.some((file) => file.revision && file.content == null)) {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true });
+        return;
+      }
+      queryClient.setQueryData<{ data: ManagedSwarmServiceView }>(key, (current) => ({
+        ...current,
+        data: normalizeManagedSwarmService(current?.data, {
+          ...service,
+          spec: { ...service.spec, configFiles: files },
+        }),
+      }));
     },
     [id, queryClient],
   );

@@ -17,6 +17,7 @@ pub struct StackConfig {
     pub stack_update_state: StackUpdateState,
     pub drift_policy: StackDriftPolicy,
     pub row_version: i64,
+    pub files_pending: bool,
 }
 
 impl From<AuthorizedResource<crate::Stack>> for StackConfig {
@@ -35,6 +36,7 @@ impl From<AuthorizedResource<crate::Stack>> for StackConfig {
             stack_update_state: value.stack_update_state,
             drift_policy: value.drift_policy,
             row_version: value.row_version,
+            files_pending: value.files_pending,
         }
     }
 }

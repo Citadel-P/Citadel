@@ -134,7 +134,7 @@ it('shows the locked rule, its explanation and a link for a readable platform', 
   expect(await screen.findByRole('tooltip')).toHaveTextContent('Protects access to the Docker engine socket.');
 });
 
-it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections in %s mode', async (mode) => {
+const serveWorkloadProtections = (mode: 'Disabled' | 'Evaluate') =>
   server.use(
     http.get('http://localhost/api/v1/platforms/:id/security/workloads/Deployment/:resourceId', () =>
       HttpResponse.json({
@@ -149,24 +149,28 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
       }),
     ),
   );
+
+it('shows effective workload protections in Evaluate mode', async () => {
+  serveWorkloadProtections('Evaluate');
   const { user } = renderCitadel(<WorkloadProtectionsIndicator platformId="p" kind="Deployment" resourceId="d" />);
-  await user.hover(await screen.findByRole('button', { name: `Platform protections: ${mode}` }));
+  await user.hover(await screen.findByRole('button', { name: 'Platform protections: Evaluate' }));
   const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
-  if (mode === 'Disabled') {
-    expect(card.getByRole('status')).toHaveTextContent('Built-in safeguards only');
-    expect(card.getByText('Disabled')).toHaveClass('bg-status-neutral-subtle');
-    expect(card.getByText(/Workload overrides are inactive/)).toBeVisible();
-    expect(card.queryByRole('region', { name: 'Resource limits' })).toBeNull();
-    expect(card.getByText(/engine sockets and protected Citadel storage/)).toBeVisible();
-    expect(card.queryByText('Block privileged execution')).toBeNull();
-    expect(card.queryByText('64 MiB per container')).toBeNull();
-  } else {
-    expect(card.getByText(/Built-in safeguards can still block the operation/)).toBeVisible();
-    expect(card.getByText('Block privileged execution')).toBeVisible();
-    expect(card.getByText('64 MiB per container')).toBeVisible();
-    expect(card.getByText('No ceiling')).toBeVisible();
-    expect(card.getByText('Override')).toHaveAttribute('title', 'Platform 2 cores');
-  }
+  expect(card.getByText(/Built-in safeguards can still block the operation/)).toBeVisible();
+  expect(card.getByText('Block privileged execution')).toBeVisible();
+  expect(card.getByText('64 MiB per container')).toBeVisible();
+  expect(card.getByText('No ceiling')).toBeVisible();
+  expect(card.getByText('Override')).toHaveAttribute('title', 'Platform 2 cores');
+});
+
+it('hides the Platform protections shield when Platform security is disabled', async () => {
+  serveWorkloadProtections('Disabled');
+  const { queryClient } = renderCitadel(
+    <WorkloadProtectionsIndicator platformId="p" kind="Deployment" resourceId="d" />,
+  );
+  await waitFor(() =>
+    expect(queryClient.getQueryCache().findAll({ predicate: (q) => q.state.status === 'success' })).not.toHaveLength(0),
+  );
+  expect(screen.queryByRole('button', { name: /Platform protections/ })).toBeNull();
 });
 
 it('shows HTTP failure details and removes cached security settings when access is revoked', async () => {

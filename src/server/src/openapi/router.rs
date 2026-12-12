@@ -6,9 +6,20 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 pub trait OpenApiRouterExt<S> {
     fn normalized_routes(self, routes: UtoipaMethodRouter<S>) -> Self;
+    fn workload_write(self, routes: UtoipaMethodRouter<S>) -> Self;
 }
 
 impl<S: Clone + Send + Sync + 'static> OpenApiRouterExt<S> for OpenApiRouter<S> {
+    fn workload_write(self, (schemas, paths, handler): UtoipaMethodRouter<S>) -> Self {
+        self.normalized_routes((
+            schemas,
+            paths,
+            handler.layer(axum::extract::DefaultBodyLimit::max(
+                crate::config::WORKLOAD_BODY_LIMIT_BYTES,
+            )),
+        ))
+    }
+
     fn normalized_routes(self, (schemas, paths, handler): UtoipaMethodRouter<S>) -> Self {
         let (mut router, mut api) = self.split_for_parts();
         for (path, item) in paths.paths {
@@ -61,6 +72,41 @@ mod tests {
     #[utoipa::path(patch, path = "/resources/{resourceId}", params(("resourceId" = String, Path)), responses((status = 204)))]
     async fn update() -> StatusCode {
         StatusCode::NO_CONTENT
+    }
+
+    #[utoipa::path(post, path = "/files", responses((status = 204)))]
+    async fn upload(_: axum::Json<Vec<String>>) -> StatusCode {
+        StatusCode::NO_CONTENT
+    }
+
+    #[tokio::test]
+    async fn attachment_limit_is_scoped_to_workload_writes() {
+        let payload = serde_json::to_vec(&vec!["x".repeat(500 * 1024); 5]).unwrap();
+        for (router, expected) in [
+            (
+                OpenApiRouter::<()>::new().normalized_routes(utoipa_axum::routes!(upload)),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                OpenApiRouter::<()>::new().workload_write(utoipa_axum::routes!(upload)),
+                StatusCode::NO_CONTENT,
+            ),
+        ] {
+            let response = router
+                .split_for_parts()
+                .0
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/files")
+                        .header("content-type", "application/json")
+                        .body(Body::from(payload.clone()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
     }
 
     #[tokio::test]

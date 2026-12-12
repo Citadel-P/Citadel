@@ -323,7 +323,7 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(policy["mode"], "Evaluate");
+    assert_eq!(policy["mode"], "Disabled");
     assert!(
         policy["protections"]
             .as_array()
@@ -548,7 +548,7 @@ async fn swarm_manager_creation_persists_cluster_metadata_without_inline_invento
         .fetch_one(&harness.pool)
         .await
         .unwrap();
-    assert_eq!(policy["mode"], "Evaluate");
+    assert_eq!(policy["mode"], "Disabled");
     assert!(
         !policy["protections"]
             .as_array()

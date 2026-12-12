@@ -51,8 +51,7 @@ import {
 import { truncate } from '@/lib/truncate';
 import { formatId } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
-import { resourceTabBarClassName } from '@/components/custom/resource-tabs';
+import { RuntimePanel } from '@/components/custom/runtime-panel';
 import { StackLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { StackInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
 import { StackExec } from '@/features/docker-resources/containers/container-info/container-exec';
@@ -919,27 +918,25 @@ const StackRuntimeDiagnostics = ({
   const activeView = views.find((view) => view.value === selected && view.content) ?? defaultView;
 
   return (
-    <TabActionsScope>
-      <div className="flex w-full min-w-0 flex-col gap-3">
-        <div className={cn(resourceTabBarClassName, 'gap-2 px-3 py-2')}>
-          <Select value={activeView?.value ?? 'stats'} onValueChange={setSelected}>
-            <SelectTrigger aria-label="Stack view" className="h-8 w-32 text-xs shadow-none">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {views.map(({ value, label, icon: Icon, content }) => (
-                <SelectItem key={value} value={value} disabled={!content}>
-                  <Icon aria-hidden="true" />
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <TabActionsSlot />
-        </div>
-        <div className="min-w-0">{activeView?.content}</div>
-      </div>
-    </TabActionsScope>
+    <RuntimePanel
+      terminal={activeView?.value === 'terminal'}
+      picker={
+        <Select value={activeView?.value ?? 'stats'} onValueChange={setSelected}>
+          <SelectTrigger aria-label="Stack view" className="h-8 w-32 text-xs shadow-none">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="start">
+            {views.map(({ value, label, icon: Icon, content }) => (
+              <SelectItem key={value} value={value} disabled={!content}>
+                <Icon aria-hidden="true" />
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      }>
+      {activeView?.content}
+    </RuntimePanel>
   );
 };
 
@@ -998,11 +995,15 @@ const StackContainerTerminal = ({
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {selectedContainer.state !== ContainerStateStatus.Running && (
-        <AlertMessage type="warning">
-          <div className="truncate">Selected container is not running</div>
-        </AlertMessage>
+    <div className="h-full">
+      {disabled && (
+        <div className="p-3">
+          <AlertMessage type="warning">
+            {selectedContainer.state !== ContainerStateStatus.Running
+              ? 'Selected container is not running'
+              : 'You do not have terminal access to this container.'}
+          </AlertMessage>
+        </div>
       )}
       <StackExec
         key={`${stackId}-${selectedContainer.id}`}

@@ -1,3 +1,4 @@
+mod config_files;
 pub mod deployments;
 
 pub mod stacks;

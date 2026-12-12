@@ -14,10 +14,15 @@ impl DeploymentService for Runtime {
         &self,
         req: Request<VerifyDeploymentAdmissionRequest>,
     ) -> Result<Response<()>, Status> {
+        let req = req.into_inner();
         self.docker
-            .verify_workload_binds(&req.into_inner().sources)
+            .verify_workload_binds(&req.sources)
             .await
             .map_err(Status::failed_precondition)?;
+        self.docker
+            .prepare_configs(&req.image_id, req.config_contents, &self.shutdown)
+            .await
+            .map_err(error)?;
         Ok(Response::new(()))
     }
 
@@ -101,6 +106,14 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
         stop_timeout: spec.life_cycle_spec.as_ref().and_then(|v| v.stop_timeout),
     }
     .body()
+    .and_then(|body| {
+        citadel_docker::client::deployments::with_configs(
+            body,
+            spec.config_targets
+                .into_iter()
+                .map(|(target, name)| (name, target)),
+        )
+    })
     .map_err(error)
 }
 fn error(e: DeploymentError) -> Status {
@@ -116,6 +129,33 @@ fn error(e: DeploymentError) -> Status {
 mod tests {
     use super::*;
     #[test]
+    fn one_volume_can_supply_multiple_config_targets() {
+        let volume = format!("citadel-file-{}-{}", "a".repeat(32), "b".repeat(32));
+        let body = create_body(&ApplyDeploymentRequest {
+            image_id: "app".into(),
+            spec: Some(DeploymentSpec {
+                config_targets: [
+                    ("/app/config".into(), volume.clone()),
+                    ("/app/config-cache".into(), volume.clone()),
+                ]
+                .into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        let mounts = body["HostConfig"]["Mounts"].as_array().unwrap();
+        assert_eq!(mounts.len(), 2);
+        for path in ["/app/config", "/app/config-cache"] {
+            assert!(
+                mounts
+                    .iter()
+                    .any(|m| m["Target"] == path && m["Source"] == volume)
+            );
+        }
+    }
+
+    #[test]
     fn wire_units_mounts_and_presence_are_preserved() {
         let r = ApplyDeploymentRequest {
             no_new_privileges: false,
@@ -123,6 +163,7 @@ mod tests {
             image_id: "nginx".into(),
             name: "test".into(),
             spec: Some(DeploymentSpec {
+                config_targets: Default::default(),
                 ports: vec!["8080:80".into(), "53/udp".into()],
                 volumes: vec!["data:/data:ro".into()],
                 networks: vec!["frontend".into()],

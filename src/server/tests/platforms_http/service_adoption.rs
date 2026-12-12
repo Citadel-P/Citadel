@@ -173,6 +173,32 @@ async fn service_adoption_and_duplication_are_atomic_and_do_not_mutate_docker() 
     let mut body = input(&draft);
     body["spec"]["replicas"] = json!(1);
     body["tagIds"] = json!([f.tag_id]);
+    for (field, entries) in [
+        (
+            "configFiles",
+            json!([{"path":"app.conf","target":"/etc/app.conf","content":"test"}]),
+        ),
+        (
+            "environmentImport",
+            json!([{"name":"SITE","value":"demo","secret":false}]),
+        ),
+    ] {
+        let mut invalid = body.clone();
+        invalid["spec"][field] = entries;
+        assert_eq!(
+            send_json(
+                &f,
+                Method::POST,
+                &url(&f, "adopt"),
+                f.administrator.clone(),
+                invalid
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
     let adopted = status(
         send_json(
             &f,

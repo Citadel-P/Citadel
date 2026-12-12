@@ -269,6 +269,7 @@ export enum SpecificPermission {
   Use = "Use",
   ManageCredentials = "ManageCredentials",
   ManagePlatformSecurity = "ManagePlatformSecurity",
+  RevealPrivateEnvFiles = "RevealPrivateEnvFiles",
 }
 
 export enum SecretProviderType {
@@ -2628,6 +2629,15 @@ export interface ConfigContentView {
   content: string;
 }
 
+export interface ConfigFile {
+  bindings?: FileBinding[] | null;
+  content?: string | null;
+  path: string;
+  /** @format uuid */
+  revision?: string | null;
+  target: string;
+}
+
 export interface ConfirmMandatoryMfaSetupInput {
   code: string;
 }
@@ -3552,11 +3562,14 @@ export interface DeploymentCapabilities {
 
 export interface DeploymentConfigView {
   description?: string | null;
+  filesPending: boolean;
   /** @format uuid */
   id: string;
   name: string;
   /** @format uuid */
   platformId: string;
+  /** @format int64 */
+  rowVersion: number;
   spec: DeploymentSpec;
 }
 
@@ -3607,6 +3620,8 @@ export interface DeploymentSecuritySpec {
 
 export interface DeploymentSpec {
   command?: string[] | null;
+  configFiles?: ConfigFile[] | null;
+  environmentImport?: EnvironmentImport[];
   environmentVariables?: string[] | null;
   image: DeploymentImageInfo;
   labels?: Record<string, string> | null;
@@ -3658,6 +3673,8 @@ export interface DeploymentView {
   platformName?: string | null;
   platformStatus: PlatformStatus;
   probeHealth: WorkloadHealth;
+  /** @format int64 */
+  rowVersion: number;
   spec: DeploymentSpec;
   status: DeploymentStatus;
   tags: ResourcesTagsTagSummary[];
@@ -3819,6 +3836,13 @@ export interface EdgeStatusView {
   revokedAtUtc?: string | null;
 }
 
+export interface EnvironmentImport {
+  name: string;
+  overrideInherited?: boolean;
+  secret: boolean;
+  value: string;
+}
+
 export interface ExposedPortsView {
   ports: string[];
 }
@@ -3862,6 +3886,17 @@ export interface ExternalSecretPatch {
   name?: string | null;
   /** @format uuid */
   providerId?: string | null;
+}
+
+export interface FileBinding {
+  /** @format uuid */
+  bindingId: string;
+  destinations?: string[];
+  kind: string;
+  name: string;
+  scope: string;
+  /** @format uuid */
+  secretRef?: string | null;
 }
 
 export interface GitAccountConfigView {
@@ -5220,6 +5255,7 @@ export interface LoginResponse {
 }
 
 export interface LookupResourceInfo {
+  binding?: FileBinding | null;
   group?: string | null;
   /** @format uuid */
   id: string;
@@ -5761,6 +5797,8 @@ export interface PatchDeploymentInput {
   name?: string | null;
   /** @format uuid */
   platformId?: string | null;
+  /** @format int64 */
+  rowVersion?: number | null;
   spec?: any;
 }
 
@@ -8401,10 +8439,12 @@ export interface StackCapabilities {
   canOpenTerminal: boolean;
   canPull: boolean;
   canRead: boolean;
+  canRevealPrivateEnvFiles: boolean;
   canViewLogs: boolean;
   canViewReleases: boolean;
   canViewResourceBindings: boolean;
   canWrite: boolean;
+  canWriteFiles: boolean;
 }
 
 export interface StackCatalogGit {
@@ -8421,6 +8461,7 @@ export interface StackCommand {
 export interface StackConfigView {
   description: string | null;
   driftPolicy: StackDriftPolicy;
+  filesPending: boolean;
   /** @format uuid */
   id: string;
   name: string;
@@ -8505,6 +8546,16 @@ export interface StackDriftReport {
 export interface StackDuplicateDraftView {
   draft: CreateStackInput;
   warnings: DuplicateDraftWarning[];
+}
+
+export interface StackFileView {
+  bindings?: FileBinding[] | null;
+  content?: string | null;
+  kind: string;
+  path: string;
+  project: boolean;
+  /** @format uuid */
+  revision?: string | null;
 }
 
 export interface StackHistory {
@@ -8613,6 +8664,9 @@ export interface StackSpecCommon {
   buildImageBindings?: StackBuildImageBinding[];
   destroyBeforeDeploy?: boolean;
   envFilePath?: string | null;
+  /** @format uuid */
+  fileSetId?: string | null;
+  files?: StackFileView[] | null;
   postDeploy?: StackCommand | null;
   preDeploy?: StackCommand | null;
   projectName?: string | null;
@@ -9227,8 +9281,10 @@ export interface SwarmServiceSecretReference {
 export interface SwarmServiceSpec {
   arguments?: string[];
   command?: string[];
+  configFiles?: ConfigFile[] | null;
   configs?: SwarmServiceConfigReference[];
   environment?: string[];
+  environmentImport?: EnvironmentImport[];
   healthCheck?: SwarmServiceHealthCheck | null;
   image: SwarmServiceImageInfo;
   labels?: Record<string, string>;
@@ -9255,6 +9311,7 @@ export interface SwarmServiceSpec {
 export interface SwarmServiceSpecView {
   arguments?: string[];
   command?: string[];
+  configFiles?: ConfigFile[] | null;
   configs?: SwarmServiceConfigReference[];
   environment?: string[];
   healthCheck?: SwarmServiceHealthCheck | null;
@@ -22294,6 +22351,41 @@ export class Api<
       this.request<StackDuplicateDraftView, ProblemDetails>({
         path: `/api/v1/stacks/${stackId}/duplicate-draft`,
         method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name GetStackFiles
+     * @summary List attached Stack files or open a current revision
+     * @request GET:/api/v1/stacks/{stackId}/files
+     * @secure
+     * @response `200` `(StackFileView)[]` Authorized files
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getStackFiles: (
+      stackId: string,
+      query?: {
+        /** @format uuid */
+        revision?: string;
+        download?: boolean;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<StackFileView[], ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/files`,
+        method: "GET",
+        query: query,
         secure: true,
         format: "json",
         ...params,

@@ -153,3 +153,53 @@ pub(super) async fn host_commands(
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+pub(super) async fn private_files(app: &Router, admin: &ActorPrincipal, platform: Uuid) -> Uuid {
+    let text = "SITE_NAME=private-sentinel\r\n";
+    let created = request(
+        app,
+        Method::POST,
+        "/api/v1/stacks",
+        Some(admin.clone()),
+        Some(json!({
+            "name": format!("files-{}", Uuid::now_v7()),
+            "platformId": platform,
+            "stackSource": "WebEditor",
+            "spec": {
+                "$type": "WebEditor",
+                "composeFile": "services:\n  web: { image: nginx, env_file: .env }",
+                "updateBehavior": "Disabled",
+                "files": [{"path": ".env", "kind": "Environment", "content": text, "project": true}]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created = response_json(created).await;
+    assert!(!created.to_string().contains("private-sentinel"));
+    let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let path = format!("/api/v1/stacks/{id}/files");
+    let list = request(app, Method::GET, &path, Some(admin.clone()), None).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let files = response_json(list).await;
+    assert_eq!(files[0]["path"], ".env");
+    assert!(files[0].get("content").is_none());
+    let revision = files[0]["revision"].as_str().unwrap();
+    let path = format!("{path}?revision={revision}");
+    assert_eq!(
+        request(app, Method::GET, &path, None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for path in [format!("{path}&download=true"), path] {
+        let revealed = request(app, Method::GET, &path, Some(admin.clone()), None).await;
+        assert_eq!(revealed.status(), StatusCode::OK);
+        assert!(
+            revealed.headers()["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("no-store")
+        );
+        assert_eq!(response_json(revealed).await[0]["content"], text);
+    }
+    id
+}

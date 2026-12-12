@@ -136,6 +136,13 @@ pub trait StackRepository: Send + Sync {
         administrator: bool,
         filter: &'a StackFilter,
     ) -> BoxFuture<'a, Result<Vec<AuthorizedResource<crate::Stack>>, StackError>>;
+    fn files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        request: crate::files::FileRequest,
+    ) -> BoxFuture<'_, Result<Vec<crate::files::StackFile>, StackError>>;
     fn get_authorized(
         &self,
         actor: ActorId,
@@ -205,6 +212,13 @@ pub trait StackRepository: Send + Sync {
         bindings: &'a [crate::ResourceBindingSnapshot],
         source: Option<&'a crate::StackReleaseSource>,
         container_ids: Option<&'a AppliedStackContainers>,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
+    /// Rejected before Docker could change any of the selected services.
+    fn reject_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn fail_apply<'a>(
         &'a self,

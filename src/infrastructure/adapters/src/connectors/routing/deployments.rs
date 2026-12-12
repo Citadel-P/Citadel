@@ -337,21 +337,42 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             if !binds.is_empty() && !admission.storage.use_host_binds {
                 return Err(DeploymentError::Forbidden);
             }
-            let target = self.platform(platform).await?;
-            if target.connector == citadel_platforms::ConnectorKind::Local {
-                if !binds.is_empty() {
-                    self.docker
-                        .verify_workload_binds(&binds)
-                        .await
-                        .map_err(|reason| DeploymentError::Validation(reason.into()))?;
+            let mut files = std::collections::HashMap::new();
+            for f in command.spec.config_files.iter().flatten() {
+                if !admission.storage.allows(true) {
+                    return Err(DeploymentError::Forbidden);
                 }
-            } else {
-                self.agent_for(&target, cancel)
-                    .await?
-                    .verify_deployment_admission(binds, cancel)
-                    .await
-                    .map_err(agent_runtime)?;
+                let (Some(name), Some(data)) =
+                    (f.volume(command.deployment_id), f.content.as_ref())
+                else {
+                    return Err(DeploymentError::Validation(
+                        "Missing configuration revision.".into(),
+                    ));
+                };
+                files.insert(name, data.clone());
             }
+            // Verify binds and stage files only after all policy checks pass.
+            let prepare = async {
+                let target = self.platform(platform).await?;
+                if target.connector == citadel_platforms::ConnectorKind::Local {
+                    if !binds.is_empty() {
+                        self.docker
+                            .verify_workload_binds(&binds)
+                            .await
+                            .map_err(|reason| DeploymentError::Validation(reason.into()))?;
+                    }
+                    self.docker
+                        .prepare_configs(&command.image_id, files, cancel)
+                        .await?;
+                } else {
+                    self.agent_for(&target, cancel)
+                        .await?
+                        .verify_deployment_admission(command.image_id.clone(), files, binds, cancel)
+                        .await
+                        .map_err(agent_runtime)?;
+                }
+                Ok::<_, DeploymentError>(())
+            };
             let policy = &admission.policy;
             if policy.mode == PolicyMode::Enforced {
                 command.private_cgroup_namespace |=
@@ -381,6 +402,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 });
             }
             if policy.mode == PolicyMode::Disabled {
+                prepare.await?;
                 return Ok(Vec::new());
             }
             let mut violations: Vec<_> = policy
@@ -502,6 +524,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             {
                 return Err(DeploymentError::FieldValidation { field, message });
             }
+            prepare.await?;
             Ok(messages)
         })
     }
@@ -877,6 +900,22 @@ fn docker_create_body(command: &RuntimeDeploymentCommand) -> Result<Value, Deplo
         stop_timeout: lifecycle.and_then(|v| v.stop_timeout),
     }
     .body()
+    .and_then(|body| {
+        let targets = command
+            .spec
+            .config_files
+            .iter()
+            .flatten()
+            .map(|f| {
+                f.volume(command.deployment_id)
+                    .map(|name| (name, f.target.clone()))
+                    .ok_or_else(|| {
+                        DeploymentError::Validation("Missing configuration revision.".into())
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        citadel_docker::client::deployments::with_configs(body, targets)
+    })
 }
 
 fn normalize_resource_limits(command: &mut RuntimeDeploymentCommand) {
@@ -1003,6 +1042,8 @@ mod tests {
                 volumes: Some(vec!["data:/data:ro".to_owned()]),
                 networks: Some(vec!["frontend".to_owned()]),
                 command: Some(vec!["nginx".to_owned()]),
+                config_files: None,
+                environment_import: Vec::new(),
                 environment_variables: Some(vec!["IGNORED=source".to_owned()]),
             },
             environment_variables: vec!["ACTIVE=resolved".to_owned()],

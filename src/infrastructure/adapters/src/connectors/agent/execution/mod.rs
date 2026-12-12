@@ -130,11 +130,15 @@ impl AgentExecutionClient {
 
     pub async fn verify_deployment_admission(
         &self,
+        image_id: String,
+        config_contents: std::collections::HashMap<String, String>,
         sources: Vec<String>,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
         let req = citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest {
             sources,
+            image_id,
+            config_contents,
         };
         match self {
             Self::Direct(client) => client.verify_deployment_admission(req, cancellation).await,
@@ -184,7 +188,7 @@ impl AgentExecutionClient {
         registry: Option<&crate::connectors::agent::client::AgentStackRegistry>,
         cancellation: &CancellationToken,
         progress: Option<&citadel_stacks::StackProgress>,
-    ) -> Result<citadel_stacks::StackRuntimeResult, RuntimeCapabilityError> {
+    ) -> Result<citadel_stacks::StackRuntimeResult, citadel_stacks::StackError> {
         match self {
             Self::Direct(client) => {
                 client
@@ -200,18 +204,20 @@ impl AgentExecutionClient {
                     .await
             }
             Self::Edge(session) => {
-                let frames = stream::<_, citadel_contracts::citadel::stacks::v1::StackApplyResponse>(
-                    session,
-                    EdgeCommandKind::StackApplyWithAdmissionStream,
-                    crate::connectors::agent::client::workloads::stack_request(
-                        admission,
-                        claim,
-                        source,
-                        environment,
-                        registry,
-                    ),
-                    cancellation,
-                )?;
+                let frames =
+                    stream::<_, citadel_contracts::citadel::stacks::v1::StackApplyResponse>(
+                        session,
+                        EdgeCommandKind::StackApplyWithAdmissionStream,
+                        crate::connectors::agent::client::workloads::stack_request(
+                            admission,
+                            claim,
+                            source,
+                            environment,
+                            registry,
+                        ),
+                        cancellation,
+                    )
+                    .map_err(crate::connectors::agent::client::workloads::stack_transport_error)?;
                 crate::connectors::agent::client::workloads::consume_stack_stream(
                     frames,
                     cancellation,

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use citadel_bindings::SecretProtector;
@@ -38,38 +37,24 @@ impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
         &'a self,
         deployment_id: Uuid,
         referenced_names: &'a [String],
+        links: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
         Box::pin(async move {
-            if referenced_names.is_empty() {
-                return Ok(ResolvedDeploymentBindings::default());
-            }
-            let normalized = referenced_names
-                .iter()
-                .map(|name| name.to_ascii_lowercase())
-                .collect::<Vec<_>>();
-            let rows = sqlx::query(
-                r#"SELECT b.name,b.kind,b.scope,b.value,b.secretid,b.secretdeliverymode,b.targetpath
-                   FROM resourcebindings b
-                   WHERE (b.scope='Global' AND b.resourceid IS NULL
-                          OR b.scope='Deployment' AND b.resourceid=$1)
-                     AND lower(b.name)=ANY($2::text[])
-                   ORDER BY CASE WHEN b.scope='Global' THEN 0 ELSE 1 END,b.createdat,b.id"#,
+            let effective = super::super::bindings::files::effective(
+                &self.pool,
+                "Deployment",
+                deployment_id,
+                referenced_names,
+                links,
+                true,
             )
-            .bind(deployment_id)
-            .bind(&normalized)
-            .fetch_all(&self.pool)
             .await
-            .map_err(storage)?;
-
-            let mut effective = BTreeMap::new();
-            for row in rows {
-                let name: String = row.try_get("name").map_err(storage)?;
-                effective.insert(name.to_ascii_lowercase(), row);
-            }
-            // Resolve only winning definitions: shadowed Secrets must not perform
-            // provider requests or prevent an authorized resource override.
+            .map_err(storage)?
+            .ok_or_else(|| {
+                DeploymentError::Validation(super::super::bindings::files::REVIEW.into())
+            })?;
             let mut entries = Vec::with_capacity(effective.len());
-            for row in effective.into_values() {
+            for row in effective {
                 let name: String = row.try_get("name").map_err(storage)?;
                 let kind: String = row.try_get("kind").map_err(storage)?;
                 let scope: String = row.try_get("scope").map_err(storage)?;

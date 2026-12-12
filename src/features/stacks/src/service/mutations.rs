@@ -42,6 +42,13 @@ impl StackService {
                 "Stack source and specification type must match.",
             ));
         }
+        if input.spec.common().file_set_id.is_some()
+            || (input.duplicate_source.is_some() && input.spec.common().files.is_some())
+        {
+            return Err(validation(
+                "Saved file sets cannot be copied between Stacks.",
+            ));
+        }
         input.spec = input.spec.for_create();
         caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
@@ -76,6 +83,16 @@ impl StackService {
             normalize_description(description)?;
         }
         let current = self.store.get_authorized(actor, administrator, id).await?;
+        if input
+            .spec
+            .as_ref()
+            .is_some_and(|patch| patch.get("files").is_some())
+            && input.row_version.is_none()
+        {
+            return Err(validation(
+                "Include the current Stack version when saving files.",
+            ));
+        }
         let expected = input.row_version.unwrap_or(current.row_version);
         let mut api = serde_json::to_value(current.spec.as_ref().ok_or_else(|| {
             StackError::Storage("Stack has no current specification.".to_owned())
@@ -84,8 +101,14 @@ impl StackService {
         if let Some(patch) = &input.spec {
             merge_json(&mut api, patch);
         }
-        let spec: StackSpec = serde_json::from_value(api)
-            .map_err(|error| validation(&format!("Invalid Stack specification: {error}")))?;
+        let attached = api.get("files").is_some();
+        let spec: StackSpec = serde_json::from_value(api).map_err(|error| {
+            if attached {
+                validation("Invalid Stack specification. Check the attached files.")
+            } else {
+                validation(&format!("Invalid Stack specification: {error}"))
+            }
+        })?;
         if input
             .stack_source
             .is_some_and(|source| source != spec.source())

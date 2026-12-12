@@ -83,6 +83,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     let id = Uuid::now_v7();
     crate::Stack {
         last_applied_git_commit: None,
+        files_pending: false,
         catalog_git: None,
         probe_health: Default::default(),
         id,

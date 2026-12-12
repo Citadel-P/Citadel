@@ -142,6 +142,9 @@ services:
 volumes: { data: {}, shared: {external: true}, other: {} }
 "#;
         let source = StackApplySource {
+            config_volumes: Default::default(),
+            private_environment: false,
+            generated_env_path: None,
             files: vec![StackSourceFile {
                 relative_path: path.clone(),
                 content: doc.as_bytes().to_vec(),

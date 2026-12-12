@@ -284,7 +284,7 @@ impl PostgresStackRepository {
                     administrator,
                 )
                 .await?;
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,mixedfiles=false WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
@@ -293,6 +293,11 @@ impl PostgresStackRepository {
             let now = Utc::now().timestamp();
             sqlx::query("UPDATE stacks SET applyfindings='{}',healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(now).bind(actor.value()).bind(&options.service_names).execute(&mut *tx).await.map_err(storage)?;
+            if let Some(set) = spec.common().file_set_id {
+                sqlx::query("UPDATE stackfilesets SET claimed=true WHERE stackid=$1 AND id=$2 AND NOT claimed")
+                    .bind(id).bind(set).execute(&mut *tx).await.map_err(storage)?;
+            }
+            self.hydrate_files(&mut tx, id, &mut spec).await?;
             let claim = StackOperationClaim {
                 stack_id: id,
                 release_id,
@@ -419,7 +424,7 @@ impl PostgresStackRepository {
             // failed, interrupted or service-scoped Apply can leave mixed topology.
             if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6 WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6,lastappliedfilesetid=$7,mixedfiles=false WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(claim.spec.to_storage_value()?)
@@ -427,6 +432,7 @@ impl PostgresStackRepository {
                 .bind(container_ids.map(|c| c.applied.as_slice()))
                 .bind(container_ids.map(|c| sqlx::types::Json(&c.service_mounts)))
                 .bind(applied_git_commit)
+                .bind(claim.spec.common().file_set_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -436,6 +442,8 @@ impl PostgresStackRepository {
                         .bind(citadel_stacks::stack_webhook_fingerprint(&claim.spec)?).bind(commit)
                         .execute(&mut *tx).await.map_err(storage)?;
                 }
+            } else {
+                mark_mixed_files(&mut tx, claim).await?;
             }
             if !claim.service_names.is_empty()
                 && result.status == StackReleaseStatus::Healthy
@@ -537,6 +545,7 @@ impl PostgresStackRepository {
         message: &'a str,
         status: StackReleaseStatus,
         webhook_failure: Option<&'static str>,
+        may_have_applied: bool,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let keep_claim = status == StackReleaseStatus::Applying;
@@ -553,6 +562,9 @@ impl PostgresStackRepository {
                 return Err(StackError::Conflict(
                     "The Stack operation was superseded.".to_owned(),
                 ));
+            }
+            if may_have_applied {
+                mark_mixed_files(&mut tx, claim).await?;
             }
             if !keep_claim {
                 release_pending_namespace(&mut tx, claim).await?;
@@ -647,5 +659,16 @@ async fn release_pending_namespace(
     .execute(&mut **tx)
     .await
     .map_err(storage)?;
+    Ok(())
+}
+
+// Any rollout can replace one service before another fails. Only a
+// successful full Apply can prove all services use the same file set again.
+async fn mark_mixed_files(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StackOperationClaim,
+) -> Result<(), StackError> {
+    sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
+        .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut **tx).await.map_err(storage)?;
     Ok(())
 }

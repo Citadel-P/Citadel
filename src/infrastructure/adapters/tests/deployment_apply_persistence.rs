@@ -421,7 +421,11 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
 
     let resolver = PostgresDeploymentBindingResolver::new(pool.clone(), protector).unwrap();
     let resolved = resolver
-        .resolve(deployment_id, &[variable_name.clone(), secret_name.clone()])
+        .resolve(
+            deployment_id,
+            &[variable_name.clone(), secret_name.clone()],
+            &[],
+        )
         .await
         .unwrap();
     let variable = resolved
@@ -438,6 +442,45 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
     assert_eq!(variable.snapshot.value, "deployment-value");
     assert_eq!(secret.value.as_str(), "sensitive-value");
     assert_eq!(secret.snapshot.value, "********");
+    let mut link = citadel_primitives::file_binding::FileBinding {
+        name: variable_name.to_ascii_lowercase(),
+        binding_id: resource_binding_id,
+        scope: "Deployment".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    };
+    let linked = resolver
+        .resolve(
+            deployment_id,
+            std::slice::from_ref(&variable_name),
+            std::slice::from_ref(&link),
+        )
+        .await
+        .unwrap();
+    assert_eq!(linked.entries.len(), 1);
+    assert_eq!(linked.entries[0].value.as_str(), "deployment-value");
+    link.binding_id = global_binding_id;
+    link.scope = "Global".into();
+    assert!(
+        resolver
+            .resolve(deployment_id, &[], std::slice::from_ref(&link))
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM resourcebindings WHERE id=$1")
+        .bind(resource_binding_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        resolver
+            .resolve(deployment_id, &[], std::slice::from_ref(&link))
+            .await
+            .is_ok()
+    );
+    link.binding_id = Uuid::now_v7();
+    assert!(resolver.resolve(deployment_id, &[], &[link]).await.is_err());
 
     sqlx::query("DELETE FROM resourcebindings WHERE id=ANY($1::uuid[])")
         .bind([global_binding_id, resource_binding_id, secret_binding_id])
@@ -470,6 +513,8 @@ fn create_input(platform_id: Uuid, prefix: &str) -> CreateDeployment {
             volumes: None,
             networks: None,
             command: None,
+            config_files: None,
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         tag_ids: Vec::new(),

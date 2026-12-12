@@ -188,6 +188,30 @@ pub(super) async fn verify(
         }
     }
     for kind in [None, Some("SwarmStack")] {
+        let mut attached = body.clone();
+        attached["spec"]["files"] = json!([{"path":"app.conf","kind":"Config","content":"test"}]);
+        if let Some(kind) = kind {
+            attached["importKind"] = json!(kind);
+        }
+        let reads = runtime.import_reads.load(Ordering::Relaxed);
+        for endpoint in ["import-draft", "import"] {
+            if endpoint == "import" {
+                attached["previewFingerprint"] = json!("stale");
+            }
+            assert_eq!(
+                request(
+                    app,
+                    Method::POST,
+                    &format!("{path}/{endpoint}"),
+                    Some(admin.clone()),
+                    Some(attached.clone())
+                )
+                .await
+                .status(),
+                StatusCode::BAD_REQUEST
+            );
+            assert_eq!(runtime.import_reads.load(Ordering::Relaxed), reads);
+        }
         let mut stale = body.clone();
         stale["previewFingerprint"] = json!("stale");
         if let Some(kind) = kind {

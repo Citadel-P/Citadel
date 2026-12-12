@@ -138,6 +138,7 @@ pub(super) async fn check_rendered(
     ownership: Option<&serde_json::Value>,
     args: Vec<String>,
     directory: &Path,
+    private_root: Option<&Path>,
     environment: &[String],
     cancellation: &CancellationToken,
 ) -> Result<super::protections::Assessment, StackError> {
@@ -181,6 +182,39 @@ pub(super) async fn check_rendered(
     }
     let mut project: Project =
         serde_json::from_value(document.clone()).map_err(|_| unreadable())?;
+    if let Some(root) = private_root {
+        // A variable may select an ordinary data directory. Never let it
+        // select a staged file, its parent, or the private workspace itself.
+        for mount in project
+            .services
+            .values()
+            .flat_map(|service| &service.volumes)
+        {
+            let path = match mount.kind.as_str() {
+                "bind" => Some(mount.source.as_deref().ok_or_else(unreadable)?),
+                "volume" => mount
+                    .source
+                    .as_ref()
+                    .and_then(|v| project.volumes.get(v))
+                    .and_then(|v| v.driver_opts.get("device"))
+                    .map(String::as_str),
+                _ => None,
+            };
+            let Some(path) = path else { continue };
+            let path = directory.join(path);
+            if path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+                || root.starts_with(&path)
+                || path.starts_with(root)
+                    && tokio::fs::try_exists(path)
+                        .await
+                        .map_err(|_| unreadable())?
+            {
+                return Err(unreadable());
+            }
+        }
+    }
     if !runtime.service_names.is_empty() {
         // Compose config includes depends_on services. A service-scoped up uses
         // --no-deps and only changes the explicitly requested services.
@@ -197,6 +231,11 @@ pub(super) async fn check_rendered(
         project.services.retain(|name, _| selected.contains(name));
     }
     let names = project.services.keys().cloned().collect::<Vec<_>>();
+    if mode == StackOrchestrationMode::DockerCompose {
+        for name in &names {
+            check_file_targets(name, &document["services"][name])?;
+        }
+    }
     check_project(&project, runtime.client.endpoint())?;
     let mut referenced = BTreeMap::new();
     let mut previous_mounts = Vec::new();
@@ -621,6 +660,69 @@ fn uses_external_object(service: &serde_json::Value, project: &serde_json::Value
     })
 }
 
+// Use the final Compose targets after document merging and interpolation.
+// A managed volume exposes one regular file, never a directory.
+fn check_file_targets(name: &str, service: &serde_json::Value) -> Result<(), StackError> {
+    let volumes = service["volumes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for (index, file) in volumes.iter().enumerate() {
+        if file["type"] != "volume"
+            || file["volume"]["subpath"] != "content"
+            || !file["source"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("citadel-file-"))
+        {
+            continue;
+        }
+        let target = Path::new(file["target"].as_str().ok_or_else(unreadable)?);
+        if !target.is_absolute()
+            || target.parent().is_none()
+            || target
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(StackError::Validation(format!(
+                "Service {name}: choose an absolute, non-root destination without '..' for the managed configuration file."
+            )));
+        }
+        let check = |path: &Path| {
+            if path.starts_with(target)
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+            {
+                return Err(StackError::Validation(format!(
+                    "Service {name}: another mount is at or below a managed configuration file. Choose separate absolute destinations without '..'."
+                )));
+            }
+            Ok(())
+        };
+        for (i, mount) in volumes.iter().enumerate() {
+            if i != index {
+                check(Path::new(mount["target"].as_str().ok_or_else(unreadable)?))?;
+            }
+        }
+        for (key, root) in [("configs", "/"), ("secrets", "/run/secrets")] {
+            for mount in service[key].as_array().into_iter().flatten() {
+                let dest = mount["target"]
+                    .as_str()
+                    .or_else(|| mount["source"].as_str())
+                    .ok_or_else(unreadable)?;
+                check(&Path::new(root).join(dest))?;
+            }
+        }
+        for tmpfs in service["tmpfs"].as_array().into_iter().flatten() {
+            let mount = tmpfs.as_str().ok_or_else(unreadable)?;
+            check(Path::new(
+                mount.split_once(':').map_or(mount, |(path, _)| path),
+            ))?;
+        }
+    }
+    Ok(())
+}
+
 fn check_project(project: &Project, endpoint: &DockerEndpoint) -> Result<(), StackError> {
     for (name, service) in &project.services {
         let denial = |field: &str| {
@@ -839,6 +941,49 @@ mod tests {
             "/run/user/example",
         ] {
             assert!(!exposes_socket(path, &endpoint).unwrap(), "{path}");
+        }
+    }
+
+    #[test]
+    fn single_managed_file_requires_an_absolute_non_root_rendered_target() {
+        for target in [
+            "",
+            "/",
+            "/.",
+            "///./",
+            "app.conf",
+            "/app/../app.conf",
+            "/app/app.conf",
+        ] {
+            let service = json!({"volumes":[{"type":"volume","source":"citadel-file-test",
+                "target":target,"volume":{"subpath":"content"}}]});
+            assert_eq!(
+                check_file_targets("web", &service).is_ok(),
+                target == "/app/app.conf",
+                "{target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn managed_mount_conflicts_are_per_service_and_component() {
+        for (other, valid) in [
+            ("/app/config", false),
+            ("/app/config//child", false),
+            ("/app", true),
+            ("/app/config-cache", true),
+        ] {
+            let project = json!({"services":{
+                "web":{"volumes":[{"type":"bind","source":"/data","target":other},
+                    {"type":"volume","source":"citadel-file-test","target":"/app/config","volume":{"subpath":"content"}}]},
+                "worker":{"volumes":[{"type":"tmpfs","target":"/app/config/child"}]}
+            }});
+            assert_eq!(
+                check_file_targets("web", &project["services"]["web"]).is_ok(),
+                valid,
+                "{other}"
+            );
+            check_file_targets("worker", &project["services"]["worker"]).unwrap();
         }
     }
 

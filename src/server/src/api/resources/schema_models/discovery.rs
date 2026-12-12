@@ -11,5 +11,7 @@ schema_model! {
         pub id: Uuid,
         pub name: String,
         pub group: Option<String>,
+        #[schema(value_type=Option<crate::api::resources::schema_models::primitives::FileBindingSchema>)]
+        pub binding: Option<citadel_primitives::file_binding::FileBinding>,
     }
 }

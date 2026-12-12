@@ -3,7 +3,7 @@ title: "Platform security"
 description: "Set workload protections, review denied operations, configure workload overrides, and check host updates."
 ---
 
-Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. On a saved workload, open the **Platform protections** shield in the tab bar to see its effective settings.
+Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. On a saved workload, open the **Platform protections** shield in the tab bar to see its effective settings. The shield is hidden while the Platform's policy mode is **Disabled**.
 
 The shield lists active rules by group and shows CPU and memory limits per container. A lock marks a mandatory rule. **Override Off** keeps a disabled rule visible without counting it as active. Hover over a rule or focus it with the keyboard to read its description when available. If you have Platform read access, **View platform security** opens the full policy.
 
@@ -11,9 +11,11 @@ Platform readers can view the Security tab. Administrators can change the Platfo
 
 ## Choose a policy mode
 
+New Platforms start with **Disabled**. Existing Platforms keep their saved mode. To enable configurable checks, select **Evaluate** or **Enforced** and choose **Save protections**.
+
 | Mode | What happens when a workload violates a rule |
 | --- | --- |
-| **Evaluate** | Citadel warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation. New Platforms start here. |
+| **Evaluate** | Citadel warns when a workload breaks a configurable rule. Built-in safeguards can still block the operation. |
 | **Enforced** | Citadel blocks the operation and identifies the setting to change. |
 | **Disabled** | Citadel skips configurable rules. Engine-control sockets and protected Citadel storage remain restricted. |
 

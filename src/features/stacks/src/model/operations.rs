@@ -109,6 +109,9 @@ pub struct StackOperationClaim {
 /// transport before they are written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackApplySource {
+    pub config_volumes: std::collections::BTreeMap<String, String>,
+    pub private_environment: bool,
+    pub generated_env_path: Option<String>,
     pub files: Vec<StackSourceFile>,
     pub compose_paths: Vec<String>,
     pub env_file_paths: Vec<String>,
@@ -134,7 +137,15 @@ impl StackApplySource {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl std::fmt::Debug for StackSourceFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StackSourceFile")
+            .field("relative_path", &self.relative_path)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct StackSourceFile {
     pub relative_path: String,
     pub content: Vec<u8>,

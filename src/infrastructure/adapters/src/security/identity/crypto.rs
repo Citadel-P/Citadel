@@ -12,8 +12,10 @@ use citadel_identity::{
 };
 use citadel_primitives::ActorId;
 use getrandom::fill;
+use hmac::{Hmac, Mac};
 use jsonwebtoken::{Algorithm as JwtAlgorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -86,6 +88,8 @@ struct JwtClaims {
     actor_id: Option<Uuid>,
     principal_type: Option<AuthenticatedPrincipalType>,
     session_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft_key: Option<String>,
     iss: String,
     aud: String,
     iat: i64,
@@ -134,7 +138,22 @@ impl JwtSessionTokenCodec {
 
 impl SessionTokenCodec for JwtSessionTokenCodec {
     fn encode_access(&self, claims: &AccessTokenClaims) -> Result<String, IdentityError> {
+        // Only a signed-in browser session can recover its encrypted file drafts.
+        // Refresh rotates the token but retains the session until logout.
+        let draft_key = match (claims.principal_type, claims.session_id) {
+            (AuthenticatedPrincipalType::User, Some(session)) => {
+                let mut mac =
+                    <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(self.encoding.as_bytes())
+                        .map_err(|_| IdentityError::Credential)?;
+                mac.update(b"citadel:browser-file-draft:v1:");
+                mac.update(session.as_bytes());
+                mac.update(claims.subject_id.as_bytes());
+                Some(base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes()))
+            }
+            _ => None,
+        };
         self.encode(&JwtClaims {
+            draft_key,
             ver: SESSION_VERSION.to_owned(),
             token_type: "access".to_owned(),
             sub: claims.subject_id.to_string(),
@@ -170,6 +189,7 @@ impl SessionTokenCodec for JwtSessionTokenCodec {
         self.encode(&JwtClaims {
             ver: SESSION_VERSION.to_owned(),
             token_type: "refresh".to_owned(),
+            draft_key: None,
             sub: claims.session_id.to_string(),
             actor_id: None,
             principal_type: None,
@@ -413,6 +433,38 @@ mod tests {
                 .parse_and_hash(&token.to_ascii_uppercase())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn browser_draft_keys_follow_the_login_session_across_refreshes() {
+        let codec =
+            JwtSessionTokenCodec::new(&[7_u8; 32], "issuer".into(), "audience".into()).unwrap();
+        let now = Utc::now();
+        let mut claims = AccessTokenClaims {
+            session_id: Some(Uuid::now_v7()),
+            subject_id: Uuid::now_v7(),
+            actor_id: ActorId::new(Uuid::now_v7()),
+            principal_type: AuthenticatedPrincipalType::User,
+            issued_at: now,
+            expires_at: now + chrono::Duration::minutes(15),
+            script_run_id: None,
+            script_attempt_id: None,
+        };
+        let key = |claims: &AccessTokenClaims| {
+            let token = codec.encode_access(claims).unwrap();
+            codec.decode(&token, "access").unwrap().draft_key
+        };
+        let first = key(&claims);
+        assert!(first.is_some());
+        claims.expires_at += chrono::Duration::minutes(5);
+        assert_eq!(first, key(&claims));
+        claims.session_id = Some(Uuid::now_v7());
+        assert_ne!(first, key(&claims));
+        claims.principal_type = AuthenticatedPrincipalType::ServiceAccount;
+        assert!(key(&claims).is_none());
+        claims.principal_type = AuthenticatedPrincipalType::User;
+        claims.session_id = None;
+        assert!(key(&claims).is_none());
     }
 
     #[test]

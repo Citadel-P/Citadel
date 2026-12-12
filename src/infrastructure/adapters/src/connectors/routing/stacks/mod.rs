@@ -359,7 +359,6 @@ impl StackRuntime for StackRuntimeRouter {
                         progress,
                     )
                     .await
-                    .map_err(agent_error)
             } else {
                 Err(StackError::Runtime("Edge Agent Stack mutations are not available until the inbound command transport migrates.".to_owned()))
             }?;

@@ -8,7 +8,11 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSelectedResources } from '@/lib/atoms';
 import { useLocalStorage } from '@/lib/hooks';
-import { resourceTabBarClassName, resourceTabTriggerClassName } from '@/components/custom/resource-tabs';
+import {
+  resourceTabBarClassName,
+  resourceTabIndicatorClassName,
+  resourceTabTriggerClassName,
+} from '@/components/custom/resource-tabs';
 import { Plus } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { PageEmptyStateProvider } from '@/components/ui/empty-state';
@@ -113,7 +117,10 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
         <Tabs value={activeTab.label} onValueChange={handleTabChange} className="gap-(--section-gap)">
           <div className={resourceTabBarClassName}>
             {/* Tabs */}
-            <TabsList aria-label="Resource sections" className="h-auto min-w-0 overflow-x-auto border-0">
+            <TabsList
+              aria-label="Resource sections"
+              className="h-auto min-w-0 overflow-x-auto border-0"
+              indicatorClassName={resourceTabIndicatorClassName}>
               {tabs.map((t) => (
                 <TabsTrigger
                   className={resourceTabTriggerClassName}

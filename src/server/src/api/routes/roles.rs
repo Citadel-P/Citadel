@@ -400,6 +400,7 @@ const fn resource_label(resource: ResourceType) -> &'static str {
 
 const fn permission_name(permission: SpecificPermission) -> &'static str {
     match permission {
+        SpecificPermission::RevealPrivateEnvFiles => "RevealPrivateEnvFiles",
         SpecificPermission::Logs => "Logs",
         SpecificPermission::Inspect => "Inspect",
         SpecificPermission::Apply => "Apply",
@@ -419,6 +420,7 @@ const fn permission_name(permission: SpecificPermission) -> &'static str {
 
 const fn specific_permission_label(permission: SpecificPermission) -> &'static str {
     match permission {
+        SpecificPermission::RevealPrivateEnvFiles => "Reveal private env files",
         SpecificPermission::ResourceBindings => "Resource Bindings",
         SpecificPermission::ManagePlatformSecurity => "Manage Platform security",
         _ => permission_name(permission),

@@ -1081,11 +1081,23 @@ impl ApplicationGroupReader {
                 rows("DeploymentInfoUpdated", views, style)
             }
             Topic::Deployment(..) => {
+                // Use the authorized metadata projection. Only HTTP detail reads load file bodies.
+                let id = id.unwrap();
                 let resource = self
                     .deployments
-                    .get_authorized(actor, admin, id.unwrap())
+                    .list_authorized(
+                        actor,
+                        admin,
+                        &citadel_deployments::DeploymentFilter {
+                            resource_ids: Some(vec![id]),
+                            ..Default::default()
+                        },
+                    )
                     .await
-                    .map_err(failure)?;
+                    .map_err(failure)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                    .ok_or_else(|| failure(citadel_deployments::DeploymentError::NotFound))?;
                 let selection = WorkloadSelection::new(e, "deploymentIds");
                 if !selection.includes(
                     resource.id,
@@ -1223,11 +1235,23 @@ impl ApplicationGroupReader {
                 event("ReceiveStackContainersInfo", containers)
             }
             Topic::SwarmService(..) => {
+                // Use the authorized metadata projection. Only HTTP detail reads load file bodies.
+                let id = id.unwrap();
                 let resource = self
                     .services
-                    .get_authorized(actor, admin, id.unwrap())
+                    .list_authorized(
+                        actor,
+                        admin,
+                        &citadel_swarm_services::SwarmServiceFilter {
+                            resource_ids: Some(vec![id]),
+                            ..Default::default()
+                        },
+                    )
                     .await
-                    .map_err(failure)?;
+                    .map_err(failure)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                    .ok_or_else(|| failure(citadel_swarm_services::SwarmServiceError::NotFound))?;
                 self.permission_with_lease(p, Platform, Some(resource.platform_id), None, lease)
                     .await?;
                 let selection = WorkloadSelection::new(e, "serviceIds");

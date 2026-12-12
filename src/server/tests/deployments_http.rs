@@ -565,6 +565,23 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
         assert!(body["traceId"].is_string());
     }
 
+    for spec in [json!({"configFiles":[]}), json!({"environmentImport":[]})] {
+        for (version, expected) in [
+            (Value::Null, StatusCode::BAD_REQUEST),
+            (json!(0), StatusCode::CONFLICT),
+        ] {
+            let response = request(
+                &app,
+                Method::PATCH,
+                &format!("/api/v1/deployments/{deployment_id}"),
+                Some(admin.clone()),
+                Some(json!({"rowVersion":version,"spec":spec})),
+            )
+            .await;
+            assert_eq!(response.status(), expected);
+        }
+    }
+
     for invalid_patch in [
         json!({"platformId":Uuid::now_v7()}),
         json!({"unknownField":"not-supported"}),

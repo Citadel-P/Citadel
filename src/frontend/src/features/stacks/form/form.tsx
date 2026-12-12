@@ -1,6 +1,11 @@
+import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
+import { fileForSave } from '@/lib/file-bindings';
+import { StackFiles } from '@/components/custom/workload-files';
+import type { StackFileView } from '@/api/generated/api.types';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
+import { draftFile, useFileDraft, withoutDraftId } from './file-draft';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
   PlatformView,
@@ -30,6 +35,7 @@ import {
 } from '@/api/generated/api.types';
 import {
   FormShell,
+  type FieldChange,
   defineField,
   defineGroupField,
   defineSection,
@@ -40,11 +46,11 @@ import {
   FieldSelect,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { MonacoEditor, MonacoToArrayEditor, type MonacoDiagnostic } from '@/lib/monaco';
+import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -52,13 +58,13 @@ import { Switch } from '@/components/ui/switch';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { FolderInput, GitBranch, KeyRound, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { DiagnosticSeverity } from '@/lib/monaco/diagnostics';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
+import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { GitRepositoryBrowseAction } from '@/features/git-repos/browser/browser-dialog';
 import { getSwarmComposeDiagnostics } from './swarm-compose-diagnostics';
 
@@ -92,7 +98,9 @@ const stack_source = {
   },
 };
 
-type StackInput = CreateStackInput | PatchStackInput;
+// FormBuilder only receives the draft-safe representation. The full files
+// stay in the editor until the private save request.
+type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
@@ -201,54 +209,6 @@ const validateCommitSha = (value?: string | null) => {
 };
 
 const duplicatePathMessage = (path: string) => `${path}: duplicate path.`;
-
-const composeVariablePattern = /\$\{([^}]+)\}/g;
-const composeVariableNamePattern = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+?]).*)?$/;
-
-const shouldWarnForMissingVariable = (operator?: string) => !operator || operator.includes('?');
-
-const getComposeVariableDiagnostics = (
-  compose: string | undefined,
-  configurationNames: string[],
-): MonacoDiagnostic[] => {
-  if (!compose?.trim()) return [];
-
-  const knownNames = new Set(configurationNames);
-  const diagnostics: MonacoDiagnostic[] = [];
-
-  compose.split('\n').forEach((line, lineIndex) => {
-    for (const match of line.matchAll(composeVariablePattern)) {
-      const expression = match[1]?.trim() ?? '';
-      const parsed = composeVariableNamePattern.exec(expression);
-      const startColumn = (match.index ?? 0) + 1;
-      const endColumn = startColumn + match[0].length;
-
-      if (!parsed) {
-        diagnostics.push({
-          lineNumber: lineIndex + 1,
-          startColumn,
-          endColumn,
-          severity: DiagnosticSeverity.Warning,
-          message: `Unsupported Compose variable expression '${match[0]}'.`,
-        });
-        continue;
-      }
-
-      const [, name, operator] = parsed;
-      if (!knownNames.has(name) && shouldWarnForMissingVariable(operator)) {
-        diagnostics.push({
-          lineNumber: lineIndex + 1,
-          startColumn,
-          endColumn,
-          severity: DiagnosticSeverity.Warning,
-          message: `${name} is not defined in stack or global variables.`,
-        });
-      }
-    }
-  });
-
-  return diagnostics;
-};
 
 const validateDiscoveredPath = (path: string, discoveredPaths: string[], discoveryReady: boolean, label: string) => {
   if (!discoveryReady) return null;
@@ -738,7 +698,7 @@ const GitDiscoveredPathsField = ({
 export const StackForm = ({
   mode,
   metadataChanged,
-  disabled,
+  disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
@@ -766,7 +726,7 @@ export const StackForm = ({
   const [importSensitiveEnvironmentAsSecrets, setImportSensitiveEnvironmentAsSecrets] = useState(true);
   const [swarmPreflight, setSwarmPreflight] = useState<SwarmStackCompatibilityReport | null>(null);
   const [update, setUpdate] = useState<Partial<StackInput>>({});
-  const queryClient = useQueryClient();
+  const reconcile = useWorkloadReconciliation('Stack', id);
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
@@ -776,12 +736,12 @@ export const StackForm = ({
     setImportSensitiveEnvironmentAsSecrets(enabled);
   }, []);
 
-  const { mutateAsync: createStack } = useMutate('createStack');
+  const { mutateAsync: createStack, savePrivate: createWithFiles } = useMutate('createStack');
   const { mutateAsync: importComposeProject } = useMutate('importComposeProject');
   const { mutateAsync: validateComposeProjectImportDraft, isPending: isImportValidationPending } = useMutate(
     'validateComposeProjectImportDraft',
   );
-  const { mutateAsync: updateStack } = useMutate('updateStack');
+  const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack');
   const { mutateAsync: preflightSwarmStack, isPending: isSwarmPreflightPending } = useMutate('preflightSwarmStack');
   const { data: platformsData } = useRead('listPlatforms');
   const { data: stackCfg } = useRead('getStackConfig', { stackId: id });
@@ -800,7 +760,8 @@ export const StackForm = ({
     },
     { enabled: mode === 'add' && isComposeImport },
   );
-  const { data: stackViewData } = useRead('getStack', { stackId: id }, { enabled: mode === 'edit' && !!id });
+  // The parent subscribes to this Stack through useStackGroup. Observe its snapshot without another GET.
+  const { data: stackViewData } = useRead('getStack', { stackId: id }, { enabled: false });
   const { data: resourceBindingLookupData } = useRead('lookup', {
     query: {
       TargetResourceType: LookupResourceType.ResourceBinding,
@@ -846,13 +807,99 @@ export const StackForm = ({
       : `stack:${id ?? 'new'}`;
   const scopedDraftKey = useFormDraftKey(formDraftKey);
   const stackView = stackViewData?.data;
-  const original = resource ?? EMPTY_STACK_CONFIG;
+  const latest = resource ?? EMPTY_STACK_CONFIG;
+  const [fileEpoch, setFileEpoch] = useState(0);
+  const latestSetId = latest.spec?.fileSetId;
+  const {
+    data: attachedFiles,
+    isFetching: loadingFiles,
+    isError: fileError,
+  } = useRead(
+    'getStackFiles',
+    { stackId: id ?? '' },
+    { enabled: !!id && !!latestSetId, cacheRevision: latestSetId ?? undefined },
+  );
+  const canWriteFiles = !readOnly && !duplicateFrom && !isComposeImport;
+  const canWriteEnv = canWriteFiles && (!id || !!stackView?.capabilities?.canWriteFiles);
+  const canReadEnv = !id || !!stackView?.capabilities?.canViewResourceBindings;
+  const canReveal = canReadEnv && !!stackView?.capabilities?.canRevealPrivateEnvFiles;
+  const fileScope = JSON.stringify([formDraftKey, scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
+  const {
+    files: draftFiles,
+    edit: editFiles,
+    clear: clearFiles,
+    status: fileDraftStatus,
+    scopeChanged,
+  } = useFileDraft(scopedDraftKey, fileScope, update.files);
+  if (scopeChanged) {
+    setUpdate({});
+    setFileEpoch((n) => n + 1);
+  }
+  // Keep the configuration and its attachments together while the next file set loads.
+  const dirty = Object.keys(update).length > 0;
+  const { original: baseline, stale } = useWorkloadDraft(
+    id ? fileScope : undefined,
+    { rowVersion: latest.rowVersion, config: latest, attachments: attachedFiles?.data },
+    dirty,
+  );
+  const original = baseline.config;
+  const fileSetId = original.spec?.fileSetId;
+  const attachments = baseline.attachments ?? (fileSetId === latestSetId ? attachedFiles?.data : undefined);
+  // FormShell resets edits when its draft key changes. Wait for the initial
+  // baseline, but keep a pinned draft editable during background refreshes.
+  const waitingForBaseline = !!id && (!resource || !stackView || (!!fileSetId && !attachments));
+  const disabled = readOnly || waitingForBaseline;
+  const savedFiles = useMemo(() => {
+    const metadata = fileSetId ? (attachments ?? []) : [];
+    return canReadEnv ? metadata : metadata.filter((file) => file.kind === 'Config');
+  }, [fileSetId, attachments, canReadEnv]);
+  const files = draftFiles ?? savedFiles;
+  const version = original.rowVersion ?? 0;
+  const fileVersion = update.rowVersion ?? version;
+  const conflict =
+    fileVersion !== version ||
+    (!!id && dirty && (stale || fileSetId !== latestSetId || (stackView?.rowVersion ?? 0) > version));
+  const incomplete = files.filter((file) => !file.revision && file.content == null);
+  const changeFiles = useCallback(
+    (set: FieldChange<StackInput>) => (next: StackFileView[]) => {
+      // Compare before masking. Different private edits can have the same browser draft.
+      const changed = !sameWorkloadFiles(next, savedFiles);
+      set({ files: editFiles(changed ? next : undefined), ...(id && { rowVersion: fileVersion }) });
+    },
+    [editFiles, fileVersion, id, savedFiles],
+  );
+  const fileProps = useMemo(
+    () => ({
+      stackId: id,
+      files,
+      saved: savedFiles,
+      lookup: resourceBindingLookupData?.data,
+      canWrite: canWriteFiles && !waitingForBaseline && !fileError && fileDraftStatus !== 'restoring',
+      canReveal,
+      canWriteEnv,
+      fileDraftStatus,
+    }),
+    [
+      id,
+      files,
+      canWriteFiles,
+      canWriteEnv,
+      fileDraftStatus,
+      waitingForBaseline,
+      fileError,
+      canReveal,
+      savedFiles,
+      resourceBindingLookupData?.data,
+    ],
+  );
   const formOriginal = useMemo(
     () =>
-      normalizeDisabledWebhook(
-        importedPlatformId ? ({ ...original, platformId: importedPlatformId } as StackConfigView) : original,
-      ),
-    [importedPlatformId, original],
+      normalizeDisabledWebhook({
+        ...original,
+        ...(importedPlatformId && { platformId: importedPlatformId }),
+        ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
+      }),
+    [importedPlatformId, original, savedFiles],
   );
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const requiresImageRegistry =
@@ -931,6 +978,11 @@ export const StackForm = ({
   );
   const gitRefs = gitRefsData?.data.refs ?? EMPTY_GIT_REFS;
   const selectedBranchRef = gitRefs.find((ref) => ref.branch === currentGitBranch);
+  const deployedCommit =
+    currentGitRepository && stackView?.source?.gitRepositoryId === currentGitRepository.id
+      ? stackView.source.resolvedCommitSha
+      : undefined;
+  const synchronizedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
   const canDiscoverGitPaths = currentStackSource === StackSource.Git && !!currentGitRepoId && !!currentGitBranch;
   const {
     data: gitComposeDiscoveryData,
@@ -1056,17 +1108,9 @@ export const StackForm = ({
     [importProject, isComposeImport, importedPlatformId],
   );
 
-  const refreshData = useCallback(() => {
-    if (scopedDraftKey) localStorage.removeItem(scopedDraftKey);
-    queryClient.invalidateQueries({ queryKey: ['getStackConfig', { stackId: id }] });
-    queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: id }] });
-    queryClient.invalidateQueries({ queryKey: ['getStackDrift', { stackId: id }] });
-  }, [scopedDraftKey, id, queryClient]);
-
   useEffect(() => {
-    if (!metadataChanged) return;
-    refreshData();
-  }, [metadataChanged, refreshData]);
+    if (metadataChanged && scopedDraftKey) localStorage.removeItem(scopedDraftKey);
+  }, [metadataChanged, scopedDraftKey]);
 
   const { save: handleSave, isPending } = useSaveResource<StackInput, any>({
     mode,
@@ -1105,13 +1149,28 @@ export const StackForm = ({
         });
       }
 
+      if (update.files)
+        return createWithFiles({
+          data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: files.map(fileForSave) } },
+        });
       return createStack({ data: normalizedPayload });
     },
     onUpdate: async () => {
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
-      return updateStack({ id, data: toPatchStackInput(update, original) });
+      if (conflict) throw new Error('The Stack changed. Reset the form before saving.');
+      const data = toPatchStackInput(update, original);
+      if (update.files)
+        return updateWithFiles({
+          id,
+          data: {
+            ...data,
+            rowVersion: fileVersion,
+            spec: { ...original.spec, ...data.spec, files: files.map(fileForSave) },
+          },
+        });
+      return updateStack({ id, data: { ...data, rowVersion: original.rowVersion } });
     },
-    onRefresh: refreshData,
+    onRefresh: reconcile,
   });
 
   const resolveImportConfirmation = useCallback((confirmed: boolean) => {
@@ -1438,7 +1497,7 @@ export const StackForm = ({
                             </p>
                           ) : null}
                           <GitSourceStateHint
-                            currentCommitSha={stackView?.source?.resolvedCommitSha}
+                            currentCommitSha={deployedCommit}
                             latestCommitSha={selectedBranchRef?.resolvedCommitSha}
                             pinnedCommitSha={currentPinnedCommit}
                           />
@@ -1536,25 +1595,64 @@ export const StackForm = ({
                         />
                       ),
                     }),
-                    defineField<StackInput, 'spec.envFilePath'>({
-                      key: 'spec.envFilePath',
-                      label: 'Generated Env File Path',
-                      description:
-                        'Optional path, relative to the Docker Compose run directory, where Citadel writes resolved Variables tab entries before deploy. Leave empty for the default temporary path.',
-                      render: (value, set) => (
-                        <FieldInput
-                          value={value}
-                          onChange={(v) =>
-                            set((prev) => ({
-                              spec: {
-                                ...(prev.spec as any),
-                                $type: 'Git',
-                                envFilePath: v || null,
-                              } as any,
-                            }))
-                          }
-                          placeholder="Default generated path"
-                        />
+                    defineField<StackInput, 'spec.fileSetId'>({
+                      key: 'spec.fileSetId',
+                      ignoreFormDisabled: true,
+                      dirtyKey: 'files',
+                      label: 'Files',
+                      description: 'Private attachments are staged after the selected Git env files.',
+                      render: (_, set) => (
+                        <div className="space-y-3">
+                          {!isComposeImport && currentGitRepository && (
+                            <div className="flex flex-wrap items-center gap-2 text-sm">
+                              <span>Source files</span>
+                              {deployedCommit && (
+                                <GitRepositoryBrowseAction
+                                  resource={currentGitRepository}
+                                  branch={currentGitBranch}
+                                  commitSha={deployedCommit}
+                                  title={'Deployed · ' + shortSha(deployedCommit)}
+                                />
+                              )}
+                              {synchronizedCommit && (
+                                <GitRepositoryBrowseAction
+                                  resource={currentGitRepository}
+                                  branch={currentGitBranch}
+                                  commitSha={synchronizedCommit}
+                                  title={
+                                    (currentPinnedCommit
+                                      ? 'Pinned'
+                                      : deployedCommit
+                                        ? 'Latest'
+                                        : 'Synchronized source') +
+                                    ' · ' +
+                                    shortSha(synchronizedCommit)
+                                  }
+                                />
+                              )}
+                              {deployedCommit && synchronizedCommit && deployedCommit !== synchronizedCommit && (
+                                <GitRepositoryCompareAction
+                                  repositoryId={currentGitRepository.id}
+                                  repositoryName={currentGitRepository.name}
+                                  baseCommitSha={deployedCommit}
+                                  headCommitSha={synchronizedCommit}
+                                />
+                              )}
+                              {synchronizedCommit && (
+                                <code className="break-all text-xs text-muted-foreground">{synchronizedCommit}</code>
+                              )}
+                            </div>
+                          )}
+                          <StackFiles
+                            key={fileEpoch}
+                            git
+                            {...fileProps}
+                            change={changeFiles(set)}
+                            directory={
+                              (update.spec as any)?.workingDirectory ?? (original.spec as any)?.workingDirectory
+                            }
+                          />
+                        </div>
                       ),
                     }),
                   ],
@@ -1564,58 +1662,48 @@ export const StackForm = ({
               ? [
                   defineGroupField<StackInput>({
                     id: 'manual_stack_source',
-                    label: 'Compose File',
+                    label: 'Files',
                     items: [
                       defineField<StackInput, 'spec.composeFile'>({
                         key: 'spec.composeFile',
-                        label: 'Compose File',
+                        ignoreFormDisabled: true,
+                        dirtyKey: update.files ? 'files' : 'spec.composeFile',
+                        label: 'Files',
                         required: true,
-                        description: 'Define your docker compose YAML content.',
                         validate: (v) => (!v ? 'Compose file is required' : null),
                         render: (value, set) => (
-                          <MonacoEditor
-                            language="yaml"
-                            filename={isSwarmStack ? 'swarm-compose.yaml' : 'compose.yaml'}
-                            value={value ?? ''}
-                            diagnostics={[
-                              ...getComposeVariableDiagnostics(value ?? '', effectiveConfigurationNames),
-                              ...(isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []),
-                            ]}
-                            completionItems={effectiveConfigurationNames}
-                            completionItemDetail="Citadel variable or secret"
-                            completionMode="variable"
-                            onValueChange={(v) => {
-                              composeEdited.current = true;
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'WebEditor',
-                                  composeFile: v,
-                                } as any,
-                              }));
-                            }}
-                          />
-                        ),
-                      }),
-                      defineField<StackInput, 'spec.envFilePath'>({
-                        key: 'spec.envFilePath',
-                        label: 'Generated Env File Path',
-                        description:
-                          'Optional path, relative to the Docker Compose run directory, where Citadel writes resolved Variables tab entries before deploy. Leave empty for the default temporary path.',
-                        render: (value, set) => (
-                          <FieldInput
-                            value={value}
-                            onChange={(v) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'WebEditor',
-                                  envFilePath: v || null,
-                                } as any,
-                              }))
-                            }
-                            placeholder="Default generated path"
-                          />
+                          <StackFiles
+                            key={fileEpoch}
+                            compose={value}
+                            savedCompose={original.spec?.$type === 'WebEditor' ? original.spec.composeFile : undefined}
+                            bindings={effectiveConfigurationNames}
+                            git={false}
+                            {...fileProps}
+                            change={changeFiles(set)}>
+                            <MonacoEditor
+                              language="yaml"
+                              readOnly={!!disabled}
+                              filename={isSwarmStack ? 'swarm-compose.yaml' : 'compose.yaml'}
+                              value={value ?? ''}
+                              diagnostics={
+                                isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []
+                              }
+                              completionItems={effectiveConfigurationNames}
+                              completionItemDetail="Citadel variable or secret"
+                              completionMode="variable"
+                              onValueChange={(v) => {
+                                if (disabled) return;
+                                composeEdited.current = true;
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'WebEditor',
+                                    composeFile: v,
+                                  } as any,
+                                }));
+                              }}
+                            />
+                          </StackFiles>
                         ),
                       }),
                     ],
@@ -1724,6 +1812,27 @@ export const StackForm = ({
             Advanced: defineSection<StackInput>({
               title: 'Advanced',
               items: [
+                defineField<StackInput, 'spec.envFilePath'>({
+                  key: 'spec.envFilePath',
+                  label: 'Generated Env File Path',
+                  description:
+                    'Optional project-relative path for generated Bindings. Leave empty to keep the file private.',
+                  render: (value, set) => (
+                    <FieldInput
+                      value={value}
+                      onChange={(v) =>
+                        set((prev) => ({
+                          spec: {
+                            ...prev.spec!,
+                            $type: specTypeForSource(currentStackSource),
+                            envFilePath: v || null,
+                          } as StackSpec,
+                        }))
+                      }
+                      placeholder="Default generated path"
+                    />
+                  ),
+                }),
                 defineField<StackInput, 'spec.projectName'>({
                   key: 'spec.projectName',
                   label: 'Project Name',
@@ -2124,8 +2233,14 @@ export const StackForm = ({
       licensedUpdateBehaviors,
       licensedDriftModes,
       selectedBranchRef?.resolvedCommitSha,
-      stackView?.source?.resolvedCommitSha,
+      deployedCommit,
+      synchronizedCommit,
       effectiveConfigurationNames,
+      fileProps,
+      changeFiles,
+      update.files,
+      fileEpoch,
+      update.spec,
       boundBuildServices,
       isComposeImport,
       isSwarmStack,
@@ -2227,20 +2342,66 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
+      {original.filesPending && (
+        <AlertMessage type="info" title="File changes pending">
+          Apply the entire Stack to deploy the saved files to all affected services.
+        </AlertMessage>
+      )}
+      {conflict && (
+        <AlertMessage type="warning" title="Stack changed">
+          The Stack changed while you were editing. Copy your edits, then reset the form to load the latest version.
+        </AlertMessage>
+      )}
+      {waitingForBaseline && fileSetId && !fileError && (
+        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Loading Stack files…
+        </div>
+      )}
+      {fileSetId && fileError && (
+        <AlertMessage type="error" title="Files unavailable">
+          Attached files could not be loaded.
+        </AlertMessage>
+      )}
+      {fileDraftStatus !== 'restoring' && incomplete.length > 0 && (
+        <AlertMessage type="warning" title="File contents needed">
+          Couldn’t recover the unsaved contents of {incomplete.map((f) => f.path).join(', ')}. Open each file to restore
+          a saved version if available, re-enter its contents, or remove it.
+        </AlertMessage>
+      )}
       <FormShell
+        pendingChanges={!!update.files}
         mode={mode}
         schema={schema}
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
+        preparePreview={(value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)}
+        normalizeUpdate={(patch) => {
+          if (!('files' in patch)) return patch;
+          // Restored drafts can contain a redundant file list and its version guard.
+          if (patch.files && ((fileSetId && !attachments) || !sameWorkloadFiles(patch.files, savedFiles))) return patch;
+          const { files: _files, rowVersion: _version, ...rest } = patch;
+          return rest;
+        }}
         onReset={() => {
           composeEdited.current = false;
+          clearFiles();
+          setFileEpoch((n) => n + 1);
           setFormUpdate({});
         }}
-        onSave={handleSave}
+        onSave={async (value) => {
+          const { files: _files, ...payload } = value;
+          await handleSave(payload);
+          clearFiles();
+          setFileEpoch((n) => n + 1);
+        }}
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}
         saveDisabled={
+          incomplete.length > 0 ||
+          conflict ||
+          (!!update.files && (!!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (isComposeImport &&
             (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
@@ -2261,8 +2422,8 @@ export const StackForm = ({
               ? confirmSave
               : undefined
         }
-        draftKey={duplicateFrom ? undefined : formDraftKey}
-        draftVersion={1}
+        draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
+        draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />
       {copyReview.review}
       <ActionWithDialog

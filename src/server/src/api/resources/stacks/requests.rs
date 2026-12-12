@@ -302,3 +302,10 @@ pub struct PatchStackMetadataInput {
     #[schema(value_type = Option<String>, required = false)]
     pub description: Option<Option<String>>,
 }
+
+#[derive(Deserialize)]
+pub struct StackFilesQuery {
+    #[serde(default)]
+    pub download: bool,
+    pub revision: Option<Uuid>,
+}

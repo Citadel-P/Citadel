@@ -247,7 +247,7 @@ impl StackService {
             }),
         ) {
             self.store
-                .fail_apply(actor, &rejected_claim, "Server is shutting down.", false)
+                .reject_apply(actor, &rejected_claim, "Server is shutting down.")
                 .await?;
             self.notifier.changed(id, "failed");
             return Err(StackError::Cancelled);
@@ -407,6 +407,9 @@ pub(super) async fn execute_apply(
         .await;
     let mut source = match &claim.spec {
         StackSpec::WebEditor { compose_file, .. } => crate::StackApplySource {
+            config_volumes: Default::default(),
+            private_environment: false,
+            generated_env_path: None,
             files: vec![StackSourceFile {
                 relative_path: "compose.yml".to_owned(),
                 content: compose_file.as_bytes().to_vec(),
@@ -456,7 +459,16 @@ pub(super) async fn execute_apply(
     {
         return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
     }
-    let compose_files = match source.compose_contents() {
+    let attachments = claim.spec.common().files.as_deref().unwrap_or_default();
+    let original = attachments
+        .iter()
+        .any(|file| file.bindings.as_ref().is_some_and(|l| !l.is_empty()))
+        .then(|| source.clone());
+    let mut consumed = BTreeSet::new();
+    if let Err(error) = crate::files::prepare_inputs(&mut source, &claim, &mut consumed) {
+        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+    }
+    let mut compose_files = match source.compose_contents() {
         Ok(files) => files,
         Err(error) => {
             return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string())
@@ -506,19 +518,13 @@ pub(super) async fn execute_apply(
                 )))
                 .await;
         }
-        let override_path = ".citadel/citadel.build-images.yml".to_owned();
-        source.files.push(StackSourceFile {
-            relative_path: override_path.clone(),
-            content: build_image_override(&resolved_build_images).into_bytes(),
-        });
-        source.compose_paths.push(override_path);
     }
     let model = match parse_compose(&compose_files) {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -587,12 +593,17 @@ pub(super) async fn execute_apply(
         _ => None,
     };
     let names = model.variables.iter().cloned().collect::<Vec<_>>();
-    let resolved = match bindings.resolve(claim.stack_id, &names).await {
+    let links = attachments
+        .iter()
+        .filter(|file| file.project || consumed.contains(&file.path))
+        .flat_map(|file| file.bindings.iter().flatten().cloned())
+        .collect::<Vec<_>>();
+    let resolved = match bindings.resolve(claim.stack_id, &names, &links).await {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -603,12 +614,40 @@ pub(super) async fn execute_apply(
             return Err(error);
         }
     };
-    let (environment, redactions) = match resolve_environment(&model, &resolved) {
+    if let Some(mut input) = original {
+        match crate::file_bindings::render(&mut input, &claim, &consumed, &resolved)
+            .and_then(|()| input.compose_contents())
+        {
+            Ok(rendered) => {
+                source = input;
+                compose_files = rendered;
+            }
+            Err(error) => {
+                return fail_apply_before_runtime(
+                    &store,
+                    actor,
+                    &claim,
+                    &sender,
+                    &error.to_string(),
+                )
+                .await;
+            }
+        }
+    }
+    if !resolved_build_images.is_empty() {
+        let override_path = ".citadel/citadel.build-images.yml".to_owned();
+        source.files.push(StackSourceFile {
+            relative_path: override_path.clone(),
+            content: build_image_override(&resolved_build_images).into_bytes(),
+        });
+        source.compose_paths.push(override_path);
+    }
+    let (environment, redactions) = match resolve_environment(&model, &resolved, &source) {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -638,7 +677,7 @@ pub(super) async fn execute_apply(
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -652,10 +691,16 @@ pub(super) async fn execute_apply(
     // Only immutable binding snapshots are needed after execution. Parsed YAML,
     // copied Compose text and resolved secret values are preparation-only.
     drop(compose_files);
+    let compose_names = model
+        .variables
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
     drop(model);
     let snapshots = resolved
         .entries
         .into_iter()
+        .filter(|entry| compose_names.contains(&entry.name.to_ascii_lowercase()))
         .map(|entry| entry.snapshot)
         .collect::<Vec<_>>();
     let labels_override_path = ".citadel/citadel.labels.yml".to_owned();
@@ -664,6 +709,20 @@ pub(super) async fn execute_apply(
         content: labels_override.into_bytes(),
     });
     source.labels_override_path = Some(labels_override_path);
+    if source.files.len() + usize::from(source.generated_env_path.is_some()) > 512
+        || source.files.iter().map(|f| f.content.len()).sum::<usize>()
+            + environment.iter().map(String::len).sum::<usize>()
+            > 12 * 1024 * 1024
+    {
+        return fail_apply_before_runtime(
+            &store,
+            actor,
+            &claim,
+            &sender,
+            "The combined Stack inputs exceed the file or byte limit.",
+        )
+        .await;
+    }
     let _ = sender
         .send(StackProgressItem::system(
             "Submitting Stack deployment to Docker...",
@@ -787,9 +846,16 @@ pub(super) async fn execute_apply(
                 notifier.changed(claim.stack_id, "applied");
                 Ok(())
             } else {
-                let persistence = store
-                    .fail_apply(actor, &claim, &outcome_message, false)
-                    .await;
+                let denied = result.messages.iter().any(|m| {
+                    m.event_type == StackApplyEventType::CommandCompleted && m.policy_rule.is_some()
+                });
+                let persistence = if denied {
+                    store.reject_apply(actor, &claim, &outcome_message).await
+                } else {
+                    store
+                        .fail_apply(actor, &claim, &outcome_message, false)
+                        .await
+                };
                 notifier.changed(claim.stack_id, "failed");
                 persistence
             };
@@ -807,7 +873,11 @@ pub(super) async fn execute_apply(
         Ok(Err(error)) => {
             let unknown = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
             let message = redact(error.to_string(), &redactions);
-            let persisted = store.fail_apply(actor, &claim, &message, unknown).await;
+            let persisted = if unknown {
+                store.fail_apply(actor, &claim, &message, true).await
+            } else {
+                store.reject_apply(actor, &claim, &message).await
+            };
             notifier.changed(
                 claim.stack_id,
                 if unknown { "outcomeUnknown" } else { "failed" },
@@ -869,7 +939,7 @@ pub(super) async fn fail_apply_before_runtime(
     sender: &mpsc::Sender<StackProgressItem>,
     message: &str,
 ) -> Result<(), StackError> {
-    let persisted = store.fail_apply(actor, claim, message, false).await;
+    let persisted = store.reject_apply(actor, claim, message).await;
     let _ = sender
         .send(StackProgressItem::completed(
             StackReleaseStatus::Failed,

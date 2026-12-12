@@ -222,6 +222,11 @@ schema_model! {
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     #[schema(as = StackSpecCommon)]
     pub struct StackSpecCommonSchema {
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        pub file_set_id: Option<uuid::Uuid>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        #[schema(value_type=Option<Vec<crate::api::resources::stacks::views::StackFileView>>,write_only)]
+        pub files: Option<Vec<citadel_stacks::files::StackFile>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub project_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

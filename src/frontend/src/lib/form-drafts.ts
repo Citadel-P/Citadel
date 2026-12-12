@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { useContext, useEffect } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import { AuthContext } from '@/features/auth/auth-context';
 import { ApiClientContext } from '@/api/api-client-context';
@@ -18,6 +18,18 @@ export function useFormDraftKey(key?: string) {
   const auth = useContext(AuthContext);
   const api = useContext(ApiClientContext);
   return scopedDraftKey(key, auth?.isAuthenticated ? auth.accessToken : undefined, api?.apiClient.baseUrl ?? '');
+}
+
+export function useDraftUnloadWarning(atRisk: boolean) {
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [atRisk]);
 }
 
 // Match credential values, not references such as secretId, registryId or tokenExpiration.

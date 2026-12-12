@@ -60,6 +60,14 @@ not wait for application healthchecks. The final `StackApplyResponse` carries
 health is observed separately by Core. Starting or unhealthy containers must not
 replace that command outcome. Command failures and interrupted streams still fail
 the apply, and successful Compose applies retain their mounted secret files.
+A validation rejection before rollout ends the stream with `PreflightRejected`
+(event 6), a failed status and a nonzero exit code. Core uses this explicit event
+to reject the Apply without marking file revisions as mixed. An Enforced policy
+denial carries the rule in `policy_rule_json` on the final `CommandCompleted`
+event, even when private environment files suppress Docker output. A
+`PolicyFinding` alone can be an Evaluate warning followed by an actual rollout.
+After Compose or Swarm deployment starts, a failed command or interrupted
+connection can leave services on different revisions.
 Stack admission sends reviewable host access requests separately from operator logs.
 Core records the access scope, immutable image and configuration fingerprint.
 For Start, Restart and Resume, Core forwards the expiry of a required exception

@@ -398,6 +398,7 @@ impl StackBindingResolverPort for FixtureBindings {
         &'a self,
         _stack_id: Uuid,
         names: &'a [String],
+        _: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedStackBindings, StackError>> {
         Box::pin(async move {
             Ok(ResolvedStackBindings {
@@ -474,7 +475,14 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
                 citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
             )),
-            Arc::new(PostgresStackRepository::new(pool.clone())),
+            Arc::new(
+                PostgresStackRepository::new(pool.clone()).with_protector(Arc::new(
+                    citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(
+                        &[17; 32],
+                    )
+                    .unwrap(),
+                )),
+            ),
             runtime.clone(),
             Arc::new(FixtureBindings),
             notifications.clone(),
@@ -1217,6 +1225,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     releases::verify(&app, &pool, &admin, platform_id, &runtime).await;
     task_ownership::verify(&pool, admin.actor_id, platform_id).await;
     failures::verify(&app, &pool, &admin, platform_id, &runtime).await;
+    let files_id = contracts::private_files(&app, &admin, platform_id).await;
     offline_delete::verify(
         &app,
         &pool,
@@ -1233,7 +1242,14 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             Method::DELETE,
             "/api/v1/stacks",
             Some(admin),
-            Some(json!([id, swarm_id, defaulted_id, invalid_id, imported_id]))
+            Some(json!([
+                id,
+                swarm_id,
+                defaulted_id,
+                invalid_id,
+                imported_id,
+                files_id
+            ]))
         )
         .await
         .status(),

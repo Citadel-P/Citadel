@@ -21,6 +21,15 @@ impl StackService {
         self.store.get_authorized(actor, administrator, id).await
     }
 
+    pub async fn files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        request: crate::files::FileRequest,
+    ) -> Result<Vec<crate::files::StackFile>, StackError> {
+        self.store.files(actor, administrator, id, request).await
+    }
     pub async fn get_config(
         &self,
         actor: ActorId,

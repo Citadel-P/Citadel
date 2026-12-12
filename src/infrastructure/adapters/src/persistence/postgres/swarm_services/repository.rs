@@ -4,12 +4,24 @@ use citadel_primitives::AuthorizedResource;
 #[derive(Clone)]
 pub struct PostgresSwarmServiceRepository {
     pub(super) pool: PgPool,
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
 }
 
 impl PostgresSwarmServiceRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protector: None,
+        }
+    }
+    #[must_use]
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
     }
 }
 impl SwarmServiceRepository for PostgresSwarmServiceRepository {

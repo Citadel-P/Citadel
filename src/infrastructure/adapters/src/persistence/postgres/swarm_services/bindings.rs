@@ -40,39 +40,24 @@ impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
         &'a self,
         service_id: Uuid,
         referenced_names: &'a [String],
+        links: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedSwarmServiceBindings, SwarmServiceError>> {
         Box::pin(async move {
-            if referenced_names.is_empty() {
-                return Ok(ResolvedSwarmServiceBindings::default());
-            }
-            let normalized = referenced_names
-                .iter()
-                .map(|name| name.to_ascii_lowercase())
-                .collect::<Vec<_>>();
-            let rows = sqlx::query(
-                r#"SELECT binding.name,binding.kind,binding.secretdeliverymode,
-                          binding.value,binding.secretid
-                   FROM resourcebindings binding
-                   WHERE (binding.scope='Global' AND binding.resourceid IS NULL
-                          OR binding.scope='SwarmService' AND binding.resourceid=$1)
-                     AND lower(binding.name)=ANY($2::text[])
-                   ORDER BY CASE WHEN binding.scope='Global' THEN 0 ELSE 1 END,
-                            binding.createdat,binding.id"#,
+            let effective = super::super::bindings::files::effective(
+                &self.pool,
+                "SwarmService",
+                service_id,
+                referenced_names,
+                links,
+                true,
             )
-            .bind(service_id)
-            .bind(&normalized)
-            .fetch_all(&self.pool)
             .await
-            .map_err(storage)?;
-            let mut effective = std::collections::BTreeMap::new();
-            for row in rows {
-                let name: String = row.try_get("name").map_err(storage)?;
-                effective.insert(name.to_ascii_lowercase(), row);
-            }
-            // Resolve only winning definitions: shadowed Secrets must not perform
-            // provider requests or prevent an authorized resource override.
+            .map_err(storage)?
+            .ok_or_else(|| {
+                SwarmServiceError::Validation(super::super::bindings::files::REVIEW.into())
+            })?;
             let mut entries = Vec::with_capacity(effective.len());
-            for row in effective.into_values() {
+            for row in effective {
                 let name: String = row.try_get("name").map_err(storage)?;
                 let secret = row.try_get::<String, _>("kind").map_err(storage)? == "Secret";
                 let value = if secret {

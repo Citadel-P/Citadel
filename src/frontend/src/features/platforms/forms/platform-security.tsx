@@ -272,7 +272,7 @@ export function WorkloadProtectionsIndicator({
 }) {
   const { policy, settings, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
   const platforms = useContext(AppContext)?.platforms;
-  if (!platformId) return null;
+  if (!platformId || isLoading || policy?.mode === PlatformPolicyMode.Disabled) return null;
   const appearance = policy
     ? modeAppearance[policy.mode]
     : { Icon: Shield, className: 'text-muted-foreground', label: isLoading ? 'Loading' : 'Unavailable' };
@@ -287,9 +287,7 @@ export function WorkloadProtectionsIndicator({
         <div className="-my-1 divide-y">
           <div className="space-y-1 pb-2.5">
             <p className="text-sm font-medium" role="status">
-              {policy.mode === PlatformPolicyMode.Disabled
-                ? 'Built-in safeguards only'
-                : protectionCount(policy.protections.length)}
+              {protectionCount(policy.protections.length)}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">{modeDescription[policy.mode]}</p>
           </div>

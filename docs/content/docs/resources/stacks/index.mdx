@@ -56,6 +56,16 @@ a mixed Stack. Hiding **Health** in **Columns** pauses its filter without cleari
 your selection. Large detail lists show up to 200 containers, prioritizing
 failures; summary counts include all current members.
 
+## Terminal
+
+Open **Services** and choose **Terminal**. Select a running container or Swarm
+Task, choose a shell, and select **Connect**. If the image lacks `bash`, try
+`sh`. Images without a shell cannot open an interactive session.
+
+**Clear terminal** clears the display and keeps the shell running. **Expand
+terminal** opens the same session in fullscreen on supported browsers.
+Switching targets or leaving the Terminal view disconnects the session.
+
 ## Statistics
 
 Open **Services** and choose **Stats**. Each chart can show the whole Stack

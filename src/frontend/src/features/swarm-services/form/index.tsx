@@ -37,8 +37,7 @@ import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { ActivitiesTab } from '@/features/activities';
-import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
-import { resourceTabBarClassName } from '@/components/custom/resource-tabs';
+import { RuntimePanel } from '@/components/custom/runtime-panel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { InspectionPanel } from '@/components/custom/inspection-panel';
 import { useRead } from '@/lib/hooks';
@@ -62,7 +61,7 @@ import { useSwarmServiceGroup } from '../hooks/useSwarmServiceGroup';
 import { ServiceTerminal } from './service-terminal';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useContainersGroup } from '@/features/docker-resources/containers/hooks/useContainersGroup';
-import { cn, getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
+import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
 import { ServiceStats } from '@/features/swarm-resources/services/service-info/stats';
 import { LogViewer } from '@/components/custom/log-viewer';
 import { parseServiceLogs } from '@/features/swarm-resources/service-logs';
@@ -341,63 +340,59 @@ const ServiceRuntime = ({ resource }: { resource: ManagedSwarmServiceView }) => 
         platformId={resource.platformId}
         taskContainers={taskContainers}
       />
-      <TabActionsScope>
-        <div className="flex w-full min-w-0 flex-col gap-3">
-          <div className={cn(resourceTabBarClassName, 'gap-2 px-3 py-2')}>
-            <Select value={activeView} onValueChange={setSelectedView}>
-              <SelectTrigger aria-label="Service view" className="h-8 w-32 text-xs shadow-none">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="start">
-                {views.map(({ value, label, icon: Icon, disabled }) => (
-                  <SelectItem key={value} value={value} disabled={disabled}>
-                    <Icon aria-hidden="true" />
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <TabActionsSlot />
-          </div>
-          <div className="min-w-0">
-            {activeView === 'logs' && (
-              <LogViewer
-                logs={visibleLogs}
-                autoScroll
-                timeStamps
-                allowWrap
-                showTimestamps={false}
-                wrapLines={false}
-                onClear={() => setLogsClearedAt(logsQuery.dataUpdatedAt)}
-                containerFilters={tasks.map(getTaskName)}
-                enableContainerFilter
-              />
+      <RuntimePanel
+        terminal={activeView === 'terminal'}
+        picker={
+          <Select value={activeView} onValueChange={setSelectedView}>
+            <SelectTrigger aria-label="Service view" className="h-8 w-32 text-xs shadow-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              {views.map(({ value, label, icon: Icon, disabled }) => (
+                <SelectItem key={value} value={value} disabled={disabled}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        }>
+        {activeView === 'logs' && (
+          <LogViewer
+            logs={visibleLogs}
+            autoScroll
+            timeStamps
+            allowWrap
+            showTimestamps={false}
+            wrapLines={false}
+            onClear={() => setLogsClearedAt(logsQuery.dataUpdatedAt)}
+            containerFilters={tasks.map(getTaskName)}
+            enableContainerFilter
+          />
+        )}
+        {activeView === 'terminal' && (
+          <ServiceTerminal platformId={resource.platformId} tasks={tasks} tasksLoading={taskGroup.isLoading} />
+        )}
+        {activeView === 'inspect' && (
+          <InspectionPanel data={inspectQuery.data?.data ?? {}} minHeight={320}>
+            {resource.dockerServiceId && (
+              <ServiceProcesses platformId={resource.platformId} serviceId={resource.dockerServiceId} />
             )}
-            {activeView === 'terminal' && (
-              <ServiceTerminal platformId={resource.platformId} tasks={tasks} tasksLoading={taskGroup.isLoading} />
-            )}
-            {activeView === 'inspect' && (
-              <InspectionPanel data={inspectQuery.data?.data ?? {}} minHeight={320}>
-                {resource.dockerServiceId && (
-                  <ServiceProcesses platformId={resource.platformId} serviceId={resource.dockerServiceId} />
-                )}
-              </InspectionPanel>
-            )}
-            {activeView === 'stats' && resource.dockerServiceId && (
-              <ServiceStats
-                service={{
-                  id: resource.dockerServiceId,
-                  platformId: resource.platformId,
-                  runningTaskCount,
-                }}
-                containerProjectionIds={
-                  taskContainers.length > 0 ? taskContainers.map((container) => container.id) : undefined
-                }
-              />
-            )}
-          </div>
-        </div>
-      </TabActionsScope>
+          </InspectionPanel>
+        )}
+        {activeView === 'stats' && resource.dockerServiceId && (
+          <ServiceStats
+            service={{
+              id: resource.dockerServiceId,
+              platformId: resource.platformId,
+              runningTaskCount,
+            }}
+            containerProjectionIds={
+              taskContainers.length > 0 ? taskContainers.map((container) => container.id) : undefined
+            }
+          />
+        )}
+      </RuntimePanel>
     </div>
   );
 };

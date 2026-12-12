@@ -16,7 +16,7 @@ async fn resolve(
     match scope {
         "Stack" => stacks::bindings::PostgresStackBindingResolver::new(pool.clone(), protector)
             .unwrap()
-            .resolve(resource, names)
+            .resolve(resource, names, &[])
             .await
             .map(|r| {
                 r.entries
@@ -35,7 +35,7 @@ async fn resolve(
         "Deployment" => {
             deployments::bindings::PostgresDeploymentBindingResolver::new(pool.clone(), protector)
                 .unwrap()
-                .resolve(resource, names)
+                .resolve(resource, names, &[])
                 .await
                 .map(|r| {
                     r.entries
@@ -57,7 +57,7 @@ async fn resolve(
             protector,
         )
         .unwrap()
-        .resolve(resource, names)
+        .resolve(resource, names, &[])
         .await
         .map(|r| {
             r.entries

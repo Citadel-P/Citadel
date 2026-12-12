@@ -426,6 +426,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
                 image_id: "redis:latest".into(),
                 name: format!("{prefix}-deployment"),
                 spec: Some(DeploymentSpec {
+                    config_targets: Default::default(),
                     command: vec!["sleep".into(), "300".into()],
                     ..Default::default()
                 }),

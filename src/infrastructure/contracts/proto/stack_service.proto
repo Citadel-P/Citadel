@@ -33,6 +33,8 @@ message StackApplyRequest {
     repeated StackRetainedSwarmConfig retained_swarm_configs = 24;
     bool convert_compose_project_to_swarm = 25;
     string workload_admission_json = 26;
+    map<string,string> config_volumes = 27;
+    bool private_environment = 28;
 }
 
 enum StackOrchestrationMode {
@@ -95,4 +97,6 @@ enum StackApplyEventType {
     SystemMessage = 3;
     CommandCompleted = 4;
     PolicyFinding = 5;
+    // Terminal validation failure before service execution.
+    PreflightRejected = 6;
 }

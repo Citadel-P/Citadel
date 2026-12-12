@@ -418,17 +418,30 @@ impl SwarmService for Runtime {
         if live.version.index != r.version_index {
             return Err(Status::failed_precondition("Service version changed"));
         }
-        let request = r
-            .spec
-            .ok_or_else(|| Status::invalid_argument("Service spec required"))?;
         let admission = serde_json::from_str(&r.workload_admission_json)
             .map_err(|_| Status::invalid_argument("Platform protections required."))?;
-        let mut spec = super::swarm_spec::managed(
-            request,
-            text(&live.spec, "Name"),
-            r.labels,
-            Some(live.spec),
-        )?;
+        let mut spec = match (r.spec, r.scale_replicas, r.force_update) {
+            (Some(request), None, false) => super::swarm_spec::managed(
+                request,
+                text(&live.spec, "Name"),
+                r.labels,
+                Some(live.spec),
+            )?,
+            (None, Some(_), false) | (None, None, true) => {
+                let owner = r
+                    .labels
+                    .get("com.citadel.service-id")
+                    .ok_or_else(|| Status::invalid_argument("Service identity required."))?;
+                citadel_docker::swarm::service_update::update_live(
+                    live.spec,
+                    owner,
+                    &r.operation_id,
+                    r.scale_replicas,
+                )
+                .map_err(Status::failed_precondition)?
+            }
+            _ => return Err(Status::invalid_argument("Choose one Service operation.")),
+        };
         let checked =
             prepare_service(&mut spec, &admission, &self.docker, r.prepared.as_ref()).await?;
         if r.prepared.is_none() || checked.prepared.is_none() {

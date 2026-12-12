@@ -231,10 +231,12 @@ impl ApplyOperation {
                 return Err(error);
             }
         };
+        let links = citadel_primitives::config_file::links(&self.claim.spec.config_files)
+            .map_err(DeploymentError::Validation)?;
         let resolved = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
-            resolved = self.bindings.resolve(self.claim.id, &referenced) => match resolved {
+            resolved = self.bindings.resolve(self.claim.id, &referenced,&links) => match resolved {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     self.report_configuration_failure(&error.to_string()).await;
@@ -255,6 +257,10 @@ impl ApplyOperation {
             self.claim.platform_address
         )));
 
+        if let Some(files) = &self.claim.spec.config_files {
+            citadel_primitives::config_file::validate(files, self.claim.spec.volume_targets()?)
+                .map_err(DeploymentError::Validation)?;
+        }
         let mut command = RuntimeDeploymentCommand {
             no_new_privileges: false,
             private_cgroup_namespace: false,
@@ -264,6 +270,20 @@ impl ApplyOperation {
             spec: self.claim.spec.clone(),
             environment_variables: environment.values,
         };
+        if !links.is_empty() {
+            let variables = resolved
+                .entries
+                .iter()
+                .filter(|e| !e.secret)
+                .map(|e| (e.name.to_ascii_lowercase(), e.value.as_str()))
+                .collect();
+            citadel_primitives::config_file::render(
+                self.claim.id,
+                &mut command.spec.config_files,
+                &variables,
+            )
+            .map_err(DeploymentError::Validation)?;
+        }
         let messages = self
             .runtime
             .admit_container(

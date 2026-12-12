@@ -1625,6 +1625,84 @@ async fn managed_service_group_requires_parent_platform_and_preserves_persisted_
 }
 
 #[tokio::test]
+#[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
+async fn workload_file_bodies_stay_off_the_shared_socket() {
+    use citadel_primitives::config_file::ConfigFile;
+    let f = fixture().await;
+    let mut subscriptions = Vec::new();
+    for (resource, group, event) in [
+        ("Deployment", "deployment", "DeploymentInfoUpdated"),
+        ("SwarmService", "swarm-service", "SwarmServiceInfoUpdated"),
+    ] {
+        let id = Uuid::now_v7();
+        let deployment = resource == "Deployment";
+        let files = (0..9)
+            .map(|i| ConfigFile {
+                path: format!("f{i}"),
+                target: format!("/app/f{i}"),
+                revision: Some(Uuid::now_v7()),
+                content: None,
+                bindings: None,
+            })
+            .collect::<Vec<_>>();
+        if deployment {
+            let spec = json!({"Image":{"$type":"External","RegistryId":Uuid::now_v7(),"ImageTag":"nginx"},"UpdateBehavior":"Disabled","ConfigFiles":files});
+            sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid) VALUES($1,$2,$3,$4,'Created',$5)")
+                .bind(id).bind(format!("deploy-{id}")).bind(f.platform_id).bind(spec).bind(SYSTEM_ACTOR_ID).execute(&f.pool).await.unwrap();
+        } else {
+            let spec:citadel_swarm_services::SwarmServiceSpec=serde_json::from_value(json!({
+                "image":{"$type":"External","registryId":Uuid::now_v7(),"imageTag":"nginx"},"configFiles":files
+            })).unwrap();
+            sqlx::query("INSERT INTO swarmservices(id,name,dockername,platformid,createdbyactorid,desiredspechash,health,spec,synchronizationstate,updatedat,autoupdatestate_status) VALUES($1,$2,$2,$3,$4,'hash','Unknown',$5,'NeverApplied',now(),'Unknown')")
+                .bind(id).bind(format!("service-{id}")).bind(f.platform_id).bind(SYSTEM_ACTOR_ID).bind(spec.to_storage_value().unwrap()).execute(&f.pool).await.unwrap();
+        }
+        for (i, file) in files.iter().enumerate() {
+            let content = "\"\\".repeat(if i < 8 { 250 * 1024 } else { 48 * 1024 });
+            sqlx::query("INSERT INTO workloadconfigfiles(id,deploymentid,swarmserviceid,content) VALUES($1,$2,$3,$4)")
+                .bind(file.revision).bind(deployment.then_some(id)).bind((!deployment).then_some(id)).bind(content).execute(&f.pool).await.unwrap();
+        }
+        subscriptions.push((resource, group, event, id, files));
+    }
+    let (hub, _, address, cancel, server) = scoped_fixture::serve(&f).await;
+    let mut socket = scoped_fixture::connect(&f, &f.administrator, address).await;
+    let deployment_id = subscriptions[0].3;
+    for (resource, group, event, id, files) in subscriptions {
+        let deployment = resource == "Deployment";
+        let completion = invoke(&mut socket, "JoinGroup", &format!("{group}:{id}")).await;
+        assert!(completion["error"].is_null(), "{group}: {completion}");
+        let snapshot = receive(&mut socket).await;
+        assert_eq!(snapshot["target"], event);
+        assert_eq!(
+            snapshot["arguments"][0]["spec"]["configFiles"],
+            json!(files)
+        );
+        let sql = if deployment {
+            "UPDATE deployments SET rowversion=rowversion+1 WHERE id=$1"
+        } else {
+            "UPDATE swarmservices SET rowversion=rowversion+1 WHERE id=$1"
+        };
+        sqlx::query(sql).bind(id).execute(&f.pool).await.unwrap();
+        hub.publish_resource_change(resource, id, "updated");
+        let update = receive(&mut socket).await;
+        assert_eq!(update["target"], event);
+        assert_eq!(update["arguments"][0]["spec"]["configFiles"], json!(files));
+        assert_ne!(
+            snapshot["arguments"][0]["rowVersion"],
+            update["arguments"][0]["rowVersion"]
+        );
+    }
+    // The first subscription still works after joining and updating the second.
+    hub.publish_resource_change("Deployment", deployment_id, "updated");
+    let frame = receive(&mut socket).await;
+    assert_eq!(frame["target"], "DeploymentInfoUpdated");
+    assert_eq!(frame["arguments"][0]["id"], json!(deployment_id));
+    drop(socket);
+    cancel.cancel();
+    server.await.unwrap();
+    cleanup(f).await;
+}
+
+#[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn dotnet_group_permission_matrix_uses_current_database_permissions() {
     let f = fixture().await;

@@ -1,6 +1,43 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
 impl PostgresDeploymentRepository {
+    async fn save_import(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        spec: &DeploymentSpec,
+    ) -> Result<(), DeploymentError> {
+        if spec.environment_import.is_empty() {
+            return Ok(());
+        }
+        ensure_access(
+            tx,
+            actor,
+            administrator,
+            id,
+            citadel_deployments::permissions::WriteDeploymentBindings::REQUIREMENT,
+        )
+        .await?;
+        super::super::bindings::import::save(
+            tx,
+            citadel_bindings::ResourceBindingScope::Deployment,
+            id,
+            &spec.environment_import,
+            spec.config_files.as_deref().unwrap_or_default(),
+            spec.environment_variables.as_deref().unwrap_or_default(),
+            self.protector.as_deref(),
+        )
+        .await
+        .map_err(|error| match error {
+            citadel_bindings::BindingError::Conflict(message) => DeploymentError::Conflict(message),
+            citadel_bindings::BindingError::Validation(message) => {
+                DeploymentError::Validation(message)
+            }
+            _ => DeploymentError::Storage("Could not save imported bindings.".into()),
+        })
+    }
     pub(super) fn create_impl<'a>(
         &'a self,
         actor_id: ActorId,
@@ -11,7 +48,11 @@ impl PostgresDeploymentRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let id = Uuid::now_v7();
-            create_in_transaction(&mut tx, actor_id, administrator, id, input).await?;
+            let mut input = input.clone();
+            save_configs(&mut tx, id, &mut input.spec).await?;
+            create_in_transaction(&mut tx, actor_id, administrator, id, &input).await?;
+            self.save_import(&mut tx, actor_id, administrator, id, &input.spec)
+                .await?;
             tx.commit().await.map_err(storage)?;
             get_authorized(&self.pool, actor_id, administrator, id).await
         })
@@ -54,6 +95,12 @@ impl PostgresDeploymentRepository {
                     "The Deployment configuration changed while it was being updated.".to_owned(),
                 ));
             }
+            let mut spec = spec.clone();
+            if spec.config_files.is_none() {
+                spec.config_files =
+                    DeploymentSpec::from_storage_value(old_spec.clone())?.config_files;
+            }
+            save_configs(&mut tx, id, &mut spec).await?;
             let next_spec = spec.to_storage_value()?;
             sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id)
@@ -76,6 +123,8 @@ impl PostgresDeploymentRepository {
                 Utc::now(),
             )
             .await?;
+            self.save_import(&mut tx, actor_id, administrator, id, &spec)
+                .await?;
             tx.commit().await.map_err(storage)?;
             get_authorized(&self.pool, actor_id, administrator, id).await
         })
@@ -434,4 +483,16 @@ pub(crate) async fn create_in_transaction(
     };
     insert_deployment_activity(tx, id, &input.name, input.platform_id, actor_id, info, now).await?;
     Ok(())
+}
+
+async fn save_configs(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    spec: &mut DeploymentSpec,
+) -> Result<(), DeploymentError> {
+    let targets = spec.volume_targets()?;
+    super::super::config_files::Owner::Deployment(id)
+        .save(tx, &mut spec.config_files, targets)
+        .await
+        .map_err(DeploymentError::Validation)
 }
