@@ -65,6 +65,7 @@ impl PostgresSwarmServiceRepository {
             citadel_bindings::ResourceBindingScope::SwarmService,
             id,
             &spec.environment_import,
+            spec.config_files.as_deref().unwrap_or_default(),
             spec.environment.as_slice(),
             self.protector.as_deref(),
         )

@@ -242,7 +242,7 @@ impl PostgresStackRepository {
                     .bind(Uuid::now_v7()).bind(release_id).bind(snapshot.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
             }
             if old_platform != new_platform {
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,mixedfiles=false WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
@@ -271,6 +271,11 @@ impl PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;
+            if let Some(old) = old_spec.common().file_set_id
+                && Some(old) != spec.common().file_set_id
+            {
+                super::files::discard_draft(&mut tx, id, old).await?;
+            }
             sqlx::query("UPDATE stacks SET name=$2,description=$3,driftpolicy=$4,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(next_name).bind(&next_description).bind(new_drift.to_storage_value()?)
                 .execute(&mut *tx).await.map_err(database_error)?;

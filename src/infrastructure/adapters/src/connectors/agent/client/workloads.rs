@@ -127,7 +127,7 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
                 .config_files
                 .iter()
                 .flatten()
-                .filter_map(|f| Some((f.volume(command.deployment_id)?, f.target.clone())))
+                .filter_map(|f| Some((f.target.clone(), f.volume(command.deployment_id)?)))
                 .collect(),
             image_id: command.image_id.clone(),
             life_cycle_spec,

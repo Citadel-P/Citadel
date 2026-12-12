@@ -281,6 +281,53 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         revision: None,
         content: Some("new revision".into()),
     }]);
+    let binding = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable','FILE_HOST','Global','example')")
+        .bind(binding).execute(&pool).await.unwrap();
+    let mut shadow = desired.clone();
+    let file = &mut shadow.config_files.as_mut().unwrap()[0];
+    file.content = Some("host=${FILE_HOST}".into());
+    file.bindings = Some(vec![citadel_primitives::file_binding::FileBinding {
+        name: "FILE_HOST".into(),
+        binding_id: binding,
+        scope: "Global".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    }]);
+    shadow.environment.push("FILE_HOST".into());
+    shadow.environment_import = vec![citadel_primitives::environment::EnvironmentImport {
+        name: "FILE_HOST".into(),
+        value: "override".into(),
+        secret: false,
+        override_inherited: true,
+    }];
+    let create = CreateSwarmService {
+        name: format!("shadow-{suffix}"),
+        platform_id,
+        description: None,
+        spec: shadow.clone(),
+        tag_ids: vec![],
+        duplicate_source: None,
+    };
+    assert!(matches!(
+        store.create(actor, true, &create).await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
+    assert!(matches!(
+        store
+            .update(
+                actor,
+                true,
+                created.id,
+                &UpdateSwarmService {
+                    spec: shadow,
+                    row_version: current.row_version
+                }
+            )
+            .await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
     let edited = store
         .update(
             actor,
@@ -325,6 +372,50 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
             .await
             .unwrap();
         let observed = store.get_authorized(actor, true, created.id).await.unwrap();
+        if kind == ServiceOperationKind::Scale {
+            let mut version = observed.row_version;
+            for replicas in [3, 1] {
+                let mut spec = current.spec.clone();
+                spec.replicas = Some(replicas);
+                spec.config_files = Some(vec![]);
+                let saved = store
+                    .update(
+                        actor,
+                        true,
+                        created.id,
+                        &UpdateSwarmService {
+                            spec,
+                            row_version: version,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(saved.has_pending_desired_changes, replicas != 3);
+                version = saved.row_version;
+            }
+            let mut next = observed.spec.clone();
+            next.config_files.as_mut().unwrap()[0].revision = None;
+            store
+                .update(
+                    actor,
+                    true,
+                    created.id,
+                    &UpdateSwarmService {
+                        spec: next,
+                        row_version: version,
+                    },
+                )
+                .await
+                .unwrap();
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM workloadconfigfiles WHERE swarmserviceid=$1",
+            )
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(count, 1);
+        }
         assert_eq!(observed.has_pending_desired_changes, !full);
         assert_eq!(
             observed.spec.config_files.as_ref().unwrap()[0]

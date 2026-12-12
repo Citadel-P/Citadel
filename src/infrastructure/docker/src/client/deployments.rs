@@ -195,31 +195,7 @@ pub fn parse_port(value: &str) -> Result<(String, Option<u16>), DeploymentError>
 }
 
 pub fn parse_mount(value: &str) -> Result<Value, DeploymentError> {
-    let parts = value.split(':').collect::<Vec<_>>();
-    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|part| part.is_empty()) {
-        return Err(DeploymentError::Validation(format!(
-            "Deployment volume '{value}' is invalid."
-        )));
-    }
-    let (source, target, read_only) = match parts.as_slice() {
-        [target] => (None, *target, false),
-        [source, target] => (Some(*source), *target, false),
-        [source, target, mode]
-            if mode.eq_ignore_ascii_case("ro") || mode.eq_ignore_ascii_case("rw") =>
-        {
-            (Some(*source), *target, mode.eq_ignore_ascii_case("ro"))
-        }
-        _ => {
-            return Err(DeploymentError::Validation(format!(
-                "Deployment volume '{value}' is invalid."
-            )));
-        }
-    };
-    if !target.starts_with('/') {
-        return Err(DeploymentError::Validation(format!(
-            "Deployment volume target '{target}' must be an absolute container path."
-        )));
-    }
+    let (source, target, read_only) = citadel_deployments::DeploymentSpec::parse_volume(value)?;
     let kind = source.map_or("volume", |source| {
         if source.starts_with('/') || source.starts_with("./") || source.starts_with("../") {
             "bind"
@@ -246,7 +222,11 @@ pub fn with_configs(
         if !valid_file_name(&name)
             || !target.starts_with('/')
             || target == "/"
-            || mounts.iter().any(|m| m["Target"] == target)
+            || mounts.iter().any(|m| {
+                m["Target"]
+                    .as_str()
+                    .is_none_or(|path| citadel_primitives::config_file::overlaps(path, &target))
+            })
         {
             return Err(DeploymentError::Validation(
                 "Choose a separate absolute destination for each configuration file.".into(),

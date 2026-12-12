@@ -147,6 +147,8 @@ Deployment storage policies include explicitly named volume sources and supporte
 
 Under **Config → Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
 
+When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
+
 Enter `${NAME}` and review [variable links](/guides/variables-and-secrets#bindings-in-workload-files) below the editor. Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
 
 Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.

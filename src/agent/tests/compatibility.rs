@@ -892,5 +892,31 @@ volumes:
     docker(&["restart", "-t", "1", container]).await;
     docker(&["exec",container,"sh","-ec",r#"test -f /etc/passwd && test "$(cat /etc/example.conf)" = revision-one && test "$TAG" = service-only && test "$SITE_NAME" = demo && test "$APP_MODE" = production"#]).await;
     docker(&["rm", "-fv", container]).await;
+    use citadel_contracts::citadel::deployments::v1::{
+        ApplyDeploymentRequest, ApplyDeploymentResponse, DeploymentSpec,
+    };
+    let deployed: ApplyDeploymentResponse = wire
+        .unary(
+            Kind::DeploymentApplyWithAdmission,
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
+            ApplyDeploymentRequest {
+                name: format!("deploy-{id}"),
+                image_id: "redis:7-alpine".into(),
+                spec: Some(DeploymentSpec {
+                    command: vec!["sleep".into(), "300".into()],
+                    networks: vec!["none".into()],
+                    config_targets: [
+                        ("/etc/one.conf".into(), name.clone()),
+                        ("/etc/two.conf".into(), name.clone()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    docker(&["exec",&deployed.container_id,"sh","-ec",r#"test "$(cat /etc/one.conf)" = revision-one && test "$(cat /etc/two.conf)" = revision-one"#]).await;
+    docker(&["rm", "-fv", &deployed.container_id]).await;
     docker(&["volume", "rm", &name]).await;
 }

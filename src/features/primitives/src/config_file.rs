@@ -44,6 +44,18 @@ pub fn metadata(files: &Option<Vec<ConfigFile>>) -> Option<Vec<ConfigFile>> {
             .collect()
     })
 }
+/// Docker cleans absolute mount paths. Compare components, including the root,
+/// and reject traversal rather than guessing how the daemon will resolve it.
+pub fn overlaps(a: &str, b: &str) -> bool {
+    let a = std::path::Path::new(a);
+    let b = std::path::Path::new(b);
+    a.starts_with(b)
+        || b.starts_with(a)
+        || a.components()
+            .chain(b.components())
+            .any(|part| part == std::path::Component::ParentDir)
+}
+
 pub fn validate(files: &[ConfigFile], mut destinations: Vec<String>) -> Result<(), String> {
     let mut names = std::collections::BTreeSet::new();
     if files.len() > 64
@@ -81,11 +93,7 @@ pub fn validate(files: &[ConfigFile], mut destinations: Vec<String>) -> Result<(
         {
             return Err("Use UTF-8 configuration text up to 500 KiB per file.".into());
         }
-        if destinations.iter().any(|d| {
-            d == &file.target
-                || d.starts_with(&format!("{}/", file.target))
-                || file.target.starts_with(&format!("{d}/"))
-        }) {
+        if destinations.iter().any(|d| overlaps(d, &file.target)) {
             return Err("Configuration files need separate destinations from other mounts, configs and secrets.".into());
         }
         destinations.push(file.target.clone());

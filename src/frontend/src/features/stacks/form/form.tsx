@@ -1,9 +1,11 @@
+import { sameWorkloadFiles } from '@/lib/use-workload-draft';
+import { fileForSave } from '@/lib/file-bindings';
 import { StackFiles } from '@/components/custom/workload-files';
 import type { StackFileView } from '@/api/generated/api.types';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
-import { useFormDraftKey } from '@/lib/form-drafts';
+import { sanitizeDraft, useFormDraftKey } from '@/lib/form-drafts';
 import {
   PlatformView,
   StackConfigView,
@@ -32,6 +34,7 @@ import {
 } from '@/api/generated/api.types';
 import {
   FormShell,
+  type FieldChange,
   defineField,
   defineGroupField,
   defineSection,
@@ -42,11 +45,11 @@ import {
   FieldSelect,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { MonacoEditor, MonacoToArrayEditor, type MonacoDiagnostic } from '@/lib/monaco';
+import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -54,7 +57,6 @@ import { Switch } from '@/components/ui/switch';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { FolderInput, GitBranch, KeyRound, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { DiagnosticSeverity } from '@/lib/monaco/diagnostics';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
@@ -95,7 +97,22 @@ const stack_source = {
   },
 };
 
-type StackInput = CreateStackInput | PatchStackInput;
+// FormBuilder only receives the draft-safe representation. The full files
+// stay in the editor until the private save request.
+type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
+
+function draftFile(file: StackFileView): StackFileView {
+  if (file.content == null) return file;
+  // Private files may have arbitrary keys. Only empty lines and simple
+  // references are safe to restore, regardless of the name of the key.
+  const safe =
+    file.kind === 'Environment'
+      ? file.content.split(/\r?\n/).every((line) => /^\s*(?:[A-Za-z_]\w*\s*=\s*\${[A-Za-z_]\w*}\s*)?$/.test(line))
+      : sanitizeDraft({ content: file.content }).content != null;
+  if (safe) return file;
+  // A missing revision prevents silently reverting a replaced file on reload.
+  return { path: file.path, project: file.project, kind: file.kind };
+}
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
@@ -204,62 +221,6 @@ const validateCommitSha = (value?: string | null) => {
 };
 
 const duplicatePathMessage = (path: string) => `${path}: duplicate path.`;
-
-const composeVariablePattern = /\$\{([^}]+)\}/g;
-const composeVariableNamePattern = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+?]).*)?$/;
-
-const shouldWarnForMissingVariable = (operator?: string) => !operator || operator.includes('?');
-
-const getComposeVariableDiagnostics = (
-  compose: string | undefined,
-  configurationNames: string[],
-  files: StackFileView[],
-): MonacoDiagnostic[] => {
-  if (!compose?.trim()) return [];
-
-  const knownNames = new Set(configurationNames.map((name) => name.toLowerCase()));
-  const selected = files.filter((f) => f.project);
-  const hidden = selected.some((f) => f.content == null);
-  const keys = new Set(
-    selected.flatMap((f) =>
-      Array.from((f.content ?? '').matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm), (m) => m[1]),
-    ),
-  );
-  const diagnostics: MonacoDiagnostic[] = [];
-
-  compose.split('\n').forEach((line, lineIndex) => {
-    for (const match of line.matchAll(composeVariablePattern)) {
-      const expression = match[1]?.trim() ?? '';
-      const parsed = composeVariableNamePattern.exec(expression);
-      const startColumn = (match.index ?? 0) + 1;
-      const endColumn = startColumn + match[0].length;
-
-      if (!parsed) {
-        diagnostics.push({
-          lineNumber: lineIndex + 1,
-          startColumn,
-          endColumn,
-          severity: DiagnosticSeverity.Warning,
-          message: 'Unsupported Compose variable expression.',
-        });
-        continue;
-      }
-
-      const [, name, operator] = parsed;
-      if (!hidden && !knownNames.has(name.toLowerCase()) && !keys.has(name) && shouldWarnForMissingVariable(operator)) {
-        diagnostics.push({
-          lineNumber: lineIndex + 1,
-          startColumn,
-          endColumn,
-          severity: DiagnosticSeverity.Warning,
-          message: `${name} is not defined in stack or global variables.`,
-        });
-      }
-    }
-  });
-
-  return diagnostics;
-};
 
 const validateDiscoveredPath = (path: string, discoveredPaths: string[], discoveryReady: boolean, label: string) => {
   if (!discoveryReady) return null;
@@ -777,7 +738,7 @@ export const StackForm = ({
   const [importSensitiveEnvironmentAsSecrets, setImportSensitiveEnvironmentAsSecrets] = useState(true);
   const [swarmPreflight, setSwarmPreflight] = useState<SwarmStackCompatibilityReport | null>(null);
   const [update, setUpdate] = useState<Partial<StackInput>>({});
-  const queryClient = useQueryClient();
+  const reconcile = useWorkloadReconciliation('Stack', id);
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
@@ -811,7 +772,8 @@ export const StackForm = ({
     },
     { enabled: mode === 'add' && isComposeImport },
   );
-  const { data: stackViewData } = useRead('getStack', { stackId: id }, { enabled: mode === 'edit' && !!id });
+  // The parent subscribes to this Stack through useStackGroup. Observe its snapshot without another GET.
+  const { data: stackViewData } = useRead('getStack', { stackId: id }, { enabled: false });
   const { data: resourceBindingLookupData } = useRead('lookup', {
     query: {
       TargetResourceType: LookupResourceType.ResourceBinding,
@@ -858,40 +820,51 @@ export const StackForm = ({
   const scopedDraftKey = useFormDraftKey(formDraftKey);
   const stackView = stackViewData?.data;
   const original = resource ?? EMPTY_STACK_CONFIG;
-  const [fileDraft, setFileDraft] = useState<{ version: number; files: StackFileView[] } | null>(null);
+  const [liveFiles, setLiveFiles] = useState<StackFileView[]>();
   const [fileEpoch, setFileEpoch] = useState(0);
   const fileSetId = original.spec?.fileSetId;
   const {
     data: attachedFiles,
     isFetching: loadingFiles,
     isError: fileError,
-  } = useRead('getStackFiles', { stackId: id ?? '' }, { enabled: !!id && !!fileSetId });
+  } = useRead(
+    'getStackFiles',
+    { stackId: id ?? '' },
+    { enabled: !!id && !!fileSetId, cacheRevision: fileSetId ?? undefined },
+  );
   const resetFiles = useCallback(() => {
-    setFileDraft(null);
+    setLiveFiles(undefined);
     setFileEpoch((n) => n + 1);
   }, []);
-  const previousSet = useRef(fileSetId);
-  useEffect(() => {
-    if (previousSet.current === fileSetId) return;
-    previousSet.current = fileSetId;
-    if (id && fileSetId) void queryClient.invalidateQueries({ queryKey: ['getStackFiles', { stackId: id }] });
-  }, [id, fileSetId, queryClient]);
   const canWriteFiles = !disabled && !duplicateFrom && !isComposeImport;
   const canWriteEnv = canWriteFiles && (!id || !!stackView?.capabilities?.canWriteFiles);
   const canReadEnv = !id || !!stackView?.capabilities?.canViewResourceBindings;
   const canReveal = canReadEnv && !!stackView?.capabilities?.canRevealPrivateEnvFiles;
-  const fileScope = JSON.stringify([scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
+  const fileScope = JSON.stringify([formDraftKey, scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
   const [previousScope, setPreviousScope] = useState(fileScope);
   if (previousScope !== fileScope) {
     setPreviousScope(fileScope);
+    if (update.files) setUpdate(({ files: _files, rowVersion: _version, ...rest }) => rest);
     resetFiles();
   }
   const savedFiles = useMemo(() => {
     const metadata = fileSetId ? (attachedFiles?.data ?? []) : [];
     return canReadEnv ? metadata : metadata.filter((file) => file.kind === 'Config');
   }, [fileSetId, attachedFiles, canReadEnv]);
-  const files = fileDraft?.files ?? savedFiles;
+  const files = liveFiles ?? update.files ?? savedFiles;
   const version = original.rowVersion ?? 0;
+  const fileVersion = update.rowVersion ?? version;
+  const excluded = liveFiles?.some((file, i) => file.content != null && update.files?.[i]?.content == null);
+  const incomplete = files.filter((file) => !file.revision && file.content == null);
+  const changeFiles = useCallback(
+    (set: FieldChange<StackInput>) => (next: StackFileView[]) => {
+      // Compare before masking. Different private edits can have the same browser draft.
+      const changed = !sameWorkloadFiles(next, savedFiles);
+      setLiveFiles(changed ? next : undefined);
+      set({ files: changed ? next.map(draftFile) : undefined, ...(id && { rowVersion: fileVersion }) });
+    },
+    [fileVersion, id, savedFiles],
+  );
   const fileProps = useMemo(
     () => ({
       stackId: id,
@@ -901,28 +874,30 @@ export const StackForm = ({
       canWrite: canWriteFiles && (!fileSetId || (!loadingFiles && !fileError)),
       canReveal,
       canWriteEnv,
-      change: (files: StackFileView[]) => setFileDraft((prev) => ({ files, version: prev?.version ?? version })),
+      excluded,
     }),
     [
       id,
       files,
       canWriteFiles,
       canWriteEnv,
+      excluded,
       fileSetId,
       loadingFiles,
       fileError,
       canReveal,
-      version,
       savedFiles,
       resourceBindingLookupData?.data,
     ],
   );
   const formOriginal = useMemo(
     () =>
-      normalizeDisabledWebhook(
-        importedPlatformId ? ({ ...original, platformId: importedPlatformId } as StackConfigView) : original,
-      ),
-    [importedPlatformId, original],
+      normalizeDisabledWebhook({
+        ...original,
+        ...(importedPlatformId && { platformId: importedPlatformId }),
+        ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
+      }),
+    [importedPlatformId, original, savedFiles],
   );
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const requiresImageRegistry =
@@ -1131,17 +1106,9 @@ export const StackForm = ({
     [importProject, isComposeImport, importedPlatformId],
   );
 
-  const refreshData = useCallback(() => {
-    if (scopedDraftKey) localStorage.removeItem(scopedDraftKey);
-    queryClient.invalidateQueries({ queryKey: ['getStackConfig', { stackId: id }] });
-    queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: id }] });
-    queryClient.invalidateQueries({ queryKey: ['getStackDrift', { stackId: id }] });
-  }, [scopedDraftKey, id, queryClient]);
-
   useEffect(() => {
-    if (!metadataChanged) return;
-    refreshData();
-  }, [metadataChanged, refreshData]);
+    if (metadataChanged && scopedDraftKey) localStorage.removeItem(scopedDraftKey);
+  }, [metadataChanged, scopedDraftKey]);
 
   const { save: handleSave, isPending } = useSaveResource<StackInput, any>({
     mode,
@@ -1180,27 +1147,27 @@ export const StackForm = ({
         });
       }
 
-      if (fileDraft)
+      if (update.files)
         return createWithFiles({
-          data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: fileDraft.files } },
+          data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: files.map(fileForSave) } },
         });
       return createStack({ data: normalizedPayload });
     },
     onUpdate: async () => {
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
       const data = toPatchStackInput(update, original);
-      if (fileDraft)
+      if (update.files)
         return updateWithFiles({
           id,
           data: {
             ...data,
-            rowVersion: fileDraft.version,
-            spec: { ...original.spec, ...data.spec, files: fileDraft.files },
+            rowVersion: fileVersion,
+            spec: { ...original.spec, ...data.spec, files: files.map(fileForSave) },
           },
         });
       return updateStack({ id, data: { ...data, rowVersion: original.rowVersion } });
     },
-    onRefresh: refreshData,
+    onRefresh: reconcile,
   });
 
   const resolveImportConfirmation = useCallback((confirmed: boolean) => {
@@ -1627,9 +1594,11 @@ export const StackForm = ({
                     }),
                     defineField<StackInput, 'spec.fileSetId'>({
                       key: 'spec.fileSetId',
+                      ignoreFormDisabled: true,
+                      dirtyKey: 'files',
                       label: 'Files',
                       description: 'Private attachments are staged after the selected Git env files.',
-                      render: () => (
+                      render: (_, set) => (
                         <div className="space-y-3">
                           {!isComposeImport && currentGitRepository && (
                             <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -1675,6 +1644,7 @@ export const StackForm = ({
                             key={fileEpoch}
                             git
                             {...fileProps}
+                            change={changeFiles(set)}
                             directory={
                               (update.spec as any)?.workingDirectory ?? (original.spec as any)?.workingDirectory
                             }
@@ -1693,6 +1663,8 @@ export const StackForm = ({
                     items: [
                       defineField<StackInput, 'spec.composeFile'>({
                         key: 'spec.composeFile',
+                        ignoreFormDisabled: true,
+                        dirtyKey: update.files ? 'files' : 'spec.composeFile',
                         label: 'Files',
                         required: true,
                         validate: (v) => (!v ? 'Compose file is required' : null),
@@ -1703,23 +1675,21 @@ export const StackForm = ({
                             savedCompose={original.spec?.$type === 'WebEditor' ? original.spec.composeFile : undefined}
                             bindings={effectiveConfigurationNames}
                             git={false}
-                            {...fileProps}>
+                            {...fileProps}
+                            change={changeFiles(set)}>
                             <MonacoEditor
                               language="yaml"
+                              readOnly={!!disabled}
                               filename={isSwarmStack ? 'swarm-compose.yaml' : 'compose.yaml'}
                               value={value ?? ''}
-                              diagnostics={[
-                                ...getComposeVariableDiagnostics(
-                                  value ?? '',
-                                  effectiveConfigurationNames,
-                                  fileProps.files,
-                                ),
-                                ...(isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []),
-                              ]}
+                              diagnostics={
+                                isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []
+                              }
                               completionItems={effectiveConfigurationNames}
                               completionItemDetail="Citadel variable or secret"
                               completionMode="variable"
                               onValueChange={(v) => {
+                                if (disabled) return;
                                 composeEdited.current = true;
                                 set((prev) => ({
                                   spec: {
@@ -2264,6 +2234,8 @@ export const StackForm = ({
       synchronizedCommit,
       effectiveConfigurationNames,
       fileProps,
+      changeFiles,
+      update.files,
       fileEpoch,
       update.spec,
       boundBuildServices,
@@ -2372,7 +2344,7 @@ export const StackForm = ({
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
       )}
-      {fileDraft && fileDraft.version !== version && (
+      {update.files && fileVersion !== version && (
         <AlertMessage type="warning" title="Stack changed">
           Your file edits are still open. Review or download them before resetting this form.
         </AlertMessage>
@@ -2382,25 +2354,42 @@ export const StackForm = ({
           Attached files could not be loaded.
         </AlertMessage>
       )}
+      {incomplete.length > 0 && (
+        <AlertMessage type="warning" title="File contents needed">
+          This browser draft excludes private values. Re-enter the contents of{' '}
+          {incomplete.map((f) => f.path).join(', ')} or remove the files before saving.
+        </AlertMessage>
+      )}
       <FormShell
-        pendingChanges={!!fileDraft}
+        pendingChanges={!!update.files}
         mode={mode}
         schema={schema}
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
+        normalizeUpdate={(patch) => {
+          if (!('files' in patch)) return patch;
+          // Restored drafts can contain a redundant file list and its version guard.
+          if (patch.files && ((fileSetId && !attachedFiles) || !sameWorkloadFiles(patch.files, savedFiles)))
+            return patch;
+          const { files: _files, rowVersion: _version, ...rest } = patch;
+          return rest;
+        }}
         onReset={() => {
           composeEdited.current = false;
           resetFiles();
           setFormUpdate({});
         }}
         onSave={async (value) => {
-          await handleSave(value);
+          const { files: _files, ...payload } = value;
+          await handleSave(payload);
           resetFiles();
         }}
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}
         saveDisabled={
+          incomplete.length > 0 ||
+          (!!update.files && (fileVersion !== version || !!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (isComposeImport &&
             (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
@@ -2421,8 +2410,10 @@ export const StackForm = ({
               ? confirmSave
               : undefined
         }
-        draftKey={duplicateFrom ? undefined : formDraftKey}
-        draftVersion={1}
+        draftKey={
+          duplicateFrom || (id && (!resource || !stackView || (fileSetId && !attachedFiles))) ? undefined : formDraftKey
+        }
+        draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />
       {copyReview.review}
       <ActionWithDialog

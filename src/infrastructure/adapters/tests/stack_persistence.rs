@@ -2793,6 +2793,98 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
         tag_ids: vec![],
         duplicate_source: None,
     };
+    let mut mixed_input = input.clone();
+    mixed_input.name = format!("mixed-{id}");
+    let mut mixed = store.create(actor, true, &mixed_input).await.unwrap();
+    let healthy = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    let claim = store
+        .claim_apply(actor, true, mixed.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(actor, &claim, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    for step in 0..4 {
+        mixed = store.get_authorized(actor, true, mixed.id).await.unwrap();
+        let mut next = mixed.spec.clone().unwrap();
+        let mut files = vec![];
+        if let StackSpec::WebEditor { compose_file, .. } = &mut next {
+            *compose_file = "services:\n  web:\n    image: nginx\n".into();
+            if step < 3 {
+                compose_file.push_str("    env_file: app.env\n");
+                files.push(StackFile {
+                    kind: FileKind::Environment,
+                    path: "app.env".into(),
+                    project: false,
+                    revision: None,
+                    bindings: None,
+                    content: Some(format!("MODE={step}")),
+                });
+            }
+        }
+        next.common_mut().files = Some(files);
+        let patch = UpdateStack {
+            name: None,
+            platform_id: None,
+            description: None,
+            stack_source: None,
+            spec: None,
+            drift_policy: None,
+            row_version: Some(mixed.row_version),
+        };
+        let saved = store
+            .update(
+                actor.into(),
+                true,
+                mixed.id,
+                mixed.row_version,
+                &patch,
+                &next,
+            )
+            .await
+            .unwrap();
+        assert!(saved.files_pending);
+        if step == 2 {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM stackfilerevisions WHERE stackid=$1")
+                    .bind(mixed.id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(count, 1);
+            let options = citadel_stacks::StackApplyOptions {
+                service_names: vec!["web".into()],
+                ..Default::default()
+            };
+            let claim = store
+                .claim_apply_versioned(actor, true, mixed.id, None, None, options)
+                .await
+                .unwrap();
+            store
+                .complete_apply(actor, &claim, &healthy, &[], None, None)
+                .await
+                .unwrap();
+        }
+    }
+    let claim = store
+        .claim_apply(actor, true, mixed.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(actor, &claim, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, mixed.id)
+            .await
+            .unwrap()
+            .files_pending
+    );
     let binding_id = Uuid::now_v7();
     let name = format!("FILE_{}", id.simple());
     sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable',$2,'Global','sample')")

@@ -112,7 +112,8 @@ done
 for selection in \
   'activities_http recent_activity_filters_before_limit_for_a_seeded_viewer' \
   'swarm_services_http managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle' \
-  'swarm_service_persistence authoritative_swarm_observation_completes_or_fails_operations_once' \
+  'deployment_persistence deployment_file_import_is_atomic' \
+  'swarm_service_persistence authoritative_swarm_observation_completes_or_fails_operations_once managed_swarm_service_crud_projection_and_operation_state_are_persisted' \
   'stacks_http task_ownership::webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply task_ownership::repeated_branch_receipts_preserve_runtime_failure_budget task_ownership::initial_apply_locks_platform_before_stack task_ownership::sha_less_webhook_retry_does_not_restart_a_manually_applied_and_stopped_stack task_ownership::fresh_sha_less_webhook_survives_an_in_flight_apply task_ownership::sha_less_follow_up_for_an_unchanged_branch_keeps_a_stopped_stack task_ownership::sha_less_delivery_during_a_branch_check_is_applied_once task_ownership::failed_branch_lookup_defers_without_restarting_a_stopped_stack task_ownership::sha_less_webhook_applies_the_checked_revision_with_one_sync task_ownership::redundant_settlement_and_explicit_delivery_share_lock_order task_ownership::sha_less_lookup_cannot_replace_a_newer_manual_apply task_ownership::sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platforms task_ownership::explicit_branch_reset_survives_an_active_branch_lookup task_ownership::changed_path_receipt_survives_an_unrecorded_materialized_revision task_ownership::offline_webhook_jobs_do_not_fill_the_ready_batch task_ownership::conflicting_project_receipts_leave_room_for_other_stacks' \
   'stack_webhooks stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply' \
   'resources_http metadata_endpoints_enforce_authorization_and_persist_complete_lifecycles' \
@@ -132,7 +133,7 @@ for selection in \
     export CITADEL_EXECUTION_DATABASE_URL="postgres://citadel_test:citadel_test@127.0.0.1:$port/citadel_$target"
     case "$target" in
       resources_http) export CITADEL_METADATA_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
-      stacks_http|swarm_services_http|swarm_service_persistence) export CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
+      stacks_http|swarm_services_http|swarm_service_persistence|deployment_persistence) export CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_EXECUTION_DATABASE_URL" ;;
     esac
     if [[ "$target" == swarm_services_http ]]; then
       docker exec "$container" psql -h 127.0.0.1 -U citadel_test -d "citadel_$target" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_stat_statements'

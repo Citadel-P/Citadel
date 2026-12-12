@@ -1331,6 +1331,50 @@ async fn managed_config_survives_staging_cleanup_restart_and_rollback() {
         ]);
         assert_eq!(output, text);
     }
+    let mut previous = None;
+    for text in ["prod-one", "prod-two"] {
+        let mut source = stack_source();
+        source.files[0].content=b"services:\n  web:\n    image: caddy:2-alpine\n    configs: [{source: app, target: /etc/caddy/Caddyfile}]\nconfigs: {app: {file: ./default.conf}}".to_vec();
+        source.compose_paths.push("prod.yml".into());
+        source.resolved_commit_sha = Some("b".repeat(40));
+        let prod = format!(":80 {{\n respond \"{text}\"\n}}\n");
+        for (path, data) in [
+            ("default.conf", ":80"),
+            ("prod.conf", prod.as_str()),
+            ("prod.yml", "configs: {app: {file: ./prod.conf}}"),
+        ] {
+            source.files.push(StackSourceFile {
+                relative_path: path.into(),
+                content: data.as_bytes().into(),
+            });
+        }
+        let spec = serde_json::from_value(serde_json::json!({"$type":"Git","gitRepoId":Uuid::now_v7(),"branch":"main","composePaths":source.compose_paths})).unwrap();
+        let claim = StackOperationClaim {
+            stack_id: owner,
+            release_id: Uuid::now_v7(),
+            platform_id: Uuid::now_v7(),
+            actor_id: Uuid::now_v7(),
+            row_version: 1,
+            name: "web".into(),
+            project_name: runtime.project_name.clone(),
+            platform_type: citadel_platforms::PlatformKind::Docker,
+            spec,
+            operation: "Apply".into(),
+            service_names: vec![],
+        };
+        citadel_stacks::files::prepare(&mut source, &claim).unwrap();
+        assert_ne!(previous.as_ref(), Some(&source.config_volumes["prod.conf"]));
+        previous = Some(source.config_volumes["prod.conf"].clone());
+        let result = runtime
+            .apply(&source, &[], None, &CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.status, StackReleaseStatus::Healthy);
+        assert_eq!(
+            docker(&["exec", "-T", "web", "cat", "/etc/caddy/Caddyfile"]),
+            prod
+        );
+    }
     docker(&["down"]);
 }
 
@@ -1427,7 +1471,10 @@ async fn deployment_managed_config_survives_recreation_and_failed_preparation() 
         Err(citadel_docker::client::DockerError::Api { status, .. }) if status.as_u16() == 404));
     let body = with_configs(
         serde_json::json!({"Image":image,"HostConfig":{"Mounts":[]}}),
-        [(volume.clone(), "/etc/caddy/Caddyfile".to_string())],
+        [
+            (volume.clone(), "/etc/caddy/Caddyfile".to_string()),
+            (volume.clone(), "/etc/second.conf".into()),
+        ],
     )
     .unwrap();
     for _ in 0..2 {
@@ -1451,7 +1498,7 @@ async fn deployment_managed_config_survives_recreation_and_failed_preparation() 
                 id,
                 "sh",
                 "-ec",
-                "test -f /etc/passwd && test -f /etc/caddy/Caddyfile || exit 1
+                "test -f /etc/passwd && cmp /etc/second.conf /etc/caddy/Caddyfile || exit 1
                  for i in 1 2 3 4 5; do wget -qO- http://127.0.0.1:80/ && exit 0; sleep 1; done
                  exit 1",
             ])

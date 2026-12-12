@@ -1,7 +1,8 @@
+import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
-import { useQueryClient } from '@tanstack/react-query';
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { EnvironmentImportDialog } from '@/components/custom/environment-import';
-import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { importMappings, usePendingImport } from '@/lib/environment-import';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -162,7 +163,7 @@ export const SwarmServiceForm = ({
   const create = useMutate('createSwarmService');
   const adopt = useMutate('adoptSwarmService');
   const updateService = useMutate('updateSwarmService');
-  const queryClient = useQueryClient();
+  const reconcile = useWorkloadReconciliation('SwarmService', id);
   const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<FormValue>>({});
   const platformsQuery = useRead('listPlatforms');
@@ -339,6 +340,7 @@ export const SwarmServiceForm = ({
     mode,
     basePath: currentPlatformId ? `platforms/${currentPlatformId}/services` : 'swarm-services',
     entityName: 'Swarm Service',
+    onRefresh: () => reconcile(pendingImport.length > 0),
     onCreate: (payload) => {
       if (adoptFrom && adoptionDraft) {
         return adopt.mutateAsync({
@@ -745,6 +747,7 @@ export const SwarmServiceForm = ({
             items: [
               defineField<FormValue, 'spec.configFiles'>({
                 key: 'spec.configFiles',
+                ignoreFormDisabled: true,
                 label: 'Managed files',
                 render: (value, set) => (
                   <ManagedFiles
@@ -1446,6 +1449,7 @@ export const SwarmServiceForm = ({
         original={original}
         update={update}
         setUpdate={setUpdate}
+        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
         pendingChanges={pendingImport.length > 0}
         onReset={() => {
           setPendingImport([]);
@@ -1453,12 +1457,7 @@ export const SwarmServiceForm = ({
         }}
         onSave={async (value) => {
           await save(value);
-          if (pendingImport.length) {
-            setPendingImport([]);
-            void queryClient.invalidateQueries({ queryKey: ['lookup'] });
-            void queryClient.invalidateQueries({ queryKey: ['getResourceBindings'] });
-            if (id) void queryClient.invalidateQueries({ queryKey: ['getManagedSwarmService', { id }] });
-          }
+          if (pendingImport.length) setPendingImport([]);
         }}
         pending={isPending}
         disabled={disabled}
@@ -1575,6 +1574,7 @@ export const prepareSwarmServiceSpecForWrite = (spec: SwarmServiceSpec): SwarmSe
   const imageType = $type ?? ('buildProjectId' in image ? 'Build' : 'External');
   return {
     ...spec,
+    ...(spec.configFiles && { configFiles: spec.configFiles.map(fileForSave) }),
     image: { $type: imageType, ...image } as SwarmServiceSpec['image'],
   };
 };

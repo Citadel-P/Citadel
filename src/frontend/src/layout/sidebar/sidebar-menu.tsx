@@ -27,16 +27,12 @@ export const SidebarMenu = () => {
         <Fragment key={menu.group}>
           {/* Let section gaps shrink before the menu needs to scroll. */}
           {menu.group && (
-            <div aria-hidden="true" className="flex basis-3.5 items-center justify-center">
+            <div aria-hidden="true" className="flex basis-3 items-center justify-center">
               {sidebarMinimized && <span className="h-px w-5 bg-sidebar-border" />}
             </div>
           )}
           <SidebarGroup className="shrink-0 px-1 py-0">
-            {menu.group && (
-              <SidebarGroupLabel className="h-6 px-3">
-                {menu.group}
-              </SidebarGroupLabel>
-            )}
+            {menu.group && <SidebarGroupLabel className="h-5 items-end px-3 pb-1">{menu.group}</SidebarGroupLabel>}
             <SidebarGroupContent>
               <SidebarMenuList>
                 {menu.items.map((item) => (
@@ -62,7 +58,7 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
   const description = hasBadge ? `${badgeCount} unresolved` : undefined;
   const badgeLabel = badgeCount && badgeCount > 99 ? '99+' : badgeCount?.toString();
   const icon = (
-    <span data-sidebar-icon className="relative flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
+    <span data-sidebar-icon className="relative flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.75">
       {item.icon}
       {hasBadge && minimized && (
         <span

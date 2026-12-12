@@ -24,6 +24,9 @@ import {
   Trash2,
   Upload,
   CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  TriangleAlert,
 } from 'lucide-react';
 import { FileBindingReview } from './file-binding-review';
 import { bindingReview, fileReferences as scanReferences } from '@/lib/file-bindings';
@@ -42,13 +45,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { fileLocationError, WorkloadFileDialog } from './workload-file-dialog';
-import { composeSources, fileReferences } from '@/lib/compose-files';
-import { MonacoDiff, MonacoEditor, type SupportedLanguage } from '@/lib/monaco';
+import { composeVariables, fileReferences } from '@/lib/compose-files';
+import { MonacoEditor, type SupportedLanguage } from '@/lib/monaco';
 import { notifyRequestError } from '@/lib/request-error';
 
 type Draft = StackFileView & { target?: string };
 type Props = {
   managed?: boolean;
+  excluded?: boolean;
   compose?: string;
   savedCompose?: string;
   bindings?: string[];
@@ -93,73 +97,9 @@ function languageFor(path: string): SupportedLanguage {
   return Object.hasOwn(languages, extension) ? languages[extension] : 'plaintext';
 }
 
-type FileChange = {
-  path: string;
-  status: string;
-  detail?: string;
-  private?: boolean;
-  diff?: { original: string; modified: string };
-};
-
-function ReviewChanges({ changes }: { changes: FileChange[] }) {
-  const [selected, setSelected] = useState<string>();
-  if (!changes.length) return null;
-  return (
-    <details
-      className="group/review border-t pt-3 text-sm"
-      onToggle={(e) => {
-        if (!e.currentTarget.open) setSelected(undefined);
-      }}>
-      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
-        <ChevronDown className="size-4 -rotate-90 text-muted-foreground group-open/review:rotate-0" />
-        Review changes ({changes.length})
-      </summary>
-      <ul className="mt-2 divide-y rounded-md border">
-        {changes.map(({ path, status, private: hidden, detail, diff }) => {
-          const key = status + ':' + path;
-          return (
-            <li key={key} className="px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {hidden ? (
-                  <LockKeyhole className="size-4 text-muted-foreground" />
-                ) : (
-                  <FileText className="size-4 text-muted-foreground" />
-                )}
-                <span className="min-w-0 break-all font-mono text-xs">{path}</span>
-                <Badge variant="outline">{status}</Badge>
-                {detail && <span className="break-all text-xs text-muted-foreground">{detail}</span>}
-                {hidden ? (
-                  <span className="ml-auto text-xs text-muted-foreground">Private</span>
-                ) : (
-                  diff && (
-                    <Button
-                      type="button"
-                      className="ml-auto"
-                      variant="link"
-                      size="xs"
-                      aria-expanded={selected === key}
-                      onClick={() => setSelected(selected === key ? undefined : key)}>
-                      {selected === key ? 'Hide diff' : 'View diff'}
-                    </Button>
-                  )
-                )}
-              </div>
-              {!hidden && selected === key && diff && (
-                <MonacoDiff {...diff} format="text" language={languageFor(path)} />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Save your changes, then redeploy to update running workloads.
-      </p>
-    </details>
-  );
-}
-
 export function StackFiles({
   managed = false,
+  excluded = false,
   compose,
   savedCompose,
   bindings = [],
@@ -213,9 +153,9 @@ export function StackFiles({
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const references = useMemo(() => fileReferences(compose ?? '', saved), [compose, saved]);
-  const sources = useMemo(
+  const { sources, diagnostics } = useMemo(
     () =>
-      composeSources(
+      composeVariables(
         compose ?? '',
         files.map((item) => ({
           ...item,
@@ -234,51 +174,22 @@ export function StackFiles({
   const originalFiles = fileIds.map((id) => saved.find((f) => f.revision === id));
   const retained = saved.filter((item) => originalFiles.includes(item));
   const order = originalFiles.filter((item) => item !== undefined);
-  const changes: FileChange[] = [];
-  if (savedCompose !== undefined && compose !== undefined && compose !== savedCompose)
-    changes.push({ path: 'compose.yml', status: 'Modified', diff: { original: savedCompose, modified: compose } });
+  const defaultCount = sources.filter((s) => s.status === 'default').length;
+  const missingCount = sources.filter((s) => s.status === 'missing').length;
   const changed = files.map((item, index) => {
     const previous = originalFiles[index];
-    const before = previous?.content ?? opened[previous?.revision ?? '']?.content;
-    const beforeLinks = previous?.bindings ?? opened[previous?.revision ?? '']?.bindings;
-    const sourcesChanged = item.bindings != null && JSON.stringify(item.bindings) !== JSON.stringify(beforeLinks ?? []);
-    const modified = item.content != null && item.content !== before;
-    const moved = previous && order.indexOf(previous) !== retained.indexOf(previous);
-    const status = !previous
-      ? 'Added'
-      : previous.path !== item.path
-        ? 'Renamed'
-        : modified || sourcesChanged || previous.target !== item.target || previous.project !== item.project
-          ? 'Modified'
-          : moved
-            ? 'Reordered'
-            : undefined;
-    if (!status) return;
-    const details = [];
-    if (sourcesChanged) details.push('Binding sources changed');
-    if (previous && previous.path !== item.path) details.push('From ' + previous.path);
-    if (item.target && item.target !== previous?.target) details.push('→ ' + item.target);
-    if (previous && previous.project !== item.project)
-      details.push(item.project ? 'Supplies Compose variables' : 'Removed from Compose variables');
-    changes.push({
-      path: item.path,
-      status,
-      detail: details.join(' · '),
-      private: item.kind === 'Environment',
-      diff:
-        item.kind === 'Config' &&
-        item.content != null &&
-        item.content !== (before ?? '') &&
-        (!previous || before != null)
-          ? { original: before ?? '', modified: item.content }
-          : undefined,
-    });
-    return status;
+    if (!previous) return true;
+    const revealed = opened[previous.revision ?? ''];
+    return (
+      previous.path !== item.path ||
+      previous.target !== item.target ||
+      previous.project !== item.project ||
+      (item.content != null && item.content !== (previous.content ?? revealed?.content)) ||
+      (item.bindings != null &&
+        JSON.stringify(item.bindings) !== JSON.stringify(previous.bindings ?? revealed?.bindings ?? [])) ||
+      order.indexOf(previous) !== retained.indexOf(previous)
+    );
   });
-  for (const previous of saved) {
-    if (!originalFiles.includes(previous))
-      changes.push({ path: previous.path, status: 'Removed', private: previous.kind === 'Environment' });
-  }
   const issues = files.map((item, index) =>
     fileLocationError(
       item,
@@ -300,7 +211,7 @@ export function StackFiles({
     },
   };
   const revealed = opened[file?.revision ?? ''];
-  const content = file?.content ?? revealed?.content ?? undefined;
+  const content = file?.content ?? revealed?.content ?? (file && !file.revision ? '' : undefined);
   const links = useMemo(() => file?.bindings ?? revealed?.bindings ?? [], [file?.bindings, revealed?.bindings]);
   const review = useMemo(
     () => bindingReview(scanReferences(content ?? '', environment), lookup, links, environment && !file?.project),
@@ -459,7 +370,9 @@ export function StackFiles({
                       const usedAsEnv = references.some((entry) => entry.kind === 'Environment' && entry.path === path);
                       return {
                         path,
-                        kind: git || usedAsEnv || /(^|\.)env($|\.)/i.test(path) ? 'Environment' : 'Config',
+                        kind:
+                          reference?.kind ??
+                          (git || usedAsEnv || /(^|\.)env($|\.)/i.test(path) ? 'Environment' : 'Config'),
                         project: false,
                         content,
                       };
@@ -480,6 +393,12 @@ export function StackFiles({
           </div>
         )}
       </div>
+      {excluded && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <LockKeyhole className="size-3.5 shrink-0" />
+          Private values stay out of browser drafts. Save before reloading to keep them.
+        </p>
+      )}
       {dialog && canWrite && (dialog !== 'rename' || (file && editable)) && (
         <WorkloadFileDialog
           managed={managed}
@@ -558,7 +477,9 @@ export function StackFiles({
                   )}>
                   <Icon className="size-3.5" />
                   <span className="truncate">{name}</span>
-                  {issues[i] ? (
+                  {item && !item.revision && item.content == null ? (
+                    <TriangleAlert aria-label="File contents needed" className="size-3.5 text-status-warning" />
+                  ) : issues[i] ? (
                     <CircleAlert aria-label="Invalid path" className="size-3.5 text-destructive" />
                   ) : (
                     dirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Unsaved changes" />
@@ -604,11 +525,12 @@ export function StackFiles({
                   <label htmlFor={scope + '-project'} className="flex items-center gap-2">
                     <Checkbox
                       id={scope + '-project'}
+                      aria-describedby={scope + '-project-help'}
                       checked={file.project}
                       disabled={!editable}
                       onCheckedChange={(v) => patch({ project: v === true })}
                     />
-                    Use for Compose variables
+                    Use this file for Compose interpolation
                   </label>
                 )}
               </>
@@ -680,6 +602,17 @@ export function StackFiles({
               )}
             </div>
           </div>
+          {environment && (
+            <p id={scope + '-project-help'} className="px-3 pb-2 text-xs text-muted-foreground">
+              Resolve <code>{'${VARIABLE}'}</code> placeholders in <code>compose.yml</code> using values from this file.
+              To pass values to a container, reference this file in the service’s <code>env_file</code>.
+            </p>
+          )}
+          {file && !file.revision && file.content == null && (
+            <p className="px-3 pb-2 text-sm text-status-warning-foreground">
+              File contents were excluded from the browser draft. Enter them again before saving.
+            </p>
+          )}
           {issues[active] && (
             <p role="alert" className="px-3 pb-2 text-sm text-destructive">
               {issues[active]}
@@ -720,6 +653,7 @@ export function StackFiles({
                   readOnly={!editable}
                   language={language}
                   value={content}
+                  diagnostics={review.diagnostics}
                   completionMode="variable"
                   completionItems={review.items}
                   variableDetail={review.detail}
@@ -727,16 +661,15 @@ export function StackFiles({
                     editor.current = instance;
                   }}
                   onValueChange={(text) => {
-                    const activeNames = new Set(
-                      scanReferences(text, environment)
-                        .rows.filter((row) => !row.local)
-                        .map((row) => row.name),
-                    );
-                    patch({ content: text, bindings: links.filter((link) => activeNames.has(link.name)) });
+                    if (editable) patch({ content: text, bindings: links });
                   }}
                 />
               ) : (
-                children && cloneElement(children, editorProps)
+                children &&
+                cloneElement(children, {
+                  ...editorProps,
+                  diagnostics: [...diagnostics, ...(children.props.diagnostics ?? [])],
+                })
               )}
             </div>
           )}
@@ -762,7 +695,7 @@ export function StackFiles({
                 </span>
               ) : environment ? (
                 file.project ? (
-                  'Compose variables allow variable links only. Clear this option to link secrets for services.'
+                  'Compose interpolation supports variable links only. Clear this option to link secrets for services.'
                 ) : (
                   'Private · Link variables and secrets for services that use this file.'
                 )
@@ -772,20 +705,57 @@ export function StackFiles({
                 'Visible to Stack readers. Use a private environment file for credentials.'
               ))}
             {!file && sources.length > 0 && (
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer">Compose variables · {sources.length}</summary>
-                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 break-all">
-                  {sources.map(({ key, source }) => (
-                    <div key={key} className="contents">
-                      <dt className="font-mono">{key}</dt>
-                      <dd>{source}</dd>
-                    </div>
-                  ))}
+              <details className="group/variables min-w-0 grow" open={missingCount > 0}>
+                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 font-medium text-foreground">
+                  <ChevronDown className="size-3.5 -rotate-90 transition-transform group-open/variables:rotate-0" />
+                  <span>Compose variables · {sources.length}</span>
+                  {missingCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded border border-status-warning-border bg-status-warning-subtle px-1.5 py-0.5 text-status-warning-foreground">
+                      <TriangleAlert className="size-3.5 text-status-warning" />
+                      {missingCount} missing
+                    </span>
+                  )}
+                  {defaultCount > 0 && (
+                    <span className="inline-flex items-center gap-1 font-normal text-muted-foreground">
+                      <CircleDashed className="size-3.5 text-status-warning" />
+                      {defaultCount} using {defaultCount === 1 ? 'a default' : 'defaults'}
+                    </span>
+                  )}
+                </summary>
+                <dl className="mt-2 grid max-h-56 grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-x-4 gap-y-2 overflow-auto border-t pt-2 sm:max-w-2xl">
+                  {sources.map(({ key, source, status }) => {
+                    const missing = status === 'missing';
+                    const Icon = missing ? TriangleAlert : status === 'resolved' ? CircleCheck : CircleDashed;
+                    return (
+                      <div key={key} className="contents">
+                        <dt className="break-all font-mono text-foreground">{key}</dt>
+                        <dd
+                          className={cn(
+                            'flex items-center gap-2 break-all',
+                            missing && 'text-status-warning-foreground',
+                          )}>
+                          <Icon
+                            className={cn(
+                              'size-3.5 shrink-0',
+                              (missing || status === 'default') && 'text-status-warning',
+                              status === 'resolved' && 'text-status-success',
+                            )}
+                          />
+                          {source}
+                        </dd>
+                      </div>
+                    );
+                  })}
                 </dl>
+                {missingCount > 0 && (
+                  <p className="mt-2">
+                    Add missing values in Bindings or select an environment file for Compose interpolation.
+                  </p>
+                )}
               </details>
             )}
             {editorVisible && (
-              <span className="ml-auto">
+              <span className="ml-auto self-start">
                 {language === 'plaintext'
                   ? 'Plain text'
                   : language === 'key_value'
@@ -797,7 +767,6 @@ export function StackFiles({
           </div>
         </div>
       )}
-      <ReviewChanges changes={changes} />
     </div>
   );
 }

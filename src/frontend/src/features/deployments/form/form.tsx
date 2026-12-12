@@ -1,6 +1,8 @@
+import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
+import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { EnvironmentImportDialog } from '@/components/custom/environment-import';
-import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { importMappings, usePendingImport } from '@/lib/environment-import';
 import { ResourceLimitWarning, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
@@ -39,7 +41,7 @@ import {
   FieldSwitch,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { MultiResourceSelectorField, ResourceSelectorField } from '@/components/custom/common';
@@ -159,7 +161,8 @@ export const DeploymentForm = ({
   } | null>(null);
   const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<DeploymentInput>>({});
-  const queryClient = useQueryClient();
+  const reconcileQuery = useQueryReconciliation();
+  const reconcile = useWorkloadReconciliation('Deployment', id);
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
@@ -383,15 +386,9 @@ export const DeploymentForm = ({
     setUpdate(adoptionDraft.draft as Partial<DeploymentInput>);
   }, [adoptFrom, adoptionDraft?.draft, adoptionDraft?.previewFingerprint]);
 
-  const refreshData = useCallback(() => {
-    if (scopedDraftKey) localStorage.removeItem(scopedDraftKey);
-    queryClient.invalidateQueries({ queryKey: ['getDeploymentConfig', { deploymentId: id }] });
-  }, [scopedDraftKey, id, queryClient]);
-
   useEffect(() => {
-    if (!metadataChanged) return;
-    refreshData();
-  }, [metadataChanged, refreshData]);
+    if (metadataChanged && scopedDraftKey) localStorage.removeItem(scopedDraftKey);
+  }, [metadataChanged, scopedDraftKey]);
 
   const importedSpec = () => ({
     environmentImport: pendingImport,
@@ -418,10 +415,8 @@ export const DeploymentForm = ({
           importSensitiveEnvironmentAsSecrets,
         };
         return adoptContainer({ id: adoptFrom, data: adoptionPayload }).then(async (response) => {
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ['listContainers'] }),
-            queryClient.invalidateQueries({ queryKey: ['getContainerData'] }),
-          ]);
+          const platformId = adoptionDraft.source.platformId;
+          await reconcileQuery('containers:' + platformId, 'listContainers', { id: platformId });
           return response;
         });
       }
@@ -443,7 +438,7 @@ export const DeploymentForm = ({
         });
       return updateDeployment({ id, data });
     },
-    onRefresh: refreshData,
+    onRefresh: () => reconcile(pendingImport.length > 0),
   });
 
   const schema = useMemo(
@@ -847,6 +842,7 @@ export const DeploymentForm = ({
           }),
           defineField({
             key: 'spec.configFiles',
+            ignoreFormDisabled: true,
             label: 'Files',
             render: (value, set) => (
               <ManagedFiles
@@ -1294,18 +1290,19 @@ export const DeploymentForm = ({
         original={original}
         update={update}
         setUpdate={setUpdate}
+        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
         pendingChanges={pendingImport.length > 0}
         onReset={() => {
           setPendingImport([]);
           setUpdate({});
         }}
         onSave={async (value) => {
-          await handleSave(value);
-          if (pendingImport.length) {
-            setPendingImport([]);
-            void queryClient.invalidateQueries({ queryKey: ['lookup'] });
-            void queryClient.invalidateQueries({ queryKey: ['getResourceBindings'] });
-          }
+          await handleSave(
+            value.spec?.configFiles
+              ? { ...value, spec: { ...value.spec, configFiles: value.spec.configFiles.map(fileForSave) } }
+              : value,
+          );
+          if (pendingImport.length) setPendingImport([]);
         }}
         pending={isPending}
         disabled={disabled}

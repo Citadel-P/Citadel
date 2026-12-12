@@ -8,7 +8,7 @@ macro_rules! stack_projection {
     r#"
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
-       (r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
+       (s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
        EXISTS(SELECT 1 FROM resourcecopies c WHERE c.destinationid=s.id AND c.status='Succeeded') has_copied_storage,
        r.platformid,r.status release_status,r.version,"#,
     $release_fields,

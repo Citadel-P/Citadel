@@ -909,6 +909,40 @@ async fn deployment_file_import_is_atomic() {
         content: Some("config-sentinel ${CONFIG_GREETING}".into()),
     }]);
     spec.environment_import = vec![entry("SITE", false), entry("TOKEN", true)];
+    let mut shadow = spec.clone();
+    shadow
+        .environment_variables
+        .as_mut()
+        .unwrap()
+        .push(link.name.clone());
+    let mut imported = entry(&link.name, false);
+    imported.override_inherited = true;
+    shadow.environment_import = vec![imported];
+    let create = |spec| CreateDeployment {
+        name: format!("import-{suffix}"),
+        platform_id,
+        description: None,
+        spec,
+        tag_ids: vec![],
+        duplicate_source: None,
+    };
+    assert!(matches!(
+        store.create(actor, true, &create(shadow.clone())).await,
+        Err(citadel_deployments::DeploymentError::Conflict(_))
+    ));
+    for volume in [
+        "/etc/app.conf/cache",
+        "cache:/etc/app.conf:ro",
+        "/host:/etc",
+    ] {
+        let mut overlap = spec.clone();
+        overlap.volumes = Some(vec![volume.into()]);
+        assert!(matches!(
+            store.create(actor, true, &create(overlap)).await,
+            Err(citadel_deployments::DeploymentError::Validation(_))
+        ));
+    }
+    spec.volumes = Some(vec!["/etc/app.conf-cache".into()]);
     let created = store
         .create(
             actor,
@@ -942,6 +976,13 @@ async fn deployment_file_import_is_atomic() {
         Some("config-sentinel ${CONFIG_GREETING}")
     );
     assert_eq!(file.bindings.as_deref(), Some(std::slice::from_ref(&link)));
+    shadow.config_files = None;
+    assert!(matches!(
+        store
+            .update_config(actor, true, created.id, created.row_version, &shadow)
+            .await,
+        Err(citadel_deployments::DeploymentError::Conflict(_))
+    ));
     spec.config_files = Some(vec![file.clone()]);
     spec.environment_variables
         .as_mut()
@@ -1001,4 +1042,21 @@ async fn deployment_file_import_is_atomic() {
         .unwrap();
     assert!(cleared.spec.config_files.is_none());
     assert!(cleared.files_pending);
+    let mut version = cleared.row_version;
+    for n in 0..3 {
+        spec.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+            content: Some(format!("draft {n}")),
+            revision: None,
+            bindings: None,
+            ..file.clone()
+        }]);
+        version = store
+            .update_config(actor, true, created.id, version, &spec)
+            .await
+            .unwrap()
+            .row_version;
+    }
+    let count: (i64,i64) = sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE claimed) FROM workloadconfigfiles WHERE deploymentid=$1")
+        .bind(created.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, (2, 1));
 }

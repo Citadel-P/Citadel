@@ -19,7 +19,11 @@ impl PreparedVolumes {
 
     pub(crate) async fn discard(self, client: &crate::client::DockerClient) {
         for (name, nonce) in self.0 {
-            discard_failed_write(client, &name, &nonce).await;
+            if discard_failed_write(client, &name, &nonce).await.is_ok()
+                && let Ok(Some(writer)) = Writer::interrupted(&name, &nonce)
+            {
+                let _ = writer.finish();
+            }
         }
     }
 }
@@ -87,6 +91,102 @@ pub(super) async fn prepare(
     Ok(())
 }
 
+// A Docker label alone cannot distinguish an interrupted copy from a verified
+// volume. Keep a local proof until verification succeeds. Dropping the future
+// (or exiting) releases the file lock without needing a detached cleanup task.
+struct Writer {
+    nonce: String,
+    path: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl Writer {
+    fn nonce(name: &str, proof: &[u8]) -> String {
+        Sha256::new()
+            .chain_update(name)
+            .chain_update(proof)
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn new(name: &str) -> Result<Self, StackError> {
+        use std::io::Write;
+        let mut proof = [0; 32];
+        getrandom::fill(&mut proof).map_err(|_| failure())?;
+        let nonce = Self::nonce(name, &proof);
+        let path = std::env::temp_dir().join(format!("citadel-stage-{nonce}"));
+        let mut lock = tempfile::NamedTempFile::new().map_err(runtime_io)?;
+        lock.as_file().try_lock().map_err(|_| failure())?;
+        lock.write_all(&proof).map_err(runtime_io)?;
+        let lock = lock.persist_noclobber(&path).map_err(|_| failure())?;
+        Ok(Self {
+            nonce,
+            path,
+            _lock: lock,
+        })
+    }
+
+    fn interrupted(name: &str, nonce: &str) -> Result<Option<Self>, StackError> {
+        use std::io::Read;
+        if nonce.len() != 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let path = std::env::temp_dir().join(format!("citadel-stage-{nonce}"));
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Ok(meta) if meta.is_file() && meta.len() == 32 => (),
+            _ => return Err(failure()),
+        }
+        let mut lock = std::fs::File::open(&path).map_err(runtime_io)?;
+        lock.try_lock().map_err(|_| failure())?;
+        let mut proof = [0; 32];
+        lock.read_exact(&mut proof).map_err(runtime_io)?;
+        if Self::nonce(name, &proof) != nonce {
+            return Err(failure());
+        }
+        Ok(Some(Self {
+            nonce: nonce.to_owned(),
+            path,
+            _lock: lock,
+        }))
+    }
+
+    fn finish(self) -> Result<(), StackError> {
+        std::fs::remove_file(self.path).map_err(runtime_io)
+    }
+
+    async fn recover(
+        self,
+        client: &crate::client::DockerClient,
+        name: &str,
+    ) -> Result<(), StackError> {
+        let stage = format!("citadel-stage-{}", self.nonce);
+        match client.inspect_container(&stage).await {
+            Ok(c)
+                if c.name == format!("/{stage}")
+                    && c.state.status == "created"
+                    && c.config.labels.get("com.citadel.writer") == Some(&self.nonce)
+                    && c.config
+                        .labels
+                        .get("com.citadel.file-owner")
+                        .is_some_and(|v| v == name) =>
+            {
+                client
+                    .delete_container(&c.id, true, false)
+                    .await
+                    .map_err(|_| failure())?;
+            }
+            Err(DockerError::Api { status, .. }) if status.as_u16() == 404 => (),
+            _ => return Err(failure()),
+        }
+        // Docker refuses deletion if any other container still holds it.
+        discard_failed_write(client, name, &self.nonce).await?;
+        self.finish()
+    }
+}
+
 pub(crate) async fn prepare_file(
     prepared: &mut PreparedVolumes,
     client: &crate::client::DockerClient,
@@ -102,49 +202,66 @@ pub(crate) async fn prepare_file(
         Sha256::digest(content),
     );
     let label = "com.citadel.managed-file";
-    let mut created = false;
-    let mut nonce = String::new();
-    let volume = match client.inspect_volume(name).await {
-        Ok(volume) => volume,
-        Err(DockerError::Api { status, .. }) if status.as_u16() == 404 => {
-            nonce = Uuid::now_v7().to_string();
-            created = true;
-            client
-                .create_volume(&VolumeCreateOptions {
-                    name: name.into(),
-                    driver: "local".into(),
-                    labels: [
-                        (label.into(), digest.clone()),
-                        ("com.citadel.file-owner".into(), name.to_owned()),
-                        ("com.citadel.writer".into(), nonce.clone()),
-                    ]
-                    .into(),
-                    ..Default::default()
-                })
-                .await
-                .map_err(|_| failure())?
-        }
+    let mut existing = match client.inspect_volume(name).await {
+        Ok(volume) => Some(volume),
+        Err(DockerError::Api { status, .. }) if status.as_u16() == 404 => None,
         Err(_) => return Err(failure()),
     };
-    if volume.name != name
-        || volume.driver != "local"
-        || !volume.options.is_empty()
-        || volume.labels.get(label) != Some(&digest)
-        || !volume
-            .labels
-            .get("com.citadel.file-owner")
-            .is_some_and(|v| v == name)
-        || (created && volume.labels.get("com.citadel.writer") != Some(&nonce))
-    {
-        return Err(failure());
+    let matches = |volume: &crate::client::projection::DockerVolume| {
+        volume.name == name
+            && volume.driver == "local"
+            && volume.options.is_empty()
+            && volume.labels.get(label) == Some(&digest)
+            && volume
+                .labels
+                .get("com.citadel.file-owner")
+                .is_some_and(|v| v == name)
+    };
+    if let Some(volume) = &existing {
+        if !matches(volume) {
+            return Err(failure());
+        }
+        if let Some(nonce) = volume.labels.get("com.citadel.writer")
+            && let Some(writer) = Writer::interrupted(name, nonce)?
+        {
+            writer.recover(client, name).await?;
+            existing = None;
+        }
     }
-    if created {
-        prepared.0.push((name.to_owned(), nonce));
-    }
+    let writer = if existing.is_none() {
+        let writer = Writer::new(name)?;
+        let volume = client
+            .create_volume(&VolumeCreateOptions {
+                name: name.into(),
+                driver: "local".into(),
+                labels: [
+                    (label.into(), digest.clone()),
+                    ("com.citadel.file-owner".into(), name.to_owned()),
+                    ("com.citadel.writer".into(), writer.nonce.clone()),
+                ]
+                .into(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|_| failure())?;
+        if !matches(&volume) || volume.labels.get("com.citadel.writer") != Some(&writer.nonce) {
+            writer.finish()?;
+            return Err(failure());
+        }
+        prepared.0.push((name.to_owned(), writer.nonce.clone()));
+        Some(writer)
+    } else {
+        None
+    };
+    let created = writer.is_some();
+    let stage = writer
+        .as_ref()
+        .map_or_else(|| Uuid::now_v7().simple().to_string(), |w| w.nonce.clone());
     let mount = format!("/citadel-{}", Uuid::now_v7().simple());
     let body = serde_json::json!({
         "Image": image,
         "Entrypoint": ["/not-started"],
+        "Labels": {"com.citadel.writer":stage, "com.citadel.file-owner":name},
         "HostConfig": {
             "NetworkMode": "none",
             "Mounts": [{
@@ -157,7 +274,7 @@ pub(crate) async fn prepare_file(
         }
     });
     let container = client
-        .create_container(&format!("citadel-stage-{}", Uuid::now_v7().simple()), &body)
+        .create_container(&format!("citadel-stage-{stage}"), &body)
         .await
         .map_err(|_| failure())?;
     let result = async {
@@ -197,15 +314,24 @@ pub(crate) async fn prepare_file(
     }
     .await;
     client
-        .delete_container(&container, true, true)
+        .delete_container(&container, true, false)
         .await
         .map_err(|_| failure())?;
+    if result.is_ok()
+        && let Some(writer) = writer
+    {
+        writer.finish()?;
+    }
     result
 }
 
 // A failed initial copy must not leave an empty revision blocking every
 // retry. Never touch a prior version, another writer's volume or a live mount.
-async fn discard_failed_write(client: &crate::client::DockerClient, name: &str, nonce: &str) {
+async fn discard_failed_write(
+    client: &crate::client::DockerClient,
+    name: &str,
+    nonce: &str,
+) -> Result<(), StackError> {
     if let Ok(volume) = client.inspect_volume(name).await
         && volume.name == name
         && volume
@@ -217,7 +343,12 @@ async fn discard_failed_write(client: &crate::client::DockerClient, name: &str, 
             .get("com.citadel.file-owner")
             .is_some_and(|id| id == name)
     {
-        let _ = client.delete_volume(name, false).await;
+        client
+            .delete_volume(name, false)
+            .await
+            .map_err(|_| failure())
+    } else {
+        Err(failure())
     }
 }
 
@@ -241,4 +372,94 @@ async fn copy(
         return Err(failure());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_dropped_unverified_writer_can_be_recovered() {
+        let name = String::from("first");
+        let writer = Writer::new(&name).unwrap();
+        let nonce = writer.nonce.clone();
+        assert!(Writer::interrupted(&name, &nonce).is_err());
+        drop(writer);
+        assert!(Writer::interrupted("other", &nonce).is_err());
+        let old = Writer::interrupted(&name, &nonce).unwrap().unwrap();
+        old.finish().unwrap();
+        assert!(Writer::interrupted(&name, &nonce).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable CITADEL_FILES_TEST_SOCKET with caddy:2-alpine"]
+    async fn interrupted_initial_copies_recover_before_reuse() {
+        let socket = std::env::var("CITADEL_FILES_TEST_SOCKET").unwrap();
+        assert!(socket.starts_with("/tmp/"));
+        let client = crate::client::DockerClient::with_endpoint(
+            DockerEndpoint::Unix(socket.into()),
+            std::time::Duration::from_secs(30),
+            "/host",
+        )
+        .unwrap();
+        let image = "caddy:2-alpine";
+        for with_container in [false, true] {
+            let name = format!(
+                "citadel-file-{}-{}",
+                Uuid::now_v7().simple(),
+                Uuid::now_v7().simple()
+            );
+            let writer = Writer::new(&name).unwrap();
+            let stage = format!("citadel-stage-{}", writer.nonce);
+            let digest = base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                Sha256::digest(b"test"),
+            );
+            client
+                .create_volume(&VolumeCreateOptions {
+                    name: name.clone(),
+                    driver: "local".into(),
+                    labels: [
+                        ("com.citadel.managed-file".into(), digest),
+                        ("com.citadel.file-owner".into(), name.clone()),
+                        ("com.citadel.writer".into(), writer.nonce.clone()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            if with_container {
+                let body = serde_json::json!({
+                    "Image": image,
+                    "Labels": {"com.citadel.writer": writer.nonce, "com.citadel.file-owner": name},
+                    "HostConfig": {
+                        "NetworkMode": "none",
+                        "Mounts": [{"Type": "volume", "Source": name, "Target": "/staging"}]
+                    }
+                });
+                client.create_container(&stage, &body).await.unwrap();
+            }
+            let config = std::collections::HashMap::from([(name.clone(), "test".to_owned())]);
+            let cancel = CancellationToken::new();
+            assert!(
+                client
+                    .prepare_configs(image, config.clone(), &cancel)
+                    .await
+                    .is_err()
+            );
+            drop(writer);
+            client
+                .prepare_configs(image, config.clone(), &cancel)
+                .await
+                .unwrap();
+            client
+                .prepare_configs(image, config, &cancel)
+                .await
+                .unwrap();
+            assert!(
+                matches!(client.inspect_container(&stage).await,Err(DockerError::Api {status,..}) if status.as_u16()==404)
+            );
+            client.delete_volume(&name, false).await.unwrap();
+        }
+    }
 }

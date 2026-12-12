@@ -257,6 +257,10 @@ impl ApplyOperation {
             self.claim.platform_address
         )));
 
+        if let Some(files) = &self.claim.spec.config_files {
+            citadel_primitives::config_file::validate(files, self.claim.spec.volume_targets()?)
+                .map_err(DeploymentError::Validation)?;
+        }
         let mut command = RuntimeDeploymentCommand {
             no_new_privileges: false,
             private_cgroup_namespace: false,

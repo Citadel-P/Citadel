@@ -395,7 +395,7 @@ mod tests {
 
         assert_eq!(value["spec"]["image"]["$type"], "External");
         assert!(value.get("description").is_none());
-        assert!(value.get("rowVersion").is_none());
+        assert_eq!(value["rowVersion"], 1);
         assert!(value.get("platformName").is_none());
         assert!(value["spec"].get("lifeCycleSpec").is_none());
         assert!(value["spec"]["image"].get("resolvedDigest").is_none());

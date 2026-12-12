@@ -1,0 +1,73 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
+import { useQueryReconciliation } from './useQueryReconciliation';
+
+type ImportScope = 'Deployment' | 'SwarmService';
+
+function bindingQueries(scope: ImportScope, id: string) {
+  return [
+    ['lookup', { query: { TargetResourceType: 'ResourceBinding', SourceResourceType: scope, SourceResourceId: id } }],
+    ['getResourceBindings', { scope, resourceId: id }],
+    ['listSecretDefinitions', { query: { scope, resourceId: id } }],
+  ] as const;
+}
+
+// The detail snapshot carries the workload, not its actor-specific binding lookup.
+export function refreshWorkloadBindings(
+  client: QueryClient,
+  scope: ImportScope,
+  id: string,
+  mappings?: string[] | null,
+) {
+  // Imports require a bare key. It may already be mapped when a scoped value overrides an inherited one.
+  if (!mappings?.some((mapping) => !mapping.includes('='))) return;
+  for (const queryKey of bindingQueries(scope, id)) {
+    void client.cancelQueries({ queryKey, fetchStatus: 'fetching' });
+    void client.invalidateQueries({ queryKey });
+  }
+}
+
+// Only the authorized configuration read includes filesPending.
+export function refreshWorkloadConfig(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  version: number,
+  previousVersion?: number,
+) {
+  const state = client.getQueryState<{ data: { rowVersion: number } }>(queryKey);
+  if (!state || version <= (state.data?.data.rowVersion ?? previousVersion ?? version)) return;
+  // An initial GET may have started before this update and would otherwise install stale configuration.
+  if (state.fetchStatus === 'fetching') {
+    if (previousVersion === version) return;
+    void client.cancelQueries({ queryKey });
+  }
+  void client.invalidateQueries({ queryKey });
+}
+
+// Live groups own updates. Fall back only for the affected resource when its group is unavailable.
+export function useWorkloadReconciliation(scope: ImportScope | 'Stack', id?: string) {
+  const reconcile = useQueryReconciliation();
+  return useCallback(
+    (imported = false) => {
+      if (!id) return;
+      if (scope === 'Stack') {
+        const group = 'stack:' + id;
+        void reconcile(group, 'getStack', { stackId: id });
+        void reconcile(group, 'getStackConfig', { stackId: id });
+        void reconcile(group, 'getStackDrift', { stackId: id });
+        return;
+      }
+      const group = scope === 'Deployment' ? 'deployment:' + id : 'swarm-service:' + id;
+      if (scope === 'Deployment') {
+        void reconcile(group, 'getDeployment', { deploymentId: id });
+        void reconcile(group, 'getDeploymentConfig', { deploymentId: id });
+      } else {
+        void reconcile(group, 'getManagedSwarmService', { id });
+      }
+      if (imported) {
+        for (const [operation, args] of bindingQueries(scope, id)) void reconcile(group, operation, args);
+      }
+    },
+    [scope, id, reconcile],
+  );
+}

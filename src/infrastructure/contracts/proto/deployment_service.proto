@@ -34,6 +34,7 @@ message DeploymentSpec {
   repeated string volumes = 7;
   repeated string networks = 8;
   repeated string command = 9;
+  // Container target path to managed volume. One volume can have multiple targets.
   map<string, string> config_targets = 10;
 }
 

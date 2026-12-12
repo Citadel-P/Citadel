@@ -54,7 +54,7 @@ export function SidebarUtilities() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <SidebarMenuButton aria-label={menuLabel} tooltip={menuLabel} isActive={active}>
-                    <span data-sidebar-icon className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
+                    <span data-sidebar-icon className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.75">
                       {menu.icon}
                     </span>
                     <span data-sidebar-label className="flex-1 truncate">

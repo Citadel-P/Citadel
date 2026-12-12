@@ -1,3 +1,4 @@
+import { refreshWorkloadBindings, refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,18 +12,20 @@ export const useDeploymentGroup = (deploymentId: string) => {
   const queryClient = useQueryClient();
 
   const handleDeploymentInfoUpdated = useCallback(
-    (deployment: DeploymentView) => {
-      if (deployment.id !== deploymentId) return;
-
-      const configKey = ['getDeploymentConfig', { deploymentId }];
-      const config = queryClient.getQueryData<ResourceResponse<'getDeploymentConfig'>>(configKey)?.data;
-      if (config && deployment.rowVersion > config.rowVersion) {
-        void queryClient.invalidateQueries({ queryKey: configKey });
+    (deployment: DeploymentView, action: string) => {
+      if (deployment.id !== deploymentId || action === 'delete') return;
+      const key = ['getDeployment', { deploymentId }];
+      const previous = queryClient.getQueryData<ResourceResponse<'getDeployment'>>(key)?.data;
+      if (previous && deployment.rowVersion < previous.rowVersion) return;
+      refreshWorkloadConfig(
+        queryClient,
+        ['getDeploymentConfig', { deploymentId }],
+        deployment.rowVersion,
+        previous?.rowVersion,
+      );
+      if (previous && deployment.rowVersion > previous.rowVersion) {
+        refreshWorkloadBindings(queryClient, 'Deployment', deploymentId, deployment.spec?.environmentVariables);
       }
-      const previous = queryClient.getQueryData<ResourceResponse<'getDeployment'>>([
-        'getDeployment',
-        { deploymentId },
-      ])?.data;
       if (
         previous &&
         (previous.dockerContainerId !== deployment.dockerContainerId ||
@@ -33,14 +36,12 @@ export const useDeploymentGroup = (deploymentId: string) => {
       ) {
         void queryClient.invalidateQueries({ queryKey: ['getDeploymentContainerInfo', { id: deploymentId }] });
       }
-      queryClient.setQueryData<ResourceResponse<'getDeployment'>>(['getDeployment', { deploymentId }], (current) =>
-        current?.data
-          ? {
-              ...current,
-              data: mergeDeploymentInfo(current.data, deployment),
-            }
-          : current,
-      );
+      if (!previous && !deployment.spec) return;
+      void queryClient.cancelQueries({ queryKey: key, exact: true });
+      queryClient.setQueryData<{ data: DeploymentView }>(key, (current) => ({
+        ...current,
+        data: mergeDeploymentInfo(current?.data ?? deployment, deployment),
+      }));
     },
     [deploymentId, queryClient],
   );

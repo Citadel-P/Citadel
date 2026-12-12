@@ -642,6 +642,11 @@ async fn import(
     let import_kind = match input.import_kind {
         Some(value) => value.into(),
         None => {
+            // Inferring the kind reads Docker before the import service runs.
+            api_result(
+                input.spec.validate_import_files().map_err(stack_error),
+                &headers,
+            )?;
             api_result(
                 state
                     .stacks

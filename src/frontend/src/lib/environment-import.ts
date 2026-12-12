@@ -26,7 +26,7 @@ export function parseAssignments(source: string, mappings: string[], bindings: s
     const match = /^(?:export\s+)?([a-zA-Z_][a-zA-Z_0-9]{0,127})\s*=\s*(.*)$/.exec(text);
     if (!match) throw new Error('Expected KEY=value on line ' + line + '.');
     const name = match[1];
-    let value = match[2];
+    let value = /^[^=]+=\s+#/.test(text) ? '' : match[2];
     const quote = value[0];
     if (quote === "'" || quote === '"') {
       let result = '';

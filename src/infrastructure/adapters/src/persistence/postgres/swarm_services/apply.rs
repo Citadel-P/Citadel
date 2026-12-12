@@ -44,6 +44,26 @@ impl PostgresSwarmServiceRepository {
             }
             let operation_id = Uuid::now_v7();
             let desired = spec.desired_hash();
+            // Scale changes only replicas. Hash that change against the last
+            // acknowledged spec, even when the editor has other pending edits.
+            let applied: Option<String> =
+                row.try_get("lastapplieddesiredspechash").map_err(storage)?;
+            let target = match kind {
+                ServiceOperationKind::Apply => desired.clone(),
+                ServiceOperationKind::ForceUpdate => applied.unwrap_or_default(),
+                ServiceOperationKind::Scale => {
+                    if let Some(value) = row
+                        .try_get::<Option<Value>, _>("lastappliedspec")
+                        .map_err(storage)?
+                    {
+                        let mut baseline = SwarmServiceSpec::from_storage_value(value)?;
+                        baseline.replicas = replicas;
+                        baseline.desired_hash()
+                    } else {
+                        String::new()
+                    }
+                }
+            };
             let now = Utc::now();
             let new_version = row.try_get::<i64, _>("rowversion").map_err(storage)? + 1;
             let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
@@ -57,8 +77,8 @@ impl PostgresSwarmServiceRepository {
                     "The Docker Swarm cluster identity is unavailable.".to_owned(),
                 ));
             }
-            sqlx::query("UPDATE swarmservices SET spec=$2,desiredspechash=$3,operationid=$4,operationkind=$5,operationstate='Prepared',targetdesiredspechash=CASE WHEN $5 <> 'Apply' AND lastapplieddesiredspechash IS DISTINCT FROM desiredspechash THEN COALESCE(lastapplieddesiredspechash,'') ELSE $3 END,targetruntimehash=NULL,expectedforceupdate=NULL,attemptedat=NULL,completedat=NULL,observeddockerversion=NULL,resultcode=NULL,resultmessage=NULL,warnings=NULL,targetrowversion=$6,preparedat=$7,operationactorid=$8,operationclusterid=$10,basedockerversion=dockerversionindex,controlstate='Processing',controlstartedat=$9,controltriggeredby=$8,rowversion=rowversion+1,updatedat=$7 WHERE id=$1")
-                .bind(id).bind(spec.to_storage_value()?).bind(&desired).bind(operation_id).bind(kind.as_str()).bind(new_version).bind(now).bind(actor_id.value()).bind(now.timestamp()).bind(cluster_id)
+            sqlx::query("UPDATE swarmservices SET spec=$2,desiredspechash=$3,operationid=$4,operationkind=$5,operationstate='Prepared',targetdesiredspechash=$11,targetruntimehash=NULL,expectedforceupdate=NULL,attemptedat=NULL,completedat=NULL,observeddockerversion=NULL,resultcode=NULL,resultmessage=NULL,warnings=NULL,targetrowversion=$6,preparedat=$7,operationactorid=$8,operationclusterid=$10,basedockerversion=dockerversionindex,controlstate='Processing',controlstartedat=$9,controltriggeredby=$8,rowversion=rowversion+1,updatedat=$7 WHERE id=$1")
+                .bind(id).bind(spec.to_storage_value()?).bind(&desired).bind(operation_id).bind(kind.as_str()).bind(new_version).bind(now).bind(actor_id.value()).bind(now.timestamp()).bind(cluster_id).bind(target)
                 .execute(&mut *tx).await.map_err(database_error)?;
             if kind == ServiceOperationKind::Apply && spec.config_files.is_some() {
                 ensure_access(
@@ -74,7 +94,7 @@ impl PostgresSwarmServiceRepository {
                 )
                 .await?;
                 super::super::config_files::Owner::Service(id)
-                    .load(&mut tx, &mut spec.config_files)
+                    .claim(&mut tx, &mut spec.config_files)
                     .await
                     .map_err(SwarmServiceError::Storage)?;
             }
@@ -189,7 +209,8 @@ impl PostgresSwarmServiceRepository {
                     warnings.push(warning.clone());
                 }
             }
-            let changed=sqlx::query("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,lastappliedruntimehash=$7,appliedimagedigest=COALESCE($8,appliedimagedigest),health='Healthy',synchronizationstate='InSync',controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')")
+            let changed=sqlx::query("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,
+                lastappliedspec=CASE operationkind WHEN 'Apply' THEN spec WHEN 'Scale' THEN jsonb_set(lastappliedspec,'{Replicas}',spec->'Replicas') ELSE lastappliedspec END,lastappliedruntimehash=$7,appliedimagedigest=COALESCE($8,appliedimagedigest),health='Healthy',synchronizationstate=CASE WHEN targetdesiredspechash=desiredspechash THEN 'InSync' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')")
             .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {

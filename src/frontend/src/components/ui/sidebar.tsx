@@ -362,11 +362,11 @@ function SidebarMenuButton({
       data-sidebar="menu-button"
       data-active={isActive}
       className={cn(
-        'peer/menu-button relative flex h-(--control-height) w-full items-center gap-2.5 overflow-hidden rounded-lg px-3 text-left text-sm font-medium text-sidebar-foreground/85 outline-hidden transition-colors duration-150 motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0',
+        'peer/menu-button relative flex h-(--control-height) w-full items-center gap-2.5 overflow-hidden rounded-lg px-3 text-left text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-150 motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0',
         'focus-visible:ring-2 focus-visible:ring-sidebar-ring',
         isMobile && 'min-h-10',
         isActive
-          ? 'bg-sidebar-foreground/10 font-semibold text-sidebar-foreground'
+          ? 'bg-sidebar-foreground/10 font-medium text-sidebar-foreground'
           : 'hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5 [&>[data-sidebar-icon]]:text-muted-foreground',
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,

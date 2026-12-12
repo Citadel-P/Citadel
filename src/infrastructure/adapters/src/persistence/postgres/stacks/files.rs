@@ -363,3 +363,35 @@ impl PostgresStackRepository {
         Ok(files)
     }
 }
+
+// The Stack and current release are locked by the edit. Only remove the
+// displaced draft, and only its revisions absent from every remaining set.
+pub(super) async fn discard_draft(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    old: Uuid,
+) -> Result<(), StackError> {
+    let removed: Option<sqlx::types::Json<Vec<StackFile>>> = sqlx::query_scalar(
+        "DELETE FROM stackfilesets WHERE stackid=$1 AND id=$2 AND NOT claimed
+         AND NOT EXISTS (SELECT 1 FROM stackreleases WHERE stackid=$1 AND spec->>'FileSetId'=$2::uuid::text)
+         AND NOT EXISTS (SELECT 1 FROM stacks WHERE id=$1 AND lastappliedfilesetid=$2)
+         RETURNING files")
+        .bind(id).bind(old).fetch_optional(&mut **tx).await.map_err(storage)?;
+    if let Some(files) = removed {
+        let revisions = files
+            .iter()
+            .filter_map(|file| file.revision)
+            .collect::<Vec<_>>();
+        sqlx::query(
+            "DELETE FROM stackfilerevisions r WHERE stackid=$1 AND id=ANY($2)
+          AND NOT EXISTS (SELECT 1 FROM stackfilesets s, jsonb_array_elements(s.files) f
+                          WHERE s.stackid=$1 AND f->>'revision'=r.id::text)",
+        )
+        .bind(id)
+        .bind(revisions)
+        .execute(&mut **tx)
+        .await
+        .map_err(storage)?;
+    }
+    Ok(())
+}

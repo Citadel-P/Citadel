@@ -10,6 +10,7 @@ pub(crate) async fn save(
     scope: ResourceBindingScope,
     id: Uuid,
     entries: &[EnvironmentImport],
+    files: &[citadel_primitives::config_file::ConfigFile],
     mappings: &[String],
     protector: Option<&dyn citadel_identity::SecretProtector>,
 ) -> Result<(), BindingError> {
@@ -72,6 +73,18 @@ pub(crate) async fn save(
             .bind(Uuid::now_v7()).bind(&item.name).bind(if item.secret {"Secret"}else{"Variable"})
             .bind(scope).bind(id).bind((!item.secret).then_some(&item.value)).bind(secret)
             .bind(item.secret.then_some("EnvironmentVariable")).execute(&mut **tx).await.map_err(database_error)?;
+    }
+    // The just-imported scoped aliases may now shadow reviewed Global
+    // sources, even on files saved by revision alone.
+    if !files.is_empty() {
+        let revisions = files.iter().filter_map(|f| f.revision).collect::<Vec<_>>();
+        let bindings = sqlx::query_scalar::<_,sqlx::types::Json<Vec<citadel_primitives::file_binding::FileBinding>>>(
+            "SELECT bindings FROM workloadconfigfiles WHERE id=ANY($1) AND (deploymentid=$2 OR swarmserviceid=$2)")
+            .bind(revisions).bind(id).fetch_all(&mut **tx).await.map_err(storage)?;
+        let links = bindings.into_iter().flat_map(|b| b.0).collect::<Vec<_>>();
+        super::files::validate(tx, scope, id, &links)
+            .await
+            .map_err(BindingError::Conflict)?;
     }
     Ok(())
 }

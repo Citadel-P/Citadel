@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ArrowUpRight, Info, PanelLeft, X } from 'lucide-react';
+import { Info, PanelLeft, X } from 'lucide-react';
 import LogoIcon from '@/assets/logo.svg?react';
 import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
@@ -109,12 +109,11 @@ export const Sidebar = () => {
               title={`Citadel v${version} on GitHub`}
               className="flex min-w-0 items-center gap-1 rounded-sm hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring">
               <span className="truncate tabular-nums">v{version}</span>
-              <ArrowUpRight className="size-3 shrink-0" aria-hidden="true" />
             </a>
             <Badge
               variant="outline"
               asChild={isAdministrator}
-              className="text-2xs text-sidebar-foreground/75 focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring/50">
+              className="border-transparent text-2xs text-sidebar-foreground/75 focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring/50">
               {isAdministrator ? <Link to="/license">{licenseType}</Link> : licenseType}
             </Badge>
           </div>

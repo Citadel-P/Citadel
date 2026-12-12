@@ -387,6 +387,7 @@ impl StackService {
 }
 
 fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackError> {
+    spec.validate_import_files()?;
     let name = &mut spec.common_mut().project_name;
     if name.as_deref().is_some_and(|name| name != project) {
         return Err(validation(

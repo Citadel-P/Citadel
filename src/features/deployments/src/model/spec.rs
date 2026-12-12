@@ -230,6 +230,43 @@ pub struct DeploymentSpec {
 }
 
 impl DeploymentSpec {
+    pub fn parse_volume(value: &str) -> Result<(Option<&str>, &str, bool), DeploymentError> {
+        let parts = value.split(':').collect::<Vec<_>>();
+        if parts.is_empty() || parts.len() > 3 || parts.iter().any(|part| part.is_empty()) {
+            return Err(DeploymentError::Validation(format!(
+                "Deployment volume '{value}' is invalid."
+            )));
+        }
+        let (source, target, read_only) = match parts.as_slice() {
+            [target] => (None, *target, false),
+            [source, target] => (Some(*source), *target, false),
+            [source, target, mode]
+                if mode.eq_ignore_ascii_case("ro") || mode.eq_ignore_ascii_case("rw") =>
+            {
+                (Some(*source), *target, mode.eq_ignore_ascii_case("ro"))
+            }
+            _ => {
+                return Err(DeploymentError::Validation(format!(
+                    "Deployment volume '{value}' is invalid."
+                )));
+            }
+        };
+        if !target.starts_with('/') {
+            return Err(DeploymentError::Validation(format!(
+                "Deployment volume target '{target}' must be an absolute container path."
+            )));
+        }
+        Ok((source, target, read_only))
+    }
+
+    pub fn volume_targets(&self) -> Result<Vec<String>, DeploymentError> {
+        self.volumes
+            .iter()
+            .flatten()
+            .map(|value| Self::parse_volume(value).map(|(_, target, _)| target.to_owned()))
+            .collect()
+    }
+
     pub fn validate(&self) -> Result<(), DeploymentError> {
         match &self.image {
             DeploymentImageInfo::Local { image_id } if image_id.trim().is_empty() => {

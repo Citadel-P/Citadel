@@ -25,6 +25,7 @@ impl PostgresDeploymentRepository {
             citadel_bindings::ResourceBindingScope::Deployment,
             id,
             &spec.environment_import,
+            spec.config_files.as_deref().unwrap_or_default(),
             spec.environment_variables.as_deref().unwrap_or_default(),
             self.protector.as_deref(),
         )
@@ -489,13 +490,7 @@ async fn save_configs(
     id: Uuid,
     spec: &mut DeploymentSpec,
 ) -> Result<(), DeploymentError> {
-    let targets = spec
-        .volumes
-        .iter()
-        .flatten()
-        .filter_map(|s| s.split(':').nth(1))
-        .map(str::to_owned)
-        .collect();
+    let targets = spec.volume_targets()?;
     super::super::config_files::Owner::Deployment(id)
         .save(tx, &mut spec.config_files, targets)
         .await

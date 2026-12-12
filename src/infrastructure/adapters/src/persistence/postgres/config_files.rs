@@ -62,6 +62,20 @@ impl Owner {
                 file.revision = Some(id);
             }
         }
+        let keep = list
+            .iter()
+            .filter_map(|file| file.revision)
+            .collect::<Vec<_>>();
+        sqlx::query(
+            "DELETE FROM workloadconfigfiles WHERE (deploymentid=$1 OR swarmserviceid=$2)
+                     AND NOT claimed AND NOT (id=ANY($3))",
+        )
+        .bind(deployment)
+        .bind(service)
+        .bind(keep)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| "Could not discard superseded files.")?;
         if list.is_empty() {
             *files = None;
         }
@@ -76,6 +90,25 @@ impl Owner {
         sqlx::query_as::<_, (String,sqlx::types::Json<Vec<FileBinding>>)>("SELECT content,bindings FROM workloadconfigfiles WHERE id=$1 AND (deploymentid=$2 OR swarmserviceid=$3)")
             .bind(id).bind(deployment).bind(service).fetch_optional(conn).await.map_err(|_|"Could not read the configuration file.")?.map(|(text,links)|(text,links.0)).ok_or("Unknown configuration file revision for this workload.".into())
     }
+    pub(super) async fn claim(
+        &self,
+        conn: &mut PgConnection,
+        files: &mut Option<Vec<ConfigFile>>,
+    ) -> Result<(), String> {
+        if files.is_some() {
+            let (deployment, service) = self.ids();
+            let ids = files
+                .iter()
+                .flatten()
+                .filter_map(|file| file.revision)
+                .collect::<Vec<_>>();
+            sqlx::query("UPDATE workloadconfigfiles SET claimed=true WHERE (deploymentid=$1 OR swarmserviceid=$2)
+                     AND NOT claimed AND id=ANY($3)")
+                .bind(deployment).bind(service).bind(ids).execute(&mut *conn).await.map_err(|_| "Could not retain claimed files.")?;
+        }
+        self.load(conn, files).await
+    }
+
     pub(super) async fn load(
         &self,
         conn: &mut PgConnection,

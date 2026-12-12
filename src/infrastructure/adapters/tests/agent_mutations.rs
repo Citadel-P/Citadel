@@ -91,6 +91,11 @@ impl AgentDeploymentService for MutationFixture {
         assert_eq!(request.name, "web");
         let spec = request.spec.as_ref().expect("Deployment spec");
         assert_eq!(spec.env_vars, ["TOKEN=resolved"]);
+        assert_eq!(spec.config_targets.len(), 2);
+        assert_eq!(
+            spec.config_targets["/etc/app.conf"],
+            spec.config_targets["/etc/second.conf"]
+        );
         assert_eq!(
             spec.labels.get("owner").map(String::as_str),
             Some("citadel")
@@ -821,6 +826,7 @@ fn network_input() -> CreateRuntimeNetwork {
 }
 
 fn deployment_command() -> RuntimeDeploymentCommand {
+    let revision = uuid::Uuid::now_v7();
     RuntimeDeploymentCommand {
         no_new_privileges: false,
         private_cgroup_namespace: false,
@@ -843,7 +849,17 @@ fn deployment_command() -> RuntimeDeploymentCommand {
             volumes: None,
             networks: None,
             command: None,
-            config_files: None,
+            config_files: Some(
+                ["app.conf", "second.conf"]
+                    .map(|path| citadel_primitives::config_file::ConfigFile {
+                        path: path.into(),
+                        target: format!("/etc/{path}"),
+                        revision: Some(revision),
+                        bindings: None,
+                        content: Some("test".into()),
+                    })
+                    .into(),
+            ),
             environment_import: Vec::new(),
             environment_variables: None,
         },

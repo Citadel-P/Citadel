@@ -298,7 +298,7 @@ impl PostgresDeploymentRepository {
             let mut spec =
                 DeploymentSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
             super::super::config_files::Owner::Deployment(id)
-                .load(&mut tx, &mut spec.config_files)
+                .claim(&mut tx, &mut spec.config_files)
                 .await
                 .map_err(DeploymentError::Storage)?;
             let claim = ApplyClaim {

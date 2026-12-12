@@ -90,15 +90,19 @@ inspection, application logs, or commands inside the container can expose it.
 
 Under **Config → Files**, type `${NAME}` or paste a template. Expand **Referenced bindings** below the editor to check each source, destination and line. Choose **Link** for a name or **Link all** to approve the proposed matches together. You can leave a name native or choose **Keep native** to remove a link. Selecting a suggestion inserts the placeholder. You still review the link before saving.
 
+Undoing a text edit restores the reviewed link if you restore the placeholder before saving. Changing a secret’s destination requires a fresh confirmation. Saving after removing the last reference drops its link.
+
+In environment and configuration files, a yellow underline flags a matching Citadel Binding that you haven't linked. Hover over the placeholder for details. Linking clears the warning. You can still save a native expression. If the file can't use a matching secret, the warning explains where you can link it.
+
 | File | Variables | Secrets |
 | --- | --- | --- |
 | Private Stack environment file used only by a service through `env_file` | Yes | Environment-variable delivery only |
-| Stack file with **Use for Compose variables** selected, even if a service also uses it | Yes | No |
+| Stack file with **Use this file for Compose interpolation** selected, even if a service also uses it | Yes | No |
 | Managed configuration file on a Web Editor Stack, Deployment or managed Swarm Service | Yes | No |
 
 ### Give only the API a database password
 
-Create a global variable named `DB_HOST` and a Stack secret key named `POSTGRES_PASSWORD` with environment-variable delivery. Add a private environment file named `env/api.env`. Leave **Use for Compose variables** off.
+Create a global variable named `DB_HOST` and a Stack secret key named `POSTGRES_PASSWORD` with environment-variable delivery. Add a private environment file named `env/api.env`. Leave **Use this file for Compose interpolation** off.
 
 ```dotenv
 APP_ENV=production
@@ -421,7 +425,9 @@ or knowing a secret's identifier does not grant access to use it elsewhere.
 
 ## Import environment assignments
 
-Open **Container Variables** on a Deployment or **Environment** on an independent Swarm Service. Choose **Import .env**. Upload UTF-8 text or paste up to 100 assignments and 256 KiB. Preview the keys and choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
+Open **Container Variables** on a Deployment or **Environment** on an independent Swarm Service. Choose **Import .env**. Drop a UTF-8 file into the dialog or browse for one to preview it. You can also paste assignments and select **Preview import**. Each import supports up to 100 assignments and 256 KiB. For each key, choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
+
+If an imported key would override a global source linked to a configuration file, Citadel rejects the save. Skip the conflicting key or review the file link first. In unquoted assignments, a space before `#` starts a comment. For example, `EMPTY= # comment` sets an empty value and `VALUE=#literal` keeps the hash.
 
 Duplicate names and conflicts default to Skip. Fix duplicate keys in the source first. Choosing a conflicting mapping replaces it with the key itself. A new scoped binding can shadow an inherited value. Change existing scoped bindings separately. Expressions remain literal and no shell runs.
 

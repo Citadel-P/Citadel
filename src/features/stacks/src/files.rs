@@ -347,17 +347,95 @@ pub(crate) fn prepare_inputs(
         .map(|f| f.relative_path.clone())
         .chain(private_paths.iter().cloned())
         .collect::<BTreeSet<_>>();
+    // Compose resolves Config mappings across the entire project. Collect
+    // consumers and the last file definition before rewriting any service.
+    let mut documents = Vec::new();
     let mut definitions = BTreeMap::new();
+    let mut other_sources = BTreeSet::new();
+    let mut consumers = BTreeSet::new();
     for path in &source.compose_paths {
-        let input = source
+        let index = source
             .files
-            .iter_mut()
-            .find(|f| f.relative_path == *path)
+            .iter()
+            .position(|f| f.relative_path == *path)
             .ok_or_else(|| validation("Missing Compose document."))?;
-        let mut doc: Value = serde_yaml_ng::from_slice(&input.content)
+        let mut doc: Value = serde_yaml_ng::from_slice(&source.files[index].content)
             .map_err(|_| validation("Invalid Compose document."))?;
         doc.apply_merge()
             .map_err(|_| validation("Invalid Compose merge."))?;
+        if let Some(entries) = doc.get("configs") {
+            for (key, def) in entries
+                .as_mapping()
+                .ok_or_else(|| validation("Invalid Config definitions."))?
+            {
+                let name = key
+                    .as_str()
+                    .ok_or_else(|| validation("Invalid Config name."))?;
+                if !def.is_mapping()
+                    || def
+                        .get("external")
+                        .is_some_and(|value| value.as_bool() != Some(false))
+                    || ["environment", "content"]
+                        .iter()
+                        .any(|k| def.get(*k).is_some())
+                {
+                    other_sources.insert(name.to_owned());
+                }
+                if let Some(file) = def.get("file") {
+                    let file = file
+                        .as_str()
+                        .ok_or_else(|| validation("Invalid Config path."))?;
+                    if protected(file) {
+                        return Err(validation(
+                            "Use private env files only for environment variables.",
+                        ));
+                    }
+                    let resolved = resolve(file)
+                        .ok_or_else(|| validation("Use a project-relative Config file."))?;
+                    definitions.insert(name.to_owned(), resolved);
+                }
+            }
+        }
+        if let Some(services) = doc.get("services").and_then(Value::as_mapping) {
+            for (name, service) in services {
+                if let Some(refs) = service.get("configs") {
+                    for entry in refs
+                        .as_sequence()
+                        .ok_or_else(|| validation("Use a list of service Configs."))?
+                    {
+                        let key = entry
+                            .get("source")
+                            .unwrap_or(entry)
+                            .as_str()
+                            .ok_or_else(|| validation("Invalid service Config reference."))?;
+                        if claim.service_names.is_empty()
+                            || claim
+                                .service_names
+                                .iter()
+                                .any(|n| Some(n.as_str()) == name.as_str())
+                        {
+                            consumers.insert(key.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        documents.push((index, doc));
+    }
+    for (name, path) in &definitions {
+        if other_sources.contains(name) {
+            return Err(validation(
+                "A file-backed Config cannot also use another source.",
+            ));
+        }
+        if (!swarm || consumers.contains(name)) && !configs.contains_key(path) {
+            return Err(validation(&format!(
+                "Config {name} needs a regular UTF-8 file at {path}."
+            )));
+        }
+    }
+    for (index, mut doc) in documents {
+        let input = &mut source.files[index];
         if source.private_environment
             && (doc.get("include").is_some()
                 || doc["services"].as_mapping().is_some_and(|s| {
@@ -373,41 +451,37 @@ pub(crate) fn prepare_inputs(
             ));
         }
         let mut changed = false;
-        for kind in ["configs", "secrets"] {
-            if let Some(entries) = doc.get_mut(kind).and_then(Value::as_mapping_mut) {
-                for (key, def) in entries.iter_mut() {
-                    let Some(file) = def["file"].as_str() else {
-                        continue;
-                    };
-                    if protected(file) {
-                        return Err(validation(
-                            "Use private env files only for environment variables.",
-                        ));
-                    }
-                    if kind == "secrets" {
-                        continue;
-                    }
-                    let name = key
-                        .as_str()
-                        .ok_or_else(|| validation("Invalid Config name."))?;
-                    let resolved = resolve(file)
-                        .ok_or_else(|| validation("Use a project-relative Config file."))?;
-                    let rev = configs.get(&resolved).ok_or_else(|| {
-                        validation(&format!(
-                            "Config {name} needs a regular UTF-8 file at {file}."
-                        ))
-                    })?;
-                    if swarm {
-                        if let Some(file) = linked.get(&resolved) {
-                            consumed.insert(file.path.clone());
-                        }
-                        def["name"] = Value::String(format!("citadel-{}", rev.simple()));
-                        changed = true;
-                    } else {
-                        definitions.insert(name.to_owned(), resolved);
-                    }
+        if doc
+            .get("secrets")
+            .and_then(Value::as_mapping)
+            .is_some_and(|entries| {
+                entries
+                    .values()
+                    .any(|def| def["file"].as_str().is_some_and(protected))
+            })
+        {
+            return Err(validation(
+                "Use private env files only for environment variables.",
+            ));
+        }
+        if let Some(entries) = doc.get_mut("configs").and_then(Value::as_mapping_mut) {
+            entries.retain(|key, def| {
+                let Some(name) = key.as_str() else {
+                    return true;
+                };
+                let Some(path) = definitions.get(name) else {
+                    return true;
+                };
+                changed = true;
+                if !swarm || !consumers.contains(name) {
+                    return false;
                 }
-            }
+                if let Some(file) = linked.get(path) {
+                    consumed.insert(file.path.clone());
+                }
+                def["name"] = Value::String(format!("citadel-{}", configs[path].simple()));
+                true
+            });
         }
         let mut used = BTreeSet::new();
         let mut volume_for = |src: &str| -> Result<String, StackError> {
@@ -536,7 +610,8 @@ pub(crate) fn prepare_inputs(
                         *mount = managed_mount(&volume_for(&src)?, target)?;
                     }
                 }
-                if !definitions.is_empty()
+                if !swarm
+                    && !definitions.is_empty()
                     && let Some(refs) = service.get_mut("configs").and_then(Value::as_sequence_mut)
                 {
                     let mut remaining = Vec::new();
@@ -698,6 +773,71 @@ mod tests {
         claim.spec.common_mut().files.as_mut().unwrap()[1].project = true;
         assert!(prepare(&mut source.clone(), &claim).is_err());
     }
+    #[test]
+    fn config_definitions_follow_document_order_before_rewriting_mounts() {
+        for base in [
+            "",
+            "configs: {app: {file: ./missing.conf}}",
+            "configs: {app: {external: false}}",
+        ] {
+            let (mut source, claim) = fixture();
+            source.files[0].content =
+                format!("services: {{web: {{image: app, configs: [app]}}}}\n{base}").into_bytes();
+            source.compose_paths.push("override.yml".into());
+            source.files.push(StackSourceFile {
+                relative_path: "override.yml".into(),
+                content: b"configs: {app: {file: ./Caddyfile}}".to_vec(),
+            });
+            prepare(&mut source, &claim).unwrap();
+            assert!(
+                source.compose_contents().unwrap()[0].contains(&source.config_volumes["Caddyfile"])
+            );
+        }
+    }
+
+    #[test]
+    fn reject_mixed_config_sources_before_rewriting_services() {
+        let (mut source, claim) = fixture();
+        let base =
+            b"services: {web: {image: app, configs: [app]}}\nconfigs: {app: {file: ./Caddyfile}}";
+        source.files[0].content = base.to_vec();
+        source.compose_paths.push("override.yml".into());
+        source.files.push(StackSourceFile {
+            relative_path: "override.yml".into(),
+            content: b"configs: {app: {external: true}}".to_vec(),
+        });
+        assert!(prepare(&mut source, &claim).is_err());
+        assert_eq!(source.files[0].content, base);
+        assert!(source.config_volumes.is_empty());
+    }
+
+    #[test]
+    fn swarm_only_consumes_referenced_configs() {
+        let (source, mut claim) = fixture();
+        claim.platform_type = citadel_platforms::PlatformKind::DockerSwarm;
+        let config = &mut claim.spec.common_mut().files.as_mut().unwrap()[2];
+        config.content = Some("host=${HOST}".into());
+        config.bindings = Some(vec![citadel_primitives::file_binding::FileBinding {
+            name: "HOST".into(),
+            binding_id: Uuid::now_v7(),
+            scope: "Global".into(),
+            kind: "Variable".into(),
+            secret_ref: None,
+            destinations: vec![],
+        }]);
+        for refs in ["[]", "[app]", "[{source: app, target: /etc/app}]"] {
+            let mut input = source.clone();
+            input.files[0].content = format!("services: {{web: {{image: app, configs: {refs}}}}}\nconfigs: {{app: {{file: ./Caddyfile}}}}").into_bytes();
+            let mut used = std::collections::BTreeSet::new();
+            prepare_inputs(&mut input, &claim, &mut used).unwrap();
+            assert_eq!(used.contains("Caddyfile"), refs != "[]");
+            assert_eq!(
+                input.compose_contents().unwrap()[0].contains("Caddyfile"),
+                refs != "[]"
+            );
+        }
+    }
+
     #[test]
     fn config_rotation_uses_new_material_without_rewriting_the_template() {
         let (source, mut claim) = fixture();

@@ -32,6 +32,17 @@ impl DeploymentService {
             ));
         }
         input.tag_ids = unique_ids(&input.tag_ids);
+        if input
+            .spec
+            .config_files
+            .as_ref()
+            .is_some_and(|files| !files.is_empty())
+            || !input.spec.environment_import.is_empty()
+        {
+            return Err(DeploymentError::Validation(
+                "Add configuration files or import environment files after adoption.".into(),
+            ));
+        }
         input.spec = input.spec.for_create();
         input.spec.validate()?;
         self.ensure_expansion_entitlements(None, &input.spec)

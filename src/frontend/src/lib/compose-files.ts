@@ -1,4 +1,6 @@
 import { parse } from 'yaml';
+import type { MonacoDiagnostic } from './monaco';
+import { DiagnosticSeverity } from './monaco/diagnostics';
 
 type Reference = { service: string; path: string; kind: 'Environment' | 'Config'; optional: boolean; dynamic: boolean };
 type Entry = string | { path?: string; required?: boolean; type?: string; source?: string };
@@ -45,12 +47,17 @@ export function fileReferences(text: string, saved: { kind: string; path: string
 
 // Report only names referenced by the document. An unopened private file may
 // supersede earlier values, so never guess its keys or fetch it for a preview.
-export function composeSources(
+type ComposeVariable = {
+  key: string;
+  source: string;
+  status: 'resolved' | 'missing' | 'default' | 'deferred' | 'conditional';
+};
+
+export function composeVariables(
   text: string,
   files: { path: string; project: boolean; content?: string | null }[],
   bindings: string[],
 ) {
-  const keys = new Set(Array.from(text.replaceAll('$$', '').matchAll(/\$\{?([A-Za-z_][A-Za-z_0-9]*)/g), (m) => m[1]));
   const known = new Set(bindings.map((name) => name.toLowerCase()));
   const selected = files
     .filter((f) => f.project)
@@ -64,15 +71,45 @@ export function composeSources(
               Array.from(f.content.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm), (m) => m[1]),
             ),
     }));
-  return [...keys].map((key) => {
-    const file = selected.find((f) => !f.names || f.names.has(key));
-    const source = known.has(key.toLowerCase())
-      ? 'Bindings'
-      : file?.names
-        ? file.path
-        : file
-          ? 'Checked on deploy'
-          : 'Compose default or missing';
-    return { key, source };
+  const variables = new Map<string, ComposeVariable>();
+  const diagnostics: MonacoDiagnostic[] = [];
+  text.split('\n').forEach((line, index) => {
+    if (line.trimStart().startsWith('#')) return;
+    for (const match of line.matchAll(/\$\$|\$\{([^}]+)\}|\$([A-Za-z_]\w*)/g)) {
+      if (match[0] === '$$') continue;
+      const parsed = /^([A-Za-z_]\w*)(?:(:?[-+?]).*)?$/.exec((match[1] ?? match[2]).trim());
+      const warn = (message: string) =>
+        diagnostics.push({
+          lineNumber: index + 1,
+          startColumn: match.index + 1,
+          endColumn: match.index + 1 + match[0].length,
+          severity: DiagnosticSeverity.Warning,
+          message,
+        });
+      if (!parsed) {
+        warn('Unsupported Compose variable expression.');
+        continue;
+      }
+      const [, key, operator] = parsed;
+      const file = selected.find((f) => !f.names || f.names.has(key));
+      if (known.has(key.toLowerCase())) {
+        variables.set(key, { key, source: 'Bindings', status: 'resolved' });
+      } else if (file?.names) {
+        variables.set(key, { key, source: file.path, status: 'resolved' });
+      } else if (file) {
+        variables.set(key, { key, source: 'Checked on deploy', status: 'deferred' });
+      } else if (!operator || operator.endsWith('?')) {
+        variables.set(key, { key, source: 'Missing', status: 'missing' });
+        warn(`${key} is missing. Add a binding or define it in a Compose environment file.`);
+      } else if (variables.get(key)?.status !== 'missing') {
+        variables.set(
+          key,
+          operator.endsWith('-')
+            ? { key, source: 'Using Compose default', status: 'default' }
+            : { key, source: 'Optional', status: 'conditional' },
+        );
+      }
+    }
   });
+  return { sources: [...variables.values()], diagnostics };
 }

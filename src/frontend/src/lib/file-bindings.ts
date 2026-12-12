@@ -1,9 +1,11 @@
 import type { FileBinding, LookupResourceInfo } from '@/api/generated/api.types';
+import type { MonacoDiagnostic } from '@/lib/monaco';
+import { DiagnosticSeverity } from '@/lib/monaco/diagnostics';
 
 type Reference = {
   name: string;
   local: boolean;
-  lines: number[];
+  occurrences: { lineNumber: number; startColumn: number }[];
   destinations: string[];
 };
 
@@ -16,7 +18,7 @@ export function fileReferences(text: string, environment: boolean) {
   // A native default can span lines in a config or a double-quoted value.
   // Its nested references belong to the native parser until the matching }.
   let depth = 0;
-  function scan(value: string, destination?: string) {
+  function scan(value: string, destination?: string, offset = 0) {
     for (let cursor = 0; cursor < value.length;) {
       const start = cursor++;
       if (depth) {
@@ -39,8 +41,8 @@ export function fileReferences(text: string, environment: boolean) {
       if (escaped || depth || !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name)) continue;
       const local = assignments.has(name);
       const key = String(local) + name;
-      const row = groups.get(key) ?? ({ name, local, lines: [], destinations: [] } as Reference);
-      row.lines.push(index + 1);
+      const row: Reference = groups.get(key) ?? { name, local, occurrences: [], destinations: [] };
+      row.occurrences.push({ lineNumber: index + 1, startColumn: offset + start + 1 });
       if (destination && !row.destinations.includes(destination)) row.destinations.push(destination);
       groups.set(key, row);
     }
@@ -54,21 +56,24 @@ export function fileReferences(text: string, environment: boolean) {
     if (!match) continue;
     depth = 0;
     const [, key, value] = match;
+    const offset = lines[index].length - value.length;
     const quote = value[0];
     if (quote === "'" || quote === '"') {
       let line = value.slice(1);
+      let columnOffset = offset + 1;
       while (index < lines.length) {
         let end = 0;
         for (; end < line.length; end++) {
           if (line[end] === quote) break;
           if (line[end] === '\\') end++;
         }
-        if (quote === '"') scan(line.slice(0, end), key);
+        if (quote === '"') scan(line.slice(0, end), key, columnOffset);
         if (end < line.length) break;
         line = lines[++index];
+        columnOffset = 0;
       }
     } else {
-      if (!/^[^=]+=\s+#/.test(lines[index])) scan(value.split(/\s#/)[0], key);
+      if (!/^[^=]+=\s+#/.test(lines[index])) scan(value.split(/\s#/)[0], key, offset);
     }
     if (!assignments.has(key)) assignments.set(key, index + 1);
   }
@@ -85,6 +90,7 @@ export function bindingReview(
     lookup.flatMap(({ binding }) => (binding ? [[binding.name.toLowerCase(), binding] as const] : [])),
   );
   const savedSources = new Map(links.map((link) => [link.name, link]));
+  const diagnostics: MonacoDiagnostic[] = [];
   const rows = references.rows.map((row) => {
     const source = row.local ? undefined : sources.get(row.name.toLowerCase());
     const blocked = source?.kind === 'Secret' && !allowSecrets;
@@ -107,7 +113,22 @@ export function bindingReview(
       (saved.destinations ?? []).length === (proposed.destinations ?? []).length &&
       (saved.destinations ?? []).every((key) => proposed.destinations?.includes(key))
     );
-    return { ...row, source, proposed, blocked, linked, stale: !!saved && !linked };
+    if (source && !saved) {
+      const message = blocked
+        ? `Citadel secret "${row.name}" can only be linked in a service-only environment file.`
+        : `Citadel binding "${row.name}" is not linked. Choose Link under Referenced bindings to resolve it during deployment.`;
+      for (const { lineNumber, startColumn } of row.occurrences) {
+        diagnostics.push({
+          lineNumber,
+          startColumn,
+          endColumn: startColumn + row.name.length + 3,
+          severity: DiagnosticSeverity.Warning,
+          message,
+        });
+      }
+    }
+    const lines = row.occurrences.map(({ lineNumber }) => lineNumber);
+    return { ...row, lines, source, proposed, blocked, linked, stale: !!saved && !linked };
   });
   const items = new Set(references.assignments.keys());
   for (const binding of sources.values()) {
@@ -115,6 +136,7 @@ export function bindingReview(
   }
   return {
     rows,
+    diagnostics,
     items: [...items],
     detail(name: string, line: number, hover = false) {
       if (hover) {
@@ -132,4 +154,18 @@ export function bindingReview(
       return source.scope + ' ' + source.kind.toLowerCase();
     },
   };
+}
+
+// Keep approvals in the draft while typing. Only prune removed references at
+// submission. The server checks the original secret destinations on Save.
+export function fileForSave<T extends { content?: string | null; bindings?: FileBinding[] | null; kind?: string }>(
+  file: T,
+): T {
+  if (file.content == null || !file.bindings?.length) return file;
+  const names = new Set(
+    fileReferences(file.content, file.kind === 'Environment')
+      .rows.filter((row) => !row.local)
+      .map((row) => row.name),
+  );
+  return { ...file, bindings: file.bindings.filter((link) => names.has(link.name)) };
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { composeSources, fileReferences } from './compose-files';
+import { composeVariables, fileReferences } from './compose-files';
 it('distinguishes required files from optional env files and possible bind directories', () => {
   const refs = fileReferences(`services:
   app:
@@ -25,11 +25,13 @@ it('reports later project files and explicit bindings without reading masked fil
     { path: 'service.env', content: 'TAG=service-only', project: false },
   ];
   const text = 'image: app:${TAG}\ncommand: echo ${SIZE} $$LITERAL';
-  expect(composeSources(text, env, ['size'])).toEqual([
+  expect(composeVariables(text, env, ['size']).sources).toMatchObject([
     { key: 'TAG', source: 'selected.env' },
     { key: 'SIZE', source: 'Bindings' },
   ]);
-  expect(composeSources(text, [...env, { path: 'hidden', project: true }], [])[0].source).toBe('Checked on deploy');
+  expect(composeVariables(text, [...env, { path: 'hidden', project: true }], []).sources[0].source).toBe(
+    'Checked on deploy',
+  );
 });
 
 it('requires previously managed bind files but leaves data directories optional', () => {
@@ -41,4 +43,25 @@ it('requires previously managed bind files but leaves data directories optional'
     ['web', 'data', true],
     ['web', 'Caddyfile', false],
   ]);
+});
+
+it('distinguishes defaults and optional expressions from missing inputs and skips escapes', () => {
+  const { sources, diagnostics } = composeVariables(
+    [
+      'image: app:${TAG:-latest}',
+      'command: echo ${USER:?required} $PORT ${TAG} ${OPT:+yes} $$IGNORE $${SKIP}',
+      '# ${COMMENT}',
+    ].join('\n'),
+    [],
+    [],
+  );
+  expect(sources.map(({ key, status }) => [key, status])).toEqual([
+    ['TAG', 'missing'],
+    ['USER', 'missing'],
+    ['PORT', 'missing'],
+    ['OPT', 'conditional'],
+  ]);
+  expect(diagnostics.map((d) => d.lineNumber)).toEqual([2, 2, 2]);
+  expect(composeVariables('image: app:${TAG:-latest}', [], []).sources[0].status).toBe('default');
+  expect(composeVariables('image: app:${TAG}', [{ path: '.env', project: true }], []).diagnostics).toEqual([]);
 });

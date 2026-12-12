@@ -160,6 +160,7 @@ vi.mock('@/lib/monaco', () => ({
   MonacoToDictionaryEditor: ({ helperText, value }: { helperText?: string; value?: Record<string, string> }) => (
     <textarea aria-label={helperText ?? 'Dictionary editor'} value={JSON.stringify(value ?? {})} readOnly />
   ),
+  MonacoEditor: () => null,
   MonacoDiff: () => null,
 }));
 
@@ -258,6 +259,32 @@ describe('SwarmServiceForm', () => {
       'LOG_LEVELs is not defined in Service or global variables.',
     );
   }, 10_000);
+
+  it('returns to a clean form after removing a newly added configuration file', async () => {
+    const resource = {
+      ...createManagedSwarmService(),
+      id: 'service-id',
+      platformId,
+      rowVersion: 1,
+      tags: [],
+      spec: { image: { $type: 'External', registryId: 'registry-1', imageTag: 'redis' } },
+    } as ManagedSwarmServiceView;
+    const { user } = renderCitadel(
+      <Routes>
+        <Route path="/services/edit/:id" element={<SwarmServiceForm mode="edit" resource={resource} />} />
+      </Routes>,
+      { route: '/services/edit/service-id' },
+    );
+    const button = (name: string) => screen.getByRole('button', { name });
+    expect(button('Preview Changes')).toBeDisabled();
+    await user.click(button('Add configuration file'));
+    await user.type(screen.getByLabelText('Filename'), 'app.json');
+    await user.click(button('Create file'));
+    expect(screen.getAllByRole('button', { name: 'Preview Changes' })[0]).toBeEnabled();
+    await user.click(button('File actions'));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove file' }));
+    expect(button('Preview Changes')).toBeDisabled();
+  });
 
   it('hydrates an external registry and image reference when editing', () => {
     const resource = {

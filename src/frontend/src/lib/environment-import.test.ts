@@ -13,3 +13,10 @@ it('previews literal text, skips conflicts and never expands substitutions', () 
 it('does not echo invalid assignments', () => {
   expect(() => parseAssignments("A=ok\nB='sentinel", [], [])).toThrow(/^Unclosed quote on line 2\.$/);
 });
+it('recognizes comments only after whitespace', () => {
+  expect(parseAssignments('EMPTY= # comment\nA=#literal\nB=text # comment', [], []).map((row) => row.value)).toEqual([
+    '',
+    '#literal',
+    'text',
+  ]);
+});

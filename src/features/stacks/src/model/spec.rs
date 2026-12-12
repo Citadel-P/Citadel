@@ -356,6 +356,16 @@ impl StackSpec {
         Ok(())
     }
 
+    pub fn validate_import_files(&self) -> Result<(), StackError> {
+        let common = self.common();
+        if common.file_set_id.is_some()
+            || common.files.as_ref().is_some_and(|files| !files.is_empty())
+        {
+            return Err(validation("Attach files after importing the Stack."));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), StackError> {
         if let Some(files) = &self.common().files {
             crate::files::validate(files, self)?;
