@@ -69,8 +69,7 @@ const useActivityResults = (
         (((!selectedResourceType || activity.resourceType === selectedResourceType) &&
           (!selectedResourceId || activity.resourceId === selectedResourceId)) ||
           (selectedResourceType === 'Platform' &&
-            !!selectedResourceId &&
-            activity.platformId === selectedResourceId &&
+            (!selectedResourceId || activity.platformId === selectedResourceId) &&
             overrideEvents.has(activity.eventType))),
     );
     if (matchingLiveActivities.length === 0 || query.page !== 1) return base;

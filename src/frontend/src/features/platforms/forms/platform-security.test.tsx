@@ -2,18 +2,20 @@ import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
+import { AppContext } from '@/lib/context/app-context';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
 import { WorkloadOverridesSection } from './workload-overrides';
 import {
   PlatformSecurityCount,
   PlatformSecurityTab,
-  PlatformProtectionSummary,
+  ResourceLimitWarning,
+  useWorkloadProtections,
   WorkloadProtectionsIndicator,
 } from './platform-security';
 
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
 
-it('shows the effective ceiling to a workload reader and checks the edited limit against them', async () => {
+it('checks edited limits against the effective workload ceiling', async () => {
   const platformId = '019fffff-0000-7000-8000-000000000001';
   const resourceId = '019fffff-0000-7000-8000-000000000002';
   const mib = 1024 * 1024;
@@ -28,31 +30,31 @@ it('shows the effective ceiling to a workload reader and checks the edited limit
       }),
     ),
   );
-  const summary = (memoryMiB: number) => (
-    <PlatformProtectionSummary
-      kind="Deployment"
-      platformId={platformId}
-      resourceId={resourceId}
-      limits={{ cpuCores: 0, memoryMiB }}
-    />
-  );
-  const { rerender } = renderCitadel(summary(256));
+  function Limits({ memoryMiB }: { memoryMiB: number }) {
+    const { policy } = useWorkloadProtections(platformId, 'Deployment', resourceId);
+    return <ResourceLimitWarning policy={policy} limits={{ cpuCores: 0, memoryMiB }} />;
+  }
+  const { rerender } = renderCitadel(<Limits memoryMiB={256} />);
   expect(await screen.findByText('Memory limit: choose a finite value of 128 MiB or less.')).toBeInTheDocument();
-  expect(screen.getByText('Platform protections · Enforced')).toBeInTheDocument();
-  expect(screen.getByText(/Memory override · 128 MiB · Platform 64 MiB/)).toBeInTheDocument();
-  rerender(summary(128));
+  expect(screen.queryByText(/Platform protections/i)).toBeNull();
+  rerender(<Limits memoryMiB={128} />);
   expect(screen.queryByText(/choose a finite value/i)).toBeNull();
   expect(platformRead).not.toHaveBeenCalled();
 });
 
-it('shows the Platform protections inline before a workload exists on the Platform', async () => {
+it('warns about the Platform limit for a new Deployment without adding an inline policy summary', async () => {
   server.use(
     http.get('http://localhost/api/v1/platforms/:id/security', () =>
-      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+      HttpResponse.json({ policy: { mode: 'Evaluate', restrictLimits: true, protections: [], maxNanoCpus: 2e9 } }),
     ),
   );
-  renderCitadel(<PlatformProtectionSummary kind="Stack" platformId="docker-1" />);
-  expect(await screen.findByText('Platform protections · Evaluate')).toBeInTheDocument();
+  function NewDeployment() {
+    const { policy } = useWorkloadProtections('docker-1', 'Deployment');
+    return <ResourceLimitWarning policy={policy} limits={{ cpuCores: 3, memoryMiB: 0 }} />;
+  }
+  renderCitadel(<NewDeployment />);
+  expect(await screen.findByText(/limit: choose a finite value of 2 cores or less/)).toBeVisible();
+  expect(screen.queryByText(/Platform protections/i)).toBeNull();
 });
 
 it("summarizes a saved workload's Platform protections in its tab actions", async () => {
@@ -84,15 +86,52 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
   expect(trigger).not.toHaveClass('text-status-success');
   await user.hover(trigger);
   const card = await screen.findByRole('dialog', { name: 'Platform protections' });
-  expect(within(card).getByText('Enforced')).toHaveClass('text-status-success');
+  expect(within(card).getByText('Enforced')).toHaveClass('bg-status-success-subtle');
   expect(within(card).getByRole('status')).toHaveTextContent('2 protections active');
   expect(within(card).getByText('Blocks operations that violate a protection.')).toBeVisible();
   const section = (name: string) => within(within(card).getByRole('region', { name })).getAllByRole('listitem');
   expect(section('Host access')).toHaveLength(2);
   expect(section('Container privileges')[0]).toHaveTextContent('Block privileged execution');
-  expect(section('Resource limits')[0]).toHaveTextContent('Memory512 MiB per container');
-  expect(within(card).getByText('Memory override · 512 MiB · Platform 256 MiB')).toBeVisible();
-  expect(within(card).getByText('Override Off · Platform On')).toBeVisible();
+  const memory = within(section('Resource limits')[0]);
+  expect(memory.getByText('512 MiB per container')).toBeVisible();
+  expect(memory.getByText('Override')).toHaveAttribute('title', 'Platform 256 MiB');
+  expect(within(card).getByText('Override Off')).toHaveAttribute('title', 'Platform On');
+  expect(within(within(card).getByRole('region', { name: 'Host access' })).getByLabelText('1 active')).toBeVisible();
+  expect(within(card).queryByRole('link')).toBeNull();
+});
+
+it('shows the locked rule, its explanation and a link for a readable platform', async () => {
+  const policy = { mode: 'Evaluate', restrictLimits: false, protections: [PlatformProtection.EngineControlMount] };
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security/workloads/Stack/:resourceId', () =>
+      HttpResponse.json({ policy, platform: policy, overrides: {} }),
+    ),
+  );
+  const { user } = renderCitadel(
+    <AppContext.Provider
+      value={{
+        platforms: [{ id: 'p' } as PlatformView],
+        currentPlatform: undefined,
+        applicationInfo: undefined,
+        isLoading: false,
+        unresolvedAlertCount: 0,
+        liveAlertEvents: {},
+        receivedAlertEventIds: [],
+      }}>
+      <WorkloadProtectionsIndicator platformId="p" kind="Stack" resourceId="s" />
+    </AppContext.Provider>,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Platform protections: Evaluate' }));
+  const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
+  expect(card.getByText('Evaluate')).toHaveClass('bg-status-warning-subtle');
+  expect(card.getByLabelText('Always on')).toBeVisible();
+  expect(card.getByRole('link', { name: 'View platform security' })).toHaveAttribute(
+    'href',
+    '/platforms/edit/p#security',
+  );
+  expect(card.queryByText(/Protects access to the Docker engine socket/)).toBeNull();
+  await user.hover(card.getByText('Block engine-control mounts'));
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Protects access to the Docker engine socket.');
 });
 
 it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections in %s mode', async (mode) => {
@@ -105,7 +144,8 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
           protections: [PlatformProtection.Privileged],
           maxMemoryBytes: 64 * 1048576,
         },
-        overrides: {},
+        platform: { mode, protections: [], restrictLimits: true, maxNanoCpus: 2000000000 },
+        overrides: { cpu: { state: 'Off' } },
       }),
     ),
   );
@@ -114,6 +154,9 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
   const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
   if (mode === 'Disabled') {
     expect(card.getByRole('status')).toHaveTextContent('Built-in safeguards only');
+    expect(card.getByText('Disabled')).toHaveClass('bg-status-neutral-subtle');
+    expect(card.getByText(/Workload overrides are inactive/)).toBeVisible();
+    expect(card.queryByRole('region', { name: 'Resource limits' })).toBeNull();
     expect(card.getByText(/engine sockets and protected Citadel storage/)).toBeVisible();
     expect(card.queryByText('Block privileged execution')).toBeNull();
     expect(card.queryByText('64 MiB per container')).toBeNull();
@@ -121,6 +164,8 @@ it.each(['Disabled', 'Evaluate'] as const)('shows effective workload protections
     expect(card.getByText(/Built-in safeguards can still block the operation/)).toBeVisible();
     expect(card.getByText('Block privileged execution')).toBeVisible();
     expect(card.getByText('64 MiB per container')).toBeVisible();
+    expect(card.getByText('No ceiling')).toBeVisible();
+    expect(card.getByText('Override')).toHaveAttribute('title', 'Platform 2 cores');
   }
 });
 
@@ -358,7 +403,15 @@ it.each([true, false])('edits or resets a pinned workload rule according to Team
     }),
   );
   const { user } = renderCitadel(<WorkloadOverridesSection platformId="p" swarm={false} />);
-  await user.click(await screen.findByRole('button', { name: 'Edit overrides for Discovery' }));
+  const edit = await screen.findByRole('button', { name: 'Edit overrides for Discovery' });
+  const badge = screen.queryByLabelText('Requires a Team license');
+  if (canEdit) {
+    expect(badge).not.toBeInTheDocument();
+  } else {
+    expect(badge).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add override' })).toBeDisabled();
+  }
+  await user.click(edit);
   const dialog = within(screen.getByRole('dialog'));
   const group = within(await dialog.findByRole('radiogroup', { name: 'Block host devices' }));
   expect(dialog.getByText('Locked')).toBeVisible();

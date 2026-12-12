@@ -1,4 +1,3 @@
-import { PlatformProtectionSummary } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -1371,11 +1370,6 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
-      <PlatformProtectionSummary
-        platformId={currentPlatformId}
-        kind="SwarmService"
-        resourceId={mode === 'edit' && currentPlatformId === original.platformId ? id : undefined}
-      />
       <FormShell
         schema={schema}
         original={original}

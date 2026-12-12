@@ -291,16 +291,52 @@ describe('network list', () => {
     expect(filterNetworks([value], 'other-network')).toEqual([]);
   });
 
+  it('allows cleanup of an empty Compose network matched only by project', () => {
+    const entry = {
+      relationship: NetworkRelationship.SavedReference,
+      workloadKind: NetworkWorkloadKind.Stack,
+      workloadId: 'stack-id',
+      workloadProcessing: false,
+      isStale: false,
+      reference: null,
+    };
+    const usage = { isPartial: true, truncated: false, entries: [entry] };
+    const value = network({
+      name: 'counter_default',
+      labels: { 'com.docker.compose.project': 'counter', 'com.docker.compose.network': 'default' },
+      usage,
+    });
+    expect(canDeleteNetwork(value)).toBe(true);
+    expect(networkUsageLabel(value)).toBe('Compose project only');
+    for (const overrides of [
+      { reference: value.name },
+      { workloadProcessing: true },
+      { isStale: true },
+      { workloadKind: NetworkWorkloadKind.Deployment },
+      { relationship: NetworkRelationship.ServiceNetwork },
+      { relationship: NetworkRelationship.Attachment },
+    ]) {
+      const entries = [entry, { ...entry, ...overrides }];
+      expect(canDeleteNetwork({ ...value, usage: { ...usage, entries } })).toBe(false);
+    }
+    expect(canDeleteNetwork({ ...value, usage: { ...usage, truncated: true } })).toBe(false);
+    expect(canDeleteNetwork({ ...value, scope: 'swarm' })).toBe(false);
+    expect(canDeleteNetwork({ ...value, labels: {} })).toBe(false);
+    expect(canDeleteNetwork({ ...value, inUse: true })).toBe(false);
+  });
+
   it('keeps deletion blocked when attachment details are hidden, stale or node-scoped', () => {
     expect(canDeleteNetwork(network())).toBe(true);
-    for (const overrides of [
+    const blocked: Partial<NetworkView>[] = [
       { inUse: true },
       { isStale: true },
       { dockerNodeId: 'node' },
       { isSystem: true },
       { labels: { 'com.citadel.stack-id': 'stack' } },
-    ])
-      expect(canDeleteNetwork(network(overrides))).toBe(false);
+      { labels: { 'com.docker.stack.namespace': 'stack' } },
+      { labels: { 'com.citadel.system': 'true' } },
+    ];
+    for (const overrides of blocked) expect(canDeleteNetwork(network(overrides))).toBe(false);
   });
 
   it('does not equate an empty or stale attachment map with an unused network', () => {

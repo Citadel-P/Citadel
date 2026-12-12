@@ -30,6 +30,12 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
+    fn can_read_platform(
+        &self,
+        actor: ActorId,
+        platform: Uuid,
+    ) -> BoxFuture<'_, Result<bool, StackError>>;
+
     fn update_check_candidates(
         &self,
         after: Uuid,

@@ -82,6 +82,23 @@ Deploy and rollback progress stays connected during quiet periods, such as long
 image pulls, with keepalive data that does not add log entries. A connection
 error alone does not mean the Stack operation failed; check its status and history.
 
+## Docker project ownership conflicts
+
+Before applying or deleting a Stack, Citadel checks the containers, Swarm services
+and networks that share its Docker project name. A matching name alone cannot
+prove ownership. If you have Platform read access, the live error identifies
+the conflicting resource. Stack-only users and saved Activities see the type of
+resource involved without its name or Docker ID.
+
+For a network such as `counter_default`, open the Platform's **Docker Resources**
+and select **Networks**. Check the network's labels and which workloads use it,
+including stopped containers. Remove a leftover network only after confirming
+it is unused, then retry. Keep the project's data volumes.
+
+If another workload owns the resource, leave it in place. For a new, independent
+Stack, choose a unique **Project Name** under **Config → Advanced**. Changing the
+project name can also change which named volumes Compose uses.
+
 ## Choose the source
 
 | Source | Use it when |
@@ -243,4 +260,11 @@ This reduces accidental secret inheritance; it does not sandbox shell commands.
 
 Keep Compose includes, environment files, build contexts, and Dockerfiles within the staged project. Use a Build Project for advanced build options and reference the resulting image from the Stack.
 
-Stack deletion checks Docker ownership before removing containers or Swarm services. Networks without a verifiable Stack owner and Swarm configs and secrets remain in Docker.
+Stack deletion checks Docker ownership before removing containers or Swarm services.
+If another container is attached to the Stack's local network or another Swarm
+service uses its network, review those connections before retrying deletion.
+
+An unused local Compose network may share the project name without enough
+evidence to verify ownership. Citadel leaves that network in Docker and lets
+you delete the Stack. Review the network separately under **Docker Resources**.
+Swarm configs and secrets also remain in Docker.

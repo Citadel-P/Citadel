@@ -61,6 +61,21 @@ it('scopes a workload graph by owner identity and merges members attached to mul
   expect(expanded.edges).toHaveLength(4);
 });
 
+it('keeps separate Compose network names when a Stack matches by project label alone', () => {
+  const saved: NetworkUsageEntry = {
+    ...stack,
+    relationship: NetworkRelationship.SavedReference,
+    reference: null,
+    isStale: false,
+    workloadProcessing: false,
+  };
+  const networks = ['app_default', 'app_backend'].map((name) => network([saved], { id: name, name, inUse: false }));
+  const graph = ownerGraph('p', { kind: 'Stack', id: stack.workloadId }, networks, true, new Set());
+  const references = graph.nodes.find((node) => node.kind === 'reference')!.entries;
+  expect(references.map((entry) => entry.reference).sort()).toEqual(['app_backend', 'app_default']);
+  expect(saved.reference).toBeNull();
+});
+
 it('keeps Swarm service networks through scale-to-zero and falls back to saved configuration', () => {
   const owner = { kind: NetworkWorkloadKind.SwarmService, id: 'service' };
   const saved: NetworkUsageEntry = {

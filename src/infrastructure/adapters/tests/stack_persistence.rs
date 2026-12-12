@@ -2635,6 +2635,54 @@ async fn moving_a_stack_resets_overrides_once_even_when_moved_back() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn bulk_state_locks_platforms_in_id_order_before_stacks() {
+    let (pool, store, actor, first) = concurrency_fixture().await;
+    let (_, _, _, second) = concurrency_fixture().await;
+    let mut ids = [first.id, second.id];
+    ids.sort_unstable();
+    let mut platforms = [first.platform_id.unwrap(), second.platform_id.unwrap()];
+    platforms.sort_unstable();
+    let [low, high] = platforms;
+    // The first Stack by ID belongs to the last Platform by ID.
+    sqlx::query("UPDATE stackreleases SET platformid=CASE WHEN stackid=$1 THEN $2 ELSE $3 END WHERE stackid=ANY($4)")
+        .bind(ids[0]).bind(high).bind(low).bind(ids.as_slice()).execute(&pool).await.unwrap();
+
+    let mut moving = pool.begin().await.unwrap();
+    let pid: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
+            .bind(low)
+            .fetch_one(&mut *moving)
+            .await
+            .unwrap();
+    let finish_move = async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                .bind(pid).fetch_one(&pool).await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("bulk Start should wait on the first Platform");
+        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE NOWAIT")
+            .bind(high)
+            .execute(&mut *moving)
+            .await
+            .expect("the move must be able to lock the second Platform");
+        sqlx::query("SELECT id FROM stacks WHERE id=ANY($1) FOR NO KEY UPDATE NOWAIT")
+            .bind(ids.as_slice())
+            .execute(&mut *moving)
+            .await
+            .expect("bulk Start must not hold any Stack yet");
+        moving.commit().await.unwrap();
+    };
+    let start = store.claim_state(actor, true, &ids, citadel_stacks::StackAction::Start);
+    let ((), claims) = tokio::join!(finish_move, start);
+    let claims = claims.unwrap();
+    assert_eq!(claims.len(), 2);
+    assert_eq!(claims[0].platform_id, high);
+    assert_eq!(claims[1].platform_id, low);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn platform_security_writers_allow_an_edit_to_finish_its_foreign_key_check() {
     use citadel_adapters::persistence::postgres::platforms::security::PostgresPlatformSecurity;
     use citadel_platforms::security::{

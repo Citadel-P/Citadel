@@ -1,5 +1,27 @@
 use super::*;
 
+// Only the initiating operator's response can include foreign Docker names.
+pub(super) async fn caller_error(
+    error: StackError,
+    store: &dyn StackRepository,
+    actor: ActorId,
+    administrator: bool,
+    platform: Uuid,
+) -> StackError {
+    if let StackError::ProjectOwnership { ref detail, .. } = error {
+        if administrator
+            || store
+                .can_read_platform(actor, platform)
+                .await
+                .unwrap_or(false)
+        {
+            return StackError::Conflict(detail.clone());
+        }
+        return StackError::Conflict(error.to_string());
+    }
+    error
+}
+
 async fn applied_container_ids(
     runtime: &dyn StackRuntime,
     claim: &StackOperationClaim,
@@ -790,10 +812,18 @@ pub(super) async fn execute_apply(
                 claim.stack_id,
                 if unknown { "outcomeUnknown" } else { "failed" },
             );
+            let response = caller_error(
+                error,
+                store.as_ref(),
+                actor,
+                administrator,
+                claim.platform_id,
+            )
+            .await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
-                    message.clone(),
+                    redact(response.to_string(), &redactions),
                 ))
                 .await;
             persisted?;

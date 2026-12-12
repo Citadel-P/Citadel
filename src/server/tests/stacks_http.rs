@@ -85,6 +85,7 @@ struct CompletingStackRuntime {
     denied_start: Mutex<Option<Uuid>>,
     state_commands: AtomicU8,
     apply_failure: AtomicU8,
+    ownership_conflict: std::sync::atomic::AtomicBool,
     hold_apply: AtomicU8,
     runtime_state: AtomicU8,
     observation_calls: AtomicU8,
@@ -104,6 +105,9 @@ impl StackRuntime for CompletingStackRuntime {
         progress: Option<&'a citadel_stacks::StackProgress>,
     ) -> BoxFuture<'a, Result<StackRuntimeResult, StackError>> {
         Box::pin(async move {
+            if self.ownership_conflict.load(Ordering::Relaxed) {
+                return Err(failures::ownership_conflict());
+            }
             if self.apply_failure.load(Ordering::Relaxed) == 2 {
                 let mut error = citadel_stacks::StackProgressItem::system(
                     "Error response from daemon: port 8080 is already allocated; token=fixture-secret-value",
@@ -197,6 +201,9 @@ impl StackRuntime for CompletingStackRuntime {
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             self.delete_calls.fetch_add(1, Ordering::Relaxed);
+            if self.ownership_conflict.load(Ordering::Relaxed) {
+                return Err(failures::ownership_conflict());
+            }
             Ok(())
         })
     }

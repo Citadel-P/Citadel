@@ -1,8 +1,8 @@
 //! Native resource deletion policies. Hosting authorizes the request and publishes
 //! each confirmed removal; adapters own transport selection.
 use crate::{
-    AuthorizedReadError, NetworkMutationPort, NetworkObservationPort, PlatformReadService,
-    RuntimeCapabilityError, RuntimeErrorKind, VolumeMutationPort,
+    AuthorizedReadError, NetworkInventoryPort, NetworkMutationPort, NetworkObservationPort,
+    PlatformReadService, RuntimeCapabilityError, RuntimeErrorKind, VolumeMutationPort,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ pub enum NetworkDeletionError {
 
 pub async fn delete_networks(
     reads: &PlatformReadService,
-    runtime: &(impl NetworkObservationPort + NetworkMutationPort + ?Sized),
+    runtime: &(impl NetworkObservationPort + NetworkInventoryPort + NetworkMutationPort + ?Sized),
     platform: Uuid,
     is_swarm: bool,
     ids: &[String],
@@ -25,12 +25,13 @@ pub async fn delete_networks(
     removed: impl Fn(&str) + Send + Sync,
 ) -> Result<(), NetworkDeletionError> {
     // Finish every preflight before sending the first irreversible operation.
+    let mut inventory = None;
+    let mut targets = Vec::with_capacity(ids.len());
     for id in ids {
-        let network = runtime.inspect_network(id, cancel).await?;
-        if network
-            .labels
-            .get("com.citadel.system")
-            .is_some_and(|v| v == "true")
+        let network =
+            crate::network_usage::inspect_with_usage(runtime, id, cancel, &mut inventory).await?;
+        if network.labels.contains_key("com.citadel.system")
+            || network.labels.contains_key("com.citadel.system-role")
         {
             return Err(conflict(format!(
                 "System network '{}' cannot be deleted.",
@@ -38,7 +39,7 @@ pub async fn delete_networks(
             ))
             .into());
         }
-        if network.container_count != 0 {
+        if network.container_count != 0 || !network.containers.is_empty() {
             return Err(conflict(format!(
                 "Network '{}' is in use and cannot be deleted.",
                 network.name
@@ -54,16 +55,22 @@ pub async fn delete_networks(
             ))
             .into());
         }
+        if network.id.is_empty() {
+            return Err(
+                conflict("Docker did not return a network ID. Refresh and retry.".into()).into(),
+            );
+        }
         if is_swarm && !network.scope.eq_ignore_ascii_case("swarm") {
             return Err(conflict("Node-local Network deletion requires an explicit Node target and is not available.".into()).into());
         }
         if is_swarm {
             reads
-                .validate_swarm_network_deletion(platform, id, &network.name)
+                .validate_swarm_network_deletion(platform, &network.id, &network.name)
                 .await?;
         }
+        targets.push(network.id);
     }
-    for (deleted, id) in ids.iter().enumerate() {
+    for (deleted, id) in targets.iter().enumerate() {
         match runtime.delete_network(id, cancel).await {
             Ok(()) => {}
             Err(error) if error.kind == RuntimeErrorKind::NotFound => {}

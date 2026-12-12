@@ -326,6 +326,7 @@ impl StackRuntime for StackRuntimeRouter {
                 claim.stack_id,
                 &claim.project_name,
                 claim.platform_type,
+                project_ownership::ProjectOperation::Apply,
                 cancellation,
             )
             .await?;
@@ -534,6 +535,7 @@ impl StackRuntime for StackRuntimeRouter {
                     claim.stack_id,
                     &claim.project_name,
                     claim.platform_type,
+                    project_ownership::ProjectOperation::Delete,
                     cancellation,
                 )
                 .await?;

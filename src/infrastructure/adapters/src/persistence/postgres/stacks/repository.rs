@@ -13,6 +13,16 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn can_read_platform(
+        &self,
+        actor: ActorId,
+        platform: Uuid,
+    ) -> BoxFuture<'_, Result<bool, StackError>> {
+        Box::pin(authorization::can_read_platform(
+            &self.pool, actor, platform,
+        ))
+    }
+
     fn update_check_candidates(
         &self,
         after: Uuid,

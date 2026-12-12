@@ -15,7 +15,8 @@ pub(super) struct Document {
     pub revision: String,
     pub bytes: i32,
     pub project: Option<String>,
-    pub names: Vec<String>,
+    /// None means the source was unavailable or could not be parsed.
+    pub names: Option<Vec<String>>,
     inserted: Instant,
     cost: usize,
 }
@@ -40,12 +41,13 @@ impl ComposeNetworks {
         revision: String,
         bytes: i32,
         project: Option<String>,
-        names: Vec<String>,
+        names: Option<Vec<String>>,
     ) {
         const LIMIT: usize = 4 * 1024 * 1024;
-        let cost = names.iter().map(|s| s.capacity()).sum::<usize>()
-            + names.capacity() * size_of::<String>()
-            + project.as_ref().map_or(0, String::capacity);
+        let cost = names.as_ref().map_or(0, |names| {
+            names.iter().map(String::capacity).sum::<usize>()
+                + names.capacity() * size_of::<String>()
+        }) + project.as_ref().map_or(0, String::capacity);
         if cost > LIMIT {
             return;
         }

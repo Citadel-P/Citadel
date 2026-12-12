@@ -199,6 +199,39 @@ describe('TaskSheet activity details', () => {
     }
   });
 
+  it.each(['Stack', 'Deployment', 'SwarmService'] as const)('shows runtime findings for a %s', (resourceType) => {
+    const eventType = `${resourceType}RuntimeFindingsChanged` as const;
+    const findings = ['counter — Set a memory limit.', 'redis — Enable no-new-privileges.'];
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType,
+      eventType,
+      status: 'Warning',
+      info: { $type: eventType, revision: 8, findings, truncated: true },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Policy revision:').parentElement).toHaveTextContent('Policy revision: 8');
+    const alert = screen.getByText('Runtime findings · 2+').closest('.bg-status-warning-subtle');
+    expect(alert).toBeVisible();
+    expect(alert?.querySelectorAll('li')).toHaveLength(2);
+    for (const message of findings) {
+      expect(alert).toContainElement(screen.getByText(message));
+    }
+    expect(alert).toContainElement(screen.getByText('Additional findings were omitted.'));
+    expect(screen.queryByText('Activity details')).not.toBeInTheDocument();
+  });
+
+  it('explains when a runtime check clears the previous findings', () => {
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackRuntimeFindingsChanged',
+      info: { $type: 'StackRuntimeFindingsChanged', revision: 9, findings: [], truncated: false },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('The runtime check found no policy violations.')).toBeVisible();
+  });
+
   it('compares the recorded platform protections before and after a mode change', () => {
     const previous = {
       mode: 'Evaluate',
@@ -386,7 +419,7 @@ describe('Stack activity admission messages', () => {
       const result = {
         containerIds: null,
         message: 'Stack deployment completed.',
-        warnings: ['web — Set a memory ceiling.'],
+        warnings: ['web — Set a memory ceiling.', 'redis — Enable no-new-privileges.'],
         notices: ['Citadel will leave no-new-privileges unchanged.'],
       };
       mocks.activity = {
@@ -400,7 +433,9 @@ describe('Stack activity admission messages', () => {
             : { $type: type, oldStack: null, newStack: null, result },
       } as ActivityView;
       renderCitadel(<TaskSheet type="Activity" />);
-      expect(screen.getByText('web — Set a memory ceiling.').closest('.bg-status-warning-subtle')).not.toBeNull();
+      const alert = screen.getByText('Policy findings · 2').closest('.bg-status-warning-subtle');
+      expect(alert).toBeVisible();
+      for (const message of result.warnings) expect(alert).toContainElement(screen.getByText(message));
       expect(
         screen.getByText('Citadel will leave no-new-privileges unchanged.').closest('.bg-status-info-subtle'),
       ).not.toBeNull();

@@ -587,6 +587,92 @@ async fn local_compose_first_apply_failure_preserves_only_a_deployed_project() {
 
 #[tokio::test]
 #[ignore = "requires the disposable workload database fixture"]
+async fn compose_network_and_swarm_service_conflicts_identify_the_resource() {
+    use axum::{Json, Router, routing::get};
+    use citadel_stacks::StackError;
+    let fixture = Fixture::new("Docker").await;
+    let project = &fixture.project_name;
+    let removed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let deleted = removed.clone();
+    let networks = serde_json::json!([{
+        "Id":"existing-network", "Name":"counter_default", "Scope":"local", "Containers":{},
+        "Labels":{"com.docker.compose.project":project,"com.docker.compose.network":"default"}
+    }]);
+    let services = serde_json::json!([{
+        "ID":"existing-service", "Version":{"Index":1},
+        "Spec":{"Name":"counter_web","Labels":{"com.docker.stack.namespace":project}}
+    }]);
+    let docker = Router::new()
+        .route(
+            "/version",
+            get(|| async { Json(serde_json::json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})) }),
+        )
+        .route(
+            "/v1.49/containers/json",
+            get(|| async { Json(serde_json::json!([])) }),
+        )
+        .route(
+            "/v1.49/networks",
+            get(move || async move { Json(networks) }),
+        )
+        .route(
+            "/v1.49/networks/existing-network",
+            axum::routing::delete(move || {
+                deleted.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { axum::http::StatusCode::NO_CONTENT }
+            }),
+        )
+        .route(
+            "/v1.49/services",
+            get(move || async move { Json(services) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, docker).await.unwrap() });
+    let docker = DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
+    let router = StackRuntimeRouter::new(fixture.pool.clone(), docker, None);
+    let result = router
+        .apply(
+            &fixture.claim(),
+            &fixture.source(),
+            &[],
+            &fixture.cancellation,
+            None,
+        )
+        .await;
+    assert!(
+        matches!(&result, Err(StackError::ProjectOwnership { detail: message, .. })
+        if message.contains("counter_default") && message.contains("unused")),
+        "{result:?}"
+    );
+
+    let mut claim = StackDeletionClaim {
+        stack_id: fixture.stack_id,
+        platform_id: fixture.platform_id,
+        platform_offline: false,
+        project_name: fixture.project_name.clone(),
+        platform_type: citadel_platforms::PlatformKind::Docker,
+    };
+    // Apply must not adopt a project label alone. Delete can leave the empty
+    // network untouched.
+    router.delete(&claim, &fixture.cancellation).await.unwrap();
+    assert!(!removed.load(std::sync::atomic::Ordering::SeqCst));
+
+    claim.platform_type = citadel_platforms::PlatformKind::DockerSwarm;
+    let result = router.delete(&claim, &fixture.cancellation).await;
+    assert!(
+        matches!(&result, Err(StackError::ProjectOwnership { detail: message, .. })
+        if message.contains("Swarm service") && message.contains("counter_web")),
+        "{result:?}"
+    );
+    server.abort();
+    fixture.dispose().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable workload database fixture"]
 async fn local_compose_delete_requires_live_ownership_before_sending_mutations() {
     use axum::{Json, Router, routing::get};
     let fixture = Fixture::new("Docker").await;
@@ -602,6 +688,9 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
         .execute(&fixture.pool).await.unwrap();
     let report_foreign_endpoint = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let foreign_endpoint = report_foreign_endpoint.clone();
+    let owned_network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let report_owned_network = owned_network.clone();
+    let owner = fixture.stack_id;
     let deleted_network = mutations.clone();
     let docker = Router::new()
         .route(
@@ -630,13 +719,18 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
             "/v1.49/networks",
             get(move || {
                 let networks = if report_foreign_network.load(std::sync::atomic::Ordering::SeqCst) {
-                    serde_json::json!([{"Id": "foreign", "Labels": {"com.docker.compose.project": network_project, "com.citadel.stack-id": Uuid::now_v7()}}])
+                    serde_json::json!([{"Id": "foreign", "Name": "other_default", "Labels": {"com.docker.compose.project": network_project, "com.citadel.stack-id": Uuid::now_v7()}}])
                 } else {
                     let endpoints = if report_foreign_endpoint.load(std::sync::atomic::Ordering::SeqCst) {
                         serde_json::json!({"different-container":{"Name":"other"}})
                     } else { serde_json::json!({}) };
-                    serde_json::json!([{"Id":"fixture-network","Containers":endpoints,"Labels":{
-                        "com.docker.compose.project":network_project,"com.docker.compose.network":"backend"}}])
+                    let mut labels = serde_json::json!({
+                        "com.docker.compose.project":network_project,"com.docker.compose.network":"backend"
+                    });
+                    if report_owned_network.load(std::sync::atomic::Ordering::SeqCst) {
+                        labels["com.citadel.stack-id"] = serde_json::json!(owner);
+                    }
+                    serde_json::json!([{"Id":"fixture-network","Containers":endpoints,"Labels":labels}])
                 };
                 async move { Json(networks) }
             }),
@@ -668,7 +762,8 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
     };
     let result = router.delete(&claim, &fixture.cancellation).await;
     assert!(
-        matches!(result, Err(citadel_stacks::StackError::Conflict(_))),
+        matches!(&result, Err(citadel_stacks::StackError::ProjectOwnership { detail: message, .. })
+            if message.contains("Container") && message.contains("fixture")),
         "{result:?}"
     );
     assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -676,16 +771,21 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
         .bind(fixture.stack_id).execute(&fixture.pool).await.unwrap();
     let result = router.delete(&claim, &fixture.cancellation).await;
     assert!(
-        matches!(result, Err(citadel_stacks::StackError::Conflict(_))),
+        matches!(&result, Err(citadel_stacks::StackError::ProjectOwnership { detail: message, .. })
+            if message.contains("other_default") && message.contains("another Stack") && !message.contains("remove")),
         "{result:?}"
     );
     assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
     foreign_network.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert!(matches!(
-        router.delete(&claim, &fixture.cancellation).await,
-        Err(citadel_stacks::StackError::Conflict(_))
-    ));
-    assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    for owned in [true, false] {
+        owned_network.store(owned, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(
+            router.delete(&claim, &fixture.cancellation).await,
+            Err(citadel_stacks::StackError::ProjectOwnership { detail: message, .. })
+                if message.contains("fixture-network") && message.contains("outside this Stack")
+        ));
+        assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
     foreign_endpoint.store(false, std::sync::atomic::Ordering::SeqCst);
     router.delete(&claim, &fixture.cancellation).await.unwrap();
     assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -794,7 +894,7 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
         });
         assert!(matches!(
             result,
-            Err(citadel_stacks::StackError::Conflict(_))
+            Err(citadel_stacks::StackError::ProjectOwnership { .. })
         ));
     }
 
@@ -1115,7 +1215,7 @@ async fn local_swarm_import_checks_the_service_id_before_apply_and_delete() {
         .bind(f.stack_id).execute(&f.pool).await.unwrap();
     assert!(matches!(
         f.runtime.delete(&deletion, &f.cancellation).await,
-        Err(citadel_stacks::StackError::Conflict(_))
+        Err(citadel_stacks::StackError::ProjectOwnership { .. })
     ));
     let mut source = f.source();
     source.files[0]
@@ -1125,7 +1225,7 @@ async fn local_swarm_import_checks_the_service_id_before_apply_and_delete() {
         f.runtime
             .apply(&claim, &source, &[], &f.cancellation, None)
             .await,
-        Err(citadel_stacks::StackError::Conflict(_))
+        Err(citadel_stacks::StackError::ProjectOwnership { .. })
     ));
     sqlx::query("UPDATE stackswarmnamespacereservations SET importedservices=$2 WHERE stackid=$1")
         .bind(f.stack_id)

@@ -8,6 +8,75 @@ use citadel_primitives::ResourceType;
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn platform_activity_filters_overrides_by_optional_platform_and_workload_access() {
+    use citadel_activities::{
+        ActivityAccess, ActivityEventType, ActivityFilter, ActivityQueryStore, ActivityResourceType,
+    };
+    use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
+    let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let actor = Uuid::now_v7();
+    let viewer = ActivityAccess {
+        actor_id: ActorId::new(actor),
+        administrator: false,
+    };
+    let store = PostgresActivityStore::new(pool.clone());
+    let platforms = [Uuid::now_v7(), Uuid::now_v7()];
+    for platform in platforms {
+        seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
+    }
+    for (kind, event) in [
+        (
+            ResourceType::Deployment,
+            ActivityEventType::DeploymentSecurityOverridesChanged,
+        ),
+        (
+            ResourceType::Stack,
+            ActivityEventType::StackSecurityOverridesChanged,
+        ),
+        (
+            ResourceType::SwarmService,
+            ActivityEventType::SwarmServiceSecurityOverridesChanged,
+        ),
+    ] {
+        let visible = Uuid::now_v7();
+        let info = serde_json::json!({
+            "$type": event.as_database_str(), "previous": {}, "current": {}, "reason": "Policy updated"
+        }).to_string();
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,1,$2,$3,0)")
+            .bind(actor).bind(visible).bind(kind as i32).execute(&pool).await.unwrap();
+        for platform in platforms {
+            for workload in [visible, Uuid::now_v7()] {
+                sqlx::query("INSERT INTO activityevents(id,createdbyactorid,platformid,resourceid,resourcename,resourcetype,eventtype,info,status)
+                    VALUES(gen_random_uuid(),$1,$2,$3,'workload',$4,$5,$6,'Success')")
+                    .bind(actor).bind(platform).bind(workload).bind(format!("{kind:?}")).bind(event.as_database_str())
+                    .bind(&info)
+                    .execute(&pool).await.unwrap();
+            }
+        }
+        for (resource_id, expected) in [(None, 2), (Some(platforms[0]), 1)] {
+            let filter = ActivityFilter {
+                resource_id,
+                resource_type: Some(ActivityResourceType::Platform),
+                event_type: Some(event),
+                ..Default::default()
+            };
+            let page = store
+                .list_authorized(&viewer, filter.validated().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(page.total_count, expected, "{event:?}");
+            assert_eq!(page.items.len() as i64, expected);
+            assert!(page.items.iter().all(|row| row.resource_id == Some(visible)
+                && row.event_type == event
+                && (resource_id.is_none() || row.platform_id == resource_id)));
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn overrides_pin_rules_fence_writes_and_list_only_visible_workloads() {
     let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();

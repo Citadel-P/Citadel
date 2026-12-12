@@ -261,8 +261,8 @@ const DeploymentLatestActivity = ({
   }
   return (
     <ActivityAlertZone
-      info={latestActivity?.info as any}
-      activity={latestActivity as any}
+      info={latestActivity.info}
+      activity={latestActivity}
       title={latestActivity.status === ActivityStatus.Failure ? 'Last operation failed' : 'Last operation warning'}
       date={latestActivity?.createdAt}
     />

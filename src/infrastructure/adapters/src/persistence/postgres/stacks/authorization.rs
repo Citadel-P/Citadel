@@ -66,21 +66,8 @@ pub(super) async fn ensure_platform(
         .await
         .map_err(storage)?
         .ok_or(StackError::NotFound)?;
-    if !administrator {
-        let allowed:bool=sqlx::query_scalar(concat!(include_str!("../enabled_actor_scope.sql"), r#"
-SELECT EXISTS(
-                SELECT 1 FROM actor_scope scope
-                JOIN actorroles assignment ON assignment.actorid=scope.actorid
-                JOIN permissions permission ON permission.roleid=assignment.roleid
-                WHERE permission.resourcetype=0 AND permission.permissionlevel>=1
-                UNION ALL
-                SELECT 1 FROM actor_scope scope
-                JOIN resourceaccesses access ON access.actorid=scope.actorid
-                WHERE access.resourcetype=0 AND access.resourceid=$2 AND access.permissionlevel>=1)"#))
-            .bind(actor.value()).bind(id).fetch_one(&mut **tx).await.map_err(storage)?;
-        if !allowed {
-            return Err(StackError::NotFound);
-        }
+    if !administrator && !can_read_platform(&mut **tx, actor, id).await? {
+        return Err(StackError::NotFound);
     }
     let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
     let kind = descriptor
@@ -90,4 +77,19 @@ SELECT EXISTS(
     crate::persistence::postgres::platforms::classification::platform_kind(kind).map_err(|_| {
         StackError::Validation("Stacks require a Docker or Docker Swarm Platform.".to_owned())
     })
+}
+
+pub(super) async fn can_read_platform(
+    executor: impl sqlx::PgExecutor<'_>,
+    actor: ActorId,
+    platform: Uuid,
+) -> Result<bool, StackError> {
+    let (level, _) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
+        .bind(actor.value())
+        .bind(citadel_primitives::ResourceType::Platform as i32)
+        .bind(platform)
+        .fetch_one(executor)
+        .await
+        .map_err(storage)?;
+    Ok(level >= READ)
 }

@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Gauge, Pencil, Plus } from 'lucide-react';
+import { LicensedFeatureDescription } from '@/components/custom/license-feature-indicator';
 import { DetailSection } from '@/components/custom/resource-detail';
 import {
   Dialog,
@@ -58,10 +59,10 @@ export function WorkloadOverridesSection({
           <Plus /> Add override
         </Button>
       }>
-      {list.data && !list.data.data.canEdit && (
-        <p className="mb-2 text-sm text-muted-foreground">
-          A Team license is required to add or change overrides. Administrators can still reset saved settings.
-        </p>
+      {list.data?.data.canEdit === false && (
+        <LicensedFeatureDescription requiredLicense="Team">
+          Customize protections for individual workloads. Administrators can still reset existing overrides.
+        </LicensedFeatureDescription>
       )}
       {list.isLoading ? (
         <p>Loading overrides…</p>

@@ -1111,7 +1111,7 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         *gate.container.lock().unwrap() = Some(container);
         assert!(matches!(
             stacks.delete(&claim, &cancel).await,
-            Err(citadel_stacks::StackError::Conflict(_))
+            Err(citadel_stacks::StackError::ProjectOwnership { .. })
         ));
         assert_eq!(deletes.load(Ordering::Relaxed), 0);
     }

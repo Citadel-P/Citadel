@@ -32,7 +32,14 @@ impl StackService {
                             .map(|claim| claim.stack_id)
                             .collect::<Vec<_>>();
                         self.store.release_delete(&pending).await?;
-                        return Err(error);
+                        return Err(super::apply::caller_error(
+                            error,
+                            self.store.as_ref(),
+                            actor,
+                            administrator,
+                            claim.platform_id,
+                        )
+                        .await);
                     }
                     Err(_) => {
                         let unstarted = claims[index + 1..]

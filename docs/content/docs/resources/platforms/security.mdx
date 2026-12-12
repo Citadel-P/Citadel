@@ -3,7 +3,9 @@ title: "Platform security"
 description: "Set workload protections, review denied operations, configure workload overrides, and check host updates."
 ---
 
-Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. Workload editors can see their effective settings under **Platform protections**.
+Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. On a saved workload, open the **Platform protections** shield in the tab bar to see its effective settings.
+
+The shield lists active rules by group and shows CPU and memory limits per container. A lock marks a mandatory rule. **Override Off** keeps a disabled rule visible without counting it as active. Hover over a rule or focus it with the keyboard to read its description when available. If you have Platform read access, **View platform security** opens the full policy.
 
 Platform readers can view the Security tab. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
 
@@ -34,6 +36,8 @@ Under **Policy findings**, **Next run** shows the next deadline. With Platform W
 Coverage includes only workloads you can view. Workloads with clean results count toward coverage. The list shows workloads with recorded findings or checks that returned **Unverified**. For an unverified check, expand the workload to see the reason, such as a missing container or an unavailable connector, and the affected Stack service when known. Earlier findings remain visible until a complete check replaces them. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope.
 
 A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks and workload operations use the same effective policy. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
+
+One successful Apply can produce two warnings. **Stack Applied** reports issues in the proposed Compose configuration. **Stack Runtime Findings Changed** reports what Citadel observed in Docker when the findings changed. Open either event to see the affected services and suggested fixes. When a later runtime check clears the findings, Citadel records a successful event.
 
 ## Workload protections
 

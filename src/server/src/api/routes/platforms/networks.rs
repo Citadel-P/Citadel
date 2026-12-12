@@ -166,16 +166,21 @@ pub(super) async fn get_network(
     let cancellation = CancellationToken::new();
     let _cancel_on_drop = cancellation.clone().drop_guard();
     let value = async {
-        state
+        let runtime = state
             .runtime
             .networks(
                 platform_id,
                 selector.docker_node_id.as_deref(),
                 &cancellation,
             )
-            .await?
-            .inspect_network(&network_id, &cancellation)
-            .await
+            .await?;
+        citadel_platforms::network_usage::inspect_with_usage(
+            runtime.as_ref(),
+            &network_id,
+            &cancellation,
+            &mut None,
+        )
+        .await
     }
     .await;
     let mut network = match value {

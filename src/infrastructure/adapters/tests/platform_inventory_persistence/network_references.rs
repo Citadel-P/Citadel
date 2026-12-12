@@ -81,7 +81,20 @@ async fn stopped_workloads_resolve_configured_networks_without_endpoints_and_pre
         assert!(entry.container_id.is_none());
         assert!(entry.docker_container_id.is_none());
     }
+    // The default network only matches by Compose project. An explicit
+    // external network name still appears in the saved references.
+    assert_eq!(admin[0].entries[0].reference, None);
+    assert_eq!(
+        admin[1].entries[0].reference.as_deref(),
+        Some("custom-overlay-name")
+    );
     assert_eq!(admin[2].entries.len(), 2);
+    assert!(
+        admin[2]
+            .entries
+            .iter()
+            .all(|entry| entry.reference.as_deref() == Some("shared"))
+    );
     let many: Vec<_> = (0..205).map(|_| networks[2].clone()).collect();
     let batched = reader
         .network_usage(ActorId::new(actor), true, platform, &many)
@@ -136,8 +149,28 @@ async fn stopped_workloads_resolve_configured_networks_without_endpoints_and_pre
         .unwrap();
     assert!(git[..2].iter().all(|usage| usage.entries.len() == 1));
     assert!(git[2..].iter().all(|usage| usage.entries.is_empty()));
+    // Missing, unparsable, and over-budget source cannot confirm a project-only
+    // match. This must also hold when the parsed result is cached.
+    assert_eq!(
+        git[0].entries[0].reference.as_deref(),
+        Some("frozen-project_default")
+    );
+    for source in ["services: [".to_owned(), " ".repeat(4 * 1024 * 1024 + 1)] {
+        sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec,'{composeFile}',to_jsonb($2::text)) WHERE id=$1")
+            .bind(release).bind(source).execute(&pool).await.unwrap();
+        for _ in 0..2 {
+            let check = reader
+                .network_usage(ActorId::new(actor), false, platform, &networks[..1])
+                .await
+                .unwrap();
+            assert_eq!(
+                check[0].entries[0].reference.as_deref(),
+                Some("frozen-project_default")
+            );
+        }
+    }
     // Without an explicit project name, use the same normalization as Stack execution.
-    sqlx::query("UPDATE stackreleases SET spec=spec-'projectName' WHERE id=$1")
+    sqlx::query("UPDATE stackreleases SET spec=spec-'projectName'-'composeFile' WHERE id=$1")
         .bind(release)
         .execute(&pool)
         .await

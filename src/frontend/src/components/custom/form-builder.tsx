@@ -858,10 +858,12 @@ function buildNavigationSections<T>(
 const FormNavigationLink = ({
   item,
   active,
+  nested,
   onSelect,
 }: {
   item: FormNavigationItem;
   active: boolean;
+  nested: boolean;
   onSelect: (id: string) => void;
 }) => (
   <a
@@ -869,8 +871,9 @@ const FormNavigationLink = ({
     aria-label={`${item.label}${item.error ? ', Needs attention' : item.dirty ? ', Edited' : ''}`}
     aria-current={active ? 'location' : undefined}
     className={cn(
-      'flex min-h-(--control-height) w-full items-center gap-2 rounded-md px-2 py-[calc(var(--surface-padding)/4)] text-sm text-sidebar-foreground transition-colors duration-100 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
-      active && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
+      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-muted-foreground transition-colors duration-100 after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:after:transition-none',
+      nested ? 'pl-5' : 'pl-2',
+      active && 'font-medium text-foreground after:bg-foreground',
     )}
     onClick={(event) => {
       event.preventDefault();
@@ -1358,10 +1361,10 @@ export function FormShell<T>({
             'scrollbar-transparent-track hidden shrink-0 self-stretch rounded-tr-lg border-t border-r bg-sidebar xl:block',
             groupedSections ? 'w-52' : 'w-60',
           )}>
-          <div className="sticky top-17 flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden pr-2">
+          <div className="sticky top-17 -mr-px flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden">
             <nav
               aria-label={`${title ?? 'Form'} sections`}
-              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-[calc(var(--surface-padding)/2)]">
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain py-[calc(var(--surface-padding)/2)] pl-[calc(var(--surface-padding)/2)]">
               {navigationSections.map((section) => {
                 return (
                   <div key={section.key} className="flex flex-col gap-0.5">
@@ -1377,6 +1380,7 @@ export function FormShell<T>({
                           key={`${section.key}:${item.id}`}
                           item={item}
                           active={selectedNavigationValue === item.id}
+                          nested={!!section.title}
                           onSelect={handleNavigationSelect}
                         />
                       );

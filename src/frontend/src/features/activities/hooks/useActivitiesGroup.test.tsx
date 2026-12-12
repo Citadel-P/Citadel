@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     isLoading: false,
   })),
   eventType: 'All',
+  resourceType: 'All',
 }));
 
 vi.mock('@/lib/hooks', () => ({ useRead: mocks.useRead }));
@@ -18,7 +19,7 @@ vi.mock('@/lib/atoms', () => ({
     {
       page: 1,
       pageSize: 25,
-      resourceType: 'All',
+      resourceType: mocks.resourceType,
       resourceId: undefined,
       eventType: mocks.eventType,
     },
@@ -29,6 +30,7 @@ vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: vi.fn() }));
 describe('useActivitiesGroup', () => {
   beforeEach(() => {
     mocks.eventType = 'All';
+    mocks.resourceType = 'All';
     mocks.useRead.mockReset();
     mocks.useRead.mockReturnValue({ data: undefined, isLoading: false });
   });
@@ -59,6 +61,26 @@ describe('useActivitiesGroup', () => {
         Status: 'Failure',
       },
     });
+  });
+  it.each(['Deployment', 'Stack', 'SwarmService'])('matches %s overrides across all Platforms', (kind) => {
+    mocks.resourceType = 'Platform';
+    mocks.eventType = `${kind}SecurityOverridesChanged`;
+    mocks.useRead.mockReturnValue({
+      isLoading: false,
+      data: { data: { pagedResult: { items: [], totalCount: 0, page: 1, pageSize: 25 } } },
+    });
+    const { result } = renderHook(() => useActivitiesGroup());
+    const on = vi.fn();
+    vi.mocked(useRealtimeGroup).mock.lastCall![0].setupEventListeners?.({ on } as unknown as RealtimeConnection);
+    const receive = on.mock.calls.find(([name]) => name === 'ActivityEventReceived')![1];
+    act(() => {
+      for (const platformId of ['p1', 'p2']) {
+        receive({ id: platformId, platformId, resourceType: kind, eventType: mocks.eventType });
+      }
+      receive({ id: 'unrelated', platformId: 'p1', resourceType: 'Platform', eventType: 'PlatformConnected' });
+    });
+    expect(result.current.pagedActivities?.items.map((item) => item.id)).toEqual(['p2', 'p1']);
+    expect(result.current.pagedActivities?.totalCount).toBe(2);
   });
   it('includes only override changes for the selected Platform alongside its own events', () => {
     mocks.useRead.mockReturnValue({

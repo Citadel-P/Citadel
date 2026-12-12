@@ -376,9 +376,9 @@ fn stack_error(error: StackError) -> ApiError {
         StackError::NotFound => ApiError::NotFound,
         StackError::Forbidden => ApiError::Forbidden,
         StackError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),
-        StackError::ProjectInUse | StackError::ProjectIdentityChanged => {
-            ApiError::Conflict(error.to_string())
-        }
+        StackError::ProjectInUse
+        | StackError::ProjectIdentityChanged
+        | StackError::ProjectOwnership { .. } => ApiError::Conflict(error.to_string()),
         StackError::Conflict(message)
         | StackError::RuntimeRejected(message)
         | StackError::PartialState(message)

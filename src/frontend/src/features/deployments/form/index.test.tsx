@@ -114,6 +114,25 @@ describe('deployment activity header', () => {
     expect(screen.getByText(message)).toBeInTheDocument();
   });
 
+  it('distinguishes an operation policy warning from a runtime check', () => {
+    const activity: LatestActivityView = {
+      ...failedApply,
+      eventType: ActivityEventType.DeploymentPolicyEvaluated,
+      status: ActivityStatus.Warning,
+      info: {
+        $type: 'DeploymentPolicyEvaluated',
+        action: 'Start',
+        operation_id: 'start',
+        revision: 3,
+        findings: ['Enable no-new-privileges.'],
+      },
+    };
+    render(<SubHeader resource={deployment(DeploymentStatus.Healthy, activity)} />);
+    expect(screen.getByText('Last operation warning')).toBeVisible();
+    expect(screen.getByText(/1 policy finding/)).toBeVisible();
+    expect(screen.queryByText('Runtime security check')).not.toBeInTheDocument();
+  });
+
   it('removes a stale degradation warning after runtime recovery', () => {
     const activity: LatestActivityView = {
       ...failedApply,

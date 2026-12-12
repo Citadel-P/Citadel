@@ -17,6 +17,22 @@ export function networkProperties(network: NetworkView): string[] {
   ].filter((value): value is string => !!value);
 }
 
+// A Compose project label links the Stack in the explorer even when its
+// saved configuration never names this network.
+function matchesComposeProjectOnly(network: NetworkView): boolean {
+  const usage = network.usage;
+  return (
+    network.scope === 'local' &&
+    !!network.labels?.['com.docker.compose.project'] &&
+    !!network.labels?.['com.docker.compose.network'] &&
+    !!usage?.entries.length &&
+    !usage.truncated &&
+    usage.entries.every(
+      (entry) => entry.relationship === 'SavedReference' && entry.workloadKind === 'Stack' && entry.reference === null,
+    )
+  );
+}
+
 // The list can report usage without returning every endpoint. An empty map
 // therefore cannot establish that a network is unused or safe to remove.
 export function networkUsageLabel(network: NetworkView): string {
@@ -29,13 +45,15 @@ export function networkUsageLabel(network: NetworkView): string {
       .map((entry) => entry.dockerServiceId),
   );
   if (services.size) return `${services.size} observed ${services.size === 1 ? 'service' : 'services'}`;
+  if (network.inUse) return 'In use';
+  if (matchesComposeProjectOnly(network)) return 'Compose project only';
   const references = new Set(
     network.usage?.entries
       .filter((entry) => entry.relationship === 'SavedReference')
       .map((entry) => `${entry.workloadKind}:${entry.workloadId}`),
   );
   if (references.size) return `${references.size} saved ${references.size === 1 ? 'reference' : 'references'}`;
-  return network.inUse ? 'In use' : 'No connected containers reported';
+  return 'No connected containers reported';
 }
 
 export function filterNetworks(networks: NetworkView[], search: string): NetworkView[] {
@@ -80,16 +98,19 @@ export function networkDetailsPath(platformId: string, network: NetworkView): st
 // Usage visibility is actor-scoped. Never use a filtered attachment count alone
 // to decide whether deletion is allowed; the server repeats the live checks.
 export function canDeleteNetwork(network: NetworkView): boolean {
+  const entries = network.usage?.entries ?? [];
   return (
     !network.isSystem &&
     !network.isStale &&
     !network.dockerNodeId &&
     network.inUse === false &&
-    !network.usage?.entries.some(
-      (entry) => entry.relationship === 'SavedReference' || entry.relationship === 'ServiceNetwork',
-    ) &&
+    !network.usage?.truncated &&
+    (!entries.length ||
+      (matchesComposeProjectOnly(network) && entries.every((entry) => !entry.workloadProcessing && !entry.isStale))) &&
     Object.keys(network.containers ?? {}).length === 0 &&
-    !network.labels?.['com.docker.stack.namespace'] &&
-    !network.labels?.['com.citadel.stack-id']
+    network.labels?.['com.citadel.system'] == null &&
+    network.labels?.['com.citadel.system-role'] == null &&
+    network.labels?.['com.docker.stack.namespace'] == null &&
+    network.labels?.['com.citadel.stack-id'] == null
   );
 }
