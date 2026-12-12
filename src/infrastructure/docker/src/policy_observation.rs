@@ -105,16 +105,12 @@ impl DockerClient {
                         complete = false;
                         continue;
                     };
-                    match self.inspect_volume(name).await {
-                        Ok(volume)
-                            if volume.name == name
-                                && volume.driver == "local"
-                                && volume.options.is_empty() =>
-                        {
-                            ()
-                        }
-                        _ => complete = false,
-                    }
+                    complete &= matches!(
+                        self.inspect_volume(name).await,
+                        Ok(volume) if volume.name == name
+                            && volume.driver == "local"
+                            && volume.options.is_empty()
+                    );
                 }
                 _ => complete = false,
             }

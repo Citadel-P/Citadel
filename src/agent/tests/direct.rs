@@ -632,7 +632,6 @@ async fn request_deadline_interrupts_docker_and_releases_the_call() {
         &host.id,
         ContainerIds {
             ids: vec!["slow".into()],
-            ..Default::default()
         },
         "/citadel.containers.v1.ContainerService/Start",
         [41; 16],
@@ -1044,7 +1043,6 @@ async fn container_batch_attempts_each_id_and_reports_partial_failure() {
     let mut client = container_service_client::ContainerServiceClient::new(host.channel().await);
     let request = ContainerIds {
         ids: vec!["missing".into(), "created-container".into()],
-        ..Default::default()
     };
     let error = client
         .start(signed(

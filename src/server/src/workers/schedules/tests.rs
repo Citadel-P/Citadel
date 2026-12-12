@@ -590,7 +590,11 @@ async fn all_schedule_purposes_dispatch_in_their_declared_mode() {
         assert_eq!(matches!(result, Output::BatchFinished), index != 0);
         counts[index] += 1;
     }
-    assert_eq!(counts, [3, 3, 4]);
+    assert_eq!(
+        Purpose::PlatformSecurity.mode(),
+        ScheduleMode::PersistedDeadline
+    );
+    assert_eq!(counts, [3, 4, 4]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -139,8 +139,14 @@ impl WorkloadScanService {
                 if checked == 0 {
                     self.store.notify(platform).await?;
                 }
-                let (outcome, unavailable) =
-                    inspect_until(self.runtime.as_ref(), &mut work, cancel, deadline).await;
+                let (outcome, unavailable) = inspect_until(
+                    self.runtime.as_ref(),
+                    &mut work,
+                    cancel,
+                    deadline,
+                    checked == 0,
+                )
+                .await;
                 self.store.finish(&work, outcome).await?;
                 checked += 1;
                 if unavailable {
@@ -167,7 +173,9 @@ async fn inspect_until(
     work: &mut ScanClaim,
     cancel: &CancellationToken,
     deadline: tokio::time::Instant,
+    first: bool,
 ) -> (&'static str, bool) {
+    let start = (work.progress.offset, work.progress.oldest);
     match tokio::time::timeout_at(deadline, check_workload(runtime, work, cancel)).await {
         Ok(Ok(outcome)) => (outcome, false),
         Ok(Err(error)) => {
@@ -181,7 +189,13 @@ async fn inspect_until(
                 ),
             )
         }
-        // The offset advances only after an inspection completes.
+        // Only the first workload had a full budget. Retrying a stalled
+        // inspection as a continuation would keep a manual run open forever.
+        Err(_) if first && (work.progress.offset, work.progress.oldest) == start => {
+            work.progress
+                .record_issue(inspection_issue(RuntimeErrorKind::Timeout), None);
+            ("Unverified", false)
+        }
         Err(_) => ("Continuing", false),
     }
 }
@@ -465,8 +479,39 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn full_dispatch_without_progress_reports_an_unverified_check() {
+        let store = Arc::new(DispatchStore::default());
+        let service = WorkloadScanService {
+            store: store.clone(),
+            runtime: Arc::new(Observer {
+                calls: Default::default(),
+                incomplete: None,
+                delay: std::time::Duration::from_secs(31),
+            }),
+        };
+        service.run(&CancellationToken::new()).await.unwrap();
+        assert_eq!(
+            *store.finished.lock().unwrap(),
+            [(Uuid::nil(), "Unverified", 0)]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn dispatch_budget_resumes_at_first_unfinished_target() {
-        for earlier_workload in [false, true] {
+        for (earlier_workload, delay_ms, expected) in [
+            (false, 4000, vec![("Continuing", 7), ("Complete", 10)]),
+            (
+                true,
+                4000,
+                vec![("Continuing", 1), ("Continuing", 8), ("Complete", 10)],
+            ),
+            // The first workload consumes 27s, leaving too little time for one target.
+            (
+                true,
+                4500,
+                vec![("Continuing", 0), ("Continuing", 6), ("Complete", 10)],
+            ),
+        ] {
             let store = Arc::new(DispatchStore {
                 earlier_workload,
                 ..Default::default()
@@ -474,7 +519,7 @@ mod tests {
             let observer = Arc::new(Observer {
                 calls: Default::default(),
                 incomplete: None,
-                delay: std::time::Duration::from_secs(4),
+                delay: std::time::Duration::from_millis(delay_ms),
             });
             let service = WorkloadScanService {
                 store: store.clone(),
@@ -492,11 +537,6 @@ mod tests {
                 .filter(|(id, _, _)| id.is_nil())
                 .map(|(_, outcome, offset)| (*outcome, *offset))
                 .collect();
-            let expected = if earlier_workload {
-                vec![("Continuing", 1), ("Continuing", 8), ("Complete", 10)]
-            } else {
-                vec![("Continuing", 7), ("Complete", 10)]
-            };
             assert_eq!(outcomes, expected);
             let calls = observer.calls.lock().unwrap();
             assert_eq!(

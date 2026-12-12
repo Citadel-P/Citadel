@@ -106,8 +106,9 @@ test('network sheet supports inline exploration, maximize and realtime detach wi
       fullPage: true,
       animations: 'disabled',
     });
+    await expect(page.getByRole('dialog')).toHaveCSS('background-color', 'rgb(250, 250, 250)');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
-    await expect(page.getByRole('dialog')).toHaveCSS('background-color', 'rgb(10, 10, 10)');
+    await expect(page.getByRole('dialog')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
     await page.screenshot({
       path: testInfo.outputPath('network-map-dark.png'),
       fullPage: true,
@@ -130,10 +131,13 @@ test('network sheet supports inline exploration, maximize and realtime detach wi
     });
     await expect(canvas.locator('.react-flow__edge')).toHaveCount(1);
     await runInDockerDaemon('stop', '-t', '0', app.id);
-    await expect(canvas.locator('.react-flow__node')).toHaveCount(1, {
+    // Docker retains the configured network after stop. It becomes a saved
+    // relationship on the map, while the disconnected proxy stays absent.
+    await expect(canvas.getByText('Configured · Not attached', { exact: true })).toBeVisible({
       timeout: 90_000,
     });
-    await expect(canvas.locator('.react-flow__edge')).toHaveCount(0);
+    await expect(canvas.locator('.react-flow__node')).toHaveCount(2);
+    await expect(canvas.locator('.react-flow__edge')).toHaveCount(1);
     await expect(page.getByText('Configured network · Not attached', { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: 'Maximize network sheet' }).click();

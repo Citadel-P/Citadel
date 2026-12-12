@@ -5,7 +5,10 @@ pub(super) const PLATFORM_RESOURCE_TYPE: i32 = 0;
 pub(super) const READ_PERMISSION_MASK: i32 = 1 | 2 | 4;
 
 pub(super) const PLATFORM_SELECT: &str = r#"
-SELECT p.*,
+SELECT p.id, p.name, p.description, p.address, p.connectortype, p.status,
+       p.platformdescriptor, p.clusterid, p.prunehistoricalswarmtaskcontainers,
+       p.networkcount, p.volumecount, p.imagecount, p.cpucount, p.memtotal,
+       p.agentversion, p.serverversion, p.policyrevision,
        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', tag.id, 'name', tag.name, 'color', tag.color)
                                  ORDER BY tag.name, tag.id), '[]'::jsonb)
         FROM resourcetags link JOIN tags tag ON tag.id = link.tagid

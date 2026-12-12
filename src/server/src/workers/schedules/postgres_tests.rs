@@ -271,9 +271,17 @@ async fn committed_stack_edits_wake_git_and_the_authorized_schedule_catalog() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(
-        matches!(tokio::time::timeout(Wait::from_secs(3),audit.recv()).await.unwrap().unwrap(),citadel_runtime::notifications::RuntimeNotification::Schedule(s) if s=="Catalog")
-    );
+    // Moving the current release also invalidates its workload security check.
+    for expected in ["Catalog", "PlatformSecurity"] {
+        let event = tokio::time::timeout(Wait::from_secs(3), audit.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            event,
+            citadel_runtime::notifications::RuntimeNotification::Schedule(name) if name == expected
+        ));
+    }
     tokio::time::timeout(Wait::from_secs(3), updates.next())
         .await
         .unwrap()

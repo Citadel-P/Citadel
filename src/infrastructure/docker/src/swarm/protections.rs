@@ -76,7 +76,7 @@ pub fn admit(
             notices: Vec::new(),
         });
     }
-    template_findings(container, host_network, &policy, &mut findings);
+    template_findings(container, host_network, policy, &mut findings);
     if policy.mode == PolicyMode::Enforced
         && let Some(message) = findings.first()
     {
