@@ -4,14 +4,15 @@ description: "Paste a Compose file, deploy it, and check its services."
 ---
 
 A **Stack** groups services described in a Docker Compose file. This example
-uses a Docker Standalone Platform and does not need a Git repository.
+runs one web service on an [online Docker Standalone Platform](/getting-started/first-platform).
+The website is accessible only from the Docker host.
 
 ## Create a Stack
 
 1. Open **Stacks** and select **Add Stack**.
 2. Name it `hello-stack` and select your Docker Standalone Platform.
 3. Choose **Web Editor** as the source.
-4. Paste this Compose file. Use another host port if `8080` is already in use:
+4. Under **Files**, replace the contents of `compose.yml` with the example below. If port `8081` is busy, replace it with an available port here and in the URL below.
 
 ```yaml
 services:
@@ -21,30 +22,31 @@ services:
     security_opt:
       - no-new-privileges
     ports:
-      - "8080:80"
+      - "127.0.0.1:8081:80"
 ```
 
-5. Select **Docker Hub** under **Registry**, fix any editor errors, and select **Save**.
-6. Select **Deploy**, enter `hello-stack` in the confirmation dialog, and select **Deploy** again. Wait for the operation to finish.
-7. Open the **Services** tab to check the running container.
-8. Open `http://YOUR-DOCKER-HOST:8080` to see the Nginx welcome page.
+The service explicitly requests a private cgroup namespace and enables
+[no-new-privileges](/resources/stacks#no-new-privileges). These settings apply
+even when the Platform’s configurable protections are disabled.
 
-The example declares a private cgroup namespace and enables [no-new-privileges](/resources/stacks#no-new-privileges) to satisfy the default protections on a new Docker Standalone Platform.
+## Deploy and verify
 
-For the local quick-start host, the website is
-[http://localhost:8080](http://localhost:8080). Its published port is reachable
-according to the Docker host's firewall rules.
+1. Select **Docker Hub** under **Registry**, fix any editor errors, and select **Save**.
+2. Select **Deploy**, enter `hello-stack` in the confirmation dialog, and select **Deploy** again. Wait for the operation to finish.
+3. Open **Services** and check that the `web` container is running.
+4. Open [http://127.0.0.1:8081](http://127.0.0.1:8081) on the Docker host. For a remote host, run `curl http://127.0.0.1:8081` in a shell on that host. Look for the Nginx welcome page.
+
+![Storefront Stack with five running services and their logs](/screenshots/stacks.png)
+
+The screenshot shows a larger application. For `hello-stack`, expect one running
+service named `web`.
 
 ## Change or update the Stack
-
-![Example deployed Stack with running services and their logs](/screenshots/stacks.png)
-
-This example has a web service and a cache. Your first Stack will show only the
-`web` service from the Compose file above.
 
 Edit the Compose file on the **Config** tab and save it, then select **Deploy**
 or **Redeploy**. Saving alone does not change the running application.
 The **Releases** tab shows successful releases and available rollback targets.
+When you finish, select **Stop** on `hello-stack` to free the port.
 
 See [Web Editor Stacks](/resources/stacks/web-editor) for storage and variables, or
 [Git Stacks](/resources/stacks/git) to keep Compose files in a repository.

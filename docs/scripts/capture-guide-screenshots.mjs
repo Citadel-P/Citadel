@@ -109,6 +109,8 @@ const backupRepo = fixture("BackupRepositoryView", {
 const policy = fixture("BackupPolicyView", {
   id: id(6),
   name: "Storefront volumes",
+  cron: "0 2 * * *",
+  timeZone: "UTC",
   enabled: true,
   backupRepositoryId: id(5),
   runAsActorId: id(8),
@@ -194,6 +196,7 @@ const routes = {
     authentication: { type: "Local", label: "Local" },
     authorization: {
       isAdministrator: true,
+      writableResourceTypes: ["Deployment"],
       alertRules: caps,
       bindings: caps,
       tags: caps,
@@ -208,6 +211,9 @@ const routes = {
   "/platforms": { platforms: [platform], capabilities: caps },
   [`/platforms/${id(1)}`]: platform,
   [`/platforms/${id(1)}/node-agent-coverage`]: coverage,
+  [`/platforms/${platform.id}/security/findings`]: {
+    affected: 0, items: [], unevaluated: 0,
+  },
   [`/platforms/${id(1)}/swarm`]: fixture("SwarmOverviewView", {
     nodeCount: 3,
     managerCount: 1,
@@ -227,6 +233,9 @@ const routes = {
   [`/stacks/${id(2)}`]: stack,
   [`/stacks/${id(2)}/_cfg`]: stack,
   [`/stacks/${id(2)}/drift`]: fixture("StackDrift", { items: [] }),
+  [`/platforms/${platform.id}/security/workloads/Stack/${stack.id}`]: {
+    policy: { mode: "Disabled", protections: [], restrictLimits: false },
+  },
   [`/gitRepositories/${id(3)}`]: repo,
   [`/gitRepositories/${id(3)}/refs`]: {
     refs: [
@@ -415,17 +424,23 @@ const browser = await chromium.launch();
 const context = await browser.newContext({
   viewport: { width: MIN_SCREENSHOT_WIDTH, height: 2000 },
   // Narrow guide dialogs need 4x density to retain detail at >= 1660px wide.
-  deviceScaleFactor: readmeMode || portalMode ? 1 : 4,
+  deviceScaleFactor: portalMode ? 1.2 : readmeMode ? 1 : 4,
   colorScheme: "light",
   reducedMotion: "reduce",
   timezoneId: "UTC",
 });
-await context.addInitScript(() =>
+await context.addInitScript(() => {
+  if (location.protocol === "about:") return;
+  // Start each theme with an empty creation form, without the previous capture's draft.
+  if (location.pathname === "/deployments/add") {
+    localStorage.clear();
+    sessionStorage.clear();
+  }
   localStorage.setItem(
     "theme",
     JSON.stringify({ color: "blue", mode: "light" }),
-  ),
-);
+  );
+});
 const unknown = new Set(),
   errors = [];
 await context.route("**/api/v1/**", async (route) => {
@@ -443,7 +458,7 @@ await context.route("**/api/v1/**", async (route) => {
     };
   else if (path === "/lookup")
     data = (lookups[url.searchParams.get("TargetResourceType")] ?? []).map(
-      (x) => ({ id: x.id, name: x.name }),
+      ({ id, name, binding }) => ({ id, name, binding }),
     );
   else if (data === undefined) {
     unknown.add(path);
@@ -487,6 +502,22 @@ async function capture(name, start, end = start) {
     });
   }
 }
+async function captureThemes(path, render) {
+  const preferences = routes["/profile/preferences"];
+  const originalTheme = preferences.theme;
+  for (const theme of ["Light", "Dark"]) {
+    preferences.theme = theme;
+    const url = `${origin}/${path}`;
+    if (theme === "Dark") await page.goto("about:blank");
+    await page.goto(url, { waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme.toLowerCase()));
+    await expect(page.locator("html")).toHaveAttribute("data-theme-color", "blue");
+    const suffix = theme === "Dark" ? "-dark" : "";
+    await render((name, ...args) => capture(name + suffix, ...args));
+  }
+  preferences.theme = originalTheme;
+}
+
 try {
   if (portalMode) {
     const { prepareFeatures } = await import("./feature-screenshots.mjs");
@@ -513,9 +544,11 @@ try {
       width: MIN_SCREENSHOT_WIDTH,
       height: 2000,
     });
-    await page.goto(`${origin}/${path}`, { waitUntil: "networkidle" });
-    await expect(page.locator("html")).toHaveAttribute("data-theme-color", "blue");
-    if (name === "git") {
+    if (!["git", "backup", "restore"].includes(name)) {
+      await page.goto(`${origin}/${path}`, { waitUntil: "networkidle" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme-color", "blue");
+    }
+    if (name === "git") await captureThemes(path, async (capture) => {
       await expect(page.locator("#git_stack_source")).toContainText(
         "Application infrastructure",
       );
@@ -527,7 +560,7 @@ try {
       ).toHaveCount(0);
       await capture("git-stack-source", page.locator("#git_stack_source"));
       await capture("git-stack-watch-paths", page.locator("#git_stack_paths"));
-    }
+    });
     if (name === "swarm")
       await capture(
         "swarm-node-coverage",
@@ -536,12 +569,15 @@ try {
           exact: true,
         }),
       );
-    if (name === "backup")
+    if (name === "backup") await captureThemes(path, async (capture) => {
       await capture(
         "backup-policy-source-destination",
         page.locator("#source"),
         page.locator("#destination"),
       );
+      await expect(page.locator("#schedule input").first()).toHaveValue("0 2 * * *");
+      await capture("backup-schedule", page.locator("#schedule"));
+    });
     if (name === "scripts") {
       await expect(page.locator("#runtime")).toContainText("Operations runner");
       await capture(
@@ -559,7 +595,7 @@ try {
       const detail = heading.locator("xpath=../../..");
       await capture("role-permissions", detail, detail.getByRole("row").nth(4));
     }
-    if (name === "restore") {
+    if (name === "restore") await captureThemes(path, async (capture) => {
       await page.getByTitle("Restore backup", { exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Restore Volume" });
       await dialog.getByLabel("Snapshot Volume").click();
@@ -573,11 +609,8 @@ try {
         dialog.getByRole("button", { name: "Restore", exact: true }),
       ).toBeEnabled();
       await expect(dialog.getByRole("switch")).not.toBeChecked();
-      await saveScreenshot(dialog, {
-        path: `${root}/docs/public/screenshots/backup-restore-selection.png`,
-        animations: "disabled",
-      });
-    }
+      await capture("backup-restore-selection", dialog);
+    });
     if (name === "access") {
       await page
         .getByRole("button", { name: "Grant Access", exact: true })
@@ -620,6 +653,27 @@ try {
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       }
     }
+    console.log(`Captured ${name}`);
+  }
+  if (process.argv.length === 2 || process.argv.includes("security")) {
+    const { captureSecurity } = await import("./resource-guide-screenshots.mjs");
+    await captureSecurity({ page, routes, platform, id, expect, captureThemes, capturedAt });
+  }
+  if (process.argv.length === 2 || process.argv.includes("deployment")) {
+    const { captureDeployment } = await import("./resource-guide-screenshots.mjs");
+    await captureDeployment({ page, lookups, id, expect, captureThemes });
+  }
+  if (process.argv.length === 2 || process.argv.includes("files")) {
+    const { captureWorkloadFiles } = await import("./workload-file-screenshots.mjs");
+    await captureWorkloadFiles({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
+  }
+  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard"];
+  for (const name of workflows) {
+    if (process.argv.length > 2 && !process.argv.includes(name)) continue;
+    const guides = await import("./workflow-screenshots.mjs");
+    await guides[name]({
+      page, routes, stack, platform: recoveryPlatform, id, fixture, capturedAt, expect, captureThemes,
+    });
     console.log(`Captured ${name}`);
   }
   if (featureModes.length) {

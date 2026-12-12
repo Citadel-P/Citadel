@@ -105,22 +105,21 @@ Docker inspection can contain passwords, tokens, and other sensitive
 environment values. Citadel does not reveal those values in the adoption
 draft.
 
-For each masked value, choose one of these approaches before adoption:
+For standalone containers, **Import detected values as Citadel secrets** starts
+on when Citadel can import every sensitive value. Review the count before
+confirming adoption.
 
-- enable **Import detected values as Citadel secrets** to create encrypted,
-  deployment-scoped secret bindings without sending the values to the browser
-- reference an existing Citadel variable or secret
-- enter an intentional literal value
-- remove the variable after confirming that the application does not need it
+![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](/screenshots/container-adoption.png)
+![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](/screenshots/container-adoption-dark.png)
 
-Prefer Citadel secrets for credentials. A literal environment value is stored
-in the Deployment definition.
+On confirmation, Citadel reads the values directly from the container, encrypts
+them as Deployment secrets and stores references such as `NAME=${NAME}` in
+the Deployment definition.
 
-Imported values are read directly from the container during the confirmed
-adoption request. Citadel encrypts each value before storing it and keeps only
-an explicit `NAME=${NAME}` binding reference in the Deployment definition.
-This option is enabled by default when every detected sensitive value can be
-imported.
+If you leave the option off, replace each masked value with an existing
+binding or remove the variable if the application no longer needs it.
+Use literals only for non-sensitive values because the Deployment definition
+stores them as plain text.
 
 Citadel never stores the displayed masking value as the real container
 configuration.
@@ -136,19 +135,22 @@ From a Compose container or unmanaged project group:
 1. Select **Import Stack**.
 2. Choose **Web Editor** or **Git** as the authoritative Compose source.
 3. Supply the Compose file or select the repository and Compose paths.
-4. Review the detected and defined services.
-5. Confirm **Import Compose Project**.
+4. Leave **Import detected values as Citadel secrets** off. Compose import
+   cannot copy secrets from running containers.
+5. Select **Import Project** to compare the source with the running services.
+   To inspect **Source comparison**, close the confirmation dialog. Select
+   **Import Project** again when ready, enter the project name and select **Import**.
+
+![Compose import with secret import switched off and both running services matched to the selected source](/screenshots/compose-import.png)
+![Compose import with secret import switched off and both running services matched to the selected source](/screenshots/compose-import-dark.png)
 
 Citadel does not reconstruct Compose YAML from running containers. Docker does
 not retain enough information to recover variables, profiles, anchors, build
 configuration, comments, and other source details reliably.
 
-When the reviewed Compose source contains an exact sensitive environment
-binding such as `TOKEN=${APP_TOKEN}`, Citadel can read the resolved value from
-the matching running container and offer **Import detected values as Citadel
-secrets** during confirmation. The option creates encrypted, Stack-scoped
-bindings without sending their values to the browser. It is available only
-when every matching container provides the value and replicas agree.
+A service match alone does not verify credentials. For a reference such as `TOKEN=${APP_TOKEN}`, set up `APP_TOKEN` in
+[Bindings](/guides/variables-and-secrets#supply-a-secret-to-an-application)
+before the first redeploy.
 
 The imported Stack keeps the detected Docker Compose project name. On a Docker
 Standalone Platform, a later deployment targets the existing Compose project instead

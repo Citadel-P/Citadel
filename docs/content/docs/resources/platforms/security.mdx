@@ -37,15 +37,23 @@ Under **Policy findings**, **Next run** shows the next deadline. With Platform W
 
 Coverage includes only workloads you can view. Workloads with clean results count toward coverage. The list shows workloads with recorded findings or checks that returned **Unverified**. For an unverified check, expand the workload to see the reason, such as a missing container or an unavailable connector, and the affected Stack service when known. Earlier findings remain visible until a complete check replaces them. Drafts have no deployed runtime. The **Unmanaged containers** link opens the inventory outside this scope.
 
+Expand a workload to see which check failed. Here Citadel checked three workloads and found one issue. The Storefront API Service template lacks **no-new-privileges**. After you update and apply the Service, select **Run now** to check it again.
+
+![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](/screenshots/runtime-findings.png)
+![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](/screenshots/runtime-findings-dark.png)
+
 A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks and workload operations use the same effective policy. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
 
 One successful Apply can produce two warnings. **Stack Applied** reports issues in the proposed Compose configuration. **Stack Runtime Findings Changed** reports what Citadel observed in Docker when the findings changed. Open either event to see the affected services and suggested fixes. When a later runtime check clears the findings, Citadel records a successful event.
 
 ## Workload protections
 
-Under **Workload protections**, choose which Docker privileges workloads may request. The rules cover privileged execution, host namespaces and devices, host storage, added Linux capabilities, confinement overrides, and unsafe sysctls. You can also require a non-root user or a read-only root filesystem. The rules are grouped under **Host access** and **Container privileges**. Each group shows how many of its rules are on; expand it to review or change them.
+Expand **Host access** or **Container privileges** to review individual rules. Each group shows how many rules are on.
 
 **Standard** selects the default rules for a new Platform. **Strict** also requires a verifiable non-root user and a read-only root filesystem. On Swarm, both presets leave **Require no-new-privileges** off so Stack applies can proceed. A preset changes the draft rules. Select **Save protections** to apply them.
+
+![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](/screenshots/platform-protections.png)
+![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](/screenshots/platform-protections-dark.png)
 
 On Docker Standalone, **Require no-new-privileges** is on by default in Citadel. This tells Citadel to check each Compose service for the setting. Docker leaves the protection off by default, although a host administrator can enable it for new containers. Citadel checks the service declaration even on those hosts. See [how to resolve the Stack warning](/resources/stacks#no-new-privileges).
 
@@ -92,7 +100,12 @@ With Team custom access control, open **Workload overrides → Add override**, t
 - **On** pins a protection on or sets a CPU or memory ceiling per container or replica. The workload still needs a hard limit within that ceiling.
 - **Off** skips that configurable check or removes that metric’s ceiling. CPU and memory inherit independently.
 
-For example, you can leave **Require no-new-privileges** off on a Swarm Platform and pin it **On** for one native Service. A Stack override covers every service in that Stack, including future Git updates and rollbacks. Engine-control mounts and Citadel storage stay protected. Execution still requires the usual permissions.
+For example, the Swarm Platform above leaves **Require no-new-privileges** off. Select **On** for the Storefront API Service to check that rule for this Service alone. Compare **Platform** and **Effective** to see what the override changes.
+
+![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](/screenshots/workload-override.png)
+![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](/screenshots/workload-override-dark.png)
+
+A Stack override covers every service in that Stack, including future Git updates and rollbacks. Engine-control mounts and Citadel storage stay protected. Execution still requires the usual permissions.
 
 Review the changes, enter a reason when relaxing a setting, and select **Save overrides**. Saving queues a runtime recheck and records an Activity. Running containers keep their configuration. The Platform controls whether checks are disabled, evaluated or enforced for every workload.
 

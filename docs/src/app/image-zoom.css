@@ -1,3 +1,10 @@
+/* Keep only the matching image and its zoom control in the tab order.
+   The static export inserts a content hash between the theme and extension. */
+.dark [data-rmiz]:has(+ [data-rmiz] img[src*="-dark."]),
+html:not(.dark) [data-rmiz] + [data-rmiz]:has(img[src*="-dark."]) {
+  display: none;
+}
+
 /* Keep Fumadocs' zoom trigger available to keyboard users. */
 [data-rmiz-ghost] > [data-rmiz-btn-zoom] {
   display: grid;

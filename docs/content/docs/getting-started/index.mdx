@@ -1,16 +1,26 @@
 ---
 title: "Getting started"
-description: "Run Citadel and deploy your first container."
+description: "Choose a local trial or a shared installation, then run your first application."
 ---
 
-The fastest way to learn Citadel is to run it on a machine that already has
-Docker:
+## Try Citadel locally
 
-1. [Start Citadel locally](/getting-started/quick-start).
-2. Create your administrator account in the browser.
-3. Connect the local Docker engine.
-4. Deploy `nginx:alpine` from the built-in Docker Hub registry.
+Follow the Quick start for [Linux](/getting-started/quick-start) or
+[Windows (WSL 2)](/getting-started/quick-start#windows) to install Citadel,
+connect Docker, and deploy Nginx.
 
-The quick-start guide walks through all four steps on one page. When you are
-ready for a permanent installation, continue with the
-[production installation](/getting-started/install).
+Already deployed `hello-web`? [Run your first Compose Stack](/getting-started/first-stack).
+
+## Set up a shared installation
+
+- **New installation** — Check the [requirements](/getting-started/requirements), then follow [Linux (Manual)](/getting-started/quick-start#manual) through the database password step. [Configure HTTPS](/getting-started/install#network-access) before starting Citadel.
+- **Existing installation** — Keep your files and go directly to [Network access](/getting-started/install#network-access).
+
+## Continue where you left off
+
+| If you have… | Next step |
+| --- | --- |
+| The Citadel setup screen | [Create the first administrator](/getting-started/first-run-setup) |
+| An administrator account | [Connect a Docker host](/getting-started/first-platform) |
+| An online Docker Standalone Platform | [Run a single container](/getting-started/first-deployment) or [deploy a Compose Stack](/getting-started/first-stack) |
+| An existing Swarm cluster | [Connect a Swarm manager](/resources/platforms/docker-swarm) |

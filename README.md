@@ -10,7 +10,9 @@
 
 Build images from Git, deploy containers and Compose stacks, and manage Docker Standalone and Swarm across multiple hosts through one web interface.
 
-[Live demo](https://demo.citadelplane.com/) · [Documentation](https://docs.citadelplane.com/) · [Report an issue](https://github.com/Citadel-P/Citadel/issues)
+**[Live demo](https://demo.citadelplane.com/)** · [Documentation](https://docs.citadelplane.com/) · [Report an issue](https://github.com/Citadel-P/Citadel/issues)
+
+> **Demo login** (read-only) · Username `demo` · Password `citadel-demo`
 
 ![Example Citadel dashboard filtered to Production and Storefront, showing fleet totals, CPU and memory trends, deployment health, and recent activity](docs/public/screenshots/dashboard.png)
 
@@ -27,39 +29,47 @@ Build images from Git, deploy containers and Compose stacks, and manage Docker S
 Capabilities vary by edition; see the [Community and Team comparison](docs/content/docs/overview/licensing.md#edition-comparison).
 
 <details>
-<summary>More screenshots</summary>
+<summary>Explore Storefront in Citadel · 6 more screenshots</summary>
 
-![Citadel in dark mode showing the Production overview dashboard with active tag filters and gradient charts](docs/public/screenshots/dashboard-dark.png)
+**Stack files** · [Link environment variables and secrets](docs/content/docs/resources/stacks/web-editor.md#attach-project-files) without putting credentials in Compose.
 
-![Citadel Compose stack details with running services, deployment controls, and logs](docs/public/screenshots/stacks.png)
+![Storefront API environment file with variable and secret references highlighted beside the linked bindings](docs/public/screenshots/stack-files-dark.png)
 
-![Citadel Platforms page with an online standalone Docker host and an online Swarm host](docs/public/screenshots/platforms.png)
+**Network map** · [Trace connections](docs/content/docs/resources/docker/networks.md#explore-connections) from the reverse proxy to the web app, API, cache and database.
 
-![Citadel Docker platform with five running containers, resource usage, and backup coverage](docs/public/screenshots/platform-containers.png)
+![Five Storefront containers on three networks, with the API, Redis and PostgreSQL attached to the internal backend network](docs/public/screenshots/network-map.png)
 
-![Citadel network map showing a stack connected to frontend and backend networks](docs/public/screenshots/network-map.png)
+**Platform security** · [Review a runtime finding](docs/content/docs/resources/platforms/security.mdx#check-deployed-workloads) alongside the protection settings and host updates.
 
-![Citadel Swarm Services table with replica counts, backup coverage, and filters](docs/public/screenshots/swarm-services.png)
+![Storefront API security finding, container privilege rules and update status for three Swarm nodes](docs/public/screenshots/platform-security-dark.png)
 
-![Citadel Swarm service configuration showing replica settings and deployment controls](docs/public/screenshots/swarm-service-config.png)
+**Stack releases** · [Review Git releases](docs/content/docs/resources/stacks/git.md#rollback), preview a release and roll back to an earlier version.
 
-![Citadel dark-mode Platforms page showing Docker and Swarm hosts](docs/public/screenshots/platforms-dark.png)
+![Storefront releases v3 and v2 with commit IDs, configuration previews and rollback controls](docs/public/screenshots/stack-releases.png)
+
+**Containers** · [Check running containers](docs/content/docs/resources/docker/containers.md) for health, resource usage and published ports.
+
+![Storefront containers with health indicators, CPU and memory usage, ports and backup coverage](docs/public/screenshots/platform-containers-dark.png)
+
+**Backup policies** · [Protect a Stack volume](docs/content/docs/resources/backups.md#backup-policies) and choose where to store snapshots and how many to retain.
+
+![Storefront data volume selected for backup to the Operations backups repository with retention set to fourteen snapshots](docs/public/screenshots/backup-policy-source-destination.png)
 
 </details>
 
 ## Try Citadel
 
-Explore the [stable demo](https://demo.citadelplane.com/) with **read-only access**:
-username `demo` · password `citadel-demo`.
+Follow the [demo walkthrough](docs/content/docs/guides/demo.mdx) to explore example applications, Git stacks, and a completed backup and restore.
 
 ## Install Citadel
 
-Follow the [installation guide](https://docs.citadelplane.com/getting-started/install/)
-to run Citadel with Docker Compose using published images.
+Follow the [Quick start](docs/content/docs/getting-started/quick-start.mdx)
+to use the [installer](deploy/install/install.sh) or set up Docker Compose manually.
+For HTTPS or custom settings, see [Advanced installation](docs/content/docs/getting-started/install.mdx).
 
 ## Documentation and contributing
 
-Start with the [quick start](https://docs.citadelplane.com/getting-started/quick-start/)
+Start with the [quick start](docs/content/docs/getting-started/quick-start.mdx)
 for first-run setup and connecting a host. Use the [public API reference](https://docs.citadelplane.com/reference/api/)
 to integrate Citadel with scripts and developer tools. Choose
 [documentation and API schemas matching your installed version](https://docs.citadelplane.com/reference/releases/#documentation-and-api).

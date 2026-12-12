@@ -13,9 +13,9 @@ export function prepareFeatures({
   const platformId = data.platforms[0].id;
   const containers = routes[
     `/platforms/${platformId}/containers`
-  ].containers.slice(0, 2);
-  const networks = ["frontend", "backend"].map((suffix, index) => {
-    const attached = index === 0 ? containers.slice(0, 1) : containers;
+  ].containers;
+  const networks = ["frontend", "application", "backend"].map((suffix, index) => {
+    const attached = containers.filter((_, i) => data.storefront[i].networks.includes(suffix));
     return fixture("NetworkView", {
       id: id(80 + index),
       name: `storefront_${suffix}`,
@@ -23,7 +23,7 @@ export function prepareFeatures({
       scope: "local",
       inUse: true,
       enableIPv4: true,
-      internal: index === 1,
+      internal: suffix === "backend",
       created: "2026-10-12T10:00:00Z",
       capabilities: { ...caps, canInspect: true },
       ipam: {
@@ -164,6 +164,18 @@ export function prepareFeatures({
   };
 }
 
+export async function openNetworkMap(page, expect) {
+  await page.getByRole("button", { name: "View connections", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Maximize network sheet" }).click();
+  await sheet.getByRole("button", { name: "Expand Storefront", exact: true }).click();
+  await expect(sheet.locator(".react-flow__edge")).toHaveCount(7);
+  await sheet.getByRole("button", { name: "Show details for storefront_backend", exact: true }).click();
+  await expect(sheet.getByText("172.22.0.1", { exact: true })).toBeVisible();
+  await page.mouse.move(0, 0);
+  return sheet;
+}
+
 export async function captureFeatures({
   page,
   origin,
@@ -194,29 +206,7 @@ export async function captureFeatures({
     await page.goto(`${origin}/stacks/edit/${data.stack.id}/`, {
       waitUntil: "networkidle",
     });
-    await page
-      .getByRole("button", { name: "View connections", exact: true })
-      .click();
-    const sheet = page.getByRole("dialog");
-    await sheet.getByRole("button", { name: "Maximize network sheet" }).click();
-    await sheet
-      .getByRole("button", { name: "Expand Storefront", exact: true })
-      .click();
-    await expect(
-      sheet.getByRole("button", {
-        name: "Show details for storefront-cache",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(sheet.locator(".react-flow__edge")).toHaveCount(3);
-    await sheet
-      .getByRole("button", {
-        name: "Show details for storefront_backend",
-        exact: true,
-      })
-      .click();
-    await expect(sheet.getByText("172.21.0.1", { exact: true })).toBeVisible();
-    await page.mouse.move(10, 10);
+    const sheet = await openNetworkMap(page, expect);
     await save("network-map", sheet);
   }
   if (modes.includes("health")) {

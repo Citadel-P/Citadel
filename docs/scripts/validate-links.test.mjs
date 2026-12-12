@@ -37,6 +37,13 @@ test('examples do not create false broken links and real duplicate headings reso
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('links can target explicit tab IDs outside example code', async () => {
+  const result = await validate('[Manual](#manual)\n<Tab id="manual" keepMounted>\n</Tab>');
+  assert.equal(result.status, 0, result.stderr);
+  const example = await validate('[Manual](#manual)\n```mdx\n<Tab id="manual" />\n```');
+  assert.equal(example.status, 1);
+});
+
 test('nested Markdown links are reported as malformed', async () => {
   const result = await validate('[[Start](/)](/)');
   assert.equal(result.status, 1);

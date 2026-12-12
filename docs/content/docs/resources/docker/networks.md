@@ -30,7 +30,10 @@ Swarm Service. Use **Maximize network sheet** for a larger view. Platform Read
 access is required, and only workloads you can read are shown. Full container
 inspection requires **Inspect** permission separately.
 
-![Storefront stack connected to frontend and backend networks, with network details alongside the map](/screenshots/network-map.png)
+In this example, selecting `storefront_backend` highlights the API, Redis and
+PostgreSQL. The reverse proxy and web app have no direct attachment to that network.
+
+![Expanded Storefront Stack with frontend, application and backend networks and IP addresses for the three backend containers](/screenshots/network-map.png)
 
 - Select a resource for details, or expand a Stack to see its containers.
 - Use **Map selection** to search or navigate with the keyboard.

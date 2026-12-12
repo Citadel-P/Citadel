@@ -1,137 +1,87 @@
 ---
-title: "Install and secure Citadel"
-description: "Install published Citadel images with Docker Compose and configure secure access."
+title: "Advanced installation"
+description: "Customize the browser port, pin a Citadel version, and configure HTTPS or Edge Agent access."
 ---
 
-Install Citadel and PostgreSQL with Docker Compose. You need a Linux Docker
-host, Docker Compose **2.30 or newer**, curl, and a text editor.
-The installation uses published container images.
+For a new installation, open the [Linux (Manual)](/getting-started/quick-start#manual) tab in Quick start.
+Return here after setting `PG_PASSWORD` and before starting Citadel.
 
-Citadel's control-plane database requires PostgreSQL 19.x. The installer pins the
-official Alpine 19.0 image and mounts a dedicated volume at `/var/lib/postgresql`.
-Provision a separate PG19 installation when moving from an older major. Preserve
-the original volume. This requirement applies only to Citadel's own database.
+If Citadel is already running, keep the existing Compose file, `.env`,
+and data volumes. For a version upgrade, follow
+[Upgrade and rollback](/operations/upgrade-and-rollback).
 
-## 1. Download the installation files
+## Custom settings
 
-For a new installation, create a directory and download the Compose file and
-environment template:
+Edit `/opt/citadel/.env` on the Docker host. Keep the existing database password.
 
-The commands below target native Linux with rootful Docker. Open a root shell
-with `sudo -i` first so the installation directory and files have the ownership
-required by the updater. For rootless Docker, use the daemon user's own directory
-and the supported socket/data mounts; do not run these commands with `sudo`.
-See [update setup requirements](/operations/upgrade-and-rollback#enable-in-app-updates).
+- **Change the browser port** by setting `CITADEL_HTTP_PORT` to an available port. For example, `CITADEL_HTTP_PORT=18002` changes the local address to `http://localhost:18002`.
+- **Pin a version** by adding `CITADEL_IMAGE` with the full image address from a [release](https://github.com/Citadel-P/Citadel/releases). The default is `ghcr.io/citadel-p/citadel:latest`.
 
-<InstallationStep name="download">
+For local HTTP, save the file and use **Start locally** in
+[Quick start](/getting-started/quick-start#manual). For an existing installation,
+[apply your changes](/getting-started/configuration#apply-a-setting-change).
+For HTTPS, continue below.
 
-```bash
-mkdir -p /opt/citadel
-cd /opt/citadel
-curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml -o docker-compose.yml
-curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/.env.example -o .env
-chmod 600 .env
-```
+## Network access
 
-</InstallationStep>
-
-Keep the Compose file and `.env` in this directory.
-
-If the download returns `404` because repository access is restricted, open
-[the installation folder](https://github.com/Citadel-P/Citadel/tree/main/deploy/install)
-while signed in to GitHub. Download `docker-compose.yml` and `.env.example`,
-save them in your installation directory, rename `.env.example` to `.env`,
-and run `chmod 600 .env`.
-
-## 2. Configure Citadel
-
-Open `.env` in a text editor and set **`PG_PASSWORD`** to a long, unique
-password containing letters and numbers, without surrounding quotes.
-You can generate one with `openssl rand -hex 32`. This is the only required
-setting and is separate from your Citadel sign-in password.
-
-If port `18000` is already in use, uncomment `CITADEL_HTTP_PORT` and choose
-another port. The local browser URL follows that port automatically.
-
-Compose uses `ghcr.io/citadel-p/citadel:latest` by default. To pin a version,
-add `CITADEL_IMAGE` with the complete image address from your chosen
-[release](https://github.com/Citadel-P/Citadel/releases).
-
-The selected image must be published and accessible to your Docker host.
-Restricted packages require registry access; a tag that has not been published
-cannot be pulled. If a download fails, check the image address and access before
-retrying, or use the [source-development setup](https://github.com/Citadel-P/Citadel/blob/main/docs/DEVELOPMENT.md)
-to build from a checkout.
-
-### Network access
+**Protect the first sign-in.** On a new installation, anyone who can reach
+setup can create the first administrator. Restrict access to your machine
+or a trusted network until you’ve created that account. For automated
+installations, configure [unattended setup](/getting-started/first-run-setup#unattended-setup)
+before starting Citadel.
 
 The supplied `.env` uses local HTTP. Its default browser address is
-`http://localhost:18000`; only the browser/API port is published, bound to `127.0.0.1`.
-Edge Agent host access is optional; see [Edge Agent access](/getting-started/configuration#edge-agent-access).
+`http://localhost:18000`. Only the browser/API port is published, bound to `127.0.0.1`.
+[Edge Agent access](/getting-started/configuration#edge-agent-access) is optional.
 
-For a shared installation, choose one of these options:
+For shared access, choose an option below. If you still have the root shell
+open from **Linux (Manual)**, continue in `/opt/citadel`. Otherwise, run
+`sudo -i` and then `cd /opt/citadel` before following the linked guide.
 
 | Option | Who should use it? | What to configure |
 | --- | --- | --- |
 | Reverse proxy | You already have a proxy that manages HTTPS certificates | `CITADEL_TRANSPORT_MODE=ReverseProxy`, public URLs, trusted proxy addresses, and an HTTP/2 gRPC route if you use Edge Agents |
 | Direct TLS | Citadel will serve HTTPS itself | `CITADEL_TRANSPORT_MODE=Direct`, public URLs, certificates, and `compose.direct-tls.yml` |
 
-Follow [TLS and secure Agent transport](/operations/tls-and-secure-agent-transport)
-for the full settings. Do not simply change the bind address to `0.0.0.0`
-while leaving local HTTP enabled. Set `CITADEL_PUBLIC_URL` to the browser
-address users will actually open. Whenever Core uses HTTPS—through a reverse
-proxy or with its own certificate—it also requires an HTTPS
-`CITADEL_EDGE_PUBLIC_GRPC_URL`, even when you do not use Edge Agents.
-In that case, set it to the same HTTPS URL as `CITADEL_PUBLIC_URL`; no Edge port
-publication or gRPC proxy route is needed. Before connecting Edge Agents,
-configure it to the reachable gRPC endpoint and enable the corresponding route
-or port publication.
+For a reverse proxy, follow [Reverse proxy with Caddy](/operations/reverse-proxy-caddy)
+or [Reverse proxy with Nginx](/operations/reverse-proxy-nginx). Each guide
+includes its own startup command. For direct TLS, follow
+[Direct Core TLS](/operations/tls-and-secure-agent-transport#direct-core-tls).
 
-For a complete reverse-proxy setup using the same Compose installation, follow
-[Reverse proxy with Caddy](/operations/reverse-proxy-caddy).
+Keep local HTTP bound to `127.0.0.1`. With HTTPS, set `CITADEL_PUBLIC_URL`
+to the browser address and `CITADEL_EDGE_PUBLIC_GRPC_URL` to the same URL
+unless you’re configuring a separate [Edge endpoint](/getting-started/configuration#edge-agent-access).
 
-## 3. Start and check
+## Start with HTTPS
 
-For local HTTP, run from your `citadel`
-installation directory:
-
-<InstallationStep name="start">
-
-```bash
-docker compose up -d
-```
-
-</InstallationStep>
-
-For direct TLS, download the overlay described in the
-[TLS guide](/operations/tls-and-secure-agent-transport#direct-core-tls)
-and use these commands instead:
+**For direct TLS without Edge Agents**, run this command from `/opt/citadel`
+after configuring the certificates and downloading the TLS overlay.
 
 <InstallationStep name="start_tls">
 
 ```bash
-docker compose -f docker-compose.yml -f compose.direct-tls.yml up -d
+docker compose -f docker-compose.yml -f compose.direct-tls.yml up -d --wait
 ```
 
 </InstallationStep>
 
-The overlay mounts the certificate directory; the base Compose file controls
-the browser host binding and port. For Edge Agents, also include the Edge
-overlay as shown in the TLS guide. Include your overlays in later Compose commands too.
-For a reverse proxy, use the Compose commands in your chosen proxy guide.
+**For a reverse proxy or Edge Agents**, use the startup command in your
+chosen guide. Include the same overlays in future Compose commands.
 
-Wait until `server` and `pg_db` are healthy. For the default local setup, open
-[http://localhost:18000](http://localhost:18000) on the Docker host and create
-your administrator account. There are no default credentials. If you installed
-on a remote server, use the HTTPS address you configured above.
+Wait for startup to finish. If it fails, [check the logs](/operations/troubleshooting#citadel-will-not-open).
+If you opened a root shell with `sudo -i`, leave it with `exit`.
 
-Complete [first-run setup](/getting-started/first-run-setup),
-then [connect your first Platform](/getting-started/first-platform).
+Open your configured HTTPS address. On a new installation,
+[create your administrator account](/getting-started/quick-start#2-create-your-account)
+and continue with the rest of Quick start.
 
-## 4. Automatic update setup
+## Automatic update setup
 
-The supplied Compose file configures updates automatically after you create the
-administrator account. Core verifies the Compose files, running containers and
+On native Linux, the supplied Compose file configures updates automatically after
+you create the administrator account. Docker Desktop installations require
+[manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
+
+Core verifies the Compose files, running containers and
 database identity, then enables in-app Core and bundled PostgreSQL updates.
 No Python scripts, extra setup command or update settings in `.env` are required.
 Neither Core nor PostgreSQL is restarted by registration. Installing an update
@@ -142,9 +92,6 @@ Compose file. Keep this directory with your installation; do not delete it or
 edit its contents. Compose mounts it read-only into Core; short-lived updater
 helpers access it on the Docker host when needed.
 
-Custom layouts must satisfy the supported update profile. If automatic setup
-cannot finish, check `docker compose logs server`, correct the reported issue,
-and restart Core with `docker compose restart server` to retry. See
-[setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
+If registration fails, follow [setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
 
 To see available OS package updates in **Platform → Security**, follow [Set up host update monitoring](/operations/host-package-updates) on the Docker host.

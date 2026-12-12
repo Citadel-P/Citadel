@@ -582,7 +582,7 @@ test('old documentation links redirect once to canonical pages and retain query 
   const { page, sends } = await fixture(t, { saved: accepted() });
   await page.goto(origin + '/docs/getting-started/install/?from=bookmark#network-access');
   await page.waitForURL(origin + '/getting-started/install/?from=bookmark#network-access');
-  await page.getByRole('heading', { name: 'Install and secure Citadel', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Advanced installation', exact: true }).waitFor();
   await until(() => sends.length === 1);
   assert.equal(sends[0].payload.payload.url, '/getting-started/install');
   await page.goto(origin + '/docs/guides/builds/?from=old#build-pools');

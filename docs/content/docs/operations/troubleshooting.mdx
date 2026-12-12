@@ -8,15 +8,30 @@ Wait for the current operation to finish before trying it again.
 
 ## Citadel will not open
 
-From your installation directory, run:
+If the installer reports an existing directory, project, or data volume,
+keep the existing files and storage. Check the original installation before
+starting it again. For an update, follow [Upgrade and rollback](/operations/upgrade-and-rollback).
+
+If the Compose checksum fails, download a fresh copy of the
+[installer](/getting-started/quick-start). If it still fails, stop and report
+the mismatch.
+
+For the default local installation, copy this block to see the status and
+recent logs. If you use overlays, include the same files as in your startup
+command.
 
 ```bash
-docker compose ps
-docker compose logs --tail=100 server pg_db
+sudo docker compose --project-directory /opt/citadel ps --all
+sudo docker compose --project-directory /opt/citadel logs --tail=100 server pg_db
 ```
+
+Both `server` and `pg_db` should become `healthy`. If the installer already
+created the files, fix the reported issue and [retry startup](/getting-started/configuration#apply-a-setting-change)
+without running the installer again.
 
 - For the supplied local setup, use **http://localhost:18000**, not port `8000`.
 - Open that address on the machine running Citadel. For another machine, use your configured HTTPS address.
+- If port `18000` is busy, [choose a different browser port](/getting-started/install#custom-settings) and retry startup.
 - If PostgreSQL cannot start, check `PG_PASSWORD` and persistent storage. Changing its initial password in `.env` does not reset an existing database password.
 - If an image download fails, check the image address, version, and registry access in `.env`.
 

@@ -2,39 +2,31 @@
 // CITADEL_SCREENSHOT_OUTPUT=/tmp/citadel-portal node docs/scripts/capture-guide-screenshots.mjs portal
 import fs from "node:fs/promises";
 import path from "node:path";
-import { expectDashboardCapture } from "./readme-screenshots.mjs";
+import { openNetworkMap } from "./feature-screenshots.mjs";
+import { expectDashboardCapture, showSecurity, showStackFiles } from "./readme-screenshots.mjs";
 import { saveScreenshot } from "./screenshot-output.mjs";
 
 export async function capturePortal({ page, origin, expect, data }) {
   const output = process.env.CITADEL_SCREENSHOT_OUTPUT;
   if (!output) throw new Error("Set CITADEL_SCREENSHOT_OUTPUT to the capture directory.");
   await fs.mkdir(output, { recursive: true });
-  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.setViewportSize({ width: 1600, height: 900 });
   for (const theme of ["light", "dark"]) {
     data.preferences.theme = theme === "dark" ? "Dark" : "Light";
     for (const [view, route, ready] of [
-      ["platforms", "/platforms", "Production Docker"],
-      ["workloads", `/stacks/edit/${data.stack.id}/`, "Storefront"],
-      ["stacks", "/stacks", "Storefront"],
+      ["files", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
       ["networks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
+      ["security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
       ["dashboard", "/", data.dashboard],
     ]) {
       await page.goto(origin + route, { waitUntil: "networkidle" });
       await expect(page.getByText(ready, { exact: true }).first()).toBeVisible();
       if (view === "dashboard") await expectDashboardCapture(page, expect);
-      if (view === "workloads") {
-        await page.getByRole("tab", { name: "Services", exact: true }).click();
-        await expect(page.getByText("Ready to accept connections tcp", { exact: false })).toBeVisible();
-      }
+      if (view === "files") await showStackFiles(page, expect);
+      if (view === "security") await showSecurity(page, expect);
       if (view === "networks") {
-        await page.getByRole("button", { name: "View connections", exact: true }).click();
-        const sheet = page.getByRole("dialog");
-        await sheet.getByRole("button", { name: "Maximize network sheet" }).click();
-        await sheet.getByRole("button", { name: "Expand Storefront", exact: true }).click();
-        await expect(sheet.locator(".react-flow__edge")).toHaveCount(3);
+        const sheet = await openNetworkMap(page, expect);
         await expect(sheet.locator(".react-flow")).toHaveClass(new RegExp(`\\b${theme}\\b`));
-        await sheet.getByRole("button", { name: "Show details for storefront_backend", exact: true }).click();
-        await expect(sheet.getByText("172.21.0.1", { exact: true })).toBeVisible();
       }
       await expect(page.locator("html")).toHaveClass(new RegExp(theme));
       await expect(page.locator("html")).toHaveAttribute("data-theme-color", "blue");

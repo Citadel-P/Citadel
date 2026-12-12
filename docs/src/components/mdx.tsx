@@ -1,5 +1,6 @@
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import { ImageZoom } from 'fumadocs-ui/components/image-zoom';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import type { MDXComponents } from 'mdx/types';
 import type { ImgHTMLAttributes } from 'react';
 import { docsAssetUrl } from '@/lib/shared';
@@ -22,6 +23,8 @@ export function getMDXComponents(components?: MDXComponents) {
     ...defaultMdxComponents,
     pre: DocumentationCodeBlock,
     InstallationStep,
+    Tab,
+    Tabs,
     img: DocumentationImage,
     ...components,
   } satisfies MDXComponents;
