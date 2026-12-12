@@ -123,10 +123,11 @@ pub enum SpecificPermission {
     Use = 1 << 11,
     ManageCredentials = 1 << 12,
     ManagePlatformSecurity = 1 << 13,
+    RevealPrivateEnvFiles = 1 << 14,
 }
 
 impl SpecificPermission {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Logs,
         Self::Inspect,
         Self::Apply,
@@ -141,5 +142,6 @@ impl SpecificPermission {
         Self::Use,
         Self::ManageCredentials,
         Self::ManagePlatformSecurity,
+        Self::RevealPrivateEnvFiles,
     ];
 }

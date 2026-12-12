@@ -356,6 +356,7 @@ impl citadel_stacks::StackBindingResolverPort for NoBindings {
         &'a self,
         _: Uuid,
         _: &'a [String],
+        _: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> futures_util::future::BoxFuture<
         'a,
         Result<citadel_stacks::ResolvedStackBindings, citadel_stacks::StackError>,

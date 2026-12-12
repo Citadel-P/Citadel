@@ -121,19 +121,27 @@ async fn shared_resolvers_reuse_vault_transport_without_caching_tokens_values_or
         "token-two"
     );
     assert_eq!(
-        stack.resolve(resource, &names).await.unwrap().entries[0]
+        stack.resolve(resource, &names, &[]).await.unwrap().entries[0]
             .value
             .as_str(),
         "token-one"
     );
     assert_eq!(
-        deployment.resolve(resource, &names).await.unwrap().entries[0]
+        deployment
+            .resolve(resource, &names, &[])
+            .await
+            .unwrap()
+            .entries[0]
             .value
             .as_str(),
         "token-one"
     );
     assert_eq!(
-        service.resolve(resource, &names).await.unwrap().entries[0]
+        service
+            .resolve(resource, &names, &[])
+            .await
+            .unwrap()
+            .entries[0]
             .value
             .as_str(),
         "token-one"
@@ -158,7 +166,7 @@ async fn shared_resolvers_reuse_vault_transport_without_caching_tokens_values_or
         .execute(&pool)
         .await
         .unwrap();
-    assert!(stack.resolve(resource, &names).await.is_err());
+    assert!(stack.resolve(resource, &names, &[]).await.is_err());
     assert_eq!(observations.lock().unwrap().len(), 6);
     sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Global',$2)")
         .bind(ids[0])

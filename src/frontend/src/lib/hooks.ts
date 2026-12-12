@@ -50,18 +50,20 @@ export function useRead<
   options?: Omit<
     UseQueryOptions<TResult, Error, TResult, ReturnType<typeof resourceQueryKey<TResource>>>,
     'queryKey' | 'queryFn'
-  >,
+  > & { cacheRevision?: string },
 ): UseQueryResult<TResult, Error> {
   const { apiClient } = useApiClientContext();
   const admit = useContext(ReadAdmissionContext);
   const query = resourceReadOptions(apiClient, resource, args);
+  // A new revision must not reuse a previous response. Keep it out of the HTTP arguments.
+  const { cacheRevision, ...readOptions } = options ?? {};
   return useQuery<TResult, Error, TResult, ReturnType<typeof resourceQueryKey<TResource>>>({
-    queryKey: query.queryKey,
+    queryKey: cacheRevision ? [resource, { ...query.queryKey[1], cacheRevision }] : query.queryKey,
     queryFn: (context) => {
       const read = () => query.queryFn!(context) as Promise<TResult>;
       return admit ? admit(context.signal, read) : read();
     },
-    ...options,
+    ...readOptions,
     enabled: query.enabled ? (options?.enabled ?? true) : false,
   });
 }
@@ -84,9 +86,20 @@ export function useMutate<TResource extends KnownResourceName>(
 
   return {
     ...mutation,
+    // React Query retains mutation variables. Private inputs must stay in the
+    // form and the request, including when a failed save can be retried.
+    async savePrivate(variables: UseMutateVariables<TResource>) {
+      try {
+        return await invokeResource<TResource>(apiClient, resource, variables);
+      } catch (error) {
+        notifyRequestError(error);
+        throw error;
+      }
+    },
     validationErrors,
   } as UseMutationResult<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>, unknown> & {
     validationErrors: ReturnType<typeof useGetValidationErrors>;
+    savePrivate: (variables: UseMutateVariables<TResource>) => Promise<ResourceResponse<TResource>>;
   };
 }
 

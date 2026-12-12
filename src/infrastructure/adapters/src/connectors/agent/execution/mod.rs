@@ -130,11 +130,15 @@ impl AgentExecutionClient {
 
     pub async fn verify_deployment_admission(
         &self,
+        image_id: String,
+        config_contents: std::collections::HashMap<String, String>,
         sources: Vec<String>,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
         let req = citadel_contracts::citadel::deployments::v1::VerifyDeploymentAdmissionRequest {
             sources,
+            image_id,
+            config_contents,
         };
         match self {
             Self::Direct(client) => client.verify_deployment_admission(req, cancellation).await,

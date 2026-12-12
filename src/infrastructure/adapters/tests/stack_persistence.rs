@@ -2767,3 +2767,570 @@ async fn platform_security_writers_allow_an_edit_to_finish_its_foreign_key_check
     let ((), result) = tokio::join!(finish_edit(edit), write);
     assert_eq!(result.unwrap().platform_id, Some(destination));
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stack_file_revisions_are_private_and_owner_scoped() {
+    use citadel_stacks::files::{FileKind, FileRequest, StackFile};
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let id = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///run/files.sock','Local',1,0,1048576,$2,0,'{"$type":"Docker"}'::json,'Online',0)"#)
+ .bind(id).bind(format!("files-{id}")).execute(&pool).await.unwrap();
+    let store = PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
+    let mut input = CreateStack {
+        name: format!("web-{id}"),
+        platform_id: id,
+        description: None,
+        stack_source: StackSource::WebEditor,
+        spec: spec("nginx", None),
+        drift_policy: None,
+        tag_ids: vec![],
+        duplicate_source: None,
+    };
+    let mut mixed_input = input.clone();
+    mixed_input.name = format!("mixed-{id}");
+    let mut mixed = store.create(actor, true, &mixed_input).await.unwrap();
+    let healthy = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    let claim = store
+        .claim_apply(actor, true, mixed.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(actor, &claim, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    for step in 0..4 {
+        mixed = store.get_authorized(actor, true, mixed.id).await.unwrap();
+        let mut next = mixed.spec.clone().unwrap();
+        let mut files = vec![];
+        if let StackSpec::WebEditor { compose_file, .. } = &mut next {
+            *compose_file = "services:\n  web:\n    image: nginx\n".into();
+            if step < 3 {
+                compose_file.push_str("    env_file: app.env\n");
+                files.push(StackFile {
+                    kind: FileKind::Environment,
+                    path: "app.env".into(),
+                    project: false,
+                    revision: None,
+                    bindings: None,
+                    content: Some(format!("MODE={step}")),
+                });
+            }
+        }
+        next.common_mut().files = Some(files);
+        let patch = UpdateStack {
+            name: None,
+            platform_id: None,
+            description: None,
+            stack_source: None,
+            spec: None,
+            drift_policy: None,
+            row_version: Some(mixed.row_version),
+        };
+        let saved = store
+            .update(
+                actor.into(),
+                true,
+                mixed.id,
+                mixed.row_version,
+                &patch,
+                &next,
+            )
+            .await
+            .unwrap();
+        assert!(saved.files_pending);
+        if step == 2 {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM stackfilerevisions WHERE stackid=$1")
+                    .bind(mixed.id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(count, 1);
+            let options = citadel_stacks::StackApplyOptions {
+                service_names: vec!["web".into()],
+                ..Default::default()
+            };
+            let claim = store
+                .claim_apply_versioned(actor, true, mixed.id, None, None, options)
+                .await
+                .unwrap();
+            store
+                .complete_apply(actor, &claim, &healthy, &[], None, None)
+                .await
+                .unwrap();
+        }
+    }
+    let claim = store
+        .claim_apply(actor, true, mixed.id, None, None)
+        .await
+        .unwrap();
+    store
+        .complete_apply(actor, &claim, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, mixed.id)
+            .await
+            .unwrap()
+            .files_pending
+    );
+    let binding_id = Uuid::now_v7();
+    let name = format!("FILE_{}", id.simple());
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable',$2,'Global','sample')")
+        .bind(binding_id).bind(&name).execute(&pool).await.unwrap();
+    let template = format!("# test\r\nTOKEN=sentinel\r\nKEY=${{{name}}}\r\n");
+    let text = template.as_str();
+    let link = citadel_primitives::file_binding::FileBinding {
+        binding_id,
+        name,
+        scope: "Global".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    };
+    input.spec.common_mut().files = Some(vec![StackFile {
+        bindings: Some(vec![link.clone()]),
+        path: ".env".into(),
+        kind: FileKind::Environment,
+        project: true,
+        revision: None,
+        content: Some(text.into()),
+    }]);
+    let created = store.create(actor, true, &input).await.unwrap();
+    assert!(created.files_pending);
+    let meta = store
+        .files(actor, true, created.id, FileRequest::Metadata)
+        .await
+        .unwrap();
+    assert!(meta[0].content.is_none());
+    assert!(meta[0].bindings.is_none());
+    store
+        .files(
+            actor,
+            true,
+            created.id,
+            FileRequest::Download(meta[0].revision.unwrap()),
+        )
+        .await
+        .unwrap();
+    let audit: Vec<(String, Vec<String>)> =
+        sqlx::query_as("SELECT action,paths FROM stackfileaudit WHERE stackid=$1 ORDER BY action")
+            .bind(created.id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            ("Download".into(), vec![".env".into()]),
+            ("Save".into(), vec![".env".into()])
+        ]
+    );
+    assert!(
+        !created
+            .spec
+            .as_ref()
+            .unwrap()
+            .to_storage_value()
+            .unwrap()
+            .to_string()
+            .contains(".env")
+    );
+    let encrypted: String =
+        sqlx::query_scalar("SELECT encryptedcontent FROM stackfilerevisions WHERE stackid=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!encrypted.contains("sentinel"));
+    assert_eq!(
+        store
+            .files(
+                actor,
+                true,
+                created.id,
+                FileRequest::Reveal(meta[0].revision.unwrap())
+            )
+            .await
+            .unwrap()[0]
+            .content
+            .as_deref(),
+        Some(text)
+    );
+    // Workload Write alone permits editing ordinary configuration but
+    // must not expose, remove or replace private environment files.
+    let writer = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,TRUE,'User')")
+        .bind(writer.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (resource, kind) in [
+        (created.id, citadel_primitives::ResourceType::Stack),
+        (id, citadel_primitives::ResourceType::Platform),
+    ] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,2,$3,$4,0)")
+            .bind(Uuid::now_v7()).bind(writer.value()).bind(resource).bind(kind as i32)
+            .execute(&pool).await.unwrap();
+    }
+    assert!(
+        store
+            .files(writer, false, created.id, FileRequest::Metadata)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .files(
+                writer,
+                false,
+                created.id,
+                FileRequest::Reveal(meta[0].revision.unwrap())
+            )
+            .await
+            .is_err()
+    );
+    let mut next = created.spec.clone().unwrap();
+    next.common_mut().files = Some(vec![StackFile {
+        bindings: None,
+        path: "Caddyfile".into(),
+        kind: FileKind::Config,
+        project: false,
+        revision: None,
+        content: Some(":80".into()),
+    }]);
+    let patch = UpdateStack {
+        name: None,
+        platform_id: None,
+        description: None,
+        stack_source: None,
+        spec: None,
+        drift_policy: None,
+        row_version: Some(created.row_version),
+    };
+    // Exactly 4 MiB of new data would overflow the limit once the
+    // retained private revision is included. Reject it before writing.
+    let mut oversized = next.clone();
+    oversized.common_mut().files = Some(
+        (0..16)
+            .map(|i| StackFile {
+                bindings: None,
+                path: format!("config-{i}"),
+                kind: FileKind::Config,
+                project: false,
+                revision: None,
+                content: Some("x".repeat(256 * 1024)),
+            })
+            .collect(),
+    );
+    assert!(matches!(
+        store.update(writer.into(), false, created.id, created.row_version, &patch, &oversized).await,
+        Err(citadel_stacks::StackError::Validation(message)) if message.contains("4 MiB")
+    ));
+    store
+        .update(
+            writer.into(),
+            false,
+            created.id,
+            created.row_version,
+            &patch,
+            &next,
+        )
+        .await
+        .unwrap();
+    let visible = store
+        .files(writer, false, created.id, FileRequest::Metadata)
+        .await
+        .unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].path, "Caddyfile");
+    let all = store
+        .files(actor, true, created.id, FileRequest::Metadata)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&meta[0]));
+    let revealed = store
+        .files(
+            actor,
+            true,
+            created.id,
+            FileRequest::Reveal(meta[0].revision.unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        revealed[0].bindings.as_deref(),
+        Some(std::slice::from_ref(&link))
+    );
+    sqlx::query(
+        "UPDATE resourceaccesses SET specificpermissions=$3 WHERE actorid=$1 AND resourceid=$2",
+    )
+    .bind(writer.value())
+    .bind(created.id)
+    .bind(citadel_primitives::SpecificPermission::ResourceBindings as i32)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        store
+            .files(writer, false, created.id, FileRequest::Metadata)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        store
+            .files(
+                writer,
+                false,
+                created.id,
+                FileRequest::Reveal(meta[0].revision.unwrap())
+            )
+            .await
+            .is_err()
+    );
+    let healthy = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    for full in [false, true] {
+        let options = citadel_stacks::StackApplyOptions {
+            service_names: if full { vec![] } else { vec!["web".to_owned()] },
+            ..Default::default()
+        };
+        let claim = store
+            .claim_apply_versioned(actor, true, created.id, None, None, options)
+            .await
+            .unwrap();
+        let private = claim
+            .spec
+            .common()
+            .files
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|f| f.kind == FileKind::Environment)
+            .unwrap();
+        assert_eq!(private.content.as_deref(), Some(text));
+        assert_eq!(
+            private.bindings.as_deref(),
+            Some(std::slice::from_ref(&link))
+        );
+        store
+            .complete_apply(actor, &claim, &healthy, &[], None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .get_authorized(actor, true, created.id)
+                .await
+                .unwrap()
+                .files_pending,
+            !full
+        );
+    }
+    // A source-only edit must produce a new file revision. Rolling back must
+    // recover the reviewed link even if the native text has not changed.
+    let current = store.get_authorized(actor, true, created.id).await.unwrap();
+    let mut native = current.spec.clone().unwrap();
+    let mut edited = all.clone();
+    edited
+        .iter_mut()
+        .find(|f| f.kind == FileKind::Environment)
+        .unwrap()
+        .bindings = Some(vec![]);
+    native.common_mut().files = Some(edited);
+    store
+        .update(
+            actor.into(),
+            true,
+            created.id,
+            current.row_version,
+            &UpdateStack {
+                row_version: Some(current.row_version),
+                ..patch
+            },
+            &native,
+        )
+        .await
+        .unwrap();
+    let claim = store
+        .claim_apply(actor, true, created.id, None, None)
+        .await
+        .unwrap();
+    let unlinked = claim
+        .spec
+        .common()
+        .files
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|f| f.kind == FileKind::Environment)
+        .unwrap();
+    assert!(unlinked.bindings.is_none());
+    assert_eq!(unlinked.content.as_deref(), Some(text));
+    assert_ne!(unlinked.revision, meta[0].revision);
+    store
+        .complete_apply(actor, &claim, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    let previous = store
+        .releases(actor, true, created.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| {
+            r.spec.common().file_set_id == current.spec.as_ref().unwrap().common().file_set_id
+        })
+        .unwrap();
+    let rollback = store
+        .claim_apply(actor, true, created.id, Some(previous.id), None)
+        .await
+        .unwrap();
+    let restored = rollback
+        .spec
+        .common()
+        .files
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|f| f.kind == FileKind::Environment)
+        .unwrap();
+    assert_eq!(restored.revision, meta[0].revision);
+    assert_eq!(
+        restored.bindings.as_deref(),
+        Some(std::slice::from_ref(&link))
+    );
+    store
+        .complete_apply(actor, &rollback, &healthy, &[], None, None)
+        .await
+        .unwrap();
+    check_private_file_rotation(&pool, created.id).await;
+    input.spec.common_mut().files = Some(meta);
+    input.name = format!("copy-{id}");
+    assert!(store.create(actor, true, &input).await.is_err());
+}
+
+async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
+    use citadel_adapters::persistence::postgres::{
+        discovery::lookup::PostgresLookupStore, stacks::bindings::PostgresStackBindingResolver,
+    };
+    use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+    use citadel_discovery::{
+        LookupCaller, LookupQuery, LookupReader, LookupResourceType, LookupResult,
+    };
+    use citadel_stacks::StackBindingResolverPort;
+    let id = Uuid::now_v7();
+    let protector = std::sync::Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap());
+    let resolver = PostgresStackBindingResolver::new(pool.clone(), protector.clone()).unwrap();
+    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'stack-private-test','InternalEncrypted')").bind(id).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Stack',$2)")
+        .bind(id)
+        .bind(stack)
+        .execute(pool)
+        .await
+        .unwrap();
+    let password = format!("PASSWORD_{}", stack.simple());
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,resourceid,scope,secretdeliverymode,secretid) VALUES($1,'Secret',$4,$2,'Stack','EnvironmentVariable',$3)").bind(Uuid::now_v7()).bind(stack).bind(id).bind(&password).execute(pool).await.unwrap();
+    let store = PostgresLookupStore::new(pool.clone());
+    let caller = LookupCaller {
+        actor_id: ActorId::new(SYSTEM_ACTOR_ID),
+        user_id: Uuid::nil(),
+        administrator: true,
+        service_accounts_enabled: false,
+    };
+    let req = LookupQuery {
+        source: Some(LookupResourceType::Stack),
+        source_id: Some(stack),
+        target: LookupResourceType::ResourceBinding,
+        platform_id: None,
+    };
+    // Same-scope case variants are legal. The editor must choose the same
+    // source as Apply, including when a newer row shadows an older spelling.
+    let older = Uuid::now_v7();
+    let newer = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO resourcebindings(id,kind,name,resourceid,scope,value,createdat) VALUES
+         ($1,'Variable','DB_HOST',$3,'Stack','old',now() - interval '1 day'),
+         ($2,'Variable','db_host',$3,'Stack','current',now())",
+    )
+    .bind(older)
+    .bind(newer)
+    .bind(stack)
+    .execute(pool)
+    .await
+    .unwrap();
+    let LookupResult::Rows(rows) = store.lookup(&caller, &req).await.unwrap() else {
+        panic!()
+    };
+    let host = rows
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case("db_host"))
+        .unwrap();
+    assert_eq!(host.id, newer);
+    let result = resolver
+        .resolve(
+            stack,
+            &[],
+            std::slice::from_ref(host.binding.as_ref().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.entries[0].value.as_str(), "current");
+    let link = rows
+        .into_iter()
+        .find(|r| r.name == password)
+        .unwrap()
+        .binding
+        .unwrap();
+    assert!(link.secret_ref.is_some() && link.secret_ref != Some(id));
+    for value in ["first", "second"] {
+        sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue) VALUES($1,$2) ON CONFLICT(secretid) DO UPDATE SET encryptedvalue=excluded.encryptedvalue").bind(id).bind(protector.protect(value.as_bytes()).unwrap()).execute(pool).await.unwrap();
+        let result = resolver
+            .resolve(
+                stack,
+                &[password.to_ascii_lowercase()],
+                std::slice::from_ref(&link),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert!(result.entries[0].value.as_str() == value);
+        assert_eq!(result.entries[0].snapshot.value, "********");
+    }
+    let mut other = link.clone();
+    other.secret_ref = Some(Uuid::now_v7());
+    assert!(resolver.resolve(stack, &[], &[other]).await.is_err());
+    sqlx::query("DELETE FROM secretusegrants WHERE secretid=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(resolver.resolve(stack, &[], &[link]).await.is_err());
+    // A denied winner must not expose a link or reveal a shadowed global as eligible.
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable',$2,'Global','fallback')")
+        .bind(Uuid::now_v7()).bind(password.to_ascii_lowercase()).execute(pool).await.unwrap();
+    let LookupResult::Rows(rows) = store.lookup(&caller, &req).await.unwrap() else {
+        panic!()
+    };
+    let denied = rows
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case(&password))
+        .unwrap();
+    assert_eq!(denied.name, password);
+    assert!(denied.binding.is_none());
+}

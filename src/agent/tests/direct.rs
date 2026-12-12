@@ -430,6 +430,7 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
         image_id: "redis".into(),
         name: "cache".into(),
         spec: Some(DeploymentSpec {
+            config_targets: Default::default(),
             life_cycle_spec: Some(LifeCycleSpec {
                 run_as_uid: Some(1001),
                 read_only_root: true,

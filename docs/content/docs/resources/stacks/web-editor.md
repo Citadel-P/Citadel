@@ -54,7 +54,7 @@ Saving changes does not update the running application. Select **Deploy** or
 **Redeploy** to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
 to inspect the named volume's contents.
 
-## Compose File
+## Files
 
 The Compose editor stores one Compose YAML document in Citadel. It is the source of truth for a web editor stack.
 
@@ -68,9 +68,50 @@ supported Compose v3 fields; Citadel checks compatibility before deployment.
 
 Citadel injects ownership labels during apply. Do not manually define labels reserved by Citadel.
 
+## Attach project files
+
+In **Config → Files**, open `compose.yml` and paste your project. Choose **Add file → Environment file** for private values or **Add file → Configuration file** for text that Stack readers can see. Enter the relative path used in the YAML, then paste the contents. You can also select **Upload files** to import existing files. For example, this project needs two environment files and one read-only config.
+
+```yaml
+services:
+  web:
+    image: caddy:${TAG}
+    env_file: [.env, ./env/web.env]
+    environment:
+      APP_MODE: production
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+```
+
+1. Create `.env` with `TAG=2-alpine`. Select **Use this file for Compose interpolation**.
+2. Add `env/web.env` with `APP_MODE=development`. Leave the selection off. The service receives the file entries and its explicit `APP_MODE` wins.
+3. Add `Caddyfile` with the server configuration. Choose **Save**, then deploy. After a later edit, save and redeploy to replace the running version.
+
+Use **Referenced bindings** to [link variables and secrets](/guides/variables-and-secrets#bindings-in-workload-files) in a private env file. To link a secret, leave **Use this file for Compose interpolation** off and reference the file through the intended service’s `env_file`. Configuration files accept variable links only.
+
+Selected files supply project variables in order. A later selection wins, followed by explicit Bindings for referenced keys. A service receives file entries only through its own `env_file` list. Keep the generated Bindings path empty unless you need a separate project file.
+
+Open `compose.yml` and expand **Compose variables** to check where each referenced variable comes from. Missing values have a warning icon and a count. An expression such as `${TAG:-latest}` has a default and can work without a Binding. **Checked on deploy** means an unopened private file may provide the value. Select a file and use **File actions** to change its position, rename it or remove it. Update any affected Compose references before saving. Citadel leaves ordinary data directory mounts alone.
+
+A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview Changes** to compare files and Stack settings together.
+
+Browser drafts restore file tabs, configuration text without detected credentials, and private env templates containing only simple references such as `DB_PASSWORD=${DB_PASS}`. Save before reloading if an env file contains literal values or other text. Citadel omits the entire contents of that file from the browser draft and preview. After a reload, re-enter the omitted contents or remove the file before saving. **Discard draft** restores the saved version.
+
+Use text files up to 500 KiB each, 64 files and 4 MiB total. Keep `.git` and `.citadel` paths free. Private files cannot be combined with deploy hooks, Compose builds, includes, extensions via `extends` or `label_file`. Use prebuilt images. For writable data, use a volume.
+
+Standalone Docker needs API 1.45 or newer, Compose with volume subpath support, and a local image for staging. Each mounted revision uses a separate volume. Keep older volumes for rollback. Rolling back can restore old credentials from an attached env file. Bindings resolve again when the release runs.
+
+If you import an existing project, finish the import before attaching files. On Swarm, only Configs referenced by services need their linked variables at Apply.
+
+**File changes pending** means the saved files changed or services may be running different revisions. If you apply a file change to one service and then undo the edit, that service still has the changed file. Apply the whole Stack to bring every service back in sync.
+
+If the first copy of a configuration file was interrupted, retry Apply. Citadel can clean up an unfinished copy when the same Core or Agent still has its local staging record and the writer has stopped. If Citadel cannot verify the volume, it leaves it in place. Check which containers use the volume before attempting any manual cleanup.
+
+Use config files for ordinary text that anyone with Stack read access can see. Private env files are encrypted in storage. Binding permissions control who can see filenames and replace attachments. Opening or downloading saved private text also requires **Reveal private env files**. Citadel records these actions without the file contents. A service that receives an environment variable can still read its value.
+
 ## Variables And Secrets
 
-Use the stack `Bindings` tab for values that would normally live in a local `.env` file.
+Use **Bindings** for values you want to manage individually or reuse across workloads.
 
 Compose file:
 
@@ -85,7 +126,7 @@ services:
 
 Then define `IMAGE_TAG`, `APP_ENV`, and `API_KEY` on the stack `Bindings` tab.
 
-The editor warns when a required `${NAME}` reference is not defined in stack or global bindings. At deploy time, Citadel resolves bindings and writes them to a generated env file for Docker Compose interpolation.
+Citadel checks required references against the selected project files and Bindings at deploy time. It writes the resolved Bindings to a generated env file for Docker Compose interpolation.
 
 Generated env file path:
 

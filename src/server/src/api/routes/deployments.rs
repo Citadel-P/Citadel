@@ -55,7 +55,7 @@ pub fn router(state: DeploymentsHttpState) -> Router {
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<DeploymentsHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(list_deployments))
-        .normalized_routes(affects_tag_usage(utoipa_axum::routes!(create_deployment)))
+        .workload_write(affects_tag_usage(utoipa_axum::routes!(create_deployment)))
         .normalized_routes(utoipa_axum::routes!(crate::api::routes::deployments::draft))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(
             crate::api::routes::deployments::adopt
@@ -67,7 +67,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Deployme
         .normalized_routes(utoipa_axum::routes!(check_deployment_updates))
         .normalized_routes(utoipa_axum::routes!(get_deployment_config))
         .normalized_routes(utoipa_axum::routes!(get_deployment_duplicate_draft))
-        .normalized_routes(utoipa_axum::routes!(update_deployment))
+        .workload_write(utoipa_axum::routes!(update_deployment))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(
             update_deployment_metadata
         )))
@@ -479,6 +479,7 @@ async fn update_deployment(
                 principal.is_administrator(),
                 id,
                 input.platform_id,
+                input.row_version,
                 input.spec,
             )
             .await

@@ -1,0 +1,253 @@
+import { useState } from 'react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderCitadel } from '@/test/render-citadel';
+import type { ConfigFile, StackFileView } from '@/api/generated/api.types';
+import { MonacoEditor } from '@/lib/monaco';
+import { fileForSave } from '@/lib/file-bindings';
+import { StackFiles, ManagedFiles } from './workload-files';
+
+vi.mock('@/lib/monaco', () => ({
+  MonacoEditor: ({
+    value,
+    language,
+    onValueChange,
+  }: {
+    value: string;
+    language: string;
+    onValueChange: (value: string) => void;
+  }) => <textarea aria-label={language} value={value} onChange={(event) => onValueChange(event.target.value)} />,
+}));
+
+const config = { path: 'app.json', kind: 'Config', project: false, revision: 'json', content: '{}' };
+const env = { path: '.env', kind: 'Environment', project: true, revision: 'env' };
+const yaml = 'services:\n  web: { image: "nginx:${TAG}" }';
+
+function WebEditor({
+  saved = [],
+  lookup,
+}: {
+  saved?: StackFileView[];
+  lookup?: import('@/api/generated/api.types').LookupResourceInfo[];
+}) {
+  const [files, change] = useState(saved);
+  const [compose, setCompose] = useState(yaml);
+  return (
+    <StackFiles
+      git={false}
+      lookup={lookup}
+      files={files}
+      saved={saved}
+      compose={compose}
+      savedCompose={yaml}
+      change={change}
+      canReveal={false}
+      canWrite
+      canWriteEnv>
+      <MonacoEditor value={compose} language="yaml" onValueChange={setCompose} />
+    </StackFiles>
+  );
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+
+it('shows missing Compose inputs, keeps file controls contextual and leaves review to FormBuilder', async () => {
+  const { user } = renderCitadel(<WebEditor saved={[config]} />);
+  expect(screen.getByText(/Compose variables · 1/)).toBeInTheDocument();
+  expect(screen.getByText('1 missing')).toBeVisible();
+  expect(screen.getByText('Missing')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('yaml'), { target: { value: 'image: app:${TAG:-latest}' } });
+  expect(screen.queryByText('1 missing')).not.toBeInTheDocument();
+  expect(screen.getByText('1 using a default')).toBeVisible();
+  expect(screen.getByText('Using Compose default')).toBeInTheDocument();
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: /Environment file/ }));
+  const path = screen.getByLabelText('Relative file path');
+  fireEvent.change(path, { target: { value: 'app.json' } });
+  await user.click(button('Create file'));
+  expect(screen.getByRole('alert')).toHaveTextContent('unique path');
+  fireEvent.change(path, { target: { value: '.env' } });
+  await user.click(button('Create file'));
+  expect(screen.queryByText(/Compose variables ·/)).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Use this file for Compose interpolation' })).toBeChecked();
+  fireEvent.change(screen.getByLabelText('key_value'), { target: { value: 'TAG=private-sentinel' } });
+  await user.click(button('app.json'));
+  fireEvent.change(screen.getByLabelText('json'), { target: { value: '{"port":80}' } });
+  expect(screen.queryByText(/Review changes/)).not.toBeInTheDocument();
+  expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
+});
+
+it('tracks rename, order and removal by revision without marking remaining files as moved', async () => {
+  const { user } = renderCitadel(<WebEditor saved={[env, config]} />);
+  await user.click(button('app.json'));
+  await user.click(button('Rename file'));
+  fireEvent.change(screen.getByLabelText('Relative file path'), { target: { value: 'config/app.yaml' } });
+  await user.click(button('Rename'));
+  expect(button('config/app.yaml')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('yaml')).toHaveValue('{}');
+  await user.click(button('File actions'));
+  await user.click(screen.getByRole('menuitem', { name: 'Move earlier' }));
+  expect(within(button('config/app.yaml')).getByTitle('Unsaved changes')).toBeInTheDocument();
+  expect(within(button('.env')).getByTitle('Unsaved changes')).toBeInTheDocument();
+  await user.click(button('File actions'));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove file' }));
+  expect(screen.queryByRole('button', { name: 'config/app.yaml' })).not.toBeInTheDocument();
+  expect(within(button('.env')).queryByTitle('Unsaved changes')).not.toBeInTheDocument();
+  expect(button('compose.yml')).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('limits Git attachments to private files and keeps replacement separate from reveal', async () => {
+  function GitFiles() {
+    const [files, change] = useState<StackFileView[]>([env]);
+    return (
+      <StackFiles
+        git
+        saved={[env]}
+        stackId="stack"
+        files={files}
+        change={change}
+        canWrite
+        canWriteEnv
+        canReveal={false}
+      />
+    );
+  }
+  const { user } = renderCitadel(<GitFiles />);
+  expect(button('Add environment file')).toBeVisible();
+  expect(screen.queryByText('Add configuration file')).not.toBeInTheDocument();
+  expect(screen.queryByText('Reveal private file')).not.toBeInTheDocument();
+  await user.click(button('Replace contents'));
+  expect(within(button('.env')).getByTitle('Unsaved changes')).toBeInTheDocument();
+  expect(screen.queryByText('View diff')).not.toBeInTheDocument();
+});
+
+it('requires an absolute container destination for managed files and allows editing it', async () => {
+  function Managed() {
+    const [files, setFiles] = useState<ConfigFile[]>([]);
+    return <ManagedFiles files={files} disabled={false} onChange={setFiles} />;
+  }
+  const { user } = renderCitadel(<Managed />);
+  await user.click(button('Add configuration file'));
+  await user.type(screen.getByLabelText('Filename'), 'app.json');
+  const target = screen.getByLabelText('Container destination');
+  expect(target).toHaveValue('/etc/app.json');
+  fireEvent.change(target, { target: { value: 'invalid' } });
+  await user.click(button('Create file'));
+  expect(screen.getByRole('alert')).toHaveTextContent('absolute destination');
+  fireEvent.change(target, { target: { value: '/app/config.json' } });
+  await user.click(button('Create file'));
+  expect(screen.getByLabelText('json')).toBeInTheDocument();
+  expect(screen.queryByText('View diff')).not.toBeInTheDocument();
+  await user.click(button('Edit file location'));
+  expect(screen.getByLabelText('Container destination')).toHaveValue('/app/config.json');
+});
+
+it('requires explicit linking, reviews new secret destinations and blocks project use', async () => {
+  const lookup = [
+    {
+      id: 'one',
+      name: 'TOKEN',
+      binding: { bindingId: 'one', scope: 'Stack', kind: 'Secret', name: 'TOKEN', secretRef: 'opaque' },
+    },
+  ];
+  const { user } = renderCitadel(<WebEditor lookup={lookup} />);
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: /Environment file/ }));
+  fireEvent.change(screen.getByLabelText('Relative file path'), { target: { value: 'env/api.env' } });
+  await user.click(button('Create file'));
+  const field = screen.getByLabelText('key_value');
+  fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}' } });
+  expect(screen.getByText('Native')).toBeInTheDocument();
+  expect(screen.getByText('→ PASSWORD')).toBeInTheDocument();
+  await user.click(button('Link'));
+  expect(field).toHaveValue('PASSWORD=${TOKEN}');
+  fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN' } });
+  fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}' } });
+  expect(screen.getByText('Linked')).toBeInTheDocument();
+  fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}\nOTHER=${TOKEN}' } });
+  expect(screen.getByText('Review source')).toBeInTheDocument();
+  expect(screen.getByText('→ PASSWORD, OTHER')).toBeInTheDocument();
+  await user.click(button('Confirm source'));
+  await user.click(screen.getByRole('checkbox', { name: 'Use this file for Compose interpolation' }));
+  expect(screen.getByText(/Secret links require/)).toBeInTheDocument();
+  await user.click(button('Keep native'));
+  expect(screen.queryByText('Review source')).not.toBeInTheDocument();
+});
+
+it('records source-only edits and leaves placeholders unchanged through bulk review', async () => {
+  const saved = [{ ...config, content: '{"host":"${HOST}","port":"${PORT}"}' }];
+  const lookup = ['HOST', 'PORT'].map((name) => ({
+    id: name,
+    name,
+    binding: { name, kind: 'Variable', scope: 'Global', bindingId: name },
+  }));
+  const { user } = renderCitadel(<WebEditor saved={saved} lookup={lookup} />);
+  await user.click(button('app.json'));
+  await user.click(button('Link all (2)'));
+  expect(screen.getByLabelText('json')).toHaveValue(saved[0].content);
+  expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
+  expect(screen.queryByText('View diff')).not.toBeInTheDocument();
+  await user.click(screen.getByText('Referenced bindings (2)'));
+  await user.click(screen.getAllByRole('button', { name: 'Keep native' })[0]);
+  expect(screen.getByText('Native')).toBeInTheDocument();
+  expect(screen.getByText('Linked')).toBeInTheDocument();
+});
+
+it.each(['Environment', 'Config'])('keeps the approved %s source through undo, save and reopen', async (kind) => {
+  const managed = kind === 'Config';
+  const binding = {
+    name: 'TOKEN',
+    kind: managed ? 'Variable' : 'Secret',
+    bindingId: 'token',
+    scope: 'Stack',
+    ...(managed ? {} : { secretRef: 'opaque', destinations: ['PASS'] }),
+  };
+  const lookup = [{ id: 'token', name: 'TOKEN', binding }];
+  const content = 'PASS=${TOKEN}';
+  let saved: StackFileView[] = [
+    { path: managed ? 'app.json' : 'api.env', kind, project: false, content, bindings: [binding] },
+  ];
+  function Editor() {
+    const [files, setFiles] = useState(saved);
+    const save = () => {
+      saved = files.map(fileForSave);
+    };
+    return (
+      <>
+        <StackFiles
+          git={false}
+          managed={managed}
+          files={files}
+          lookup={lookup}
+          change={setFiles}
+          canWrite
+          canWriteEnv
+          canReveal
+        />
+        <button onClick={save}>Save</button>
+      </>
+    );
+  }
+  const { user, rerender } = renderCitadel(<Editor />);
+  const field = () => screen.getByLabelText(managed ? 'json' : 'key_value');
+  fireEvent.change(field(), { target: { value: content.slice(0, -1) } });
+  fireEvent.change(field(), { target: { value: content } });
+  await user.click(button('Save'));
+  rerender(<Editor key="reopened" />);
+  expect(screen.getByText('Linked')).toBeInTheDocument();
+  fireEvent.change(field(), { target: { value: 'PASS=' } });
+  await user.click(button('Save'));
+  expect(saved[0].bindings).toEqual([]);
+});
+
+it('uses the referenced Config kind for a targeted .env upload', async () => {
+  const { user, container } = renderCitadel(<WebEditor />);
+  fireEvent.change(screen.getByLabelText('yaml'), {
+    target: { value: 'services: {web: {configs: [app]}}\nconfigs: {app: {file: ./settings.env}}' },
+  });
+  await user.click(button('Upload'));
+  const file = new File(['test'], 'settings.env');
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode('test').buffer });
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file);
+  expect(await screen.findByText('Configuration')).toBeVisible();
+  expect(screen.queryByText(/Service web needs/)).toBeNull();
+});

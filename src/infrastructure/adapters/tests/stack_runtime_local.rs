@@ -1390,6 +1390,9 @@ impl Fixture {
         )
         .unwrap();
         StackApplySource {
+            config_volumes: Default::default(),
+            private_environment: false,
+            generated_env_path: None,
             files: vec![
                 StackSourceFile {
                     relative_path: "compose.yml".to_owned(),
@@ -1460,6 +1463,9 @@ async fn swarm_material_capture_preserves_mounts_fences_late_results_and_recover
     )
     .unwrap();
     let source = StackApplySource {
+        config_volumes: Default::default(),
+        private_environment: false,
+        generated_env_path: None,
         files: vec![
             StackSourceFile {
                 relative_path: "compose.yml".into(),

@@ -22,7 +22,12 @@ async fn deployment_preflight_fails_closed_when_an_edge_agent_does_not_recognize
     let client = AgentExecutionClient::Edge(session.clone());
     let cancellation = CancellationToken::new();
     let (result, ()) = tokio::join!(
-        client.verify_deployment_admission(Vec::new(), &cancellation),
+        client.verify_deployment_admission(
+            String::new(),
+            Default::default(),
+            Vec::new(),
+            &cancellation
+        ),
         async {
             let envelope = receiver.recv().await.unwrap();
             let Some(core_envelope::Body::Command(command)) = envelope.body else {

@@ -218,6 +218,10 @@ pub struct SwarmServiceSpec {
     pub arguments: Vec<String>,
     #[serde(default)]
     pub environment: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
+    #[serde(default, skip_serializing)]
+    pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub user: Option<String>,
@@ -258,6 +262,8 @@ impl SwarmServiceSpec {
     #[must_use]
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
+        copy.config_files = None;
+        copy.environment_import.clear();
         copy.update_behavior = UpdateBehavior::Disabled;
         copy.webhook = None;
         copy
@@ -440,7 +446,9 @@ impl SwarmServiceSpec {
     }
 
     pub fn to_storage_value(&self) -> Result<Value, SwarmServiceError> {
-        let value = serde_json::to_value(self).map_err(json_error)?;
+        let mut spec = self.clone();
+        spec.config_files = citadel_primitives::config_file::metadata(&self.config_files);
+        let value = serde_json::to_value(spec).map_err(json_error)?;
         Ok(pascalize(value))
     }
 
@@ -451,6 +459,7 @@ impl SwarmServiceSpec {
     #[must_use]
     pub fn desired_hash(&self) -> String {
         let mut value = self.clone();
+        value.config_files = citadel_primitives::config_file::metadata(&self.config_files);
         match &mut value.image {
             SwarmServiceImageInfo::External {
                 resolved_digest, ..

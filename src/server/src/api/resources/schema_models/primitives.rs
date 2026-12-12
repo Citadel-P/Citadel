@@ -174,3 +174,47 @@ impl utoipa::PartialSchema for JobCategorySchema {
             .into()
     }
 }
+
+schema_model! {
+    citadel_primitives::environment::EnvironmentImport =>
+    #[derive(utoipa::ToSchema)]
+    #[schema(rename_all = "camelCase")]
+    #[schema(as = EnvironmentImport)]
+    pub struct EnvironmentImportSchema {
+        pub name: String,
+        pub value: String,
+        pub secret: bool,
+        #[schema(required=false)]
+        pub override_inherited: bool,
+    }
+}
+
+schema_model! {
+    citadel_primitives::file_binding::FileBinding =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[schema(as = FileBinding)]
+    #[serde(rename_all="camelCase")]
+    pub struct FileBindingSchema {
+        pub name: String,
+        pub binding_id: uuid::Uuid,
+        pub scope: String,
+        pub kind: String,
+        pub secret_ref: Option<uuid::Uuid>,
+        #[schema(required=false)]
+        pub destinations: Vec<String>,
+    }
+}
+
+schema_model! {
+    citadel_primitives::config_file::ConfigFile =>
+    #[derive(utoipa::ToSchema)]
+    #[schema(as = ConfigFile)]
+    pub struct ConfigFileSchema {
+        pub path:String,
+        pub target:String,
+        #[schema(value_type=Option<Vec<FileBindingSchema>>)]
+        pub bindings:Option<Vec<citadel_primitives::file_binding::FileBinding>>,
+        pub revision:Option<uuid::Uuid>,
+        pub content:Option<String>,
+    }
+}

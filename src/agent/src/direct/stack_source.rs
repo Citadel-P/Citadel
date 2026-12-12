@@ -204,6 +204,9 @@ pub(super) fn prepare_admitted(
         permit,
         environment: Vec::new(),
         source: StackApplySource {
+            config_volumes: r.config_volumes.clone().into_iter().collect(),
+            private_environment: r.private_environment,
+            generated_env_path: r.environment_file_path.clone(),
             files: vec![],
             compose_paths: vec![],
             env_file_paths: vec![],
@@ -286,11 +289,6 @@ pub(super) fn prepare_admitted(
                 Status::resource_exhausted("Stack environment exceeds its byte budget")
             })?;
         p.environment.push(value.clone());
-    }
-    if let Some(path) = r.environment_file_path.as_deref().filter(|v| !v.is_empty()) {
-        let path = p.root.join(relative(path)?);
-        write(&path, p.environment.join("\n").as_bytes())?;
-        p.source.env_file_paths.push(path.display().to_string());
     }
     if !r.retained_swarm_secrets.is_empty() {
         let mut doc = json!({"services":{},"secrets":{}});

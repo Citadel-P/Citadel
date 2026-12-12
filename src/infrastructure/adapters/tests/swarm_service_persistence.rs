@@ -271,6 +271,160 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         1
     );
 
+    // A file-only edit must survive a narrow operation. Only full Apply
+    // receives the content and acknowledges its revision.
+    let mut desired = current.spec.clone();
+    desired.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+        bindings: None,
+        path: "app.conf".into(),
+        target: "/etc/app.conf".into(),
+        revision: None,
+        content: Some("new revision".into()),
+    }]);
+    let binding = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable','FILE_HOST','Global','example')")
+        .bind(binding).execute(&pool).await.unwrap();
+    let mut shadow = desired.clone();
+    let file = &mut shadow.config_files.as_mut().unwrap()[0];
+    file.content = Some("host=${FILE_HOST}".into());
+    file.bindings = Some(vec![citadel_primitives::file_binding::FileBinding {
+        name: "FILE_HOST".into(),
+        binding_id: binding,
+        scope: "Global".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    }]);
+    shadow.environment.push("FILE_HOST".into());
+    shadow.environment_import = vec![citadel_primitives::environment::EnvironmentImport {
+        name: "FILE_HOST".into(),
+        value: "override".into(),
+        secret: false,
+        override_inherited: true,
+    }];
+    let create = CreateSwarmService {
+        name: format!("shadow-{suffix}"),
+        platform_id,
+        description: None,
+        spec: shadow.clone(),
+        tag_ids: vec![],
+        duplicate_source: None,
+    };
+    assert!(matches!(
+        store.create(actor, true, &create).await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
+    assert!(matches!(
+        store
+            .update(
+                actor,
+                true,
+                created.id,
+                &UpdateSwarmService {
+                    spec: shadow,
+                    row_version: current.row_version
+                }
+            )
+            .await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
+    let edited = store
+        .update(
+            actor,
+            true,
+            created.id,
+            &UpdateSwarmService {
+                spec: desired,
+                row_version: current.row_version,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(edited.has_pending_desired_changes);
+    for kind in [
+        ServiceOperationKind::Scale,
+        ServiceOperationKind::ForceUpdate,
+        ServiceOperationKind::Apply,
+    ] {
+        let claim = store
+            .claim_operation(
+                actor,
+                true,
+                citadel_swarm_services::ServiceOperationRequest {
+                    id: created.id,
+                    kind,
+                    replicas: (kind == ServiceOperationKind::Scale).then_some(3),
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap();
+        let full = kind == ServiceOperationKind::Apply;
+        assert_eq!(
+            claim.spec.config_files.as_ref().unwrap()[0]
+                .content
+                .as_deref(),
+            full.then_some("new revision")
+        );
+        store.mark_attempted(&claim).await.unwrap();
+        store
+            .complete_operation(actor, &claim, &completed)
+            .await
+            .unwrap();
+        let observed = store.get_authorized(actor, true, created.id).await.unwrap();
+        if kind == ServiceOperationKind::Scale {
+            let mut version = observed.row_version;
+            for replicas in [3, 1] {
+                let mut spec = current.spec.clone();
+                spec.replicas = Some(replicas);
+                spec.config_files = Some(vec![]);
+                let saved = store
+                    .update(
+                        actor,
+                        true,
+                        created.id,
+                        &UpdateSwarmService {
+                            spec,
+                            row_version: version,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(saved.has_pending_desired_changes, replicas != 3);
+                version = saved.row_version;
+            }
+            let mut next = observed.spec.clone();
+            next.config_files.as_mut().unwrap()[0].revision = None;
+            store
+                .update(
+                    actor,
+                    true,
+                    created.id,
+                    &UpdateSwarmService {
+                        spec: next,
+                        row_version: version,
+                    },
+                )
+                .await
+                .unwrap();
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM workloadconfigfiles WHERE swarmserviceid=$1",
+            )
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(count, 1);
+        }
+        assert_eq!(observed.has_pending_desired_changes, !full);
+        assert_eq!(
+            observed.spec.config_files.as_ref().unwrap()[0]
+                .content
+                .as_deref(),
+            Some("new revision")
+        );
+    }
+
     // Invalid persisted values fail at the repository boundary, before an API view exists.
     sqlx::query("UPDATE swarmservices SET operationstate='InvalidState' WHERE id=$1")
         .bind(created.id)
@@ -321,6 +475,8 @@ fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
         replicas: Some(replicas),
         command: Vec::new(),
         arguments: Vec::new(),
+        config_files: None,
+        environment_import: Vec::new(),
         environment: Vec::new(),
         labels: BTreeMap::new(),
         user: None,

@@ -6,6 +6,8 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeploymentConfig {
+    pub files_pending: bool,
+    pub row_version: i64,
     pub id: Uuid,
     pub name: String,
     pub platform_id: Uuid,
@@ -16,6 +18,8 @@ pub struct DeploymentConfig {
 impl From<&crate::Deployment> for DeploymentConfig {
     fn from(value: &crate::Deployment) -> Self {
         Self {
+            files_pending: value.files_pending,
+            row_version: value.row_version,
             id: value.id,
             name: value.name.clone(),
             platform_id: value.platform_id,

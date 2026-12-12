@@ -54,6 +54,9 @@ fi
         );
         for git in [false, true] {
             let mut source = StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![StackSourceFile {
                     relative_path: "compose.yml".into(),
                     content: b"services:\n  app:\n    image: fixture\n".to_vec(),

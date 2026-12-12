@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod compose;
+pub mod environment;
+mod file_bindings;
+pub mod files;
 mod model;
 mod service;
 mod updates;

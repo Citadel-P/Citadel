@@ -13,7 +13,7 @@ import { UtilityItems, type ISubMenuItem } from './menu-items';
 import { isSidebarRouteActive } from './sidebar-routes';
 import { useAvailableUpdate } from '../update-notice';
 
-const updateDotClassName = 'size-1.5 shrink-0 rounded-full bg-primary';
+const updateDotClassName = 'size-1.5 shrink-0 rounded-full bg-sidebar-foreground';
 
 export function SidebarUtilities() {
   const { pathname } = useLocation();
@@ -43,7 +43,7 @@ export function SidebarUtilities() {
   if (!menus.length) return null;
 
   return (
-    <SidebarGroup className="shrink-0 border-t border-sidebar-border px-4 py-2" aria-label="Utilities">
+    <SidebarGroup className="shrink-0 border-t border-sidebar-border px-3 py-2" aria-label="Utilities">
       <SidebarMenu>
         {menus.map((menu) => {
           const active = menu.children.some((item) => isSidebarRouteActive(pathname, item.route));
@@ -53,8 +53,8 @@ export function SidebarUtilities() {
             <SidebarMenuItem key={menu.label}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton aria-label={menuLabel} tooltip={menuLabel} isActive={active} className="relative">
-                    <span data-sidebar-icon className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
+                  <SidebarMenuButton aria-label={menuLabel} tooltip={menuLabel} isActive={active}>
+                    <span data-sidebar-icon className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.75">
                       {menu.icon}
                     </span>
                     <span data-sidebar-label className="flex-1 truncate">
@@ -70,7 +70,10 @@ export function SidebarUtilities() {
                       />
                     )}
                     <ChevronRight
-                      className="size-3.5 text-muted-foreground group-data-[collapsible=icon]:hidden"
+                      className={cn(
+                        'size-3.5 text-muted-foreground group-data-[collapsible=icon]:hidden',
+                        isMobile && '-rotate-90',
+                      )}
                       aria-hidden="true"
                     />
                   </SidebarMenuButton>

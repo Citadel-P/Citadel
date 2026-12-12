@@ -101,7 +101,10 @@ impl PostgresStackRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let id = Uuid::now_v7();
-            create_in_transaction(&mut tx, actor, administrator, id, input).await?;
+            let mut input = input.clone();
+            self.save_files(&mut tx, actor, administrator, id, None, &mut input.spec)
+                .await?;
+            create_in_transaction(&mut tx, actor, administrator, id, &input).await?;
             tx.commit().await.map_err(storage)?;
             get_authorized(&self.pool, actor, administrator, id).await
         })
@@ -201,6 +204,24 @@ impl PostgresStackRepository {
                 .unwrap_or_else(|| old_description.clone());
             let old_spec_value: Value = row.try_get("release_spec").map_err(storage)?;
             let old_spec = StackSpec::from_storage_value(old_spec_value)?;
+            let mut next = spec.clone();
+            self.save_files(
+                &mut tx,
+                actor,
+                administrator,
+                id,
+                old_spec.common().file_set_id,
+                &mut next,
+            )
+            .await?;
+            let spec = &next;
+            if spec.common().file_set_id.is_some()
+                && (old_platform != new_platform || spec.has_host_commands())
+            {
+                return Err(StackError::Validation(
+                    "Remove attachments before moving the Stack or adding deploy hooks.".into(),
+                ));
+            }
             let old_drift =
                 StackDriftPolicy::from_storage_value(row.try_get("driftpolicy").map_err(storage)?)?;
             let new_drift = input
@@ -221,7 +242,7 @@ impl PostgresStackRepository {
                     .bind(Uuid::now_v7()).bind(release_id).bind(snapshot.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
             }
             if old_platform != new_platform {
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,mixedfiles=false WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
@@ -250,6 +271,11 @@ impl PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;
+            if let Some(old) = old_spec.common().file_set_id
+                && Some(old) != spec.common().file_set_id
+            {
+                super::files::discard_draft(&mut tx, id, old).await?;
+            }
             sqlx::query("UPDATE stacks SET name=$2,description=$3,driftpolicy=$4,rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(next_name).bind(&next_description).bind(new_drift.to_storage_value()?)
                 .execute(&mut *tx).await.map_err(database_error)?;

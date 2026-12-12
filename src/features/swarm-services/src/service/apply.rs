@@ -151,44 +151,50 @@ impl SwarmServiceService {
                 format!("{} operation prepared.", kind.as_str()),
             ))
             .await;
-        let _ = sender
-            .send(SwarmServiceProgressItem::info(
-                id,
-                Some(claim.operation_id),
-                "Bindings",
-                "Resolving Service variables and secrets...",
-            ))
-            .await;
-        let (runtime_environment, redaction_values, binding_message) =
-            match self.resolve_environment(&claim).await {
-                Ok(value) => value,
-                Err(error) => {
-                    let message = error.to_string();
-                    let persisted = self
-                        .store
-                        .fail_operation(actor_id, &claim, &message, false)
-                        .await;
-                    self.report_operation_observation(&claim, kind.as_str(), &message, true)
-                        .await;
-                    let _ = sender
-                        .send(SwarmServiceProgressItem::failed(
-                            id,
-                            Some(claim.operation_id),
-                            message,
-                        ))
-                        .await;
-                    persisted?;
-                    return Err(error);
-                }
-            };
-        let _ = sender
-            .send(SwarmServiceProgressItem::info(
-                id,
-                Some(claim.operation_id),
-                "Bindings",
-                binding_message,
-            ))
-            .await;
+        let mut runtime_claim = claim.clone();
+        let mut redaction_values = Vec::new();
+        if kind == ServiceOperationKind::Apply {
+            let _ = sender
+                .send(SwarmServiceProgressItem::info(
+                    id,
+                    Some(claim.operation_id),
+                    "Bindings",
+                    "Resolving Service variables and secrets...",
+                ))
+                .await;
+            let (runtime_environment, secrets, binding_message) =
+                match self.resolve_environment(&mut runtime_claim).await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = error.to_string();
+                        let persisted = self
+                            .store
+                            .fail_operation(actor_id, &claim, &message, false)
+                            .await;
+                        self.report_operation_observation(&claim, kind.as_str(), &message, true)
+                            .await;
+                        let _ = sender
+                            .send(SwarmServiceProgressItem::failed(
+                                id,
+                                Some(claim.operation_id),
+                                message,
+                            ))
+                            .await;
+                        persisted?;
+                        return Err(error);
+                    }
+                };
+            let _ = sender
+                .send(SwarmServiceProgressItem::info(
+                    id,
+                    Some(claim.operation_id),
+                    "Bindings",
+                    binding_message,
+                ))
+                .await;
+            runtime_claim.spec.environment = runtime_environment;
+            redaction_values = secrets;
+        }
         if let Err(error) = self.store.mark_attempted(&claim).await {
             let _ = sender
                 .send(SwarmServiceProgressItem::failed(
@@ -199,8 +205,6 @@ impl SwarmServiceService {
                 .await;
             return Err(error);
         }
-        let mut runtime_claim = claim.clone();
-        runtime_claim.spec.environment = runtime_environment;
         let cancellation = self.shutdown.child_token();
         let future = match (kind, replicas) {
             (ServiceOperationKind::Apply, _) => self.runtime.apply(&runtime_claim, &cancellation),

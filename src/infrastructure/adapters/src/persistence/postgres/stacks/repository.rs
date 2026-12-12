@@ -4,15 +4,36 @@ use citadel_primitives::AuthorizedResource;
 #[derive(Clone)]
 pub struct PostgresStackRepository {
     pub(super) pool: PgPool,
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
 }
 
 impl PostgresStackRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protector: None,
+        }
+    }
+    #[must_use]
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        request: citadel_stacks::files::FileRequest,
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::files::StackFile>, StackError>> {
+        Box::pin(self.read_files(actor, administrator, id, request))
+    }
     fn can_read_platform(
         &self,
         actor: ActorId,

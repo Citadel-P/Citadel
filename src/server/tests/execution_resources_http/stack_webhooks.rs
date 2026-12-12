@@ -15,6 +15,7 @@ impl StackBindingResolverPort for Bindings {
         &'a self,
         _id: Uuid,
         _names: &'a [String],
+        _: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<citadel_stacks::ResolvedStackBindings, StackError>> {
         Box::pin(async { Ok(Default::default()) })
     }

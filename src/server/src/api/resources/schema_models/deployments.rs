@@ -217,5 +217,11 @@ schema_model! {
         pub command: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub environment_variables: Option<Vec<String>>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
+        #[schema(value_type = Option<Vec<crate::api::resources::schema_models::primitives::ConfigFileSchema>>)]
+        pub config_files:Option<Vec<citadel_primitives::config_file::ConfigFile>>,
+        #[serde(default,skip_serializing_if="Vec::is_empty")]
+        #[schema(value_type = Vec<crate::api::resources::schema_models::primitives::EnvironmentImportSchema>, write_only, required=false)]
+        pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
     }
 }

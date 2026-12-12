@@ -91,6 +91,11 @@ impl AgentDeploymentService for MutationFixture {
         assert_eq!(request.name, "web");
         let spec = request.spec.as_ref().expect("Deployment spec");
         assert_eq!(spec.env_vars, ["TOKEN=resolved"]);
+        assert_eq!(spec.config_targets.len(), 2);
+        assert_eq!(
+            spec.config_targets["/etc/app.conf"],
+            spec.config_targets["/etc/second.conf"]
+        );
         assert_eq!(
             spec.labels.get("owner").map(String::as_str),
             Some("citadel")
@@ -581,6 +586,9 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
             &Default::default(),
             &stack_claim(),
             &StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![StackSourceFile {
                     relative_path: "compose.yml".to_owned(),
                     content: b"services:\n  web:\n    image: nginx\n".to_vec(),
@@ -818,6 +826,7 @@ fn network_input() -> CreateRuntimeNetwork {
 }
 
 fn deployment_command() -> RuntimeDeploymentCommand {
+    let revision = uuid::Uuid::now_v7();
     RuntimeDeploymentCommand {
         no_new_privileges: false,
         private_cgroup_namespace: false,
@@ -840,6 +849,18 @@ fn deployment_command() -> RuntimeDeploymentCommand {
             volumes: None,
             networks: None,
             command: None,
+            config_files: Some(
+                ["app.conf", "second.conf"]
+                    .map(|path| citadel_primitives::config_file::ConfigFile {
+                        path: path.into(),
+                        target: format!("/etc/{path}"),
+                        revision: Some(revision),
+                        bindings: None,
+                        content: Some("test".into()),
+                    })
+                    .into(),
+            ),
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         environment_variables: vec!["TOKEN=resolved".to_owned()],

@@ -4702,6 +4702,43 @@
         ],
         "type": "object"
       },
+      "ConfigFile": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FileBinding"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "target"
+        ],
+        "type": "object"
+      },
       "ContainerActionOutcomeView": {
         "properties": {
           "operationId": {
@@ -6882,6 +6919,9 @@
               "null"
             ]
           },
+          "filesPending": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -6893,11 +6933,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "rowVersion": {
+            "format": "int64",
+            "type": "integer"
+          },
           "spec": {
             "$ref": "#/components/schemas/DeploymentSpec"
           }
         },
         "required": [
+          "filesPending",
+          "rowVersion",
           "id",
           "name",
           "platformId",
@@ -7084,6 +7130,22 @@
               "array",
               "null"
             ]
+          },
+          "configFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "environmentImport": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentImport",
+              "writeOnly": true
+            },
+            "type": "array"
           },
           "environmentVariables": {
             "items": {
@@ -7371,6 +7433,10 @@
           "probeHealth": {
             "$ref": "#/components/schemas/WorkloadHealth"
           },
+          "rowVersion": {
+            "format": "int64",
+            "type": "integer"
+          },
           "spec": {
             "$ref": "#/components/schemas/DeploymentSpec"
           },
@@ -7385,6 +7451,7 @@
           }
         },
         "required": [
+          "rowVersion",
           "probeHealth",
           "id",
           "name",
@@ -8004,6 +8071,28 @@
         ],
         "type": "object"
       },
+      "EnvironmentImport": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "overrideInherited": {
+            "type": "boolean"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "secret"
+        ],
+        "type": "object"
+      },
       "ExposedPortsView": {
         "properties": {
           "ports": {
@@ -8178,6 +8267,43 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "FileBinding": {
+        "properties": {
+          "bindingId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "destinations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "secretRef": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "bindingId",
+          "scope",
+          "kind"
+        ],
         "type": "object"
       },
       "GitChangedPath": {
@@ -12324,6 +12450,13 @@
             "format": "uuid",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "rowVersion": {
+            "format": "int64",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -20757,6 +20890,9 @@
           "canRead": {
             "type": "boolean"
           },
+          "canRevealPrivateEnvFiles": {
+            "type": "boolean"
+          },
           "canViewLogs": {
             "type": "boolean"
           },
@@ -20767,6 +20903,9 @@
             "type": "boolean"
           },
           "canWrite": {
+            "type": "boolean"
+          },
+          "canWriteFiles": {
             "type": "boolean"
           }
         },
@@ -20781,6 +20920,8 @@
           "canPull",
           "canApply",
           "canViewResourceBindings",
+          "canWriteFiles",
+          "canRevealPrivateEnvFiles",
           "canViewReleases"
         ],
         "type": "object"
@@ -20834,6 +20975,9 @@
           "driftPolicy": {
             "$ref": "#/components/schemas/StackDriftPolicy"
           },
+          "filesPending": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -20872,7 +21016,8 @@
           "spec",
           "stackUpdateState",
           "driftPolicy",
-          "rowVersion"
+          "rowVersion",
+          "filesPending"
         ],
         "type": "object"
       },
@@ -21184,6 +21329,47 @@
         "required": [
           "draft",
           "warnings"
+        ],
+        "type": "object"
+      },
+      "StackFileView": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FileBinding"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "project": {
+            "type": "boolean"
+          },
+          "revision": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "kind",
+          "project"
         ],
         "type": "object"
       },
@@ -21704,6 +21890,23 @@
           "envFilePath": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "fileSetId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/StackFileView",
+              "writeOnly": true
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -24244,6 +24447,15 @@
             },
             "type": "array"
           },
+          "configFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "configs": {
             "items": {
               "$ref": "#/components/schemas/SwarmServiceConfigReference"
@@ -24253,6 +24465,13 @@
           "environment": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "environmentImport": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentImport",
+              "writeOnly": true
             },
             "type": "array"
           },
@@ -24402,6 +24621,15 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "configFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "configs": {
             "items": {
@@ -63039,6 +63267,136 @@
           }
         ],
         "summary": "Build a Stack duplicate draft",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/stacks/{stackId}/files": {
+      "get": {
+        "operationId": "getStackFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stackId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StackFileView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Authorized files"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "List attached Stack files or open a current revision",
         "tags": [
           "Stacks"
         ],

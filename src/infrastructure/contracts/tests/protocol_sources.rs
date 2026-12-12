@@ -16,6 +16,9 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Deployment Apply adds private cgroup selection (6) and Stack Apply adds optional rule details (7).
     // Configured network IDs use repeated field 23. Missing IDs provide no ownership evidence.
     // WorkloadObservation retires the unused host-deviation labels and reserves field 10.
+    // Managed files add Deployment admission fields 2–3, target-to-volume map 10,
+    // and Stack Apply fields 27–28. Swarm update fields 9–10 select Scale or
+    // Force Update without sending a pending task spec.
     let sources = [
         (
             "script_service.proto",
@@ -45,12 +48,12 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "80ad3642959d5368919eb9e3b1bec57c4b8298895921b4ca342746ff854da691",
+            "c9adede2774b249980b619328edaf24343b45557203d42efd378716e254943c4",
         ),
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "1965b9fb745643898959d62fe4d6f83aa59301338b570bf934e37f05df75ce2e",
+            "c7e2a3465671d9b97a70fab962f48ed0a6ec36b001c172f001dc0d6814021254",
         ),
         (
             "image_service.proto",
@@ -70,7 +73,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "swarm_service.proto",
             include_str!("../proto/swarm_service.proto"),
-            "6870e08c2d801e5948d59b3bbfd3b4113d3599134f24a5501a83829c87c26717",
+            "dd9c64ed464b50cda2cb56a9130a27f92339e3a181b0f7aaa4822c4e771082a8",
         ),
     ];
     for (name, source, expected) in sources {

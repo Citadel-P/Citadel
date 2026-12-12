@@ -1,3 +1,4 @@
+import { refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,6 +19,8 @@ export const useStackGroup = (stackId: string) => {
         return;
       }
       const previous = queryClient.getQueryData<ResourceResponse<'getStack'>>(['getStack', { stackId }])?.data;
+      if (previous && stack.rowVersion < previous.rowVersion) return;
+      refreshWorkloadConfig(queryClient, ['getStackConfig', { stackId }], stack.rowVersion, previous?.rowVersion);
       const activityInfo = stack.latestActivityView?.info;
       const info = Array.isArray(activityInfo) ? { ...activityInfo[1], $type: activityInfo[0] } : activityInfo;
       const filter = { queryKey: ['getStack', { stackId }], exact: true };

@@ -133,10 +133,26 @@ impl SwarmServiceService {
 
     pub(super) async fn resolve_environment(
         &self,
-        claim: &ServiceOperationClaim,
+        claim: &mut ServiceOperationClaim,
     ) -> Result<(Vec<String>, Vec<String>, String), SwarmServiceError> {
         let referenced = referenced_binding_names(&claim.spec.environment)?;
-        let resolved = self.bindings.resolve(claim.id, &referenced).await?;
+        let links = citadel_primitives::config_file::links(&claim.spec.config_files)
+            .map_err(SwarmServiceError::Validation)?;
+        let resolved = self.bindings.resolve(claim.id, &referenced, &links).await?;
+        if !links.is_empty() {
+            let variables = resolved
+                .entries
+                .iter()
+                .filter(|e| !e.secret)
+                .map(|e| (e.name.to_ascii_lowercase(), e.value.as_str()))
+                .collect();
+            citadel_primitives::config_file::render(
+                claim.id,
+                &mut claim.spec.config_files,
+                &variables,
+            )
+            .map_err(SwarmServiceError::Validation)?;
+        }
         let selected = resolved
             .entries
             .iter()

@@ -72,6 +72,8 @@ pub(crate) fn stack_request(
         } else {
             ProtoStackOrchestrationMode::DockerCompose as i32
         },
+        config_volumes: source.config_volumes.clone().into_iter().collect(),
+        private_environment: source.private_environment,
         source_files: source
             .files
             .iter()
@@ -121,6 +123,12 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
         image_id: command.image_id.clone(),
         name: command.name.clone(),
         spec: Some(ProtoDeploymentSpec {
+            config_targets: spec
+                .config_files
+                .iter()
+                .flatten()
+                .filter_map(|f| Some((f.target.clone(), f.volume(command.deployment_id)?)))
+                .collect(),
             image_id: command.image_id.clone(),
             life_cycle_spec,
             resource_spec,

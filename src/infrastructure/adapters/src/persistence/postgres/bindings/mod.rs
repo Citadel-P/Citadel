@@ -20,3 +20,5 @@ pub use repository::PostgresBindingRepository;
 pub mod secret_resolver;
 
 pub(crate) mod access;
+pub(crate) mod files;
+pub(crate) mod import;

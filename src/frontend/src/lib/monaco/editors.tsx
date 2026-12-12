@@ -166,6 +166,8 @@ function useThemeEditor() {
 }
 
 export interface MonacoEditorProps {
+  modelPath?: string;
+  onModel?: (model: monaco.editor.ITextModel) => void;
   value: string | undefined;
   onValueChange?: (value: string) => void;
   language?: SupportedLanguage;
@@ -180,6 +182,8 @@ export interface MonacoEditorProps {
   diagnostics?: MonacoDiagnostic[];
   completionItems?: string[];
   completionItemDetail?: string;
+  variableDetail?: (name: string, line: number, hover?: boolean) => string;
+  onEditor?: (editor: monaco.editor.IStandaloneCodeEditor) => void;
   completionMode?: CompletionMode;
   configureMonaco?: (monaco: Monaco) => void;
   fillHeight?: boolean;
@@ -190,6 +194,8 @@ export const MonacoEditor = ({
   onValueChange,
   language = 'yaml',
   filename,
+  modelPath,
+  onModel,
   readOnly,
   minHeight,
   className,
@@ -200,6 +206,8 @@ export const MonacoEditor = ({
   diagnostics,
   completionItems,
   completionItemDetail,
+  variableDetail,
+  onEditor,
   completionMode = 'line',
   configureMonaco,
   fillHeight = false,
@@ -288,7 +296,8 @@ export const MonacoEditor = ({
         const variableStartIndex = beforeCursor.lastIndexOf('${');
 
         if (completionMode === 'variable') {
-          if (variableStartIndex < 0) return { suggestions: [] };
+          if (variableStartIndex < 0 || (variableDetail && beforeCursor[variableStartIndex - 1] === '$'))
+            return { suggestions: [] };
 
           const typed = beforeCursor.slice(variableStartIndex + 2);
           if (typed.includes('}') || /\s/.test(typed)) return { suggestions: [] };
@@ -304,9 +313,9 @@ export const MonacoEditor = ({
             suggestions: completionItems.map((item) => ({
               label: item,
               kind: monaco.languages.CompletionItemKind.Variable,
-              insertText: item,
+              insertText: variableDetail && lineContent[position.column - 1] !== '}' ? item + '}' : item,
               range,
-              detail: completionItemDetail,
+              detail: variableDetail?.(item, position.lineNumber) ?? completionItemDetail,
             })),
           };
         }
@@ -331,17 +340,46 @@ export const MonacoEditor = ({
       },
     });
 
-    return () => disposable.dispose();
-  }, [completionItemDetail, completionItems, completionMode, editorInstance, language]);
+    const hover =
+      variableDetail &&
+      monaco.languages.registerHoverProvider(language, {
+        provideHover(target, position) {
+          if (target !== model) return;
+          const word = target.getWordAtPosition(position);
+          if (!word) return;
+          const line = target.getLineContent(position.lineNumber);
+          if (
+            line.slice(0, word.startColumn - 1).endsWith('$${') ||
+            !line.slice(0, word.startColumn - 1).endsWith('${') ||
+            line[word.endColumn - 1] !== '}'
+          )
+            return;
+          return { contents: [{ value: variableDetail(word.word, position.lineNumber, true) }] };
+        },
+      });
+    return () => {
+      disposable.dispose();
+      hover?.dispose();
+    };
+  }, [completionItemDetail, completionItems, completionMode, editorInstance, language, variableDetail]);
 
-  const handleMount: OnMount = useCallback((editor) => {
-    lastEditorValueRef.current = editor.getValue();
-    setEditorInstance(editor);
-  }, []);
+  const handleMount: OnMount = useCallback(
+    (editor) => {
+      lastEditorValueRef.current = editor.getValue();
+      const model = editor.getModel();
+      if (model) onModel?.(model);
+      onEditor?.(editor);
+      setEditorInstance(editor);
+    },
+    [onModel, onEditor],
+  );
 
   useEffect(() => {
     if (!editorInstance) return;
     if (value === lastEditorValueRef.current) return;
+    // A retained model owns the active draft. React may still be rendering
+    // an earlier keystroke when Monaco has already accepted the next one.
+    if (modelPath && editorInstance.hasTextFocus() && !readOnly) return;
     if (value === editorInstance.getValue()) {
       lastEditorValueRef.current = value;
       return;
@@ -373,7 +411,7 @@ export const MonacoEditor = ({
     editorInstance.setScrollLeft(scrollLeft);
 
     lastEditorValueRef.current = value;
-  }, [editorInstance, value]);
+  }, [editorInstance, modelPath, readOnly, value]);
 
   const editorPath = useMemo(() => {
     if (!filename) return undefined;
@@ -437,9 +475,10 @@ export const MonacoEditor = ({
 
         <Editor
           language={language}
-          value={value}
+          {...(modelPath ? { defaultValue: value } : { value })}
           theme={currentTheme}
-          path={editorPath}
+          path={modelPath ?? editorPath}
+          keepCurrentModel={!!modelPath}
           height="100%"
           width="100%"
           beforeMount={handleBeforeMount}

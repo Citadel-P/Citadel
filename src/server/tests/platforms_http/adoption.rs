@@ -177,6 +177,32 @@ async fn exercise_adoption(external: bool) {
     input.as_object_mut().unwrap().remove("platformId");
     input["previewFingerprint"] = draft["previewFingerprint"].clone();
     input["importSensitiveEnvironmentAsSecrets"] = json!(true);
+    for (field, entries) in [
+        (
+            "configFiles",
+            json!([{"path":"app.conf","target":"/etc/app.conf","content":"test"}]),
+        ),
+        (
+            "environmentImport",
+            json!([{"name":"SITE","value":"demo","secret":false}]),
+        ),
+    ] {
+        let mut invalid = input.clone();
+        invalid["spec"][field] = entries;
+        assert_eq!(
+            send_json(
+                &f,
+                Method::POST,
+                &adopt_url,
+                f.administrator.clone(),
+                invalid
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
     let mut stale = input.clone();
     stale["previewFingerprint"] = json!("0".repeat(64));
     assert_eq!(
@@ -293,7 +319,7 @@ async fn exercise_adoption(external: bool) {
     assert_eq!(activity["ContainerName"], "/nginx");
     assert!(!activity.to_string().contains("keep-me-private"));
     // HTTP and realtime must expose the same enriched public representation,
-    // including capabilities and camelCase activity, without persistence metadata.
+    // including the version needed to safely edit the adopted Deployment.
     let http_read_started = Utc::now().timestamp_millis();
     let response = send(
         &f,
@@ -307,7 +333,8 @@ async fn exercise_adoption(external: bool) {
         .as_i64()
         .expect("HTTP health evaluation timestamp");
     assert!((http_read_started..=Utc::now().timestamp_millis()).contains(&http_evaluated_at));
-    assert!(http.get("rowVersion").is_none());
+    assert_eq!(adopted["rowVersion"], 0);
+    assert_eq!(http["rowVersion"], adopted["rowVersion"]);
     assert!(http.get("effectivePermission").is_none());
     assert_eq!(http["capabilities"]["canWrite"], true);
     assert_eq!(http["latestActivityView"]["info"]["containerId"], container);

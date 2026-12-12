@@ -1,7 +1,9 @@
+import { Fragment } from 'react';
 import { ISubMenuItem, MenuItems } from './menu-items';
 import { Link, useLocation } from 'react-router';
 import { useAppContext } from '@/lib/context/app-context';
-import clsx from 'clsx';
+import { statusIndicatorClass } from '@/components/custom/status-tone';
+import { cn } from '@/lib/utils';
 import {
   SidebarGroup,
   SidebarGroupContent,
@@ -22,22 +24,30 @@ export const SidebarMenu = () => {
   return (
     <>
       {MenuItems.map((menu) => (
-        <SidebarGroup key={menu.group} className={clsx('py-0.5', !sidebarMinimized && 'not-first:pt-3')}>
-          {menu.group && <SidebarGroupLabel>{menu.group}</SidebarGroupLabel>}
-          <SidebarGroupContent>
-            <SidebarMenuList>
-              {menu.items.map((item) => (
-                <SidebarMenuItem key={item.route ?? item.label}>
-                  <SidebarRow
-                    item={{ ...item, active: isSidebarRouteActive(pathname, item.route) }}
-                    minimized={!!sidebarMinimized}
-                    badgeCount={item.route === '/alerts' ? unresolvedAlertCount : undefined}
-                  />
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenuList>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <Fragment key={menu.group}>
+          {/* Let section gaps shrink before the menu needs to scroll. */}
+          {menu.group && (
+            <div aria-hidden="true" className="flex basis-3 items-center justify-center">
+              {sidebarMinimized && <span className="h-px w-5 bg-sidebar-border" />}
+            </div>
+          )}
+          <SidebarGroup className="shrink-0 px-1 py-0">
+            {menu.group && <SidebarGroupLabel className="h-5 items-end px-3 pb-1">{menu.group}</SidebarGroupLabel>}
+            <SidebarGroupContent>
+              <SidebarMenuList>
+                {menu.items.map((item) => (
+                  <SidebarMenuItem key={item.route ?? item.label}>
+                    <SidebarRow
+                      item={{ ...item, active: isSidebarRouteActive(pathname, item.route) }}
+                      minimized={sidebarMinimized}
+                      badgeCount={item.route === '/alerts' ? unresolvedAlertCount : undefined}
+                    />
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenuList>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </Fragment>
       ))}
     </>
   );
@@ -45,20 +55,34 @@ export const SidebarMenu = () => {
 
 function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minimized: boolean; badgeCount?: number }) {
   const hasBadge = !!badgeCount;
+  const description = hasBadge ? `${badgeCount} unresolved` : undefined;
   const badgeLabel = badgeCount && badgeCount > 99 ? '99+' : badgeCount?.toString();
   const icon = (
-    <span data-sidebar-icon className="relative flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
+    <span data-sidebar-icon className="relative flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.75">
       {item.icon}
       {hasBadge && minimized && (
-        <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-background" />
+        <span
+          className={cn(
+            'absolute -right-1 -top-1 size-2 rounded-full ring-2 ring-sidebar',
+            statusIndicatorClass.danger,
+          )}
+        />
       )}
     </span>
   );
 
   return (
     <>
-      <SidebarMenuButton asChild tooltip={item.label} isActive={item.active} className={clsx(hasBadge && 'pr-10')}>
-        <Link to={item.route ?? '/'} aria-label={item.label} aria-current={item.active ? 'page' : undefined}>
+      <SidebarMenuButton
+        asChild
+        tooltip={description ? `${item.label} · ${description}` : item.label}
+        isActive={item.active}
+        className={hasBadge && !minimized ? 'pr-12' : undefined}>
+        <Link
+          to={item.route ?? '/'}
+          aria-label={item.label}
+          aria-description={description}
+          aria-current={item.active ? 'page' : undefined}>
           {icon}
           <span data-sidebar-label className="truncate">
             {item.label}
@@ -66,7 +90,11 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
         </Link>
       </SidebarMenuButton>
       {hasBadge && !minimized && (
-        <SidebarMenuBadge className="bg-transparent font-medium">{badgeLabel}</SidebarMenuBadge>
+        <SidebarMenuBadge
+          aria-hidden="true"
+          className="bg-status-danger-subtle text-2xs font-medium text-status-danger-foreground">
+          {badgeLabel}
+        </SidebarMenuBadge>
       )}
     </>
   );

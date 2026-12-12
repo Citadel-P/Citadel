@@ -213,7 +213,7 @@ function FieldShell({
           card &&
             '-mx-(--surface-padding) -mt-(--surface-padding) mb-1.5 rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
         )}>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {!hideLabel && (
               <label
@@ -232,11 +232,11 @@ function FieldShell({
           {!card && descriptionNode}
         </div>
         {requiredLicense && <LicenseFeatureIndicator edition={requiredLicense} className="mt-0.5" />}
+        {edited && <span className="mt-0.5 shrink-0 text-3xs text-primary">Edited</span>}
       </div>
       {card && descriptionNode}
 
       <div className="relative">
-        {edited && <span className="absolute top-0 right-1 text-3xs text-primary bg-background px-1">Edited</span>}
         <FormFieldAccessibilityContext.Provider
           value={{
             label,
@@ -871,9 +871,9 @@ const FormNavigationLink = ({
     aria-label={`${item.label}${item.error ? ', Needs attention' : item.dirty ? ', Edited' : ''}`}
     aria-current={active ? 'location' : undefined}
     className={cn(
-      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-muted-foreground transition-colors duration-100 after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:after:transition-none',
+      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-sidebar-foreground/80 transition-colors duration-100 *:relative before:pointer-events-none before:absolute before:inset-y-0.5 before:left-0 before:right-2 before:rounded-md before:transition-colors hover:text-sidebar-foreground hover:before:bg-sidebar-accent after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:before:transition-none motion-reduce:after:transition-none',
       nested ? 'pl-5' : 'pl-2',
-      active && 'font-medium text-foreground after:bg-primary',
+      active && 'font-medium text-sidebar-foreground after:bg-sidebar-foreground',
     )}
     onClick={(event) => {
       event.preventDefault();
@@ -977,6 +977,8 @@ export function FormShell<T>({
   draftKey: unscopedDraftKey,
   draftVersion: schemaVersion,
   onReset,
+  pendingChanges = false,
+  normalizeUpdate,
   saveLabel = 'Save',
   saveDisabled = false,
   confirmSave,
@@ -994,6 +996,9 @@ export function FormShell<T>({
   draftKey?: string;
   draftVersion?: string | number;
   onReset?: () => void;
+  pendingChanges?: boolean;
+  /** Remove reverted edits before updating form state or persisting a browser draft. */
+  normalizeUpdate?: (update: Partial<T>) => Partial<T>;
   saveLabel?: string;
   saveDisabled?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
@@ -1006,6 +1011,7 @@ export function FormShell<T>({
   const [optimisticOriginal, setOptimisticOriginal] = useState<T | null>(null);
 
   const [draftInfo, setDraftInfo] = useState<DraftInfo>({ hasDraft: false });
+  const [draftFailed, setDraftFailed] = useState(false);
   const [draftLoadedBanner, setDraftLoadedBanner] = useState(false);
 
   const sections = Object.keys(schema);
@@ -1112,7 +1118,7 @@ export function FormShell<T>({
     return () => cancelAnimationFrame(frame);
   }, [navigationTargetKey]);
 
-  const hasChanges = useMemo(() => !areValuesEqual(effectiveOriginal, merged), [effectiveOriginal, merged]);
+  const hasChanges = pendingChanges || !areValuesEqual(effectiveOriginal, merged);
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
   const canSave = hasChanges;
 
@@ -1136,6 +1142,11 @@ export function FormShell<T>({
     previousOriginalRef.current = original;
   }, [original, optimisticOriginal]);
 
+  const restoreDraft = React.useEffectEvent((stored: Partial<T>) => {
+    const restored = safeDraft(stored);
+    return normalizeUpdate ? normalizeUpdate(restored) : restored;
+  });
+
   /* ------------------------- Load draft on first mount ------------------------- */
   useEffect(() => {
     if (lastDraftKey.current !== draftKey) {
@@ -1145,13 +1156,14 @@ export function FormShell<T>({
       setPreviewOpen(false);
       setDraftInfo({ hasDraft: false });
       setDraftLoadedBanner(false);
+      setDraftFailed(false);
       lastDraftKey.current = draftKey;
     }
     if (!draftKey) return;
     const stored = loadDraft<Partial<T>>(draftKey, draftVersion);
     if (!stored || !stored.update) return;
 
-    const restored = safeDraft(stored.update);
+    const restored = restoreDraft(stored.update);
     if (!Object.keys(restored).length) {
       clearDraft(draftKey);
       return;
@@ -1176,7 +1188,8 @@ export function FormShell<T>({
 
       const current = update ?? {};
       const resolved = typeof partialOrUpdater === 'function' ? partialOrUpdater(current) : partialOrUpdater;
-      const next = deepMerge<Partial<T>>(current, resolved);
+      const patch = deepMerge<Partial<T>>(current, resolved);
+      const next = normalizeUpdate ? normalizeUpdate(patch) : patch;
 
       setUpdate(next);
 
@@ -1184,16 +1197,19 @@ export function FormShell<T>({
         const safeUpdate = safeDraft(next);
         if (!Object.keys(safeUpdate).length) {
           clearDraft(draftKey);
+          setDraftFailed(false);
           setDraftInfo({ hasDraft: false });
+          setDraftLoadedBanner(false);
           return;
         }
         const savedAt = persistDraft<Partial<T>>(draftKey, draftVersion, safeUpdate);
+        setDraftFailed(!savedAt);
         if (savedAt) {
           setDraftInfo({ hasDraft: true, savedAt });
         }
       }
     },
-    [disabled, update, setUpdate, draftKey, draftVersion, safeDraft],
+    [disabled, update, setUpdate, draftKey, draftVersion, safeDraft, normalizeUpdate],
   );
 
   const fieldHandlers = useMemo(
@@ -1217,6 +1233,7 @@ export function FormShell<T>({
       setUpdate({});
     }
     setOptimisticOriginal(null);
+    setDraftFailed(false);
     setTouched({});
     if (draftKey && typeof window !== 'undefined') {
       clearDraft(draftKey);
@@ -1272,6 +1289,7 @@ export function FormShell<T>({
 
       const savedValue = merged as T;
       await onSave(savedValue);
+      setDraftFailed(false);
       setOptimisticOriginal(savedValue);
       setUpdate({});
       setTouched({});
@@ -1302,6 +1320,11 @@ export function FormShell<T>({
     <div
       ref={formRef}
       className={cn('flex min-w-0 flex-col', groupedSections ? 'w-full gap-(--section-gap)' : 'gap-6 xl:grow')}>
+      {draftFailed && (
+        <p role="alert" className="text-sm text-status-warning-foreground">
+          This browser could not store your latest changes. Save before reloading.
+        </p>
+      )}
       {/* Draft banner (if we restored a draft) */}
       {draftLoadedBanner && (
         <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-3">

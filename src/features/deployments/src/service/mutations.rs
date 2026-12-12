@@ -45,12 +45,27 @@ impl DeploymentService {
         administrator: bool,
         id: Uuid,
         platform_id: Option<Uuid>,
+        expected_version: Option<i64>,
         spec: Option<Value>,
     ) -> Result<AuthorizedResource<crate::Deployment>, DeploymentError> {
         let current = self
             .store
             .get_authorized(actor_id, administrator, id)
             .await?;
+        if expected_version.is_none()
+            && spec.as_ref().is_some_and(|patch| {
+                patch.get("configFiles").is_some() || patch.get("environmentImport").is_some()
+            })
+        {
+            return Err(DeploymentError::Validation(
+                "Provide the Deployment rowVersion when editing files or importing environment values.".into(),
+            ));
+        }
+        if expected_version.is_some_and(|version| version != current.row_version) {
+            return Err(DeploymentError::Conflict(
+                "The Deployment changed. Reload and review your changes before saving.".into(),
+            ));
+        }
         if platform_id.is_some_and(|platform_id| platform_id != current.platform_id) {
             return Err(DeploymentError::Validation(
                 "A Deployment cannot be moved to another Platform.".to_owned(),
@@ -184,7 +199,13 @@ pub(super) fn merge_spec(
         DeploymentError::Storage(format!("failed to serialize Deployment spec: {error}"))
     })?;
     merge_json(&mut merged, &patch);
+    let importing = merged.get("environmentImport").is_some();
     serde_json::from_value(merged).map_err(|error| {
+        if importing {
+            return DeploymentError::Validation(
+                "Invalid Deployment specification. Check the environment import.".into(),
+            );
+        }
         DeploymentError::Validation(format!("Deployment spec patch is invalid: {error}"))
     })
 }
