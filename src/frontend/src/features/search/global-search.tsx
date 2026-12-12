@@ -102,7 +102,7 @@ export function GlobalSearch() {
         <span className="sr-only min-w-0 flex-1 truncate text-left text-foreground/70 sm:not-sr-only">
           Search resources...
         </span>
-        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded bg-background/70 px-1.5 font-mono text-3xs font-medium text-muted-foreground lg:inline-flex">
+        <kbd className="pointer-events-none ml-auto hidden h-5 shrink-0 items-center gap-1 rounded bg-background/70 px-1.5 font-mono text-3xs font-medium text-foreground/70 lg:inline-flex">
           <span>{isMac ? '⌘' : 'Ctrl'}</span>
           <span>K</span>
         </kbd>

@@ -297,14 +297,12 @@ async fn agent_command_defaults_match_local_and_invalidate_shared_samples() {
     runtime
         .stop(Request::new(ContainerIds {
             ids: vec!["c0".into()],
-            ..Default::default()
         }))
         .await
         .unwrap();
     runtime
         .restart(Request::new(ContainerIds {
             ids: vec!["c0".into()],
-            ..Default::default()
         }))
         .await
         .unwrap();
@@ -466,7 +464,6 @@ async fn agent_mutations_share_daemon_permits_and_do_not_block_health() {
             runtime
                 .start(Request::new(ContainerIds {
                     ids: vec!["c0".into()],
-                    ..Default::default()
                 }))
                 .await
         }
@@ -503,7 +500,6 @@ async fn command_contexts_share_capacity_without_sharing_cancellation() {
             replacement
                 .start(Request::new(ContainerIds {
                     ids: vec!["c0".into()],
-                    ..Default::default()
                 }))
                 .await
         }

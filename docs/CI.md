@@ -39,8 +39,12 @@ all workspace targets, and database tests use the unit-test feature resolution.
 
 Disposable GitHub-hosted runners reclaim unused SDK space; self-hosted runners do
 not. Shared database fixtures require unique Docker service IDs and bootstrap-token
-hashes. Platform HTTP uses child databases; Resource Copy HTTP uses a separate fresh
-execution database to avoid unrelated partial inventory rows.
+hashes. The database regression script creates an empty PostgreSQL template
+for Platform HTTP. The suite applies migrations once to that template, clones
+it for each test, then checks the migration journal and seeds only the clone.
+The disposable container owns the template. Direct test runs continue to
+migrate each child database independently. Resource Copy HTTP uses a separate
+fresh execution database to avoid unrelated partial inventory rows.
 
 Agent compatibility executables are compiled in `Dockerfile.agent`'s pinned `rust-source`
 stage, then run inside the tested Agent image. Host-built binaries can require a

@@ -119,8 +119,10 @@ mod tests {
 
     #[test]
     fn pinning_and_independent_ceilings_follow_only_inherited_settings() {
-        let mut base = WorkloadPolicy::default();
-        base.max_nano_cpus = Some(2_000_000_000);
+        let mut base = WorkloadPolicy {
+            max_nano_cpus: Some(2_000_000_000),
+            ..Default::default()
+        };
         let pinned = WorkloadOverrides {
             protections: [(Protection::Privileged, RuleOverride::On)].into(),
             memory: Some(CeilingOverride::On { maximum: 4 << 30 }),

@@ -72,8 +72,10 @@ run_cargo test --locked --workspace --test agent_mutations "$direct_drift" -- --
 run_cargo test --locked -p citadel-adapters --lib clean_service_check_preserves_sibling_evidence_and_rejects_delayed_full_check -- --ignored
 run_cargo test --locked -p citadel-adapters --lib platforms::security::scan_tests:: -- --ignored --test-threads=1
 run_cargo test --locked --workspace --test stack_persistence --test platform_inventory_persistence -- --ignored --test-threads=1
-# Platform HTTP fixtures provision and migrate an isolated database per test.
-bash .github/scripts/run-ci-check.sh database-platforms-http 900 \
+# The HTTP suite migrates this empty database once and clones it before seeding
+# each fixture. The template is owned by this disposable PostgreSQL container.
+docker exec "$container" createdb -h 127.0.0.1 -U citadel_test citadel_platform_template
+CITADEL_PLATFORM_HTTP_USE_TEMPLATE=1 bash .github/scripts/run-ci-check.sh database-platforms-http 900 \
   cargo test --locked --workspace --test platforms_http -- --ignored --test-threads=1
 run_cargo test --locked --workspace --test edge_transport -- --ignored --test-threads=1
 run_cargo test --locked --workspace --test backup_source_discovery -- --ignored --test-threads=1

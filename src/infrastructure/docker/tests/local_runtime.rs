@@ -890,12 +890,99 @@ async fn init_steps_are_rejected_before_full_or_scoped_apply() {
     }
 }
 
+fn compose_config_fixture() -> Fixture {
+    Fixture::new(
+        r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
+    )
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
+async fn compose_namespace_override_survives_sibling_interpolation() {
+    use citadel_platforms::security::{PolicyMode, Protection, RuleOverride, WorkloadOverrides};
+
+    let fixture = compose_config_fixture();
+    let mut source = stack_source();
+    source.files[0].content = b"services:\n  web:\n    image: example\n    network_mode: host\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n  db:\n    image: example\n    pull_policy: ${PULL_POLICY}\n    cgroup: private\n    security_opt: [no-new-privileges:true]\n".to_vec();
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.admission.policy.mode = PolicyMode::Enforced;
+    let env = ["PULL_POLICY=always".into()];
+    let cancel = CancellationToken::new();
+    let denied = runtime
+        .apply(&source, &env, None, &cancel, None)
+        .await
+        .unwrap();
+    assert_eq!(denied.status, StackReleaseStatus::Failed);
+    assert!(
+        denied
+            .messages
+            .iter()
+            .any(|message| message.service.as_deref() == Some("web")
+                && message.policy_rule == Some(citadel_stacks::StackPolicyRule::NetworkMode))
+    );
+    assert!(!fixture.0.join("mutation").exists());
+
+    runtime.admission.policy = WorkloadOverrides {
+        protections: [(Protection::HostNamespaces, RuleOverride::Off)].into(),
+        ..Default::default()
+    }
+    .resolve(&runtime.admission.policy)
+    .unwrap();
+    let allowed = runtime
+        .apply(&source, &env, None, &cancel, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        allowed.status,
+        StackReleaseStatus::Healthy,
+        "{:?}",
+        allowed.messages
+    );
+    assert!(fixture.0.join("mutation").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
+async fn compose_storage_override_keeps_engine_mounts_blocked() {
+    use citadel_platforms::security::{Protection, RuleOverride, WorkloadOverrides};
+
+    let fixture = compose_config_fixture();
+    let mut source = stack_source();
+    source.files[0].content =
+        b"services:\n  web:\n    image: example\n    volumes: [\"/run:/data:${MODE}\"]\n".to_vec();
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.admission.storage.use_host_binds = true;
+    runtime.admission.policy = WorkloadOverrides {
+        protections: [(Protection::HostStorage, RuleOverride::Off)].into(),
+        ..Default::default()
+    }
+    .resolve(&runtime.admission.policy)
+    .unwrap();
+    for mode in ["ro", "rw"] {
+        let error = runtime
+            .apply(
+                &source,
+                &[format!("MODE={mode}")],
+                None,
+                &CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("web grants engine control through volumes"),
+            "{error}"
+        );
+        assert!(!fixture.0.join("mutation").exists());
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires Docker Compose CLI; renders configuration without contacting a daemon"]
 async fn compose_preflight_checks_interpolated_profile_service_in_an_override() {
-    let fixture = Fixture::new(
-        r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
-    );
+    let fixture = compose_config_fixture();
     let mut source = stack_source();
     source.files[0].content =
         b"services:\n  web:\n    image: example\n    profiles: [manual]\n    depends_on: [dependency]\n  dependency:\n    image: example\n    volumes: [/run:/data:ro]\n".to_vec();

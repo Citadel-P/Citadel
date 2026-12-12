@@ -497,10 +497,10 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE.into(),
                 ));
             }
-            if policy.mode == PolicyMode::Enforced {
-                if let Some((field, message)) = violations.into_iter().next() {
-                    return Err(DeploymentError::FieldValidation { field, message });
-                }
+            if policy.mode == PolicyMode::Enforced
+                && let Some((field, message)) = violations.into_iter().next()
+            {
+                return Err(DeploymentError::FieldValidation { field, message });
             }
             Ok(messages)
         })

@@ -10,7 +10,7 @@ import {
 } from '../../support/docker';
 import { expect, test } from '../../support/test';
 
-test('stack logs survive runtime tab changes and reconnect after a network interruption', async ({
+test('stack logs survive runtime view changes and reconnect after a network interruption', async ({
   context,
   page,
   request,
@@ -26,9 +26,10 @@ test('stack logs survive runtime tab changes and reconnect after a network inter
     await page.goto(`/stacks/edit/${fixture.stackId}`);
     await page.getByRole('tab', { name: 'Services' }).click();
 
-    const logsTab = page.getByRole('tab', { name: 'Logs', exact: true });
-    const inspectTab = page.getByRole('tab', { name: 'Inspect', exact: true });
-    const terminalTab = page.getByRole('tab', { name: 'Terminal', exact: true });
+    const selectView = async (name: 'Logs' | 'Inspect' | 'Terminal') => {
+      await page.getByRole('combobox', { name: 'Stack view' }).click();
+      await page.getByRole('option', { name, exact: true }).click();
+    };
     const initialLog = page.getByText('citadel-e2e-release-one', { exact: false }).first();
     await expect(initialLog).toBeVisible();
 
@@ -37,20 +38,20 @@ test('stack logs survive runtime tab changes and reconnect after a network inter
         response.url().includes(`/api/v1/stacks/${fixture!.stackId}/containers/`) &&
         response.url().endsWith('/inspect'),
     );
-    await inspectTab.click();
+    await selectView('Inspect');
     expect((await inspectResponse).status()).toBe(200);
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
-    await logsTab.click();
+    await selectView('Logs');
     await expect(initialLog).toBeVisible();
 
-    await terminalTab.click();
+    await selectView('Terminal');
     const shellSelector = page
       .getByRole('combobox')
       .filter({ hasText: 'bash' });
     await shellSelector.click();
     await page.getByRole('option', { name: 'sh', exact: true }).click();
-    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible();
 
     const terminalMarker = `terminal-${Date.now()}`;
@@ -60,7 +61,7 @@ test('stack logs survive runtime tab changes and reconnect after a network inter
     await expect(page.locator('.xterm-rows')).toContainText(terminalMarker);
     await page.getByRole('button', { name: 'Disconnect' }).click();
 
-    await logsTab.click();
+    await selectView('Logs');
     await expect(initialLog).toBeVisible();
 
     await context.setOffline(true);

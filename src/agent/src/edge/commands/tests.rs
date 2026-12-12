@@ -839,7 +839,6 @@ async fn swarm_volume_browsing_runs_packaged_rust_helper_and_cleans_up() {
             EdgeCommandKind::ContainerStart,
             ContainerIds {
                 ids: vec![id.clone()],
-                ..Default::default()
             }
             .encode_to_vec(),
         ),

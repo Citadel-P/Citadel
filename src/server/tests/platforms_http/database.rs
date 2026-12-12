@@ -1,4 +1,6 @@
+use citadel_database::MigrationRunner;
 use sqlx::{Connection, PgConnection};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 /// Administrator list and realtime reads see every row, including other tests'
@@ -13,12 +15,28 @@ impl TestDatabase {
     pub(super) async fn create(admin_url: String) -> Self {
         let name = format!("citadel_platform_http_{}", Uuid::now_v7().simple());
         let mut url = url::Url::parse(&admin_url).unwrap();
+        let template = if std::env::var("CITADEL_PLATFORM_HTTP_USE_TEMPLATE").as_deref() == Ok("1")
+        {
+            // Only the disposable CI cluster owns a dedicated, unseeded template.
+            static MIGRATED: OnceCell<()> = OnceCell::const_new();
+            url.set_path("citadel_platform_template");
+            MIGRATED
+                .get_or_init(|| async {
+                    MigrationRunner::migrate(url.as_str()).await.unwrap();
+                })
+                .await;
+            " TEMPLATE citadel_platform_template"
+        } else {
+            ""
+        };
         url.set_path(&name);
         let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
-            .execute(&mut admin)
-            .await
-            .expect("CITADEL_PLATFORM_DATABASE_URL must allow CREATE DATABASE");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE {name}{template}"
+        )))
+        .execute(&mut admin)
+        .await
+        .expect("CITADEL_PLATFORM_DATABASE_URL must allow CREATE DATABASE");
         Self {
             admin_url,
             name,
