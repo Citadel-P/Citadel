@@ -145,14 +145,16 @@ vi.mock('@/features/tags/components', () => ({
 vi.mock('@/lib/monaco', () => ({
   MonacoToArrayEditor: ({
     helperText,
+    completionMode,
     validateItem,
   }: {
     helperText?: string;
+    completionMode?: string;
     validateItem?: (value: string) => string | null;
   }) => (
     <div>
       <textarea aria-label={helperText ?? 'Editor'} />
-      {helperText === '# LOG_LEVEL=${LOG_LEVEL}' && (
+      {completionMode === 'environment' && (
         <span data-testid="environment-diagnostic">{validateItem?.('LOG_LEVEL=${LOG_LEVELs}')}</span>
       )}
     </div>

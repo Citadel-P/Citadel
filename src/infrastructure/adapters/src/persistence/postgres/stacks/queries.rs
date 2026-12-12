@@ -9,9 +9,21 @@ macro_rules! stack_projection {
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        (s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
-       (s.lastappliedspec IS NOT NULL AND
-         (r.spec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId}'::text[]) <>
-         (s.lastappliedspec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId}'::text[])) AS spec_pending,
+       r.spec->>'ProjectName' desired_project,
+       CASE WHEN s.lastappliedspec IS NOT NULL THEN COALESCE(s.lastappliedspec->>'ProjectName', (
+           SELECT min(n.namespace) FROM stackswarmnamespacereservations n
+           WHERE n.stackid=s.id AND n.platformid=r.platformid AND n.applyingreleaseid IS NULL
+           HAVING count(*)=1
+       )) END applied_project,
+       -- Compare the selected builds, not provenance refreshed by a service-only Apply.
+       (s.lastappliedspec IS NOT NULL AND (
+         (r.spec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId,ProjectName,BuildImageBindings}'::text[]) <>
+         (s.lastappliedspec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId,ProjectName,BuildImageBindings}'::text[])
+         OR ARRAY(SELECT ARRAY[b->>'ServiceName',b->>'BuildProjectId']
+                  FROM jsonb_array_elements(r.spec->'BuildImageBindings') b ORDER BY 1)
+         <> ARRAY(SELECT ARRAY[b->>'ServiceName',b->>'BuildProjectId']
+                  FROM jsonb_array_elements(s.lastappliedspec->'BuildImageBindings') b ORDER BY 1)
+       )) AS spec_pending,
        EXISTS(SELECT 1 FROM resourcecopies c WHERE c.destinationid=s.id AND c.status='Succeeded') has_copied_storage,
        r.platformid,r.status release_status,r.version,"#,
     $release_fields,

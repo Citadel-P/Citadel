@@ -124,38 +124,38 @@ export const formatActivityTitle = ({ eventType, status }: { eventType: string; 
   formatActivityEvent(status === 'Failure' ? eventType.replace(/Completed$/, 'Failed') : eventType);
 
 const environmentNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const environmentReferencePattern = /\$\{([^}]+)\}/g;
+// Both workload runtimes match bare keys ignoring case, but substitute
+// ${NAME} using the exact binding name. Keep markers and highlights in sync.
+export function createEnvironmentParser(names: string[], resourceLabel: string, lookupReady: boolean) {
+  const byName = new Map(names.map((name) => [name.toLowerCase(), name]));
+  const known = new Set(names);
 
-export const createEnvironmentVariableValidator = (configurationNames: Iterable<string>, resourceLabel: string) => {
-  const knownNames = new Set(configurationNames);
-
-  return (line: string): string | null => {
+  return (line: string) => {
     const separator = line.indexOf('=');
     const key = (separator < 0 ? line : line.slice(0, separator)).trim();
-
+    const references: { name: string; startColumn: number; length: number }[] = [];
     if (!environmentNamePattern.test(key)) {
-      return `${key || 'Environment key'} is not a valid environment key.`;
+      return { key, references, error: 'Enter a valid environment key.' };
     }
-
     if (separator < 0) {
-      return knownNames.has(key) ? null : `${key} is not defined in ${resourceLabel} or global variables.`;
-    }
-
-    const value = line.slice(separator + 1);
-    for (const match of value.matchAll(environmentReferencePattern)) {
-      const name = match[1]?.trim() ?? '';
-      if (!environmentNamePattern.test(name)) {
-        return `${match[0]} is not a supported variable reference.`;
+      references.push({
+        name: byName.get(key.toLowerCase()) ?? key,
+        startColumn: line.indexOf(key) + 1,
+        length: key.length,
+      });
+    } else {
+      for (const match of line.matchAll(/\$\{([^}]*)(?:\}|$)/g)) {
+        if (!match[0].endsWith('}') || !environmentNamePattern.test(match[1])) {
+          return { key, references, error: 'Use `${NAME}` for a binding reference.' };
+        }
+        references.push({ name: match[1], startColumn: match.index + 1, length: match[0].length });
       }
-
-      if (!knownNames.has(name)) {
-        return `${name} is not defined in ${resourceLabel} or global variables.`;
-      }
     }
-
-    return null;
+    const missing = lookupReady && references.find(({ name }) => !known.has(name));
+    const error = missing ? `${missing.name} is not defined in ${resourceLabel} or global variables.` : null;
+    return { key, references, error };
   };
-};
+}
 
 export const serializeData = (data: unknown, format: 'json' | 'yaml' = 'yaml') => {
   try {

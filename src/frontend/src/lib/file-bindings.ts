@@ -1,4 +1,5 @@
 import type { FileBinding, LookupResourceInfo } from '@/api/generated/api.types';
+import type { editor as Monaco } from 'monaco-editor';
 import type { MonacoDiagnostic } from '@/lib/monaco';
 import { DiagnosticSeverity } from '@/lib/monaco/diagnostics';
 
@@ -80,7 +81,37 @@ export function fileReferences(text: string, environment: boolean) {
   return { rows: [...groups.values()], assignments };
 }
 
-export function bindingLabel(binding: FileBinding) {
+export const bindingEditorClass =
+  'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
+
+export type BindingHighlight = {
+  lineNumber: number;
+  startColumn: number;
+  endColumn: number;
+  binding?: Pick<FileBinding, 'kind' | 'scope'>;
+};
+
+export function highlightBindings(
+  editor: Monaco.IStandaloneCodeEditor,
+  references: BindingHighlight[],
+  automatic: boolean,
+) {
+  if (!references.length) return;
+  const highlights = editor.createDecorationsCollection(
+    references.map(({ lineNumber, startColumn, endColumn, binding }) => ({
+      range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
+      options: {
+        inlineClassName: !binding ? 'file-env' : binding.kind === 'Secret' ? 'file-secret' : 'file-variable',
+        hoverMessage: !automatic
+          ? undefined
+          : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
+      },
+    })),
+  );
+  return () => highlights.clear();
+}
+
+export function bindingLabel(binding: Pick<FileBinding, 'kind' | 'scope'>) {
   return binding.scope === 'Global' ? `Global ${binding.kind.toLowerCase()}` : binding.kind;
 }
 

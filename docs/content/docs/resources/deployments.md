@@ -165,16 +165,20 @@ Config files cannot link secrets. A full redeploy uses current variable values a
 
 Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.
 
-## Container Variables
+## Environment
 
-Use **Container Variables** to inject environment variables into the container. Choose **Import .env** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments) in one save.
+Enter one variable per line. Use a literal like `LOG_LEVEL=info` for non-sensitive values. Store passwords and tokens in **Bindings** and reference them by name.
+
+**Variable references** shows each referenced variable or secret. Select a line number to jump to its use. If a name is marked **Missing**, correct the reference or define the binding before deploying.
+
+Choose **Import .env** to [stage scoped bindings](/guides/variables-and-secrets#import-environment-assignments) from a file or pasted assignments.
 
 In **Review import**, keep `LOG_LEVEL` as a **Variable** and mark `DB_PASSWORD` as a **Secret**. Here `API_HOST` already exists. Leave it on **Skip** to keep using the inherited value.
 
 ![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import.png)
 ![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import-dark.png)
 
-Select **Stage 2 keys**, then save the Deployment to create the bindings.
+Select **Stage 2 keys**. The editor shows the names and keeps the imported values hidden. Save the Deployment to create the bindings, then redeploy to use them.
 
 You can either expose a matching binding by name:
 
@@ -287,7 +291,7 @@ Use **Deploy** for the first apply of a created deployment.
 
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
 
-After you save a change that needs a new container, **Redeploy** pulses briefly and stays highlighted until you apply or revert the change. An available image update also highlights **Redeploy**.
+After you save a change that needs a new container, **Redeploy** pulses until you apply or revert the change. An available image update also highlights **Redeploy**.
 
 Runtime actions:
 

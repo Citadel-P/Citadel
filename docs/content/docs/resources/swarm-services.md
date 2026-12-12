@@ -52,10 +52,14 @@ as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
-For a deployed Service, **Apply** pulses briefly when you save pending changes. It stays highlighted while the saved configuration differs from the last applied configuration or an image update is available.
+For a deployed Service, **Apply** pulses while the saved configuration differs from the last applied configuration. An available image update also highlights **Apply**.
 
-The Environment editor supports Citadel variables and environment-delivered
-secrets. Use `KEY` to inject a binding with the same name, or
+Under **Environment**, enter one assignment per line. Use a literal like
+`LOG_LEVEL=info` for non-sensitive values. **Variable references** lists the
+variables and secrets used by the tasks. Select a line number to jump to a
+reference.
+
+Use `KEY` to inject a binding with the same name, or
 `KEY=${OTHER_KEY}` to map another binding. Unknown references are marked in the
 editor and Apply rejects them before contacting Docker. Only referenced
 bindings are injected into the Service tasks. The Apply progress sheet reports

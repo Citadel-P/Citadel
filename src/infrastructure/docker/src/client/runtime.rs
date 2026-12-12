@@ -294,6 +294,14 @@ pub fn normalize_docker_error(error: DockerError) -> RuntimeCapabilityError {
     normalize_error_ref(&error)
 }
 
+pub(super) fn daemon_message(body: &str) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
+    value["message"]
+        .as_str()
+        .filter(|message| !message.trim().is_empty())
+        .map(str::to_owned)
+}
+
 fn normalize_error_ref(error: &DockerError) -> RuntimeCapabilityError {
     let (kind, retryable) = match error {
         DockerError::Shared(shared) => return normalize_error_ref(shared),
@@ -340,10 +348,9 @@ fn normalize_error_ref(error: &DockerError) -> RuntimeCapabilityError {
     };
     let message = match error {
         DockerError::Transport(error) if error.is_timeout() => "Docker request timed out".into(),
-        DockerError::Api { message, .. } => serde_json::from_str::<serde_json::Value>(message)
-            .ok()
-            .and_then(|v| v["message"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| "Docker rejected the operation".into()),
+        DockerError::Api { message, .. } => {
+            daemon_message(message).unwrap_or_else(|| "Docker rejected the operation".into())
+        }
         other => other.to_string(),
     };
     RuntimeCapabilityError::new(kind, message, retryable)

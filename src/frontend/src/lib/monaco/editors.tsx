@@ -44,7 +44,7 @@ export type MonacoDiagnostic = {
   endColumn?: number;
 };
 
-type CompletionMode = 'line' | 'variable';
+type CompletionMode = 'line' | 'variable' | 'environment';
 
 let prettierLoader: Promise<{
   formatWithCursor: (source: string, options: any) => Promise<{ formatted: string; cursorOffset: number }>;
@@ -285,7 +285,7 @@ export const MonacoEditor = ({
 
     const modelUri = model.uri.toString();
     const disposable = monaco.languages.registerCompletionItemProvider(language, {
-      triggerCharacters: completionMode === 'variable' ? ['$', '{', '_'] : ['/', '.', '-', '_'],
+      triggerCharacters: completionMode !== 'line' ? ['$', '{', '_'] : ['/', '.', '-', '_'],
       provideCompletionItems: (targetModel, position) => {
         if (targetModel.uri.toString() !== modelUri) return { suggestions: [] };
 
@@ -293,7 +293,9 @@ export const MonacoEditor = ({
         const beforeCursor = lineContent.slice(0, position.column - 1);
         const variableStartIndex = beforeCursor.lastIndexOf('${');
 
-        if (completionMode === 'variable') {
+        const environment = completionMode === 'environment';
+        if (environment && beforeCursor.includes('=') && variableStartIndex < 0) return { suggestions: [] };
+        if (completionMode === 'variable' || (environment && variableStartIndex >= 0)) {
           if (variableStartIndex < 0 || (variableDetail && beforeCursor[variableStartIndex - 1] === '$'))
             return { suggestions: [] };
 
@@ -311,7 +313,8 @@ export const MonacoEditor = ({
             suggestions: completionItems.map((item) => ({
               label: item,
               kind: monaco.languages.CompletionItemKind.Variable,
-              insertText: variableDetail && lineContent[position.column - 1] !== '}' ? item + '}' : item,
+              insertText:
+                (environment || variableDetail) && lineContent[position.column - 1] !== '}' ? item + '}' : item,
               range,
               detail: variableDetail?.(item, position.lineNumber) ?? completionItemDetail,
             })),
@@ -490,7 +493,11 @@ export const MonacoEditor = ({
   );
 };
 
-export interface MonacoToArrayEditorProps {
+export interface MonacoToArrayEditorProps extends Pick<
+  MonacoEditorProps,
+  'readOnly' | 'completionMode' | 'minHeight' | 'className' | 'options'
+> {
+  renderFooter?: (text: string, editor?: monaco.editor.IStandaloneCodeEditor) => React.ReactNode;
   value?: string[];
   language: SupportedLanguage;
   helperText?: string;
@@ -514,7 +521,10 @@ export const MonacoToArrayEditor = ({
   completionItems,
   completionItemDetail,
   onChange,
+  renderFooter,
+  ...editorProps
 }: MonacoToArrayEditorProps) => {
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor>();
   const cleanHelper = helperText?.trim();
 
   const generateDisplayContent = useCallback(
@@ -618,19 +628,24 @@ export const MonacoToArrayEditor = ({
   }, [value, cleanHelper, generateDisplayContent]);
 
   return (
-    <MonacoEditor
-      language={language}
-      value={raw}
-      diagnostics={diagnostics}
-      completionItems={completionItems}
-      completionItemDetail={completionItemDetail}
-      onValueChange={(text) => {
-        const currentText = text || '';
-        rawRef.current = currentText;
-        setRaw(currentText);
-        onChange(textToArray(currentText));
-      }}
-    />
+    <>
+      <MonacoEditor
+        {...editorProps}
+        onEditor={renderFooter ? setEditor : undefined}
+        language={language}
+        value={raw}
+        diagnostics={diagnostics}
+        completionItems={completionItems}
+        completionItemDetail={completionItemDetail}
+        onValueChange={(text) => {
+          const currentText = text || '';
+          rawRef.current = currentText;
+          setRaw(currentText);
+          onChange(textToArray(currentText));
+        }}
+      />
+      {renderFooter?.(raw, editor)}
+    </>
   );
 };
 

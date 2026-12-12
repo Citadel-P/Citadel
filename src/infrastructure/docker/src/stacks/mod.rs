@@ -561,13 +561,6 @@ impl LocalStackApply {
                     StackApplyEventType::CommandCompleted => m.policy_rule.is_some(),
                     _ => false,
                 });
-                if !submitted && result.status != StackReleaseStatus::Healthy
-                    && !result.messages.iter().any(|m| m.event_type == StackApplyEventType::CommandCompleted)
-                {
-                    return Err(StackError::Validation(
-                        "Docker could not apply the Stack. Check the Compose document and attached environment files.".into(),
-                    ));
-                }
                 for item in &mut result.messages {
                     item.message = item.policy_rule.as_ref()
                         .and_then(citadel_stacks::StackPolicyRule::remedy);
@@ -575,6 +568,13 @@ impl LocalStackApply {
                     if item.event_type == StackApplyEventType::PolicyFinding && let Some(progress) = visible_progress {
                         progress.send(item.clone()).await;
                     }
+                }
+                if !submitted && result.status != StackReleaseStatus::Healthy
+                    && !result.messages.iter().any(|m| m.event_type == StackApplyEventType::CommandCompleted)
+                {
+                    return Err(StackError::Validation(
+                        "Docker could not apply the Stack. Check the Compose document and attached environment files.".into(),
+                    ));
                 }
                 rollout.report(&mut result, visible_progress).await;
                 Ok(result)

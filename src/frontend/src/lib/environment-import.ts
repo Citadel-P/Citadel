@@ -81,13 +81,28 @@ export function importMappings(existing: string[], entries: EnvironmentImport[])
   ];
 }
 
+export type PendingImport = { entries: EnvironmentImport[]; mappings: string[] };
+
+// Only manual edits belong to the browser draft. Keep displaced mappings there
+// so clearing an import restores them, even after editing other lines.
+export function editImport(previous: string[], pending: PendingImport, mappings: string[]) {
+  const lines = new Set(mappings);
+  const entries = pending.entries.filter(({ name }) => lines.has(name));
+  const names = new Set(entries.map(({ name }) => name.toLowerCase()));
+  const manual = mappings.filter((line) => !names.has(line.toLowerCase()));
+  previous.forEach((line, index) => {
+    if (names.has(line.split('=')[0].trim().toLowerCase())) manual.splice(index, 0, line);
+  });
+  return { manual, pending: entries.length ? { entries, mappings } : null };
+}
+
 // The form draft store persists to browser storage. Keep import values local.
 export function usePendingImport(scope: string) {
   const [previousScope, setPreviousScope] = useState(scope);
-  const [pending, setPending] = useState<EnvironmentImport[]>([]);
+  const [pending, setPending] = useState<PendingImport | null>(null);
   if (previousScope !== scope) {
     setPreviousScope(scope);
-    setPending([]);
+    setPending(null);
   }
   return [pending, setPending] as const;
 }

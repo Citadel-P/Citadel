@@ -1,8 +1,27 @@
+import { useState } from 'react';
+import { usePendingImport } from '@/lib/environment-import';
+import { WorkloadEnvironment } from './workload-environment';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { renderCitadel } from '@/test/render-citadel';
 import { EnvironmentImportDialog } from './environment-import';
 
 vi.mock('@/lib/monaco', () => ({
+  MonacoToArrayEditor: ({
+    value = [],
+    onChange,
+    renderFooter,
+    readOnly,
+  }: import('@/lib/monaco/editors').MonacoToArrayEditorProps) => (
+    <>
+      <textarea
+        aria-label="Environment variables"
+        value={value.join('\n')}
+        readOnly={readOnly}
+        onChange={(event) => onChange(event.target.value.split('\n'))}
+      />
+      {renderFooter?.(value.join('\n'))}
+    </>
+  ),
   MonacoEditor: ({ options, value, onValueChange, readOnly }: import('@/lib/monaco/editors').MonacoEditorProps) => (
     <textarea
       aria-label={options?.ariaLabel}
@@ -96,4 +115,60 @@ it('rejects multiple or invalid dropped files and allows retry without revealing
   expect(onChange).toHaveBeenCalledWith([
     { name: 'LOG_LEVEL', value: 'info', secret: false, overrideInherited: false },
   ]);
+});
+
+function EnvironmentForm({ disabled = false }: { disabled?: boolean }) {
+  const [value, setValue] = useState(['LOG_LEVEL=info', 'APP_PORT', 'DB_PASS=${PASSWORD}', 'UNKNOWN']);
+  const [pending, onImport] = usePendingImport('form');
+  return (
+    <WorkloadEnvironment
+      value={value}
+      names={['APP_PORT', 'PASSWORD']}
+      lookup={['APP_PORT', 'PASSWORD'].map((name, i) => ({
+        name,
+        id: name,
+        binding: { name, bindingId: name, scope: 'Resource', kind: i ? 'Secret' : 'Variable' },
+      }))}
+      resource="deployment"
+      disabled={disabled}
+      canImport
+      pending={pending}
+      onImport={onImport}
+      onChange={setValue}
+    />
+  );
+}
+
+it('shows binding sources and missing keys, omitting literals and redundant destinations', () => {
+  renderCitadel(<EnvironmentForm disabled />);
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  expect(screen.queryByRole('button', { name: 'Import .env' })).not.toBeInTheDocument();
+  expect(screen.queryByText('LOG_LEVEL')).not.toBeInTheDocument();
+  expect(screen.getByText('APP_PORT')).toBeInTheDocument();
+  expect(screen.getByText('Variable')).toBeInTheDocument();
+  expect(screen.getByText('PASSWORD')).toBeInTheDocument();
+  expect(screen.getByText('DB_PASS')).toBeInTheDocument();
+  expect(screen.getByText('Secret')).toBeInTheDocument();
+  expect(screen.getByText('1 missing')).toBeInTheDocument();
+  expect(screen.getByText('Missing')).toBeInTheDocument();
+  expect(screen.getByText('Line 4')).toBeInTheDocument();
+});
+
+it('stages only key names in the editor and preserves unrelated changes on clear', async () => {
+  const { user } = renderCitadel(<EnvironmentForm />);
+  const editor = screen.getByRole('textbox');
+  await user.click(screen.getByRole('button', { name: 'Import .env' }));
+  await user.upload(
+    screen.getByLabelText('Upload environment file'),
+    fileWith('APP_MODE=dev\nAPI_TOKEN=test-sensitive'),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Stage 2 keys' }));
+  const previous = 'LOG_LEVEL=info\nAPP_PORT\nDB_PASS=${PASSWORD}\nUNKNOWN';
+  expect(editor).toHaveValue(previous + '\nAPP_MODE\nAPI_TOKEN');
+  expect(screen.getAllByText('Staged')).toHaveLength(2);
+  expect(document.body).not.toHaveTextContent('test-sensitive');
+  fireEvent.change(editor, { target: { value: previous + '\nAPI_TOKEN\nEXTRA=true' } });
+  expect(screen.getByText('1 staged')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Clear import' }));
+  expect(editor).toHaveValue(previous + '\nEXTRA=true');
 });

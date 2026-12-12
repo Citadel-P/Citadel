@@ -325,28 +325,82 @@ it('previews and restores file-only Stack edits, then discards them with the for
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
+function mockTabs() {
+  const tabA = window.sessionStorage;
+  const values = new Map<string, string>();
+  const tabB = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  } as unknown as Storage;
+  const storage = vi.spyOn(window, 'sessionStorage', 'get').mockReturnValue(tabA);
+  return { storage, tabA, tabB };
+}
+
+const replace = async (app: ReturnType<typeof mountEdit>, value: string) => {
+  const tab = within(app.container);
+  await app.user.click(tab.getByRole('button', { name: 'saved.env' }));
+  await app.user.click(tab.getByRole('button', { name: 'Replace contents' }));
+  fireEvent.change(tab.getByRole('textbox', { name: 'Compose editor' }), { target: { value } });
+  await tab.findByText(/Private edits are encrypted/);
+};
+
+it.each(['reset', 'reset after losing tab storage', 'stale version'])(
+  'preserves the other tab’s Compose edit after private draft %s',
+  async (action) => {
+    const { storage, tabA, tabB } = mockTabs();
+    try {
+      let first = mountEdit();
+      if (action === 'stale version') {
+        await replace(first, 'KEY=first-private');
+        first.unmount();
+        live.version = 13;
+      }
+      storage.mockReturnValue(tabB);
+      const second = mountEdit();
+      if (action !== 'stale version') {
+        storage.mockReturnValue(tabA);
+        await replace(first, 'KEY=first-private');
+        if (action === 'reset after losing tab storage') {
+          first.unmount();
+          tabA.clear();
+          first = mountEdit();
+        }
+        storage.mockReturnValue(tabB);
+      }
+      fireEvent.change(within(second.container).getByRole('textbox', { name: 'Compose editor' }), {
+        target: { value: 'services: {} # second' },
+      });
+      second.unmount();
+
+      storage.mockReturnValue(tabA);
+      if (action !== 'stale version') {
+        await first.user.click(within(first.container).getAllByRole('button', { name: 'Reset' })[0]);
+        first.unmount();
+      } else {
+        mountEdit().unmount();
+      }
+      expect(tabA.length).toBe(0);
+      storage.mockReturnValue(tabB);
+      const restored = mountEdit();
+      expect(within(restored.container).getByRole('textbox', { name: 'Compose editor' })).toHaveValue(
+        'services: {} # second',
+      );
+    } finally {
+      storage.mockRestore();
+      live.version = 12;
+    }
+  },
+);
+
 it.each(['Compose', 'private file', 'reset'])(
   'keeps a confirmed private draft when another tab edits %s',
   async (change) => {
-    const tabA = window.sessionStorage;
-    const values = new Map<string, string>();
-    const tabB = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    } as unknown as Storage;
-    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockReturnValue(tabA);
+    const { storage, tabA, tabB } = mockTabs();
     try {
       const first = mountEdit();
       storage.mockReturnValue(tabB);
       const second = mountEdit();
-      const replace = async (app: typeof first, value: string) => {
-        const tab = within(app.container);
-        await app.user.click(tab.getByRole('button', { name: 'saved.env' }));
-        await app.user.click(tab.getByRole('button', { name: 'Replace contents' }));
-        fireEvent.change(tab.getByRole('textbox', { name: 'Compose editor' }), { target: { value } });
-        await tab.findByText(/Private edits are encrypted/);
-      };
       storage.mockReturnValue(tabA);
       await replace(first, 'KEY=first-private');
       await first.user.click(within(first.container).getByRole('button', { name: 'compose.yml' }));

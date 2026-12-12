@@ -180,24 +180,6 @@ export const ActionWithDialog = ({
   description?: ReactNode;
   items?: { id: string; name: string }[];
 }) => {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const previousHint = useRef(pendingHint);
-  useEffect(() => {
-    // A pending workload opened from a bookmark is already highlighted.
-    const changed = pendingHint && !previousHint.current;
-    previousHint.current = pendingHint;
-    if (!changed || disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const pulse = triggerRef.current?.animate?.(
-      [
-        { boxShadow: '0 0 0 0 transparent' },
-        { boxShadow: '0 0 8px 3px color-mix(in srgb, var(--primary) 30%, transparent)' },
-        { boxShadow: '0 0 0 0 transparent' },
-      ],
-      { duration: 900, iterations: 3, easing: 'ease-in-out' },
-    );
-    return () => pulse?.cancel();
-  }, [pendingHint, disabled]);
-
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = useCallback(
@@ -233,9 +215,11 @@ export const ActionWithDialog = ({
       {renderTrigger && (
         <DialogTrigger asChild>
           <ActionButton
-            ref={triggerRef}
             hint={pendingHint}
-            className={targetClassName}
+            className={cn(
+              targetClassName,
+              pendingHint && !disabled && !loading && !isLoading && 'motion-safe:animate-pending-action',
+            )}
             title={title}
             icon={icon}
             iconPosition={iconPosition}

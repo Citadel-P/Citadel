@@ -30,7 +30,12 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { VariableReferences } from './file-binding-review';
-import { bindingLabel, bindingReview, fileReferences as scanReferences } from '@/lib/file-bindings';
+import {
+  bindingEditorClass,
+  highlightBindings,
+  bindingReview,
+  fileReferences as scanReferences,
+} from '@/lib/file-bindings';
 import type { ConfigFile, LookupResourceInfo, StackFileView } from '@/api/generated/api.types';
 import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
@@ -236,8 +241,7 @@ export function StackFiles({
     onEditor: setEditor,
     minHeight: file ? 176 : 340,
     fillHeight: expanded,
-    className:
-      'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10',
+    className: bindingEditorClass,
     modelPath: 'file:///citadel-' + encodeURIComponent(scope) + '/' + modelId,
     onModel: (model: { dispose: () => void }) => {
       models.set(modelId, model);
@@ -265,19 +269,7 @@ export function StackFiles({
             })),
           )
       : composeHighlights;
-    if (!references.length) return;
-    const highlights = editor.createDecorationsCollection(
-      references.map(({ lineNumber, startColumn, endColumn, binding }) => ({
-        range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
-        options: {
-          inlineClassName: !binding ? 'file-env' : binding.kind === 'Secret' ? 'file-secret' : 'file-variable',
-          hoverMessage: file
-            ? undefined
-            : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
-        },
-      })),
-    );
-    return () => highlights.clear();
+    return highlightBindings(editor, references, !file);
   }, [editor, file, review, composeHighlights]);
   const patch = (changes: Partial<Draft>) =>
     change(files.map((item, i) => (i === active ? { ...item, ...changes } : item)));

@@ -12,8 +12,8 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 2. Select **Add Binding → Add secret key**, name it `API_TOKEN`, and choose that stored secret.
    Use **Environment variable** delivery.
 3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service's `environment`,
-   or enter `API_TOKEN` in a Deployment's **Container Variables** or a managed
-   Swarm Service's environment-variable settings.
+   or enter `API_TOKEN` under **Environment** on a Deployment or an independent
+   Swarm Service.
 4. Save and deploy. Verify the application's authenticated operation without
    printing the secret in logs or a terminal.
 
@@ -443,12 +443,14 @@ or knowing a secret's identifier does not grant access to use it elsewhere.
 
 ## Import environment assignments
 
-Open **Container Variables** on a Deployment or **Environment** on an independent Swarm Service. Choose **Import .env**. Drop a UTF-8 file into the dialog or browse for one to preview it. You can also paste assignments and select **Preview import**. Each import supports up to 100 assignments and 256 KiB. For each key, choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
+Open **Environment** on a Deployment or an independent Swarm Service. Choose **Import .env**. Drop a UTF-8 file into the dialog or browse for one to preview it. You can also paste assignments and select **Preview import**. Each import supports up to 100 assignments and 256 KiB. For each key, choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
 
 If an imported key would override a global source linked to a configuration file, Citadel rejects the save. Skip the conflicting key or review the file link first. In unquoted assignments, a space before `#` starts a comment. For example, `EMPTY= # comment` sets an empty value and `VALUE=#literal` keeps the hash.
 
 Duplicate names and conflicts default to Skip. Fix duplicate keys in the source first. Choosing a conflicting mapping replaces it with the key itself. A new scoped binding can shadow an inherited value. Change existing scoped bindings separately. Expressions remain literal and no shell runs.
 
-Staging keeps assignments in memory until you save or cancel. Saving writes the selected values and environment mappings together. The original file is discarded. Redeploy to apply the new environment.
+Staging adds the selected key names to the editor. **Variable references** marks them as **Staged**. Editing or removing a staged key cancels its import. **Clear import** restores any mappings the remaining staged keys replaced.
+
+Imported values stay in memory until you save. Reloading the page discards the import. Saving writes the selected values and environment mappings together and discards the original file. Redeploy the Deployment or apply the Service to use the new environment.
 
 Stacks retain private env files as encrypted revisions. Reading metadata requires Stack binding read access. Changes require binding write access. Opening or downloading stored text also requires **Reveal private env files**. A writer can replace a masked file without revealing the previous text. Applications that receive these values can read them.

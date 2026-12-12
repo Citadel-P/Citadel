@@ -54,7 +54,7 @@ Saving changes does not update the running application. Select **Deploy** or
 **Redeploy** to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
 to inspect the named volume's contents.
 
-**Redeploy** pulses briefly when you save a change to the Compose definition or attached files. It stays highlighted until a full deployment succeeds or you revert the change. If a partial rollout left services using different file revisions, redeploy the whole Stack.
+**Redeploy** pulses while saved changes to the Compose definition or attached files are pending. It stops after a successful full deployment or when you revert the changes. If a partial rollout left services using different file revisions, redeploy the whole Stack.
 
 ## Files
 

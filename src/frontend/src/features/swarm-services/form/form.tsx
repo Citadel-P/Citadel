@@ -1,9 +1,9 @@
 import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
-import { EnvironmentImportDialog } from '@/components/custom/environment-import';
+import { WorkloadEnvironment } from '@/components/custom/workload-environment';
 import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
-import { importMappings, usePendingImport } from '@/lib/environment-import';
+import { usePendingImport } from '@/lib/environment-import';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -43,7 +43,6 @@ import { MonacoToArrayEditor, MonacoToDictionaryEditor } from '@/lib/monaco';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
-import { createEnvironmentVariableValidator } from '@/lib/utils';
 import { ServiceMountsField, ServicePortsField, ServiceReferencesField } from './service-fields';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import {
@@ -257,7 +256,7 @@ export const SwarmServiceForm = ({
   const { original, stale } = useWorkloadDraft(
     mode === 'edit' ? id : undefined,
     latest,
-    pendingImport.length > 0 || Object.keys(update).length > 0,
+    !!pendingImport || Object.keys(update).length > 0,
   );
 
   useEffect(() => {
@@ -319,10 +318,6 @@ export const SwarmServiceForm = ({
     () => (resourceBindingLookupData?.data ?? EMPTY_RESOURCE_BINDING_LOOKUP).map((entry) => entry.name).sort(),
     [resourceBindingLookupData?.data],
   );
-  const validateServiceEnvironmentVariable = useMemo(
-    () => createEnvironmentVariableValidator(configurationNames, 'Service'),
-    [configurationNames],
-  );
   const imageType = currentSpec.image.$type ?? 'External';
   const updateBehaviorUnavailable =
     imageType !== 'External' ||
@@ -332,15 +327,15 @@ export const SwarmServiceForm = ({
       ? 'Build images do not support Registry update checks.'
       : 'Auto update is unavailable for an image pinned by digest.';
 
-  const importedSpec = () => ({
-    environmentImport: pendingImport,
-    environment: importMappings(currentSpec.environment ?? [], pendingImport),
-  });
+  const importedSpec = pendingImport && {
+    environmentImport: pendingImport.entries,
+    environment: pendingImport.mappings,
+  };
   const { save, isPending } = useSaveResource<FormValue, any>({
     mode,
     basePath: currentPlatformId ? `platforms/${currentPlatformId}/services` : 'swarm-services',
     entityName: 'Swarm Service',
-    onRefresh: () => reconcile(pendingImport.length > 0),
+    onRefresh: () => reconcile(!!pendingImport),
     onCreate: (payload) => {
       if (adoptFrom && adoptionDraft) {
         return adopt.mutateAsync({
@@ -350,18 +345,18 @@ export const SwarmServiceForm = ({
         });
       }
       const data = toCreateInput(payload);
-      if (pendingImport.length)
+      if (pendingImport)
         return create.savePrivate({
-          data: { ...data, spec: { ...data.spec, ...importedSpec() } },
+          data: { ...data, spec: { ...data.spec, ...importedSpec } },
         });
       return create.mutateAsync({ data });
     },
     onUpdate: (payload) =>
-      pendingImport.length
+      pendingImport
         ? updateService.savePrivate({
             id: id!,
             data: {
-              spec: { ...prepareSwarmServiceSpecForWrite(payload.spec), ...importedSpec() },
+              spec: { ...prepareSwarmServiceSpecForWrite(payload.spec), ...importedSpec },
               rowVersion: original.rowVersion!,
             },
           })
@@ -788,30 +783,18 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.environment'>({
                 key: 'spec.environment',
                 label: 'Environment',
-                description:
-                  'Select the environment keys injected into each task. Use KEY for a matching Citadel variable or KEY=${OTHER_KEY} to map a value.',
                 render: (value, set) => (
-                  <>
-                    {!disabled && !adoptFrom && !duplicateFrom && (
-                      <EnvironmentImportDialog
-                        mappings={value ?? []}
-                        bindings={configurationNames}
-                        pending={pendingImport}
-                        onChange={setPendingImport}
-                      />
-                    )}
-                    <MonacoToArrayEditor
-                      value={value ?? []}
-                      helperText="# LOG_LEVEL=${LOG_LEVEL}"
-                      language="key_value"
-                      completionItems={configurationNames}
-                      completionItemDetail="Citadel variable or secret"
-                      validateItem={validateServiceEnvironmentVariable}
-                      onChange={(environment) =>
-                        set((previous) => ({ spec: { ...previous.spec!, environment: environment ?? [] } }))
-                      }
-                    />
-                  </>
+                  <WorkloadEnvironment
+                    value={value ?? []}
+                    resource="Service"
+                    names={configurationNames}
+                    lookup={resourceBindingLookupData?.data}
+                    disabled={disabled}
+                    canImport={!adoptFrom && !duplicateFrom}
+                    pending={pendingImport}
+                    onImport={setPendingImport}
+                    onChange={(environment) => set((previous) => ({ spec: { ...previous.spec!, environment } }))}
+                  />
                 ),
               }),
               defineField<FormValue, 'spec.labels'>({
@@ -1406,7 +1389,6 @@ export const SwarmServiceForm = ({
       resourceBindingLookupData?.data,
       pendingImport,
       setPendingImport,
-      validateServiceEnvironmentVariable,
     ],
   );
 
@@ -1450,14 +1432,14 @@ export const SwarmServiceForm = ({
         update={update}
         setUpdate={setUpdate}
         normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
-        pendingChanges={pendingImport.length > 0}
+        pendingChanges={!!pendingImport}
         onReset={() => {
-          setPendingImport([]);
+          setPendingImport(null);
           setUpdate({});
         }}
         onSave={async (value) => {
           await save(value);
-          if (pendingImport.length) setPendingImport([]);
+          if (pendingImport) setPendingImport(null);
         }}
         pending={isPending}
         disabled={disabled}

@@ -959,6 +959,27 @@ async fn private_apply_reports_clean_checks_without_exposing_docker_output() {
         runtime.apply(&source, &[], None, &CancellationToken::new(), None).await,
         Err(StackError::Validation(message)) if !message.contains("private-sentinel")
     ));
+
+    // A real advisory must reach progress (and the failure Activity) even
+    // when removal fails before Compose up can be submitted.
+    source.files[0].content = br#"{"services":{"web":{"image":"example"}}}"#.to_vec();
+    let cancel = CancellationToken::new();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let progress = StackProgress::new(tx, vec![], cancel.clone());
+    assert!(matches!(
+        runtime.apply(&source, &[], None, &cancel, Some(&progress)).await,
+        Err(StackError::Validation(message)) if !message.contains("private-sentinel")
+    ));
+    let warning = rx
+        .try_recv()
+        .expect("private teardown dropped the advisory");
+    assert_eq!(warning.event_type, StackApplyEventType::PolicyFinding);
+    assert!(warning.service.is_none());
+    assert!(warning.policy_rule.is_some());
+    let message = warning.message.unwrap();
+    assert!(message.contains("no-new-privileges"), "{message}");
+    assert!(!message.contains("private-sentinel"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]

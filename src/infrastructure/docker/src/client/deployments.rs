@@ -112,9 +112,12 @@ impl DockerClient {
         // A lost response can follow a successful Start. Inspect the container
         // before reporting a rejection and never replay the mutation.
         let rejection = match start_result {
-            Err(DockerError::Api { message, .. }) if message.trim().is_empty() => None,
-            Err(error @ DockerError::Api { .. }) => {
-                Some(super::runtime::normalize_docker_error(error).message)
+            // A gateway can supply its own JSON message without knowing
+            // whether the daemon started the container.
+            Err(DockerError::Api { status, message })
+                if !matches!(status.as_u16(), 408 | 502..=504) =>
+            {
+                super::runtime::daemon_message(&message)
             }
             Err(_) => {
                 tracing::warn!(%container_id, "Could not confirm Docker Start. Observing the container.");

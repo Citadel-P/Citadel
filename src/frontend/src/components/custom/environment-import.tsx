@@ -54,37 +54,34 @@ export function EnvironmentImportDialog({
   onChange: (entries: EnvironmentImport[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  if (pending.length)
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-muted-foreground">{pending.length} staged</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => onChange([])}>
+          Clear import
+        </Button>
+      </div>
+    );
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button type="button" variant="outline" size="sm">
-            <Upload />
-            Import .env
-          </Button>
-        </DialogTrigger>
-        {open && (
-          <ImportContent
-            mappings={mappings}
-            bindings={bindings}
-            stage={(entries) => {
-              onChange(entries);
-              setOpen(false);
-            }}
-          />
-        )}
-      </Dialog>
-      {pending.length > 0 && (
-        <>
-          <span className="min-w-0 break-all">
-            {pending.length} pending · {pending.map((e) => e.name).join(', ')}
-          </span>
-          <Button type="button" variant="ghost" size="xs" onClick={() => onChange([])}>
-            Clear import
-          </Button>
-        </>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm">
+          <Upload />
+          Import .env
+        </Button>
+      </DialogTrigger>
+      {open && (
+        <ImportContent
+          mappings={mappings}
+          bindings={bindings}
+          stage={(entries) => {
+            onChange(entries);
+            setOpen(false);
+          }}
+        />
       )}
-    </div>
+    </Dialog>
   );
 }
 

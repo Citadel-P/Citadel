@@ -18,17 +18,24 @@ import type { bindingReview } from '@/lib/file-bindings';
 
 type BindingRow = ReturnType<typeof bindingReview>['rows'][number];
 
+type SourceRow = Omit<ComposeVariable, 'binding'> & {
+  binding?: Pick<FileBinding, 'scope' | 'kind'>;
+  destinations?: string[];
+};
+
 export function VariableReferences({
   rows,
-  links,
+  links = [],
   editable,
   change,
   goTo,
+  missingHint = 'Add missing values in Bindings or select an environment file for Compose interpolation.',
 }: {
-  rows: (BindingRow | ComposeVariable)[];
-  links: FileBinding[];
-  editable: boolean;
-  change: (links: FileBinding[]) => void;
+  rows: (BindingRow | SourceRow)[];
+  missingHint?: string;
+  links?: FileBinding[];
+  editable?: boolean;
+  change?: (links: FileBinding[]) => void;
   goTo: (line: number) => void;
 }) {
   if (!rows.length) return null;
@@ -72,7 +79,7 @@ export function VariableReferences({
               className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <code className="break-all rounded-sm border bg-muted/40 px-1.5 py-0.5">{name}</code>
-                {'destinations' in row && row.destinations.length > 0 && (
+                {row.destinations && row.destinations.length > 0 && (
                   <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
                     <ArrowRight className="size-3.5 shrink-0" />
                     <code className="break-all">{row.destinations.join(', ')}</code>
@@ -87,7 +94,7 @@ export function VariableReferences({
                 {'status' in row ? (
                   <>
                     {row.hint && <span className="text-muted-foreground">{row.hint}</span>}
-                    <ComposeSource row={row} />
+                    <ReferenceSource row={row} />
                   </>
                 ) : (
                   <>
@@ -97,12 +104,12 @@ export function VariableReferences({
                         variant="outline"
                         type="button"
                         size="xs"
-                        onClick={() => change([...remaining(), row.proposed!])}>
+                        onClick={() => change?.([...remaining(), row.proposed!])}>
                         {row.stale ? 'Confirm source' : 'Use Citadel ' + row.proposed.kind.toLowerCase()}
                       </Button>
                     )}
                     {editable && (row.linked || row.stale) && (
-                      <Button variant="ghost" type="button" size="xs" onClick={() => change(remaining())}>
+                      <Button variant="ghost" type="button" size="xs" onClick={() => change?.(remaining())}>
                         Unlink
                       </Button>
                     )}
@@ -113,11 +120,7 @@ export function VariableReferences({
           );
         })}
       </div>
-      {missing > 0 && (
-        <p className="border-t px-4 py-2 text-muted-foreground">
-          Add missing values in Bindings or select an environment file for Compose interpolation.
-        </p>
-      )}
+      {missing > 0 && <p className="border-t px-4 py-2 text-muted-foreground">{missingHint}</p>}
       {editable && matches.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 border-t px-4 py-2">
           <span className="text-xs text-muted-foreground">
@@ -129,7 +132,7 @@ export function VariableReferences({
               size="xs"
               variant="outline"
               className="ml-auto"
-              onClick={() => change([...links, ...matches.map((row) => row.proposed!)])}>
+              onClick={() => change?.([...links, ...matches.map((row) => row.proposed!)])}>
               Use all Citadel matches ({matches.length})
             </Button>
           )}
@@ -139,7 +142,7 @@ export function VariableReferences({
   );
 }
 
-function ComposeSource({ row }: { row: ComposeVariable }) {
+function ReferenceSource({ row }: { row: SourceRow }) {
   if (row.binding) return <BindingSourceLabel binding={row.binding} />;
   if (row.status === 'missing')
     return (
@@ -173,7 +176,7 @@ function BindingSource({ row }: { row: BindingRow }) {
   );
 }
 
-function BindingSourceLabel({ binding }: { binding: FileBinding }) {
+function BindingSourceLabel({ binding }: { binding: Pick<FileBinding, 'scope' | 'kind'> }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
       {binding.scope === 'Global' && 'Global'}

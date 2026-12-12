@@ -37,6 +37,7 @@
   --layout-header-height: 4rem;
   --layout-footer-height: 3.5625rem;
   /* Animations */
+  --animate-pending-action: pending-action 1.6s ease-out infinite;
   --animate-wiggle: wiggle 1s ease-in-out infinite;
   --animate-fade-in-down: fade-in-down 0.3s ease-out;
   --animate-fade-out-down: fade-out-down 0.3s ease-out;
@@ -137,6 +138,26 @@
   --color-status-special-foreground: var(--status-special-foreground);
 
   /* Keyframes */
+  @keyframes pending-action {
+    0% {
+      box-shadow:
+        var(--tw-ring-shadow, 0 0 transparent),
+        0 0 0 0 transparent;
+    }
+    35% {
+      box-shadow:
+        var(--tw-ring-shadow, 0 0 transparent),
+        0 0 0 4px color-mix(in srgb, var(--primary) 42%, transparent),
+        0 0 12px 3px color-mix(in srgb, var(--primary) 35%, transparent);
+    }
+    90%,
+    100% {
+      box-shadow:
+        var(--tw-ring-shadow, 0 0 transparent),
+        0 0 0 8px transparent;
+    }
+  }
+
   @keyframes wiggle {
     0%,
     100% {

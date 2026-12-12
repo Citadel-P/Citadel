@@ -49,6 +49,14 @@ async function cipher(key: string, id: string, scope: string, files: FileDraft[]
   return { algorithm, secret };
 }
 
+function clearPrivateDraft(slot: string) {
+  try {
+    sessionStorage.removeItem(slot);
+  } catch {
+    // Tab storage may be disabled even when the shared draft is available.
+  }
+}
+
 // FormBuilder owns the sanitized form and version. Keep a complete snapshot
 // alongside the ciphertext so another tab can't replace its recovery metadata.
 function stackDraftStorage(slot: string) {
@@ -60,20 +68,20 @@ function stackDraftStorage(slot: string) {
   return {
     getItem(key: string) {
       pending = undefined;
+      let encrypted: string | undefined;
       try {
         const saved = sessionStorage.getItem(slot);
         if (saved?.startsWith('{')) pending = JSON.parse(saved);
-        else if (saved) {
-          // A tab open during an update may still have only the ciphertext.
-          // AES-GCM verifies the nonce and metadata before exposing any text.
-          const form = localStorage.getItem(key);
-          const id = form && draftId(form);
-          if (form && id) pending = { id, form, encrypted: saved };
-        }
+        else if (saved) encrypted = saved;
       } catch {
         // Keep the masked fallback usable if tab storage is unavailable.
       }
-      return pending?.form ?? localStorage.getItem(key);
+      if (pending) return pending.form;
+      // Remember the fallback's identity even if the tab lost its ciphertext.
+      const form = localStorage.getItem(key);
+      const id = form && draftId(form);
+      if (form && id) pending = { id, form, encrypted };
+      return form;
     },
     setItem(key: string, form: string) {
       const id = draftId(form);
@@ -84,13 +92,20 @@ function stackDraftStorage(slot: string) {
           sessionStorage.setItem(slot, JSON.stringify(pending));
           return;
         }
+      } else {
+        pending = undefined;
       }
       // Keep the masked fallback so missing private contents block Save.
       localStorage.setItem(key, form);
     },
     removeItem(key: string) {
+      clearPrivateDraft(slot);
+      // A newer Compose edit in another tab can replace our masked fallback.
+      if (pending) {
+        const shared = localStorage.getItem(key);
+        if (!shared || draftId(shared) !== pending.id) return;
+      }
       localStorage.removeItem(key);
-      sessionStorage.removeItem(slot);
     },
     encrypted(id: string) {
       return pending?.id === id ? pending.encrypted : undefined;
@@ -152,11 +167,7 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
   const clear = useCallback(() => {
     generation.current++;
     setState(undefined);
-    try {
-      if (slot) sessionStorage.removeItem(slot);
-    } catch {
-      // Storage can be disabled. A new draft will always use a different nonce.
-    }
+    if (slot) clearPrivateDraft(slot);
   }, [slot]);
 
   const edit = useCallback(

@@ -137,6 +137,9 @@ async fn deployment_apply_keeps_the_container_and_reports_docker_start_failures(
                         .await
                     }
                     "/containers/create" => respond(&mut socket, r#"{"Id":"id"}"#).await,
+                    "/containers/id/start" if state.contains("port is already allocated") => {
+                        socket.write_all(b"HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                    }
                     "/containers/id/start" if expected == RuntimeContainerState::Created => {
                         let body = r#"{"message":"invalid mount target"}"#;
                         socket.write_all(format!("HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
@@ -166,14 +169,28 @@ async fn deployment_apply_keeps_the_container_and_reports_docker_start_failures(
 
 #[tokio::test]
 async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
+    for (status, body) in [
+        ("504 Gateway Timeout", "upstream timed out"),
+        ("500 Internal Server Error", ""),
+        ("500 Internal Server Error", "no response from upstream"),
+        ("500 Internal Server Error", r#"{"message":"  "}"#),
+        ("502 Bad Gateway", r#"{"message":"bad gateway"}"#),
+    ] {
+        observe_ambiguous_start(status, body).await;
+    }
+}
+
+async fn observe_ambiguous_start(status: &'static str, body: &'static str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("tcp://{}", listener.local_addr().unwrap())
         .parse()
         .unwrap();
     let server = tokio::spawn(async move {
+        let mut starts = 0;
         for step in 0..5 {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let (headers, body) = request_details(&mut socket).await;
+            let (headers, request_body) = request_details(&mut socket).await;
+            starts += usize::from(headers.contains("/containers/created/start"));
             match step {
                 0 => {
                     respond(
@@ -184,14 +201,14 @@ async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
                 }
                 1 => {
                     assert!(headers.contains("/containers/create?name=test"));
-                    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&request_body).unwrap();
                     assert_eq!(body["Image"], "test:v1");
                     assert_eq!(body["HostConfig"]["Memory"], 104857600);
                     respond(&mut socket, r#"{"Id":"created"}"#).await;
                 }
                 2 => {
                     assert!(headers.contains("/containers/created/start"));
-                    socket.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                    socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
                 }
                 3 => {
                     assert!(headers.contains("/containers/created/json"));
@@ -212,6 +229,7 @@ async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
                 _ => unreachable!(),
             }
         }
+        assert_eq!(starts, 1);
     });
     let docker = DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
     let cancel = tokio_util::sync::CancellationToken::new();
