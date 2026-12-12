@@ -894,6 +894,120 @@ async fn init_steps_are_rejected_before_full_or_scoped_apply() {
 }
 
 #[tokio::test]
+async fn private_apply_reports_clean_checks_without_exposing_docker_output() {
+    use citadel_platforms::security::{PolicyMode, Protection};
+    use citadel_stacks::{StackApplyEventType, StackError, StackProgress};
+
+    let fixture = Fixture::new(
+        r#"case " $* " in
+        *' config --format json '*) cat compose.yml;;
+        *' rm '*) echo private-sentinel >&2; exit 1;;
+        *) echo private-sentinel;;
+    esac"#,
+    );
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.admission.policy.protections = [Protection::NoNewPrivileges].into();
+    let mut source = stack_source();
+    source.private_environment = true;
+    for (mode, warn) in [
+        (PolicyMode::Enforced, false),
+        (PolicyMode::Evaluate, true),
+        (PolicyMode::Evaluate, false),
+        (PolicyMode::Disabled, false),
+    ] {
+        runtime.admission.policy.mode = mode;
+        source.files[0].content = if warn {
+            br#"{"services":{"web":{"image":"example"}}}"#.to_vec()
+        } else {
+            br#"{"services":{"web":{"image":"example","security_opt":["no-new-privileges:true"]}}}"#
+                .to_vec()
+        };
+        let cancel = CancellationToken::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let progress = StackProgress::new(tx, vec![], cancel.clone());
+        let result = runtime
+            .apply(&source, &[], None, &cancel, Some(&progress))
+            .await
+            .unwrap();
+        assert_eq!(result.status, StackReleaseStatus::Healthy);
+        assert_eq!(
+            result.messages.len(),
+            usize::from(mode != PolicyMode::Disabled)
+        );
+        for item in &result.messages {
+            let sent = rx.try_recv().unwrap();
+            for event in [item, &sent] {
+                assert_eq!(event.event_type, StackApplyEventType::PolicyFinding);
+                assert!(event.service.is_none());
+                assert_eq!(event.policy_rule.is_some(), warn);
+                assert_eq!(event.message.is_some(), warn);
+                assert!(
+                    !event
+                        .message
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("private-sentinel")
+                );
+            }
+        }
+        assert!(rx.try_recv().is_err());
+    }
+    // A clean model check does not imply the deployment command ran.
+    runtime.admission.policy.mode = PolicyMode::Evaluate;
+    runtime.destroy_before_deploy = true;
+    assert!(matches!(
+        runtime.apply(&source, &[], None, &CancellationToken::new(), None).await,
+        Err(StackError::Validation(message)) if !message.contains("private-sentinel")
+    ));
+}
+
+#[tokio::test]
+async fn private_rollout_explains_a_port_conflict_without_quoting_docker_output() {
+    use citadel_stacks::{StackApplyEventType, StackProgress};
+    let fixture = Fixture::new(
+        r#"case " $* " in
+        *' stack config '*|*' config --format json '*) echo '{"services":{}}'; exit 0;;
+        *' stack deploy '*) echo 'port 31999 is already in use by service private-sentinel as an ingress port' >&2;;
+        *) echo 'private-sentinel Bind for 127.0.0.1:31999 failed: port is already allocated' >&2;;
+    esac
+    exit 1"#,
+    );
+    for mode in [
+        StackOrchestrationMode::DockerCompose,
+        StackOrchestrationMode::DockerSwarm,
+    ] {
+        let mut source = stack_source();
+        source.private_environment = true;
+        let cancel = CancellationToken::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let progress = StackProgress::new(tx, vec![], cancel.clone());
+        let result = stack(&fixture, mode)
+            .apply(&source, &[], None, &cancel, Some(&progress))
+            .await
+            .unwrap();
+        assert_eq!(result.status, StackReleaseStatus::Failed);
+        let mut sent = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            sent.push(item);
+        }
+        assert_eq!(result.messages, sent);
+        let [check, diagnostic] = sent.as_slice() else {
+            panic!("missing diagnostic: {sent:?}")
+        };
+        assert_eq!(check.event_type, StackApplyEventType::PolicyFinding);
+        assert_eq!(diagnostic.event_type, StackApplyEventType::SystemMessage);
+        assert!(
+            diagnostic
+                .error_detail()
+                .unwrap()
+                .contains("published port is already in use")
+        );
+        assert!(!format!("{sent:?}").contains("private-sentinel"));
+        assert!(!format!("{sent:?}").contains("31999"));
+    }
+}
+
+#[tokio::test]
 async fn scoped_private_apply_redacts_docker_failure_but_retains_submission_outcome() {
     let fixture = Fixture::new(
         r#"case " $* " in

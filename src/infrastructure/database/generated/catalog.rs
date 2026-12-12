@@ -27,4 +27,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0025", name: "deployment_applied_files", file: "0025_deployment_applied_files.sql", sql: include_str!("0025_deployment_applied_files.sql"), transactional: true },
     EmbeddedMigration { id: "0026", name: "file_bindings", file: "0026_file_bindings.sql", sql: include_str!("0026_file_bindings.sql"), transactional: true },
     EmbeddedMigration { id: "0027", name: "workload_file_state", file: "0027_workload_file_state.sql", sql: include_str!("0027_workload_file_state.sql"), transactional: true },
+    EmbeddedMigration { id: "0028", name: "workload_apply_baselines", file: "0028_workload_apply_baselines.sql", sql: include_str!("0028_workload_apply_baselines.sql"), transactional: true },
 ];

@@ -13,6 +13,7 @@ pub struct Deployment {
     pub status: crate::DeploymentStatus,
     pub control_state: citadel_primitives::ResourceControlState,
     pub files_pending: bool,
+    pub has_pending_desired_changes: bool,
     pub row_version: i64,
     pub auto_update_state: Option<AutoUpdateState>,
     pub spec: DeploymentSpec,

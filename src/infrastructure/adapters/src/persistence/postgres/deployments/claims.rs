@@ -373,7 +373,7 @@ impl PostgresDeploymentRepository {
             }
             let container_id = upsert_apply_container(&mut tx, claim, result).await?;
             let affected = sqlx::query(
-                "UPDATE deployments SET status='Healthy',spec=$4,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
+                "UPDATE deployments SET status='Healthy',spec=$4,lastappliedspec=$4,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
             )
             .bind(claim.id)
             .bind(claim.row_version)
@@ -613,6 +613,7 @@ pub(super) async fn upsert_apply_container(
 ) -> Result<Uuid, DeploymentError> {
     let now = Utc::now().timestamp();
     let state = match result.state {
+        RuntimeContainerState::Created => "Created",
         RuntimeContainerState::Running => "Running",
         RuntimeContainerState::Exited => "Exited",
         RuntimeContainerState::Timeout => "Unknown",

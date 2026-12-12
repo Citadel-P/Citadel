@@ -915,16 +915,18 @@ const FormNavigationSelectItem = ({ item }: { item: FormNavigationItem }) => (
 
 /* ------------------------------ Draft helpers ----------------------------- */
 
-function loadDraft<T>(key: string, expectedVersion?: string | number): StoredDraft<T> | null {
+type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function loadDraft<T>(key: string, expectedVersion?: string | number, storage?: DraftStorage): StoredDraft<T> | null {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = (storage ?? localStorage).getItem(key);
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as StoredDraft<T>;
     if (!parsed || typeof parsed !== 'object') return null;
 
     if (expectedVersion !== undefined && parsed.version !== expectedVersion) {
-      clearDraft(key);
+      clearDraft(key, storage);
       toast.info('An older browser draft was discarded because the saved fields changed.');
       return null;
     }
@@ -937,7 +939,12 @@ function loadDraft<T>(key: string, expectedVersion?: string | number): StoredDra
   }
 }
 
-function persistDraft<T>(key: string, version: string | number | undefined, update: Partial<T>): string | undefined {
+function persistDraft<T>(
+  key: string,
+  version: string | number | undefined,
+  update: Partial<T>,
+  storage?: DraftStorage,
+): string | undefined {
   try {
     const savedAt = new Date().toISOString();
     const payload: StoredDraft<T> = {
@@ -945,16 +952,16 @@ function persistDraft<T>(key: string, version: string | number | undefined, upda
       update,
       savedAt,
     };
-    localStorage.setItem(key, JSON.stringify(payload));
+    (storage ?? localStorage).setItem(key, JSON.stringify(payload));
     return savedAt;
   } catch {
     return undefined;
   }
 }
 
-function clearDraft(key: string) {
+function clearDraft(key: string, storage?: DraftStorage) {
   try {
-    localStorage.removeItem(key);
+    (storage ?? localStorage).removeItem(key);
   } catch {
     // ignore
   }
@@ -976,6 +983,7 @@ export function FormShell<T>({
   pending = false,
   draftKey: unscopedDraftKey,
   draftVersion: schemaVersion,
+  draftStorage,
   onReset,
   pendingChanges = false,
   normalizeUpdate,
@@ -996,6 +1004,7 @@ export function FormShell<T>({
   pending?: boolean;
   draftKey?: string;
   draftVersion?: string | number;
+  draftStorage?: DraftStorage;
   onReset?: () => void;
   pendingChanges?: boolean;
   /** Remove reverted edits before updating form state or persisting a browser draft. */
@@ -1163,21 +1172,21 @@ export function FormShell<T>({
       lastDraftKey.current = draftKey;
     }
     if (!draftKey) return;
-    const stored = loadDraft<Partial<T>>(draftKey, draftVersion);
+    const stored = loadDraft<Partial<T>>(draftKey, draftVersion, draftStorage);
     if (!stored || !stored.update) return;
 
     const restored = restoreDraft(stored.update);
     if (!Object.keys(restored).length) {
-      clearDraft(draftKey);
+      clearDraft(draftKey, draftStorage);
       return;
     }
-    persistDraft(draftKey, draftVersion, restored);
+    persistDraft(draftKey, draftVersion, restored, draftStorage);
     setUpdate((prev) => deepMerge<Partial<T>>(prev ?? {}, restored));
     // Synchronize the form banner with the draft restored from external storage.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDraftInfo({ hasDraft: true, savedAt: stored.savedAt });
     setDraftLoadedBanner(true);
-  }, [draftKey, draftVersion, setUpdate, safeDraft]);
+  }, [draftKey, draftVersion, draftStorage, setUpdate, safeDraft]);
 
   useDraftUnloadWarning(draftFailed);
 
@@ -1201,20 +1210,20 @@ export function FormShell<T>({
       if (draftKey && typeof window !== 'undefined') {
         const safeUpdate = safeDraft(next);
         if (!Object.keys(safeUpdate).length) {
-          clearDraft(draftKey);
+          clearDraft(draftKey, draftStorage);
           setDraftFailed(false);
           setDraftInfo({ hasDraft: false });
           setDraftLoadedBanner(false);
           return;
         }
-        const savedAt = persistDraft<Partial<T>>(draftKey, draftVersion, safeUpdate);
+        const savedAt = persistDraft<Partial<T>>(draftKey, draftVersion, safeUpdate, draftStorage);
         setDraftFailed(!savedAt);
         if (savedAt) {
           setDraftInfo({ hasDraft: true, savedAt });
         }
       }
     },
-    [disabled, update, setUpdate, draftKey, draftVersion, safeDraft, normalizeUpdate],
+    [disabled, update, setUpdate, draftKey, draftVersion, draftStorage, safeDraft, normalizeUpdate],
   );
 
   const fieldHandlers = useMemo(
@@ -1241,11 +1250,11 @@ export function FormShell<T>({
     setDraftFailed(false);
     setTouched({});
     if (draftKey && typeof window !== 'undefined') {
-      clearDraft(draftKey);
+      clearDraft(draftKey, draftStorage);
       setDraftInfo({ hasDraft: false, savedAt: undefined });
       setDraftLoadedBanner(false);
     }
-  }, [onReset, setUpdate, draftKey]);
+  }, [onReset, setUpdate, draftKey, draftStorage]);
 
   const handleNavigationSelect = useCallback((id: string) => {
     setSelectedNavigationId(id);
@@ -1288,8 +1297,8 @@ export function FormShell<T>({
       if (confirmSave && !(await confirmSave(merged as T))) return;
 
       if (draftKey && typeof window !== 'undefined') {
-        backupDraft = loadDraft<Partial<T>>(draftKey, draftVersion);
-        clearDraft(draftKey);
+        backupDraft = loadDraft<Partial<T>>(draftKey, draftVersion, draftStorage);
+        clearDraft(draftKey, draftStorage);
       }
 
       const savedValue = merged as T;
@@ -1306,10 +1315,10 @@ export function FormShell<T>({
     } catch (error) {
       notifyRequestError(error);
       if (draftKey && typeof window !== 'undefined' && backupDraft && backupDraft.update) {
-        persistDraft<Partial<T>>(draftKey, backupDraft.version, safeDraft(backupDraft.update));
+        persistDraft<Partial<T>>(draftKey, backupDraft.version, safeDraft(backupDraft.update), draftStorage);
       }
     }
-  }, [validateAll, merged, confirmSave, onSave, draftKey, draftVersion, setUpdate, safeDraft]);
+  }, [validateAll, merged, confirmSave, onSave, draftKey, draftVersion, draftStorage, setUpdate, safeDraft]);
 
   /* -------------------------------------------------------------------------- */
   /*                                    UI                                     */

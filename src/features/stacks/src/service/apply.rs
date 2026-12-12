@@ -54,17 +54,18 @@ pub(super) fn apply_failure_message(result: &StackRuntimeResult) -> String {
         || "Stack deployment failed.".to_owned(),
         |code| format!("Stack deployment failed (exit code {code})."),
     );
-    let detail = result
-        .messages
-        .iter()
-        .rev()
+    // Policy advisories are appended separately, even if Docker output was redacted.
+    let output = result.messages.iter().rev().filter(|item| {
+        !matches!(
+            item.event_type,
+            StackApplyEventType::CommandCompleted | StackApplyEventType::PolicyFinding
+        )
+    });
+    let detail = output
+        .clone()
         .find_map(StackProgressItem::error_detail)
         .or_else(|| {
-            result
-                .messages
-                .iter()
-                .rev()
-                .filter(|item| item.event_type != StackApplyEventType::CommandCompleted)
+            output
                 .filter_map(|item| item.message.as_deref())
                 .map(str::trim)
                 .find(|text| !text.is_empty())

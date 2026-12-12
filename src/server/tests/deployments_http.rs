@@ -145,6 +145,7 @@ impl DeploymentRuntime for RecordingRuntime {
                 docker_container_id: "docker-applied".to_owned(),
                 docker_image_id: image,
                 state: RuntimeContainerState::Running,
+                start_error: None,
             })
         }
         .boxed()

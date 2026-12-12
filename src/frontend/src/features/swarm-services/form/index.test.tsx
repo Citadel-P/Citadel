@@ -3,6 +3,7 @@ import {
   ResourceControlState,
   SwarmServiceHealth,
   SwarmServiceOperationState,
+  SwarmServiceOperationKind,
   SchedulingMode,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
@@ -44,6 +45,25 @@ describe('SwarmServiceFormComponents', () => {
         HttpResponse.json({ containers: [], capabilities: {} }),
       ),
     );
+  });
+
+  it('shows pending changes and active Apply on the Service action', () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const { rerender } = renderCitadel(<Actions resource={managedService()} />);
+    const button = () => screen.getByRole('button', { name: 'Apply' });
+    expect(button()).toHaveAttribute('data-variant', 'outline');
+    rerender(<Actions resource={managedService({ hasPendingDesiredChanges: true })} />);
+    expect(button()).toHaveAttribute('data-variant', 'default');
+    rerender(
+      <Actions
+        resource={managedService({
+          controlState: ResourceControlState.Processing,
+          currentOperation: { kind: SwarmServiceOperationKind.Apply } as ManagedSwarmServiceView['currentOperation'],
+        })}
+      />,
+    );
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAttribute('aria-busy', 'true');
   });
 
   it('shows the persisted Docker rollout failure above the Service tabs', () => {

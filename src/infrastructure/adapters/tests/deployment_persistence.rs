@@ -1027,6 +1027,7 @@ async fn deployment_file_import_is_atomic() {
                 docker_container_id: format!("container-{suffix}"),
                 docker_image_id: "fixture".into(),
                 state: citadel_deployments::RuntimeContainerState::Running,
+                start_error: None,
             },
             None,
             &[],

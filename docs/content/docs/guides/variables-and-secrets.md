@@ -89,6 +89,8 @@ The **Variable** and **Secret** badges match the **Bindings** tab. **Global** id
 
 In `compose.yml`, use `${NAME}` for automatic Citadel binding resolution. The editor also recognizes `$NAME`, but that spelling alone does not request a binding at deploy time.
 
+For example, if the selected `.env` sets `TAG=canary` and a Stack binding sets `TAG=stable`, `image: app:$TAG` uses `canary` when it is the only reference. If the document also uses `${TAG}` or `${TAG:-latest}`, Citadel supplies `stable` for both forms.
+
 | What the editor shows | What it means |
 | --- | --- |
 | **Variable** or **Secret** | Citadel found a matching binding. No linking step is needed. |

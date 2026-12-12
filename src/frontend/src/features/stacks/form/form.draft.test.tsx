@@ -5,7 +5,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { PlatformType } from '@/api/generated/api.types';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
@@ -325,6 +325,58 @@ it('previews and restores file-only Stack edits, then discards them with the for
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
+it.each(['Compose', 'private file', 'reset'])(
+  'keeps a confirmed private draft when another tab edits %s',
+  async (change) => {
+    const tabA = window.sessionStorage;
+    const values = new Map<string, string>();
+    const tabB = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    } as unknown as Storage;
+    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockReturnValue(tabA);
+    try {
+      const first = mountEdit();
+      storage.mockReturnValue(tabB);
+      const second = mountEdit();
+      const replace = async (app: typeof first, value: string) => {
+        const tab = within(app.container);
+        await app.user.click(tab.getByRole('button', { name: 'saved.env' }));
+        await app.user.click(tab.getByRole('button', { name: 'Replace contents' }));
+        fireEvent.change(tab.getByRole('textbox', { name: 'Compose editor' }), { target: { value } });
+        await tab.findByText(/Private edits are encrypted/);
+      };
+      storage.mockReturnValue(tabA);
+      await replace(first, 'KEY=first-private');
+      await first.user.click(within(first.container).getByRole('button', { name: 'compose.yml' }));
+      fireEvent.change(within(first.container).getByRole('textbox', { name: 'Compose editor' }), {
+        target: { value: 'services: {} # first' },
+      });
+      storage.mockReturnValue(tabB);
+      if (change === 'Compose') {
+        fireEvent.change(within(second.container).getByRole('textbox', { name: 'Compose editor' }), {
+          target: { value: 'services: {} # second' },
+        });
+      } else {
+        await replace(second, 'KEY=second-private');
+        if (change === 'reset')
+          await second.user.click(within(second.container).getAllByRole('button', { name: 'Reset' })[0]);
+      }
+      expect(JSON.stringify(localStorage)).not.toContain('KEY=first-private');
+      storage.mockReturnValue(tabA);
+      first.unmount();
+      const restored = mountEdit();
+      const tab = within(restored.container);
+      expect(await tab.findByDisplayValue('services: {} # first')).toBeVisible();
+      await restored.user.click(tab.getByRole('button', { name: 'saved.env' }));
+      expect(await tab.findByDisplayValue('KEY=first-private')).toBeVisible();
+    } finally {
+      storage.mockRestore();
+    }
+  },
+);
+
 it.each(['other login', 'missing storage', 'modified draft'])(
   'blocks incomplete replacements after %s and offers the saved revision',
   async (scenario) => {
@@ -339,10 +391,12 @@ it.each(['other login', 'missing storage', 'modified draft'])(
     first.unmount();
     if (scenario === 'missing storage') sessionStorage.clear();
     if (scenario === 'modified draft') {
-      const key = scopedDraftKey('stack:existing', token, 'http://localhost')!;
-      const draft = JSON.parse(localStorage.getItem(key)!);
+      const key = sessionStorage.key(0)!;
+      const record = JSON.parse(sessionStorage.getItem(key)!);
+      const draft = JSON.parse(record.form);
       draft.update.files[0].project = true;
-      localStorage.setItem(key, JSON.stringify(draft));
+      record.form = JSON.stringify(draft);
+      sessionStorage.setItem(key, JSON.stringify(record));
     }
     const next = mountEdit('existing', scenario === 'other login' ? sessionToken('b') : token);
     await screen.findByText('File contents needed');

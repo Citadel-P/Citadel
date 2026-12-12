@@ -456,7 +456,7 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 "exited" => "Stopped",
                 _ => "Failed",
             };
-            sqlx::query("INSERT INTO deployments (id,name,description,platformid,status,createdat,createdbyactorid,spec,autoupdatestate_lastcheckedat,autoupdatestate_status,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'-infinity','Unknown','Idle',0)")
+            sqlx::query("INSERT INTO deployments (id,name,description,platformid,status,createdat,createdbyactorid,spec,lastappliedspec,autoupdatestate_lastcheckedat,autoupdatestate_status,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,'-infinity','Unknown','Idle',0)")
                 .bind(deployment_id).bind(&input.name).bind(&input.description).bind(context.source.platform_id).bind(status).bind(now).bind(actor.value()).bind(&spec).execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, deployment_id, actor, &input.tag_ids).await?;
             for (name, value) in encrypted {

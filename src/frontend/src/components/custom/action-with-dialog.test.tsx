@@ -24,6 +24,32 @@ describe('ActionWithDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('pulses three times only on a new hint and respects reduced motion', () => {
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ cancel }));
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true });
+    const action = (pendingHint?: string) => (
+      <ActionWithDialog name="nginx" title="Redeploy" icon={<Rocket />} pendingHint={pendingHint} />
+    );
+    try {
+      const { rerender } = renderCitadel(action('Pending'));
+      expect(animate).not.toHaveBeenCalled();
+      rerender(action());
+      rerender(action('Pending'));
+      rerender(action('Pending'));
+      expect(animate).toHaveBeenCalledExactlyOnceWith(expect.any(Array), expect.objectContaining({ iterations: 3 }));
+      rerender(action());
+      expect(cancel).toHaveBeenCalledOnce();
+      vi.mocked(window.matchMedia).mockReturnValueOnce({ matches: true } as MediaQueryList);
+      rerender(action('Pending'));
+      expect(animate).toHaveBeenCalledOnce();
+    } finally {
+      if (previous) Object.defineProperty(HTMLElement.prototype, 'animate', previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
+  });
+
   it('outlines a destructive trigger and keeps its confirmation solid', async () => {
     const { user } = renderCitadel(
       <ActionWithDialog name="nginx" title="Delete" icon={<Rocket />} variant="destructive" onClick={vi.fn()} />,

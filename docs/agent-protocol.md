@@ -53,6 +53,12 @@ command completion (Edge), without the admission/completion receipts used by
 image builds. Cancellation releases the pending command; an ambiguous failure
 does not automatically replay the pull.
 
+For Deployment Apply, Direct and Edge inspect the created container after Start,
+even when the Start response is lost. They never replay Start. If Docker rejects
+the start, `ApplyDeploymentResponse` carries the container ID, the observed state
+(including `Created`) and an optional `start_error`. Core masks resolved secrets
+before reporting or recording the failure and keeps the ID for the next redeploy.
+
 Compose Stack apply completion reports the command outcome, including deployment
 hooks, on both Direct and Edge. As with Local execution, a successful apply does
 not wait for application healthchecks. The final `StackApplyResponse` carries
@@ -68,6 +74,10 @@ event, even when private environment files suppress Docker output. A
 `PolicyFinding` alone can be an Evaluate warning followed by an actual rollout.
 After Compose or Swarm deployment starts, a failed command or interrupted
 connection can leave services on different revisions.
+For recognized rollout failures the Agent sends a fixed explanation in a
+`SystemMessage` before the final Apply receipt. This also applies when private
+environment files suppress command output. The explanation carries no Docker
+text, identifiers or file values and does not change the command outcome.
 Stack admission sends reviewable host access requests separately from operator logs.
 Core records the access scope, immutable image and configuration fingerprint.
 For Start, Restart and Resume, Core forwards the expiry of a required exception

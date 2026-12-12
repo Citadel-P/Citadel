@@ -88,6 +88,7 @@ export const deployAction: ToggleAction<StackView, any> = {
       const multiSelect = Array.isArray(resources) && resources.length > 1;
 
       return {
+        isPending: selected?.status === StackReleaseStatus.Applying,
         canExecute:
           !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
         run: () =>

@@ -36,6 +36,7 @@ export const ActionButton = forwardRef<
     onBlur?: React.FocusEventHandler<HTMLButtonElement>;
     loading?: boolean;
     disabledReason?: string;
+    hint?: string;
   }
 >(
   (
@@ -47,6 +48,7 @@ export const ActionButton = forwardRef<
       iconPosition = 'right',
       disabled,
       disabledReason,
+      hint,
       className,
       loading,
       onClick,
@@ -67,6 +69,7 @@ export const ActionButton = forwardRef<
         )}
         onClick={onClick}
         onBlur={onBlur}
+        aria-busy={loading || undefined}
         disabled={disabled || loading}
         ref={ref}>
         {iconPosition === 'left' && renderIcon}
@@ -75,6 +78,14 @@ export const ActionButton = forwardRef<
       </Button>
     );
 
+    if (!disabled && hint) {
+      return (
+        <Tooltip>
+          <TooltipTrigger asChild>{button}</TooltipTrigger>
+          <TooltipContent>{hint}</TooltipContent>
+        </Tooltip>
+      );
+    }
     if (!disabled || !disabledReason) return button;
 
     return (
@@ -142,6 +153,8 @@ export const ActionWithDialog = ({
   onClick,
   additional,
   targetClassName,
+  pendingHint,
+  loading,
   variant,
   open: controlledOpen,
   onOpenChange,
@@ -158,6 +171,8 @@ export const ActionWithDialog = ({
   onClick?: () => void | Promise<unknown>;
   additional?: ReactNode;
   targetClassName?: string;
+  pendingHint?: string;
+  loading?: boolean;
   variant?: ButtonVariant;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -165,6 +180,24 @@ export const ActionWithDialog = ({
   description?: ReactNode;
   items?: { id: string; name: string }[];
 }) => {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const previousHint = useRef(pendingHint);
+  useEffect(() => {
+    // A pending workload opened from a bookmark is already highlighted.
+    const changed = pendingHint && !previousHint.current;
+    previousHint.current = pendingHint;
+    if (!changed || disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const pulse = triggerRef.current?.animate?.(
+      [
+        { boxShadow: '0 0 0 0 transparent' },
+        { boxShadow: '0 0 8px 3px color-mix(in srgb, var(--primary) 30%, transparent)' },
+        { boxShadow: '0 0 0 0 transparent' },
+      ],
+      { duration: 900, iterations: 3, easing: 'ease-in-out' },
+    );
+    return () => pulse?.cancel();
+  }, [pendingHint, disabled]);
+
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = useCallback(
@@ -200,6 +233,8 @@ export const ActionWithDialog = ({
       {renderTrigger && (
         <DialogTrigger asChild>
           <ActionButton
+            ref={triggerRef}
+            hint={pendingHint}
             className={targetClassName}
             title={title}
             icon={icon}
@@ -207,7 +242,7 @@ export const ActionWithDialog = ({
             disabled={disabled}
             disabledReason={disabledReason}
             onClick={() => setOpen(true)}
-            loading={isLoading}
+            loading={isLoading || loading}
             variant={triggerVariant(variant)}
           />
         </DialogTrigger>

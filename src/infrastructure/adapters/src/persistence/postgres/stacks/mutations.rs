@@ -242,7 +242,7 @@ impl PostgresStackRepository {
                     .bind(Uuid::now_v7()).bind(release_id).bind(snapshot.to_storage_value()?).execute(&mut *tx).await.map_err(storage)?;
             }
             if old_platform != new_platform {
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,mixedfiles=false WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,lastappliedspec=NULL,mixedfiles=false WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await

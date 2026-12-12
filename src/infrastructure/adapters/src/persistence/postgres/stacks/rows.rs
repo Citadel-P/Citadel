@@ -7,10 +7,13 @@ pub(super) fn map_stack(
     let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
     let level: i32 = row.try_get("permission_level").map_err(storage)?;
     let specific: i32 = row.try_get("permission_specific").map_err(storage)?;
+    let files_pending: bool = row.try_get("files_pending").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
-            files_pending: row.try_get("files_pending").map_err(storage)?,
+            files_pending,
+            has_pending_desired_changes: files_pending
+                || row.try_get("spec_pending").map_err(storage)?,
             catalog_git: row
                 .try_get::<Option<Value>, _>("catalog_git")
                 .map_err(storage)?

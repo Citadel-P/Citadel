@@ -1,6 +1,7 @@
 use citadel_docker::client::deployments::observed_container_state;
 #[cfg(test)]
 use citadel_docker::client::deployments::{parse_mount, parse_port};
+use citadel_docker::diagnostics::explain_failure;
 use std::collections::BTreeMap;
 
 use crate::connectors::registries::credentials::registry_auth;
@@ -210,7 +211,7 @@ impl DeploymentRuntimeRouter {
                     .or_else(|| item.error_detail.map(|detail| detail.message))
                     .filter(|message| !message.trim().is_empty())
                 {
-                    return Err(DeploymentError::Runtime(message));
+                    return Err(DeploymentError::Runtime(explain_failure(message)));
                 }
             }
             let images = tokio::select! {
@@ -728,6 +729,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 return Ok(Some(RuntimeDeploymentResult {
                     docker_container_id: container.id,
                     docker_image_id: container.image_id,
+                    start_error: None,
                     state: observed_container_state(&inspect.state)
                         .unwrap_or(RuntimeContainerState::Timeout),
                 }));
@@ -767,6 +769,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 return Ok(Some(RuntimeDeploymentResult {
                     docker_container_id: container.id,
                     docker_image_id: container.image_id,
+                    start_error: None,
                     state: container_summary_state(&container.state, &container.status),
                 }));
             }
@@ -970,20 +973,22 @@ const fn restart_policy(policy: ContainerRestartPolicy) -> &'static str {
 fn container_summary_state(state: &str, status: &str) -> RuntimeContainerState {
     if state.eq_ignore_ascii_case("running") && !status.to_ascii_lowercase().contains("unhealthy") {
         RuntimeContainerState::Running
+    } else if state.eq_ignore_ascii_case("created") {
+        RuntimeContainerState::Created
     } else {
         RuntimeContainerState::Exited
     }
 }
 
 fn runtime(error: DockerError) -> DeploymentError {
-    DeploymentError::Runtime(error.to_string())
+    DeploymentError::Runtime(explain_failure(error.to_string()))
 }
 
 fn agent_runtime(error: RuntimeCapabilityError) -> DeploymentError {
     if error.kind == RuntimeErrorKind::Cancelled {
         DeploymentError::Cancelled
     } else {
-        DeploymentError::Runtime(error.to_string())
+        DeploymentError::Runtime(explain_failure(error.to_string()))
     }
 }
 

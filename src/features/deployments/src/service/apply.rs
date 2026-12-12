@@ -323,7 +323,7 @@ impl ApplyOperation {
                 crate::APPLY_VERSION_LABEL.into(),
                 self.claim.row_version.to_string(),
             );
-        let runtime_result = self
+        let mut runtime_result = self
             .runtime
             .apply_container(self.claim.platform_id, &command, cancellation)
             .await
@@ -343,10 +343,15 @@ impl ApplyOperation {
             runtime_result.docker_container_id
         )));
         if runtime_result.state != RuntimeContainerState::Running {
-            let message = format!(
-                "Deployment failed: container did not start successfully - Container state: {:?}",
-                runtime_result.state
-            );
+            let mut reason = runtime_result.start_error.take()
+                .filter(|message| !message.trim().is_empty())
+                .unwrap_or_else(|| match runtime_result.state {
+                    RuntimeContainerState::Timeout => "Timed out waiting for the container to start or pass its health check. Check the container logs.".into(),
+                    RuntimeContainerState::Exited => "The container exited or failed its health check. Check the container logs.".into(),
+                    _ => "Docker could not start the container. Check the Docker daemon logs.".into(),
+                });
+            redact_message(&mut reason, &environment.redaction_values);
+            let message = format!("Deployment failed: {reason}");
             self.store
                 .fail_apply(
                     self.actor_id,

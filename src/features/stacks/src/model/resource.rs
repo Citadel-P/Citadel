@@ -28,6 +28,7 @@ pub struct Stack {
     /// Git commit acknowledged by the most recent successful full Apply on this platform.
     pub last_applied_git_commit: Option<String>,
     pub files_pending: bool,
+    pub has_pending_desired_changes: bool,
     pub catalog_git: Option<StackCatalogGit>,
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     pub id: Uuid,

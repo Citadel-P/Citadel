@@ -171,7 +171,8 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
             id,
             ApplyDeploymentResponse {
                 container_id: "container".into(),
-                deployed_container_state: DeployedContainerState::Running as i32,
+                deployed_container_state: DeployedContainerState::Created as i32,
+                start_error: Some("Host port 8080 is already in use.".into()),
             }
             .encode_to_vec(),
         );
@@ -183,7 +184,11 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
     assert_eq!(result.docker_image_id, "sha256:abc");
     assert_eq!(
         result.state,
-        citadel_deployments::RuntimeContainerState::Running
+        citadel_deployments::RuntimeContainerState::Created
+    );
+    assert_eq!(
+        result.start_error.as_deref(),
+        Some("Host port 8080 is already in use.")
     );
     assert_eq!(session.pending_count(), 0);
 }

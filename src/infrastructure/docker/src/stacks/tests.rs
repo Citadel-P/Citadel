@@ -58,7 +58,8 @@ async fn process_streams_both_pipes_before_exit_and_preserves_failure() {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg("printf 'stdout private-token\\n'; printf 'stderr ready\\r' >&2; while [ ! -f release ]; do sleep 0.02; done; printf 'last line'; exit 7")
             .current_dir(&root).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let process = collect_process(command, &cancellation, Some(&progress));
+    let mut diagnostics = Default::default();
+    let process = collect_process(command, &cancellation, Some(&progress), &mut diagnostics);
     let observe = async {
         let first = receiver.recv().await.unwrap();
         let second = receiver.recv().await.unwrap();
@@ -106,7 +107,13 @@ async fn secrets_split_across_pipe_reads_are_redacted_before_streaming() {
         vec!["private-token".into()],
         CancellationToken::new(),
     );
-    let read = read_process_output(reader, StackApplyEventType::StdOut, Some(&progress));
+    let mut diagnostic = None;
+    let read = read_process_output(
+        reader,
+        StackApplyEventType::StdOut,
+        Some(&progress),
+        &mut diagnostic,
+    );
     let write = async {
         writer.write_all(b"value private-token\n").await.unwrap();
         drop(writer);
@@ -132,10 +139,12 @@ async fn output_streams_past_retention_limit_and_discards_oversized_lines() {
         bytes.extend_from_slice(format!("{}\n", "y".repeat(1024)).as_bytes());
     }
     bytes.extend_from_slice(b"last");
+    let mut diagnostic = None;
     let read = read_process_output(
         bytes.as_slice(),
         StackApplyEventType::StdErr,
         Some(&progress),
+        &mut diagnostic,
     );
     let observe = async {
         for _ in 0..300 {
@@ -177,7 +186,8 @@ async fn cancellation_interrupts_a_process_with_a_full_progress_queue() {
         .arg("printf '%s\\n' \"$$\"; while :; do printf 'progress\\n'; done")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let process = collect_process(command, &cancellation, Some(&progress));
+    let mut diagnostics = Default::default();
+    let process = collect_process(command, &cancellation, Some(&progress), &mut diagnostics);
     let cancel = async {
         let pid: u32 = receiver
             .recv()

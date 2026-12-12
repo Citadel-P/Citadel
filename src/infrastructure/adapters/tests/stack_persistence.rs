@@ -242,7 +242,17 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
+    assert!(!current.has_pending_desired_changes);
     assert_eq!(updated.status, StackReleaseStatus::Healthy);
+    assert!(updated.has_pending_desired_changes);
+    assert!(!updated.files_pending);
+    assert!(
+        store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     assert!(
         store
             .releases(actor, true, created.id)
@@ -269,6 +279,13 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     let releases = store.releases(actor, true, created.id).await.unwrap();
     assert_eq!(releases.len(), 1);
     assert!(
@@ -2869,6 +2886,9 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
                 step < 3 || outcome != "rejected",
                 "{outcome}, step {step}"
             );
+            if saved.files_pending {
+                assert!(saved.has_pending_desired_changes);
+            }
             if step == 2 {
                 let count: i64 =
                     sqlx::query_scalar("SELECT count(*) FROM stackfilerevisions WHERE stackid=$1")

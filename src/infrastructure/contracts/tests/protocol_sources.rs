@@ -20,6 +20,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // and Stack Apply fields 27–28. Swarm update fields 9–10 select Scale or
     // Force Update without sending a pending task spec.
     // Stack Apply event 6 distinguishes preflight rejection from a failed rollout.
+    // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
     let sources = [
         (
             "script_service.proto",
@@ -49,7 +50,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "c9adede2774b249980b619328edaf24343b45557203d42efd378716e254943c4",
+            "d3546a5972a5c3c75e7fb306f24b821710c3122efb31d4605842431ae5a73838",
         ),
         (
             "stack_service.proto",

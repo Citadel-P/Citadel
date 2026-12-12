@@ -144,6 +144,9 @@ pub(super) const PROJECTION: &str = r#"
 SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
        d.status, d.controlstate, d.rowversion, d.spec,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
+       (d.lastappliedspec IS NOT NULL AND
+         (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>
+         (d.lastappliedspec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}')) AS spec_pending,
        CASE WHEN d.autoupdatestate_lastcheckedat = '-infinity'::timestamptz
             THEN TIMESTAMPTZ '0001-01-01 00:00:00+00'
             ELSE d.autoupdatestate_lastcheckedat END AS autoupdatestate_lastcheckedat,

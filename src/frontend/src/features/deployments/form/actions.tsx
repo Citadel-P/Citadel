@@ -9,7 +9,17 @@ import { toast } from 'sonner';
 import { getDeploymentUpdateCheckDisabledReason, hasDeploymentUpdateAvailable } from '../update-status';
 
 export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>()
-  .addAction({ ...deployAction, secondary: { ...deployAction.secondary, emphasized: hasDeploymentUpdateAvailable } })
+  .addAction({
+    ...deployAction,
+    secondary: {
+      ...deployAction.secondary,
+      emphasized: hasDeploymentUpdateAvailable,
+      pendingHint: (resource) =>
+        resource.hasPendingDesiredChanges
+          ? 'Configuration has changed since the last deployment. Redeploy to apply changes.'
+          : undefined,
+    },
+  })
   .addAction(startAction)
   .addAction(stopAction)
   .addAction(pauseAction)

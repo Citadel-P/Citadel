@@ -44,6 +44,7 @@ async fn apply_completion_does_not_block_unrelated_inventory_on_the_same_platfor
             docker_container_id: format!("runtime-{}", resource.id),
             docker_image_id: "sha256:test".into(),
             state: RuntimeContainerState::Running,
+            start_error: None,
         };
         store
             .complete_apply(
@@ -142,6 +143,7 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         docker_container_id: "docker-running".to_owned(),
         docker_image_id: "sha256:running".to_owned(),
         state: RuntimeContainerState::Running,
+        start_error: None,
     };
     store
         .complete_apply(
@@ -229,6 +231,32 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         after, before,
         "a repeated completion must not duplicate audit history"
     );
+    let mut saved = store
+        .get_authorized(actor, true, completed.id)
+        .await
+        .unwrap();
+    assert!(!saved.has_pending_desired_changes);
+    // Changing update preferences or clearing resolved image metadata does not
+    // change the container. A saved command does, until reverted or applied.
+    let mut spec = saved.spec.clone();
+    spec.update_behavior = UpdateBehavior::Notify;
+    spec.image = spec.image.without_provenance();
+    for changed in [false, true, false, true] {
+        spec.command = changed.then(|| vec!["sleep".into(), "3600".into()]);
+        saved = store
+            .update_config(actor, true, completed.id, saved.row_version, &spec)
+            .await
+            .unwrap();
+        assert_eq!(saved.has_pending_desired_changes, changed);
+        assert!(!saved.files_pending);
+    }
+    assert!(
+        store
+            .get_authorized(actor, true, completed.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     let next_claim = store.claim_apply(actor, true, completed.id).await.unwrap();
     let before_failed =
         SnapshotGeneration::capture(platform_id, None, ProjectionKind::Containers).await;
@@ -267,6 +295,13 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         .await
         .unwrap();
 
+    assert!(
+        !store
+            .get_authorized(actor, true, completed.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     assert_eq!(index.lookup(platform_id, None, "docker-running"), None);
     assert_eq!(
         index.lookup(platform_id, None, "docker-replaced"),
@@ -297,6 +332,7 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         docker_container_id: "docker-exited".to_owned(),
         docker_image_id: "sha256:exited".to_owned(),
         state: RuntimeContainerState::Exited,
+        start_error: None,
     };
     store
         .fail_apply(actor, &failed_claim, "container exited", Some(&exited), &[])
@@ -307,6 +343,28 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         ("Failed".to_owned(), "Idle".to_owned())
     );
     assert_activity(&pool, failed.id, "Failure", Some("container exited")).await;
+
+    let retry = store.claim_apply(actor, true, failed.id).await.unwrap();
+    let created = RuntimeDeploymentResult {
+        docker_container_id: "docker-created".into(),
+        state: RuntimeContainerState::Created,
+        ..exited
+    };
+    let conflict = "Deployment failed: Host port 8085 is already in use.";
+    store
+        .fail_apply(actor, &retry, conflict, Some(&created), &[])
+        .await
+        .unwrap();
+    assert_activity(&pool, failed.id, "Failure", Some(conflict)).await;
+    let retry = store.claim_apply(actor, true, failed.id).await.unwrap();
+    assert_eq!(
+        retry.existing_docker_container_id.as_deref(),
+        Some("docker-created")
+    );
+    store
+        .fail_apply(actor, &retry, "interrupted", None, &[])
+        .await
+        .unwrap();
 
     let stale = store
         .create(actor, true, &create_input(platform_id, "stale"))

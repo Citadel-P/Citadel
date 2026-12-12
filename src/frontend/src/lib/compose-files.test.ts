@@ -34,6 +34,24 @@ it('reports later project files and explicit bindings without reading masked fil
   );
 });
 
+it('only attributes exact names requested by braced expressions to Citadel', () => {
+  const binding = { name: 'TAG', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
+  const env = { path: '.env', project: true, content: 'TAG=canary' };
+  const check = (text: string, file: Omit<typeof env, 'content'> = env) =>
+    composeVariables(text, [file], [], [{ id: 'v', name: 'TAG', binding }]);
+  for (const text of ['image: app:$TAG', '$TAG $${TAG}', '$TAG ${tag}', '$TAG $$TAG']) {
+    const result = check(text);
+    expect(result.sources[0]).toMatchObject({ source: '.env', status: 'resolved' });
+    expect(result.sources[0].hint).toContain('${TAG}');
+    expect(result.highlights[0].binding).toBeUndefined();
+  }
+  expect(check('$TAG', { path: '.env', project: true }).sources[0].status).toBe('deferred');
+  for (const text of ['${TAG}', '${TAG:-latest}', '$TAG ${TAG}', '${TAG:-latest} $TAG']) {
+    expect(check(text).sources[0]).toMatchObject({ source: 'Bindings', binding });
+  }
+  expect(check('$TAG ${TAG}').highlights.map((h) => h.binding)).toEqual([binding, binding]);
+});
+
 it('requires previously managed bind files but leaves data directories optional', () => {
   const refs = fileReferences(
     "services: {web: {volumes: ['./data:/data', {type: bind, source: ./dir/../Caddyfile, target: /etc/caddy}]}}",

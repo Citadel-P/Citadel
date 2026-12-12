@@ -39,7 +39,9 @@ impl DeploymentService for Runtime {
             .map_err(error)?;
         Ok(Response::new(ApplyDeploymentResponse {
             container_id: result.docker_container_id,
+            start_error: result.start_error,
             deployed_container_state: match result.state {
+                RuntimeContainerState::Created => DeployedContainerState::Created,
                 RuntimeContainerState::Running => DeployedContainerState::Running,
                 RuntimeContainerState::Exited => DeployedContainerState::Exited,
                 RuntimeContainerState::Timeout => DeployedContainerState::Timeout,

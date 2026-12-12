@@ -3,7 +3,12 @@ import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/dup
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { Eye, Rocket, RefreshCw, Zap, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { ManagedSwarmServiceView, ResourceControlState } from '@/api/generated/api.types';
+import {
+  AutoUpdateStatus,
+  ManagedSwarmServiceView,
+  ResourceControlState,
+  SwarmServiceOperationKind,
+} from '@/api/generated/api.types';
 import { createActionsBuilder, ActionConfig } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
 import { toast } from 'sonner';
@@ -17,6 +22,12 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
   type: 'command',
   icon: Rocket,
   title: 'Apply',
+  emphasized: (service) =>
+    !service.dockerServiceId || service.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable,
+  pendingHint: (service) =>
+    service.dockerServiceId && service.hasPendingDesiredChanges
+      ? 'Configuration has changed since the last deployment. Apply to update the service.'
+      : undefined,
   confirm: true,
   resourceType: 'SwarmService',
   requiredCapabilities: ['canRead', 'canApply'],
@@ -26,7 +37,7 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
     const canExecute = !!service && !Array.isArray(resources) && idle(service);
     return {
       canExecute,
-      isPending: false,
+      isPending: !!service && !idle(service) && service.currentOperation?.kind === SwarmServiceOperationKind.Apply,
       run: () => {
         if (canExecute)
           open({ kind: 'swarmService', payload: { id: service.id, name: service.name, action: 'apply' } });

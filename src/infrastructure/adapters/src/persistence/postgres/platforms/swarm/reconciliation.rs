@@ -284,6 +284,7 @@ pub(crate) async fn reconcile(
                 ));
             }
             Outcome::Failure(state, code, message) => {
+                let message = citadel_docker::diagnostics::explain_failure(message);
                 sqlx::query("UPDATE swarmservices SET operationstate=$2,resultcode=$3,resultmessage=$4,completedat=$5,health='Failed',synchronizationstate=CASE WHEN $2='OwnershipConflict' THEN 'OwnershipConflict' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1")
                     .bind(id).bind(state).bind(code).bind(&message).bind(snapshot.observed_at).execute(&mut **tx).await.map_err(storage)?;
                 activity = Some((

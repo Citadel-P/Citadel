@@ -49,6 +49,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
       const multiSelect = Array.isArray(resources) && resources.length > 1;
 
       return {
+        isPending: selected?.status === DeploymentStatus.Applying,
         canExecute:
           !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
         run: () => openSheet({ kind: 'deploy', payload: { id: selected.id, name: selected.name, recreate: true } }),

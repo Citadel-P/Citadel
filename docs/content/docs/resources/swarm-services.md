@@ -52,6 +52,8 @@ as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
+For a deployed Service, **Apply** pulses briefly when you save pending changes. It stays highlighted while the saved configuration differs from the last applied configuration or an image update is available.
+
 The Environment editor supports Citadel variables and environment-delivered
 secrets. Use `KEY` to inject a binding with the same name, or
 `KEY=${OTHER_KEY}` to map another binding. Unknown references are marked in the
@@ -81,6 +83,11 @@ Apply, Scale, and Restart Tasks send invisible keepalive data during quiet rollo
 periods to keep the progress connection active. Closing the progress sheet does
 not cancel a claimed operation; check the Service status and activity history
 before retrying after a connection failure.
+
+**Rollout in progress** means the manager accepted the operation. If a task
+fails later, check **Activities** for the reported cause. For a published port
+conflict, choose a free published port, keep the target port unchanged and
+apply the Service again.
 
 Global Services cannot be scaled by replica count. Scheduling mode cannot be
 changed after the first successful Apply; create another Service when you

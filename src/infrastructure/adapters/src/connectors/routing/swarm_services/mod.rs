@@ -5,6 +5,7 @@ use citadel_contracts::citadel::swarm::v1::{
     SwarmSecretReferenceSpecMessage, SwarmServiceMessage, SwarmServiceMutationSpecMessage,
     SwarmUpdatePolicySpecMessage, UpdateManagedSwarmServiceRequest,
 };
+use citadel_docker::diagnostics::explain_failure;
 use citadel_platforms::PlatformInfoPort;
 
 use citadel_swarm_services::{
@@ -932,7 +933,7 @@ fn observed_result(
         rollout_complete: rollout_error.is_none()
             && citadel_platforms::jobs::rollout_complete_state(update_state)
             && running >= desired,
-        rollout_error,
+        rollout_error: rollout_error.map(explain_failure),
         runtime_hash: citadel_docker::swarm::inspection::runtime_hash(&service.spec),
         applied_digest: service
             .spec
@@ -971,7 +972,7 @@ fn observed_agent_result(
             && service.running_task_count >= service.desired_task_count
             && !runtime_hash.is_empty()
             && service.runtime_hash == runtime_hash,
-        rollout_error,
+        rollout_error: rollout_error.map(explain_failure),
         runtime_hash: service.runtime_hash,
         applied_digest: extract_digest(&service.image),
         warnings,
@@ -1005,18 +1006,20 @@ fn agent_runtime(error: citadel_platforms::RuntimeCapabilityError) -> SwarmServi
             | citadel_platforms::RuntimeErrorKind::Authentication
             | citadel_platforms::RuntimeErrorKind::PermissionDenied
     ) {
-        SwarmServiceError::RuntimeRejected(error.to_string())
+        SwarmServiceError::RuntimeRejected(explain_failure(error.to_string()))
     } else {
-        SwarmServiceError::Runtime(error.to_string())
+        SwarmServiceError::Runtime(explain_failure(error.to_string()))
     }
 }
 
 fn runtime(error: DockerError) -> SwarmServiceError {
     match error {
         DockerError::Api { status, message } if status.is_client_error() => {
-            SwarmServiceError::RuntimeRejected(format!("Docker returned HTTP {status}: {message}"))
+            SwarmServiceError::RuntimeRejected(explain_failure(format!(
+                "Docker returned HTTP {status}: {message}"
+            )))
         }
-        error => SwarmServiceError::Runtime(error.to_string()),
+        error => SwarmServiceError::Runtime(explain_failure(error.to_string())),
     }
 }
 
@@ -1034,6 +1037,49 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn port_conflicts_preserve_rejection_and_paused_rollout_semantics() {
+        let detail =
+            "port '8085' is already in use by service 'private-service' as an ingress port";
+        let local = runtime(DockerError::Api {
+            status: reqwest::StatusCode::BAD_REQUEST,
+            message: detail.into(),
+        });
+        let agent = agent_runtime(citadel_platforms::RuntimeCapabilityError::new(
+            citadel_platforms::RuntimeErrorKind::Conflict,
+            detail,
+            false,
+        ));
+        let expected = citadel_docker::diagnostics::workload_failure(detail).unwrap();
+        for error in [local, agent] {
+            assert!(
+                matches!(error, SwarmServiceError::RuntimeRejected(reason) if reason == expected)
+            );
+        }
+        let local = observed_result(
+            citadel_docker::client::projection::SwarmService {
+                update_status: json!({"State":"paused", "Message":detail}),
+                ..Default::default()
+            },
+            vec![],
+            true,
+        );
+        let agent = observed_agent_result(
+            SwarmServiceMessage {
+                update_state: "paused".into(),
+                update_message: detail.into(),
+                ..Default::default()
+            },
+            String::new(),
+            vec![],
+            true,
+        );
+        for result in [local, agent] {
+            assert!(result.accepted && !result.rollout_complete);
+            assert_eq!(result.rollout_error.as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn docker_spec_uses_valid_file_defaults_and_restart_condition() {

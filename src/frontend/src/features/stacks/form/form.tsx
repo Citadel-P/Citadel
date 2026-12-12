@@ -829,6 +829,7 @@ export const StackForm = ({
     edit: editFiles,
     clear: clearFiles,
     status: fileDraftStatus,
+    draftStorage,
     scopeChanged,
   } = useFileDraft(scopedDraftKey, fileScope, update.files);
   if (scopeChanged) {
@@ -2423,6 +2424,7 @@ export const StackForm = ({
               : undefined
         }
         draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
+        draftStorage={draftStorage}
         draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />
       {copyReview.review}

@@ -32,6 +32,7 @@ pub struct DeploymentCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentView {
     pub row_version: i64,
+    pub has_pending_desired_changes: bool,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,6 +171,7 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
         let value = value.resource;
         Ok(Self {
             row_version: value.row_version,
+            has_pending_desired_changes: value.has_pending_desired_changes,
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,
@@ -342,6 +344,7 @@ mod tests {
     fn api_serialization_omits_null_properties_like_the_dotnet_contract() {
         let view = DeploymentView {
             row_version: 1,
+            has_pending_desired_changes: false,
             probe_health: Default::default(),
             copy_eligibility: None,
             backup_coverage: None,

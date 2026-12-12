@@ -104,6 +104,7 @@ impl AgentDeploymentService for MutationFixture {
         Ok(Response::new(ApplyDeploymentResponse {
             container_id: "container-applied".to_owned(),
             deployed_container_state: DeployedContainerState::Running as i32,
+            start_error: None,
         }))
     }
 }

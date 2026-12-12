@@ -119,6 +119,7 @@ pub struct RuntimeDeploymentCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeContainerState {
+    Created,
     Running,
     Exited,
     Timeout,
@@ -129,6 +130,7 @@ pub struct RuntimeDeploymentResult {
     pub docker_container_id: String,
     pub docker_image_id: String,
     pub state: RuntimeContainerState,
+    pub start_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

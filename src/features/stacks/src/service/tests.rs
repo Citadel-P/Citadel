@@ -84,6 +84,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     crate::Stack {
         last_applied_git_commit: None,
         files_pending: false,
+        has_pending_desired_changes: false,
         catalog_git: None,
         probe_health: Default::default(),
         id,
@@ -491,6 +492,29 @@ fn git_drift_compares_all_compose_files_and_still_detects_real_drift() {
     assert!(report.has_structural_drift);
     assert!(
         matches!(&report.drifts[0], StackDrift::MissingContainer { service_name } if service_name == "worker")
+    );
+}
+
+#[test]
+fn failed_apply_summary_leaves_advisories_to_the_findings_list() {
+    let mut warning = StackProgressItem::system("No-new-privileges is off.");
+    warning.event_type = StackApplyEventType::PolicyFinding;
+    let mut result = StackRuntimeResult {
+        status: StackReleaseStatus::Failed,
+        messages: vec![warning],
+    };
+    assert_eq!(
+        super::apply::apply_failure_message(&result),
+        "Stack deployment failed."
+    );
+    assert_eq!(result.policy_findings(), ["No-new-privileges is off."]);
+    result
+        .messages
+        .insert(0, StackProgressItem::system("port already allocated"));
+    result.messages[1].message = Some("Failed to verify policy.".into());
+    assert_eq!(
+        super::apply::apply_failure_message(&result),
+        "Stack deployment failed.\nport already allocated"
     );
 }
 

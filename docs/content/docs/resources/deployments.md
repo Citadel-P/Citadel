@@ -121,6 +121,10 @@ and the second is the container port.
 5353:53/udp
 ```
 
+If a host port is already in use, open **Config → Networks → Ports** and change
+the first number to a free port, for example from `8085:80` to `8086:80`.
+Save and select **Redeploy**. The container still listens on port `80`.
+
 A container port alone, such as `80/tcp`, does not publish a host port.
 The Deployment editor does not support a host IP prefix. To bind a port to
 `127.0.0.1`, use a [Compose Stack](/getting-started/first-stack).
@@ -282,6 +286,8 @@ Do not use labels reserved by Citadel.
 Use **Deploy** for the first apply of a created deployment.
 
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
+
+After you save a change that needs a new container, **Redeploy** pulses briefly and stays highlighted until you apply or revert the change. An available image update also highlights **Redeploy**.
 
 Runtime actions:
 

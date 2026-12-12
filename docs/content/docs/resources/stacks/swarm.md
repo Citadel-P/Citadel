@@ -34,6 +34,11 @@ Select **Deploy** after reviewing a valid draft. The progress sheet reports
 preflight, Docker CLI output, and rollout observation. Citadel supports this
 flow through Local, regular Agent, and Edge Agent connections.
 
+If deployment times out, check the last reported error and the Service tasks
+before retrying. Some Services may already be running. When the Stack uses a
+private env file, Citadel shows recognized problems such as a port conflict or
+insufficient resources without displaying raw Docker output.
+
 Swarm owns the lifecycle of a Stack's Tasks, so Swarm Stacks do not show the
 container-oriented **Start**, **Stop**, **Pause**, **Resume**, or **Reconcile
 drift** actions used by Docker Standalone Stacks. Manually changing an

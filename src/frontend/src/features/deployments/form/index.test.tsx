@@ -41,7 +41,7 @@ function deployment(status: DeploymentStatus, activity = failedApply) {
   } as DeploymentView;
 }
 
-it('emphasizes Redeploy only while an image update is available', () => {
+it('emphasizes Redeploy while an image update is available', () => {
   const ActionButtons = DeploymentFormComponents.EditForm!.Header.ActionButtons;
   const resource = { ...deployment(DeploymentStatus.Healthy), name: 'web' };
   const { rerender } = renderCitadel(<ActionButtons resource={resource} />);
@@ -58,6 +58,22 @@ it('emphasizes Redeploy only while an image update is available', () => {
     />,
   );
   expect(redeploy()).toHaveAttribute('data-variant', 'outline');
+});
+
+it('highlights saved configuration on load and clears the hint when applied or reverted', async () => {
+  const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const resource = { ...deployment(DeploymentStatus.Healthy), name: 'web', hasPendingDesiredChanges: true };
+  const { user, rerender } = renderCitadel(<Actions resource={resource} />);
+  const button = () => screen.getByRole('button', { name: 'Redeploy' });
+  expect(button()).toHaveAttribute('data-variant', 'default');
+  await user.hover(button());
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Redeploy to apply changes');
+  await user.unhover(button());
+  rerender(<Actions resource={{ ...resource, status: DeploymentStatus.Applying }} />);
+  expect(button()).toBeDisabled();
+  expect(button()).toHaveAttribute('aria-busy', 'true');
+  rerender(<Actions resource={{ ...resource, hasPendingDesiredChanges: false }} />);
+  expect(button()).toHaveAttribute('data-variant', 'outline');
 });
 
 describe('deployment activity header', () => {

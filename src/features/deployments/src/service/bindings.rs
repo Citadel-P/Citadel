@@ -128,6 +128,12 @@ pub(super) fn binding_message(resolved: &ResolvedDeploymentBindings) -> String {
     }
 }
 
+pub(super) fn redact_message(message: &mut String, values: &[String]) {
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        *message = message.replace(value, "********");
+    }
+}
+
 pub(super) fn redact_error(mut error: DeploymentError, values: &[String]) -> DeploymentError {
     // Redact the underlying detail, preserving the error kind and its one prefix.
     // Formatting and rewrapping a Runtime error duplicates its display prefix.
@@ -136,11 +142,7 @@ pub(super) fn redact_error(mut error: DeploymentError, values: &[String]) -> Dep
         | DeploymentError::FieldValidation { message, .. }
         | DeploymentError::Conflict(message)
         | DeploymentError::Runtime(message)
-        | DeploymentError::Storage(message) => {
-            for value in values.iter().filter(|value| !value.is_empty()) {
-                *message = message.replace(value, "********");
-            }
-        }
+        | DeploymentError::Storage(message) => redact_message(message, values),
         DeploymentError::NotFound
         | DeploymentError::Forbidden
         | DeploymentError::LicenseRequired(_)

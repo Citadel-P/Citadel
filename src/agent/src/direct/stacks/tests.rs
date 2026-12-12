@@ -38,7 +38,7 @@ case " $* " in
       echo '{"services":{}}'
     fi ;;
   *' up -d '*)
-    if [ -f "$(dirname "$0")/fail-up" ]; then exit 7; fi
+    if [ -f "$(dirname "$0")/fail-up" ]; then cat "$(dirname "$0")/fail-up" >&2; exit 7; fi
     echo 'Container counter-1 Started' ;;
   *) exit 99 ;;
 esac
@@ -206,6 +206,40 @@ async fn cancelled_apply_does_not_report_completion() {
         r.as_ref()
             .is_ok_and(|r| r.stack_status.as_deref() == Some("Healthy"))
     }));
+}
+
+#[tokio::test]
+async fn private_stack_transport_forwards_safe_failure_before_completion() {
+    let fixture = Fixture::new("healthy").await;
+    std::fs::write(
+        fixture.root.join("fail-up"),
+        "Bind for 0.0.0.0:8085 failed: port is already allocated private-sentinel",
+    )
+    .unwrap();
+    let mut request = fixture.request();
+    request.private_environment = true;
+    let frames = fixture
+        .apply(request)
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let diagnostic = frames
+        .iter()
+        .find(|frame| frame.r#type == StackApplyEventType::SystemMessage as i32)
+        .unwrap();
+    assert!(
+        diagnostic
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("published port is already in use")
+    );
+    assert!(!format!("{frames:?}").contains("private-sentinel"));
+    let last = frames.last().unwrap();
+    assert_eq!(last.r#type, StackApplyEventType::CommandCompleted as i32);
+    assert_eq!(last.exit_code, Some(1));
+    assert!(last.policy_rule_json.is_none());
 }
 
 #[tokio::test]

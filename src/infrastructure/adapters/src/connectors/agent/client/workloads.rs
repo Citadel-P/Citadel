@@ -6,12 +6,14 @@ pub(crate) fn deployment_result(
     response: citadel_contracts::citadel::deployments::v1::ApplyDeploymentResponse,
 ) -> RuntimeDeploymentResult {
     let state = match DeployedContainerState::try_from(response.deployed_container_state) {
+        Ok(DeployedContainerState::Created) => RuntimeContainerState::Created,
         Ok(DeployedContainerState::Running) => RuntimeContainerState::Running,
         Ok(DeployedContainerState::Exited) => RuntimeContainerState::Exited,
         Ok(DeployedContainerState::Timeout) | Err(_) => RuntimeContainerState::Timeout,
     };
     RuntimeDeploymentResult {
         docker_container_id: response.container_id,
+        start_error: response.start_error,
         docker_image_id: command.image_id.clone(),
         state,
     }

@@ -108,6 +108,62 @@ async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starte
 }
 
 #[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Compose"]
+async fn local_compose_private_apply_records_clean_checks_and_clears_previous_findings() {
+    use citadel_platforms::security::{PolicyMode, WorkloadPolicy};
+    let f = Fixture::new("Docker").await;
+    sqlx::query("UPDATE platforms SET workloadpolicy=$2 WHERE id=$1")
+        .bind(f.platform_id)
+        .bind(sqlx::types::Json(WorkloadPolicy {
+            mode: PolicyMode::Evaluate,
+            ..Default::default()
+        }))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    for warn in [false, true, false] {
+        let mut source = f.source();
+        source.private_environment = true;
+        source.files[0]
+            .content
+            .extend_from_slice(b"    network_mode: none\n    cgroup: private\n");
+        if !warn {
+            source.files[0]
+                .content
+                .extend_from_slice(b"    security_opt: [no-new-privileges:true]\n");
+        }
+        let result = f
+            .runtime
+            .apply(&f.claim(), &source, &[], &f.cancellation, None)
+            .await
+            .unwrap();
+        assert_eq!(result.status, citadel_stacks::StackReleaseStatus::Healthy);
+        let findings: Vec<String> = sqlx::query_scalar(
+            "SELECT findings FROM workloadassessments WHERE stackid=$1 AND complete",
+        )
+        .bind(f.stack_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(findings.len(), usize::from(warn));
+    }
+    f.runtime
+        .delete(
+            &StackDeletionClaim {
+                stack_id: f.stack_id,
+                platform_id: f.platform_id,
+                platform_offline: false,
+                project_name: f.project_name.clone(),
+                platform_type: citadel_platforms::PlatformKind::Docker,
+            },
+            &f.cancellation,
+        )
+        .await
+        .unwrap();
+    f.dispose().await;
+}
+
+#[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL, CITADEL_RUNTIME_IMAGE, Docker CLI, Compose, and a Unix socket"]
 async fn local_compose_stack_apply_creates_owned_runtime_and_cleans_it() {
     let fixture = Fixture::new("Docker").await;
@@ -948,7 +1004,22 @@ async fn check_partial_swarm_apply(private_environment: bool) {
         failed.messages
     );
     if private_environment {
-        assert!(failed.messages.is_empty());
+        let [check, diagnostic] = failed.messages.as_slice() else {
+            panic!("expected a clean assessment and a safe port conflict message");
+        };
+        assert_eq!(
+            diagnostic.event_type,
+            citadel_stacks::StackApplyEventType::SystemMessage
+        );
+        let message = diagnostic.error_detail().unwrap();
+        assert!(message.contains("published port is already in use"));
+        assert!(!message.contains(&port.to_string()));
+        assert!(!message.contains(&fixture.project_name));
+        assert_eq!(
+            check.event_type,
+            citadel_stacks::StackApplyEventType::PolicyFinding
+        );
+        assert!(check.message.is_none() && check.policy_rule.is_none() && check.service.is_none());
     }
     let retained: bool = sqlx::query_scalar("SELECT applyingreleaseid IS NULL FROM stackswarmnamespacereservations WHERE stackid=$1 AND namespace=$2")
         .bind(fixture.stack_id).bind(&fixture.project_name).fetch_one(&fixture.pool).await.unwrap();

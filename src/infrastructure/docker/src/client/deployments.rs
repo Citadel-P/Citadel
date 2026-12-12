@@ -109,24 +109,36 @@ impl DockerClient {
             () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
             result = self.start_container(&container_id) => result,
         };
-        if let Err(error) = start_result {
-            // Docker may have accepted Start before the response failed. Inspect the
-            // already-owned Container instead of retrying an ambiguous mutation.
-            tracing::warn!(%error, %container_id, "Deployment container Start returned an error; observing its state");
-        }
-        let state = self.wait_for_container(&container_id, cancellation).await?;
+        // A lost response can follow a successful Start. Inspect the container
+        // before reporting a rejection and never replay the mutation.
+        let rejection = match start_result {
+            Err(DockerError::Api { message, .. }) if message.trim().is_empty() => None,
+            Err(error @ DockerError::Api { .. }) => {
+                Some(super::runtime::normalize_docker_error(error).message)
+            }
+            Err(_) => {
+                tracing::warn!(%container_id, "Could not confirm Docker Start. Observing the container.");
+                None
+            }
+            Ok(()) => None,
+        };
+        let (state, start_error) = self
+            .wait_for_container(&container_id, rejection, cancellation)
+            .await?;
         Ok(RuntimeDeploymentResult {
             docker_container_id: container_id,
             docker_image_id: image_id.to_owned(),
             state,
+            start_error,
         })
     }
 
     async fn wait_for_container(
         &self,
         container_id: &str,
+        rejection: Option<String>,
         cancellation: &CancellationToken,
-    ) -> Result<RuntimeContainerState, DeploymentError> {
+    ) -> Result<(RuntimeContainerState, Option<String>), DeploymentError> {
         let deadline = Instant::now() + CONTAINER_START_TIMEOUT;
         loop {
             let inspect = tokio::select! {
@@ -135,11 +147,22 @@ impl DockerClient {
                 result = self.inspect_container(container_id) => result,
             }
             .map_err(runtime)?;
-            if let Some(state) = observed_container_state(&inspect.state) {
-                return Ok(state);
+            let state = &inspect.state;
+            if let Some(observed) = observed_container_state(state) {
+                if observed == RuntimeContainerState::Running {
+                    return Ok((observed, None));
+                }
+                return Ok((observed, Some(start_failure(state, rejection))));
+            }
+            if state.status.eq_ignore_ascii_case("created") && !state.running && rejection.is_some()
+            {
+                return Ok((
+                    RuntimeContainerState::Created,
+                    Some(start_failure(state, rejection)),
+                ));
             }
             if Instant::now() >= deadline {
-                return Ok(RuntimeContainerState::Timeout);
+                return Ok((RuntimeContainerState::Timeout, None));
             }
             tokio::select! {
                 biased;
@@ -150,9 +173,56 @@ impl DockerClient {
     }
 }
 
+fn start_failure(state: &super::projection::ContainerState, rejection: Option<String>) -> String {
+    let detail = state.error.trim();
+    let detail = if detail.is_empty() {
+        rejection.as_deref().unwrap_or_default()
+    } else {
+        detail
+    };
+    if let Some((address, _)) = detail.rsplit_once(" failed: port is already allocated")
+        && let Some((_, port)) = address.rsplit_once(':')
+        && let Ok(port) = port.parse::<u16>()
+    {
+        return format!(
+            "Host port {port} is already in use. Choose a free host port in Config → Networks → Ports, then redeploy."
+        );
+    }
+    if let Some(message) = crate::diagnostics::workload_failure(detail) {
+        return message.into();
+    }
+    if !detail.is_empty() {
+        // Never send a partial diagnostic that might split a secret before Core masks it.
+        return if detail.len() <= 4096 {
+            detail.to_owned()
+        } else {
+            "Docker rejected the container start. Check the Docker daemon logs.".into()
+        };
+    }
+    if state.oom_killed {
+        return "The container ran out of memory. Check its memory limit.".into();
+    }
+    if state.running {
+        return "The container failed its health check. Check the container logs.".into();
+    }
+    format!(
+        "The container exited with code {}. Check the container logs.",
+        state.exit_code
+    )
+}
+
 pub fn observed_container_state(
     state: &crate::client::projection::ContainerState,
 ) -> Option<RuntimeContainerState> {
+    if !state.running && (state.status.eq_ignore_ascii_case("exited") || state.dead) {
+        return Some(RuntimeContainerState::Exited);
+    }
+    if !state.running
+        && state.status.eq_ignore_ascii_case("created")
+        && !state.error.trim().is_empty()
+    {
+        return Some(RuntimeContainerState::Created);
+    }
     if let Some(health) = &state.health {
         if health.status.eq_ignore_ascii_case("starting") {
             return None;
@@ -163,15 +233,11 @@ pub fn observed_container_state(
             RuntimeContainerState::Exited
         });
     }
-    if state.running {
-        return Some(RuntimeContainerState::Running);
-    }
-    (state.status.eq_ignore_ascii_case("exited") || state.dead)
-        .then_some(RuntimeContainerState::Exited)
+    state.running.then_some(RuntimeContainerState::Running)
 }
 
 fn runtime(error: DockerError) -> DeploymentError {
-    DeploymentError::Runtime(error.to_string())
+    DeploymentError::Runtime(crate::diagnostics::explain_failure(error.to_string()))
 }
 
 use serde_json::{Value, json};

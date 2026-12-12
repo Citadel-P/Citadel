@@ -85,7 +85,10 @@ export function VariableReferences({
               </div>
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {'status' in row ? (
-                  <ComposeSource row={row} />
+                  <>
+                    {row.hint && <span className="text-muted-foreground">{row.hint}</span>}
+                    <ComposeSource row={row} />
+                  </>
                 ) : (
                   <>
                     <BindingSource row={row} />
