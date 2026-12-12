@@ -8,6 +8,7 @@ import { screen, fireEvent } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
+const live = { version: 12, loading: false };
 const reader = { active: false, reveal: false };
 const savePrivate = vi.hoisted(() => vi.fn());
 
@@ -17,14 +18,23 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
   useSaveResource: ({ onUpdate }: { onUpdate: () => Promise<void> }) => ({ save: onUpdate, isPending: false }),
   useRead: (key: string, params: { stackId?: string } = {}) => {
     if (key.startsWith('getStack') && !params?.stackId) return { data: undefined };
+    if (params.stackId === 'shared' && key === 'getStackFiles') {
+      return live.loading
+        ? { isFetching: true }
+        : { data: { data: [{ path: 'b.conf', kind: 'Config', content: 'other editor', revision: 'b' }] } };
+    }
     const values: Record<string, unknown> = {
       getStackConfig: {
         id: 'existing',
         name: 'counter',
         platformId: '019f0000-0000-7000-8000-000000000011',
         stackSource: 'WebEditor',
-        rowVersion: 12,
-        spec: { $type: 'WebEditor', composeFile: 'services: {}', fileSetId: params.stackId === 'empty' ? null : 'set' },
+        rowVersion: live.version,
+        spec: {
+          $type: 'WebEditor',
+          composeFile: 'services: {}',
+          fileSetId: params.stackId === 'empty' || (params.stackId === 'shared' && live.version === 12) ? null : 'set',
+        },
       },
       getStack: {
         capabilities: { canWriteFiles: true, canViewResourceBindings: true, canRevealPrivateEnvFiles: reader.reveal },
@@ -326,6 +336,47 @@ it('sends restored files and re-entered values only through the private save pat
   expect(localStorage.getItem(scopedDraftKey('stack:existing', token, 'http://localhost')!)).toBeNull();
 });
 
+it('keeps unsaved Compose and file edits pinned during a second editor’s file refresh', async () => {
+  const view = () => (
+    <Routes>
+      <Route path="/stacks/edit/:id" element={<StackForm mode="edit" />} />
+    </Routes>
+  );
+  const { user, rerender } = renderCitadel(view(), { route: '/stacks/edit/shared', auth: { accessToken: token } });
+  const button = (name: string) => screen.getByRole('button', { name });
+  const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
+  savePrivate.mockClear();
+  fireEvent.change(editor(), { target: { value: 'services: {} # unsaved' } });
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: /Configuration file/ }));
+  fireEvent.change(screen.getByLabelText('Relative file path'), { target: { value: 'a.conf' } });
+  await user.click(button('Create file'));
+  fireEvent.change(editor(), { target: { value: 'first' } });
+  try {
+    live.version = 13;
+    live.loading = true;
+    rerender(view());
+    expect(screen.getByText('Stack changed')).toBeVisible();
+    expect(editor()).toHaveValue('first');
+    live.loading = false;
+    rerender(view());
+    fireEvent.change(editor(), { target: { value: 'first!' } });
+    await user.click(button('compose.yml'));
+    expect(editor()).toHaveValue('services: {} # unsaved');
+    const draft = JSON.parse(localStorage.getItem(scopedDraftKey('stack:shared', token, 'http://localhost')!)!);
+    expect(draft.update).toMatchObject({ rowVersion: 12, files: [{ path: 'a.conf', content: 'first!' }] });
+    const save = screen.getAllByRole('button', { name: 'Save' })[0];
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(savePrivate).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+    expect(button('b.conf')).toBeVisible();
+    expect(screen.queryByText('Stack changed')).toBeNull();
+  } finally {
+    live.version = 12;
+    live.loading = false;
+  }
+});
 it('opens a private revision only on request and reauthorizes the download outside the query cache', async () => {
   const file = { path: '.env', kind: 'Environment', project: true, revision: 'rev-1' };
   const app = renderCitadel(

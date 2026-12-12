@@ -1,4 +1,4 @@
-import { refreshWorkloadBindings, refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
+import { mergeConfigFiles, refreshWorkloadBindings, refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -37,10 +37,18 @@ export const useDeploymentGroup = (deploymentId: string) => {
         void queryClient.invalidateQueries({ queryKey: ['getDeploymentContainerInfo', { id: deploymentId }] });
       }
       if (!previous && !deployment.spec) return;
+      const files = mergeConfigFiles(previous?.spec?.configFiles, deployment.spec?.configFiles);
       void queryClient.cancelQueries({ queryKey: key, exact: true });
+      if (files?.some((file) => file.revision && file.content == null)) {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true });
+        return;
+      }
       queryClient.setQueryData<{ data: DeploymentView }>(key, (current) => ({
         ...current,
-        data: mergeDeploymentInfo(current?.data ?? deployment, deployment),
+        data: mergeDeploymentInfo(
+          current?.data ?? deployment,
+          deployment.spec ? { ...deployment, spec: { ...deployment.spec, configFiles: files } } : deployment,
+        ),
       }));
     },
     [deploymentId, queryClient],

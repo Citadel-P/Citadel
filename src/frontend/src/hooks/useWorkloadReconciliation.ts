@@ -1,3 +1,4 @@
+import type { ConfigFile } from '@/api/generated/api.types';
 import type { QueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useQueryReconciliation } from './useQueryReconciliation';
@@ -69,5 +70,17 @@ export function useWorkloadReconciliation(scope: ImportScope | 'Stack', id?: str
       }
     },
     [scope, id, reconcile],
+  );
+}
+
+// Live snapshots carry immutable revision IDs. Reuse bodies from the authorized
+// detail read only while the same revision is still referenced.
+export function mergeConfigFiles(current?: ConfigFile[] | null, metadata?: ConfigFile[] | null) {
+  return (
+    metadata?.map((file) => {
+      if (!file.revision || file.content != null) return file;
+      const saved = current?.find((item) => item.revision === file.revision);
+      return saved ? { ...file, content: saved.content, bindings: saved.bindings } : file;
+    }) ?? metadata
   );
 }

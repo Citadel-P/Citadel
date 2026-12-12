@@ -93,19 +93,19 @@ Selected files supply project variables in order. A later selection wins, follow
 
 Open `compose.yml` and expand **Compose variables** to check where each referenced variable comes from. Missing values have a warning icon and a count. An expression such as `${TAG:-latest}` has a default and can work without a Binding. **Checked on deploy** means an unopened private file may provide the value. Select a file and use **File actions** to change its position, rename it or remove it. Update any affected Compose references before saving. Citadel leaves ordinary data directory mounts alone.
 
-A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview Changes** to compare files and Stack settings together.
+A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview Changes** to compare files and Stack settings together. If another editor saves while you work, Citadel keeps your edits open and blocks Save. Copy your edits before choosing **Reset**, then reapply them to the latest version.
 
 Browser drafts restore file tabs, configuration text without detected credentials, and private env templates containing only simple references such as `DB_PASSWORD=${DB_PASS}`. Save before reloading if an env file contains literal values or other text. Citadel omits the entire contents of that file from the browser draft and preview. After a reload, re-enter the omitted contents or remove the file before saving. **Discard draft** restores the saved version.
 
 Use text files up to 500 KiB each, 64 files and 4 MiB total. Keep `.git` and `.citadel` paths free. Private files cannot be combined with deploy hooks, Compose builds, includes, extensions via `extends` or `label_file`. Use prebuilt images. For writable data, use a volume.
 
-Standalone Docker needs API 1.45 or newer, Compose with volume subpath support, and a local image for staging. Each mounted revision uses a separate volume. Keep older volumes for rollback. Rolling back can restore old credentials from an attached env file. Bindings resolve again when the release runs.
+Standalone Docker needs API 1.45 or newer, Compose with volume subpath support, and a local image for staging. Each mounted revision uses a separate volume. Give each file its own destination. For example, mount two files at `/app/config/app.conf` and `/app/config/extra.conf`. Mounting the first file at `/app/config` would prevent Docker from creating the second path. Keep older volumes for rollback. Rolling back can restore old credentials from an attached env file. Bindings resolve again when the release runs.
 
 If you import an existing project, finish the import before attaching files. On Swarm, only Configs referenced by services need their linked variables at Apply.
 
-**File changes pending** means the saved files changed or services may be running different revisions. If you apply a file change to one service and then undo the edit, that service still has the changed file. Apply the whole Stack to bring every service back in sync.
+**File changes pending** means the saved files changed or services may be running different revisions. If you apply a file change to one service and then undo the edit, that service still has the changed file. A failed or interrupted scoped Apply can also leave some services updated. Apply the whole Stack to bring every service back in sync.
 
-If the first copy of a configuration file was interrupted, retry Apply. Citadel can clean up an unfinished copy when the same Core or Agent still has its local staging record and the writer has stopped. If Citadel cannot verify the volume, it leaves it in place. Check which containers use the volume before attempting any manual cleanup.
+If copying or verifying a configuration file was interrupted, retry Apply. Citadel can clean up an unfinished copy or an abandoned verification container when the same Core or Agent still has its local staging record and the writer has stopped. If Citadel cannot verify the volume, it leaves it in place. Check which containers use the volume before attempting any manual cleanup.
 
 Use config files for ordinary text that anyone with Stack read access can see. Private env files are encrypted in storage. Binding permissions control who can see filenames and replace attachments. Opening or downloading saved private text also requires **Reveal private env files**. Citadel records these actions without the file contents. A service that receives an environment variable can still read its value.
 

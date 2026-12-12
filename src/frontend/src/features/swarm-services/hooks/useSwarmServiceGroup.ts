@@ -1,4 +1,4 @@
-import { refreshWorkloadBindings } from '@/hooks/useWorkloadReconciliation';
+import { mergeConfigFiles, refreshWorkloadBindings } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -62,10 +62,18 @@ export const useSwarmServiceGroup = (id: string) => {
       if (previous && service.rowVersion > previous.rowVersion) {
         refreshWorkloadBindings(queryClient, 'SwarmService', id, service.spec.environment);
       }
+      const files = mergeConfigFiles(previous?.spec?.configFiles, service.spec?.configFiles);
       void queryClient.cancelQueries({ queryKey: key, exact: true });
+      if (files?.some((file) => file.revision && file.content == null)) {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true });
+        return;
+      }
       queryClient.setQueryData<{ data: ManagedSwarmServiceView }>(key, (current) => ({
         ...current,
-        data: normalizeManagedSwarmService(current?.data, service),
+        data: normalizeManagedSwarmService(current?.data, {
+          ...service,
+          spec: { ...service.spec, configFiles: files },
+        }),
       }));
     },
     [id, queryClient],

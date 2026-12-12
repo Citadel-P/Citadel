@@ -511,7 +511,10 @@ pub(crate) fn prepare_inputs(
             for (name, service) in services.iter_mut() {
                 let name = name.as_str().unwrap_or("unknown");
                 let selected = if claim.service_names.is_empty() {
-                    swarm || service.get("profiles").is_none()
+                    swarm
+                        || service.get("profiles").is_none_or(|profiles| {
+                            profiles.as_sequence().is_some_and(Vec::is_empty)
+                        })
                 } else {
                     claim.service_names.iter().any(|n| n == name)
                 };
@@ -851,9 +854,18 @@ mod tests {
             secret_ref: None,
             destinations: vec![],
         }]);
-        let mut used = std::collections::BTreeSet::new();
-        prepare_inputs(&mut source.clone(), &claim, &mut used).unwrap();
-        let mount = |value: &str| {
+        let mount = |value: &str, profiles: &str, selected: bool, active: bool| {
+            let mut claim = claim.clone();
+            if selected {
+                claim.service_names.push("web".into());
+            }
+            let mut source = source.clone();
+            source.files[0]
+                .content
+                .extend_from_slice(profiles.as_bytes());
+            let mut used = std::collections::BTreeSet::new();
+            prepare_inputs(&mut source.clone(), &claim, &mut used).unwrap();
+            assert_eq!(used.contains("Caddyfile"), active);
             let entry = crate::StackBinding {
                 name: "HOST".into(),
                 value: value.to_owned().into(),
@@ -883,13 +895,20 @@ mod tests {
                     .files
                     .iter()
                     .any(|file| file.relative_path == "Caddyfile"
-                        && file.content == format!("host={value}").as_bytes())
+                        && file.content
+                            == if active {
+                                format!("host={value}").into_bytes()
+                            } else {
+                                b"host=${HOST}".to_vec()
+                            })
             );
             input.config_volumes["Caddyfile"].clone()
         };
-        let first = mount("one");
-        assert_ne!(first, mount("two"));
-        assert_eq!(first, mount("one"));
+        let first = mount("one", "", false, true);
+        assert_ne!(first, mount("two", "", false, true));
+        assert_eq!(first, mount("one", "    profiles: []\n", false, true));
+        assert_eq!(first, mount("one", "    profiles: [dev]\n", true, true));
+        assert_ne!(first, mount("one", "    profiles: [dev]\n", false, false));
         assert_eq!(
             claim.spec.common().files.as_ref().unwrap()[2]
                 .content

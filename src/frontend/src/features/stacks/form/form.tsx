@@ -1,4 +1,4 @@
-import { sameWorkloadFiles } from '@/lib/use-workload-draft';
+import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { fileForSave } from '@/lib/file-bindings';
 import { StackFiles } from '@/components/custom/workload-files';
 import type { StackFileView } from '@/api/generated/api.types';
@@ -819,10 +819,10 @@ export const StackForm = ({
       : `stack:${id ?? 'new'}`;
   const scopedDraftKey = useFormDraftKey(formDraftKey);
   const stackView = stackViewData?.data;
-  const original = resource ?? EMPTY_STACK_CONFIG;
+  const latest = resource ?? EMPTY_STACK_CONFIG;
   const [liveFiles, setLiveFiles] = useState<StackFileView[]>();
   const [fileEpoch, setFileEpoch] = useState(0);
-  const fileSetId = original.spec?.fileSetId;
+  const latestSetId = latest.spec?.fileSetId;
   const {
     data: attachedFiles,
     isFetching: loadingFiles,
@@ -830,7 +830,7 @@ export const StackForm = ({
   } = useRead(
     'getStackFiles',
     { stackId: id ?? '' },
-    { enabled: !!id && !!fileSetId, cacheRevision: fileSetId ?? undefined },
+    { enabled: !!id && !!latestSetId, cacheRevision: latestSetId ?? undefined },
   );
   const resetFiles = useCallback(() => {
     setLiveFiles(undefined);
@@ -844,16 +844,29 @@ export const StackForm = ({
   const [previousScope, setPreviousScope] = useState(fileScope);
   if (previousScope !== fileScope) {
     setPreviousScope(fileScope);
-    if (update.files) setUpdate(({ files: _files, rowVersion: _version, ...rest }) => rest);
+    setUpdate({});
     resetFiles();
   }
+  // Keep the configuration and its attachments together while the next file set loads.
+  const dirty = Object.keys(update).length > 0;
+  const { original: baseline, stale } = useWorkloadDraft(
+    id ? fileScope : undefined,
+    { rowVersion: latest.rowVersion, config: latest, attachments: attachedFiles?.data },
+    dirty,
+  );
+  const original = baseline.config;
+  const fileSetId = original.spec?.fileSetId;
+  const attachments = baseline.attachments ?? (fileSetId === latestSetId ? attachedFiles?.data : undefined);
   const savedFiles = useMemo(() => {
-    const metadata = fileSetId ? (attachedFiles?.data ?? []) : [];
+    const metadata = fileSetId ? (attachments ?? []) : [];
     return canReadEnv ? metadata : metadata.filter((file) => file.kind === 'Config');
-  }, [fileSetId, attachedFiles, canReadEnv]);
+  }, [fileSetId, attachments, canReadEnv]);
   const files = liveFiles ?? update.files ?? savedFiles;
   const version = original.rowVersion ?? 0;
   const fileVersion = update.rowVersion ?? version;
+  const conflict =
+    fileVersion !== version ||
+    (!!id && dirty && (stale || fileSetId !== latestSetId || (stackView?.rowVersion ?? 0) > version));
   const excluded = liveFiles?.some((file, i) => file.content != null && update.files?.[i]?.content == null);
   const incomplete = files.filter((file) => !file.revision && file.content == null);
   const changeFiles = useCallback(
@@ -1155,6 +1168,7 @@ export const StackForm = ({
     },
     onUpdate: async () => {
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
+      if (conflict) throw new Error('The Stack changed. Reset the form before saving.');
       const data = toPatchStackInput(update, original);
       if (update.files)
         return updateWithFiles({
@@ -2344,9 +2358,9 @@ export const StackForm = ({
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
       )}
-      {update.files && fileVersion !== version && (
+      {conflict && (
         <AlertMessage type="warning" title="Stack changed">
-          Your file edits are still open. Review or download them before resetting this form.
+          The Stack changed while you were editing. Copy your edits, then reset the form to load the latest version.
         </AlertMessage>
       )}
       {fileSetId && fileError && (
@@ -2370,8 +2384,7 @@ export const StackForm = ({
         normalizeUpdate={(patch) => {
           if (!('files' in patch)) return patch;
           // Restored drafts can contain a redundant file list and its version guard.
-          if (patch.files && ((fileSetId && !attachedFiles) || !sameWorkloadFiles(patch.files, savedFiles)))
-            return patch;
+          if (patch.files && ((fileSetId && !attachments) || !sameWorkloadFiles(patch.files, savedFiles))) return patch;
           const { files: _files, rowVersion: _version, ...rest } = patch;
           return rest;
         }}
@@ -2389,7 +2402,8 @@ export const StackForm = ({
         disabled={disabled}
         saveDisabled={
           incomplete.length > 0 ||
-          (!!update.files && (fileVersion !== version || !!fileError || !!loadingFiles)) ||
+          conflict ||
+          (!!update.files && (!!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (isComposeImport &&
             (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
@@ -2411,7 +2425,7 @@ export const StackForm = ({
               : undefined
         }
         draftKey={
-          duplicateFrom || (id && (!resource || !stackView || (fileSetId && !attachedFiles))) ? undefined : formDraftKey
+          duplicateFrom || (id && (!resource || !stackView || (fileSetId && !attachments))) ? undefined : formDraftKey
         }
         draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />

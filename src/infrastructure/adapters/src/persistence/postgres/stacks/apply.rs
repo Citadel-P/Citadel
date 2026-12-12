@@ -443,10 +443,7 @@ impl PostgresStackRepository {
                         .execute(&mut *tx).await.map_err(storage)?;
                 }
             }
-            if !claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
-                sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
-                    .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut *tx).await.map_err(storage)?;
-            }
+            mark_mixed_files(&mut tx, claim).await?;
             if !claim.service_names.is_empty()
                 && result.status == StackReleaseStatus::Healthy
                 && let Some(ids) = container_ids
@@ -547,6 +544,7 @@ impl PostgresStackRepository {
         message: &'a str,
         status: StackReleaseStatus,
         webhook_failure: Option<&'static str>,
+        may_have_applied: bool,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let keep_claim = status == StackReleaseStatus::Applying;
@@ -563,6 +561,9 @@ impl PostgresStackRepository {
                 return Err(StackError::Conflict(
                     "The Stack operation was superseded.".to_owned(),
                 ));
+            }
+            if may_have_applied {
+                mark_mixed_files(&mut tx, claim).await?;
             }
             if !keep_claim {
                 release_pending_namespace(&mut tx, claim).await?;
@@ -657,5 +658,18 @@ async fn release_pending_namespace(
     .execute(&mut **tx)
     .await
     .map_err(storage)?;
+    Ok(())
+}
+
+// A scoped rollout can replace one service before another fails. Only a
+// successful full Apply can prove all services use the same file set again.
+async fn mark_mixed_files(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StackOperationClaim,
+) -> Result<(), StackError> {
+    if !claim.service_names.is_empty() {
+        sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
+            .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut **tx).await.map_err(storage)?;
+    }
     Ok(())
 }

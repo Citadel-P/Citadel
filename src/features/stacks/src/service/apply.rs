@@ -247,7 +247,7 @@ impl StackService {
             }),
         ) {
             self.store
-                .fail_apply(actor, &rejected_claim, "Server is shutting down.", false)
+                .reject_apply(actor, &rejected_claim, "Server is shutting down.")
                 .await?;
             self.notifier.changed(id, "failed");
             return Err(StackError::Cancelled);
@@ -524,7 +524,7 @@ pub(super) async fn execute_apply(
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -603,7 +603,7 @@ pub(super) async fn execute_apply(
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -647,7 +647,7 @@ pub(super) async fn execute_apply(
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -677,7 +677,7 @@ pub(super) async fn execute_apply(
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
-            let persisted = store.fail_apply(actor, &claim, &message, false).await;
+            let persisted = store.reject_apply(actor, &claim, &message).await;
             let _ = sender
                 .send(StackProgressItem::completed(
                     StackReleaseStatus::Failed,
@@ -846,9 +846,16 @@ pub(super) async fn execute_apply(
                 notifier.changed(claim.stack_id, "applied");
                 Ok(())
             } else {
-                let persistence = store
-                    .fail_apply(actor, &claim, &outcome_message, false)
-                    .await;
+                let denied = result.messages.iter().any(|m| {
+                    m.event_type == StackApplyEventType::CommandCompleted && m.policy_rule.is_some()
+                });
+                let persistence = if denied {
+                    store.reject_apply(actor, &claim, &outcome_message).await
+                } else {
+                    store
+                        .fail_apply(actor, &claim, &outcome_message, false)
+                        .await
+                };
                 notifier.changed(claim.stack_id, "failed");
                 persistence
             };
@@ -866,7 +873,11 @@ pub(super) async fn execute_apply(
         Ok(Err(error)) => {
             let unknown = matches!(error, StackError::Runtime(_) | StackError::Cancelled);
             let message = redact(error.to_string(), &redactions);
-            let persisted = store.fail_apply(actor, &claim, &message, unknown).await;
+            let persisted = if unknown {
+                store.fail_apply(actor, &claim, &message, true).await
+            } else {
+                store.reject_apply(actor, &claim, &message).await
+            };
             notifier.changed(
                 claim.stack_id,
                 if unknown { "outcomeUnknown" } else { "failed" },
@@ -928,7 +939,7 @@ pub(super) async fn fail_apply_before_runtime(
     sender: &mpsc::Sender<StackProgressItem>,
     message: &str,
 ) -> Result<(), StackError> {
-    let persisted = store.fail_apply(actor, claim, message, false).await;
+    let persisted = store.reject_apply(actor, claim, message).await;
     let _ = sender
         .send(StackProgressItem::completed(
             StackReleaseStatus::Failed,

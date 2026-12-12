@@ -180,6 +180,7 @@ impl LocalStackApply {
             progress
         };
         let mut prepared = config_files::PreparedVolumes::default();
+        let mut submitted = false;
         let outcome = async {
             let compose_paths = source
                 .compose_paths
@@ -532,6 +533,7 @@ impl LocalStackApply {
                     return Err(StackError::Cancelled);
                 }
                 prepared.submitted();
+                submitted = true;
                 let mut result = run_process(
                     &self.docker,
                     &up,
@@ -572,17 +574,17 @@ impl LocalStackApply {
         match outcome {
             Ok(mut result) => {
                 result.messages.retain(|m| {
-                    m.event_type == StackApplyEventType::PolicyFinding && m.policy_rule.is_some()
+                    matches!(m.event_type,StackApplyEventType::PolicyFinding | StackApplyEventType::CommandCompleted) && m.policy_rule.is_some()
                 });
                 for item in &mut result.messages {
                     item.message = item.policy_rule.as_ref()
                         .and_then(citadel_stacks::StackPolicyRule::remedy);
                     item.service = None;
-                    if let Some(progress) = visible_progress {
+                    if item.event_type == StackApplyEventType::PolicyFinding && let Some(progress) = visible_progress {
                         progress.send(item.clone()).await;
                     }
                 }
-                if result.status != StackReleaseStatus::Healthy && result.messages.is_empty() {
+                if !submitted && result.status != StackReleaseStatus::Healthy && result.messages.is_empty() {
                     return Err(StackError::Validation(
                         "Docker could not apply the Stack. Check the Compose document and attached environment files.".into(),
                     ));
@@ -590,6 +592,9 @@ impl LocalStackApply {
                 Ok(result)
             }
             Err(StackError::Cancelled) => Err(StackError::Cancelled),
+            Err(_) if submitted => Err(StackError::Runtime(
+                "Docker could not confirm the Stack Apply outcome.".into(),
+            )),
             Err(_) => Err(StackError::Validation(
                 "Docker could not verify the Stack. Check Compose references, policy and attached files.".into(),
             )),

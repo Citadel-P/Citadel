@@ -309,6 +309,22 @@ impl StackRepository for PostgresStackRepository {
         self.complete_apply_impl(actor, claim, result, bindings, source, container_ids)
     }
 
+    fn reject_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        self.fail_apply_impl(
+            actor,
+            claim,
+            message,
+            StackReleaseStatus::Failed,
+            Some("Stack webhook Apply failed."),
+            false,
+        )
+    }
+
     fn fail_apply<'a>(
         &'a self,
         actor: ActorId,
@@ -326,6 +342,7 @@ impl StackRepository for PostgresStackRepository {
                 StackReleaseStatus::Failed
             },
             (!unknown).then_some("Stack webhook Apply failed."),
+            true,
         )
     }
 
@@ -340,7 +357,7 @@ impl StackRepository for PostgresStackRepository {
         } else {
             StackReleaseStatus::Failed
         };
-        self.fail_apply_impl(actor, claim, message, status, None)
+        self.fail_apply_impl(actor, claim, message, status, None, true)
     }
 
     fn stale_apply_claims(

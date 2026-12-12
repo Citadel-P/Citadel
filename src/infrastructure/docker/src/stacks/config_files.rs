@@ -157,8 +157,8 @@ impl Writer {
         std::fs::remove_file(self.path).map_err(runtime_io)
     }
 
-    async fn recover(
-        self,
+    async fn remove_helper(
+        &self,
         client: &crate::client::DockerClient,
         name: &str,
     ) -> Result<(), StackError> {
@@ -181,10 +181,42 @@ impl Writer {
             Err(DockerError::Api { status, .. }) if status.as_u16() == 404 => (),
             _ => return Err(failure()),
         }
+        Ok(())
+    }
+
+    async fn recover(
+        self,
+        client: &crate::client::DockerClient,
+        name: &str,
+    ) -> Result<(), StackError> {
+        self.remove_helper(client, name).await?;
         // Docker refuses deletion if any other container still holds it.
         discard_failed_write(client, name, &self.nonce).await?;
         self.finish()
     }
+}
+
+// A verified volume can have multiple concurrent read-only helpers. Only
+// reclaim ones with our own unlocked verification proof. Never remove the volume.
+async fn recover_verifiers(
+    client: &crate::client::DockerClient,
+    name: &str,
+) -> Result<(), StackError> {
+    let filters = serde_json::json!({"label":[format!("com.citadel.file-owner={name}")],"status":["created"]});
+    for container in client
+        .list_containers_filtered(true, Some(&filters.to_string()))
+        .await
+        .map_err(|_| failure())?
+    {
+        let Some(nonce) = container.labels.get("com.citadel.writer") else {
+            continue;
+        };
+        if let Ok(Some(verifier)) = Writer::interrupted(&format!("verify:{name}"), nonce) {
+            verifier.remove_helper(client, name).await?;
+            verifier.finish()?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn prepare_file(
@@ -228,7 +260,8 @@ pub(crate) async fn prepare_file(
             existing = None;
         }
     }
-    let writer = if existing.is_none() {
+    let created = existing.is_none();
+    let writer = if created {
         let writer = Writer::new(name)?;
         let volume = client
             .create_volume(&VolumeCreateOptions {
@@ -249,14 +282,12 @@ pub(crate) async fn prepare_file(
             return Err(failure());
         }
         prepared.0.push((name.to_owned(), writer.nonce.clone()));
-        Some(writer)
+        writer
     } else {
-        None
+        recover_verifiers(client, name).await?;
+        Writer::new(&format!("verify:{name}"))?
     };
-    let created = writer.is_some();
-    let stage = writer
-        .as_ref()
-        .map_or_else(|| Uuid::now_v7().simple().to_string(), |w| w.nonce.clone());
+    let stage = &writer.nonce;
     let mount = format!("/citadel-{}", Uuid::now_v7().simple());
     let body = serde_json::json!({
         "Image": image,
@@ -317,9 +348,7 @@ pub(crate) async fn prepare_file(
         .delete_container(&container, true, false)
         .await
         .map_err(|_| failure())?;
-    if result.is_ok()
-        && let Some(writer) = writer
-    {
+    if !created || result.is_ok() {
         writer.finish()?;
     }
     result
@@ -452,6 +481,23 @@ mod tests {
                 .prepare_configs(image, config.clone(), &cancel)
                 .await
                 .unwrap();
+            let original = client.inspect_volume(&name).await.unwrap();
+            let verifier = || Writer::new(&format!("verify:{name}")).unwrap();
+            let abandoned = verifier();
+            let active = verifier();
+            for guard in [&abandoned, &active] {
+                let body = serde_json::json!({
+                    "Image":image,
+                    "Labels":{"com.citadel.writer":guard.nonce,"com.citadel.file-owner":name},
+                    "HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"volume","Source":name,"Target":"/staging","ReadOnly":true}]}
+                });
+                client
+                    .create_container(&format!("citadel-stage-{}", guard.nonce), &body)
+                    .await
+                    .unwrap();
+            }
+            let orphan = format!("citadel-stage-{}", abandoned.nonce);
+            drop(abandoned);
             client
                 .prepare_configs(image, config, &cancel)
                 .await
@@ -459,6 +505,19 @@ mod tests {
             assert!(
                 matches!(client.inspect_container(&stage).await,Err(DockerError::Api {status,..}) if status.as_u16()==404)
             );
+            assert!(
+                matches!(client.inspect_container(&orphan).await,Err(DockerError::Api{status,..}) if status.as_u16()==404)
+            );
+            assert_eq!(
+                client.inspect_volume(&name).await.unwrap().labels,
+                original.labels
+            );
+            client
+                .inspect_container(&format!("citadel-stage-{}", active.nonce))
+                .await
+                .unwrap();
+            active.remove_helper(&client, &name).await.unwrap();
+            active.finish().unwrap();
             client.delete_volume(&name, false).await.unwrap();
         }
     }

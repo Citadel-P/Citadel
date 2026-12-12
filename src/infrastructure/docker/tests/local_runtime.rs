@@ -893,10 +893,106 @@ async fn init_steps_are_rejected_before_full_or_scoped_apply() {
     }
 }
 
+#[tokio::test]
+async fn scoped_private_apply_redacts_docker_failure_but_retains_submission_outcome() {
+    let fixture = Fixture::new(
+        r#"case " $* " in
+        *' config --format json '*) echo '{"services":{"web":{"image":"example"}}}';;
+        *) echo "private-sentinel" >&2; exit 1;;
+    esac"#,
+    );
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.admission.policy.mode = citadel_platforms::security::PolicyMode::Disabled;
+    runtime.service_names.push("web".into());
+    let mut source = stack_source();
+    source.private_environment = true;
+    source.files[0].content = b"services: {web: {image: example}}".to_vec();
+    let result = runtime
+        .apply(&source, &[], None, &CancellationToken::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(result.status, StackReleaseStatus::Failed);
+    assert!(result.messages.is_empty());
+}
+
 fn compose_config_fixture() -> Fixture {
     Fixture::new(
         r#"case " $* " in *' config --format json '*) exec docker "$@";; *) touch "$(dirname "$0")/mutation";; esac"#,
     )
+}
+
+#[tokio::test]
+#[ignore = "requires Compose and an isolated CITADEL_FILES_TEST_SOCKET with caddy:2-alpine"]
+async fn managed_mount_conflicts_stop_before_compose_removal() {
+    let socket = std::env::var("CITADEL_FILES_TEST_SOCKET").unwrap();
+    assert!(socket.starts_with("/tmp/"));
+    for separate in [false, true] {
+        let fixture = compose_config_fixture();
+        let mut source = stack_source();
+        let mut base = String::from(
+            "volumes:\n  citadel-file-first: {external: true}\n  citadel-file-second: {external: true}\nservices:\n  web:\n    image: nginx:alpine\n    volumes:\n      - {type: volume, source: citadel-file-first, target: /app/config, read_only: true, volume: {subpath: content}}\n",
+        );
+        let extra = "      - {type: volume, source: citadel-file-second, target: '${DEST}/extra.conf', read_only: true, volume: {subpath: content}}\n";
+        if separate {
+            source.compose_paths.push("override.yml".into());
+            source.files.push(StackSourceFile {
+                relative_path: "override.yml".into(),
+                content: format!("services:\n  web:\n    volumes:\n{extra}").into_bytes(),
+            });
+        } else {
+            base.push_str(extra);
+        }
+        source.files[0].content = base.into_bytes();
+        let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+        runtime.client = citadel_docker::client::DockerClient::with_endpoint(
+            DockerEndpoint::Unix(socket.clone().into()),
+            Duration::from_secs(30),
+            "/host",
+        )
+        .unwrap();
+        runtime.admission.storage.read_existing = true;
+        runtime.destroy_before_deploy = true;
+        let owner = uuid::Uuid::now_v7().simple();
+        for path in ["first", "second"] {
+            let name = format!("citadel-file-{owner}-{}", uuid::Uuid::now_v7().simple());
+            for file in &mut source.files {
+                file.content = String::from_utf8_lossy(&file.content)
+                    .replace(&format!("citadel-file-{path}"), &name)
+                    .into_bytes();
+            }
+            source.files.push(StackSourceFile {
+                relative_path: path.into(),
+                content: b"test".to_vec(),
+            });
+            source.config_volumes.insert(path.into(), name);
+        }
+        let err = runtime
+            .apply(
+                &source,
+                &["DEST=/app/config".into()],
+                None,
+                &CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("at or below"), "{err}");
+        assert!(!fixture.0.join("mutation").exists());
+        runtime
+            .apply(
+                &source,
+                &["DEST=/app/config-cache".into()],
+                None,
+                &CancellationToken::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(fixture.0.join("mutation").exists());
+        for volume in source.config_volumes.values() {
+            runtime.client.delete_volume(volume, false).await.unwrap();
+        }
+    }
 }
 
 #[tokio::test]

@@ -175,3 +175,45 @@ it('replaces an in-flight config read when a newer Stack snapshot arrives', asyn
     release();
   }
 });
+
+it.each([
+  { event: 'DeploymentInfoUpdated', path: 'deployments', useDetail: (id: string) => useDeploymentGroup(id).deployment },
+  {
+    event: 'SwarmServiceInfoUpdated',
+    path: 'swarmServices',
+    useDetail: (id: string) => useSwarmServiceGroup(id).service,
+  },
+])('reuses unchanged config bodies and loads new revisions on $event', async ({ event, path, useDetail }) => {
+  const fake = new FakeRealtimeConnection();
+  const resource = (rowVersion: number, revision?: string, content?: string) => ({
+    id: 'r1',
+    rowVersion,
+    spec: {
+      image: { $type: 'External' },
+      configFiles: revision ? [{ path: 'app.conf', target: '/app.conf', revision, content }] : [],
+    },
+  });
+  let response = resource(1, 'first', 'one');
+  const read = vi.fn(() => HttpResponse.json(response));
+  server.use(http.get('*/api/v1/' + path + '/r1', read));
+  function Probe() {
+    const detail = useDetail('r1');
+    return (
+      <span>
+        {detail?.rowVersion}/{detail?.spec.configFiles?.[0]?.content ?? 'none'}
+      </span>
+    );
+  }
+  renderCitadel(<Probe />, { groups: liveGroups(fake) });
+  await screen.findByText('1/one');
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalled());
+  act(() => fake.emit(event, resource(2, 'first'), 'update'));
+  await screen.findByText('2/one');
+  expect(read).toHaveBeenCalledOnce();
+  response = resource(3, 'second', 'two');
+  act(() => fake.emit(event, resource(3, 'second'), 'update'));
+  await screen.findByText('3/two');
+  act(() => fake.emit(event, resource(4), 'update'));
+  await screen.findByText('4/none');
+  expect(read).toHaveBeenCalledTimes(2);
+});

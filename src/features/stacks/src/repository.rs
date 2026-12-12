@@ -213,6 +213,13 @@ pub trait StackRepository: Send + Sync {
         source: Option<&'a crate::StackReleaseSource>,
         container_ids: Option<&'a AppliedStackContainers>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
+    /// Rejected before Docker could change any of the selected services.
+    fn reject_apply<'a>(
+        &'a self,
+        actor: ActorId,
+        claim: &'a StackOperationClaim,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>>;
     fn fail_apply<'a>(
         &'a self,
         actor: ActorId,
