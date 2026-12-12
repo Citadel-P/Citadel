@@ -51,6 +51,7 @@ impl PostgresLookupStore {
             .into_iter()
             .map(|row| {
                 Ok(LookupResourceInfo {
+                    binding: None,
                     id: row.try_get("id").map_err(storage)?,
                     name: row.try_get("name").map_err(storage)?,
                     group: None,
@@ -155,12 +156,21 @@ impl LookupReader for PostgresLookupStore {
                     Some(SwarmService) => "SwarmService",
                     _ => "Global",
                 };
-                let rows = sqlx::query("SELECT DISTINCT ON (lower(name)) id,name FROM resourcebindings WHERE (scope='Global' AND resourceid IS NULL) OR (scope=$1 AND resourceid=$2) ORDER BY lower(name), (scope='Global'),id")
-                    .bind(scope).bind(request.source_id).fetch_all(&self.pool).await.map_err(storage)?;
+                let rows = super::super::bindings::files::winning_rows(
+                    &self.pool,
+                    scope,
+                    request.source_id,
+                    None,
+                    false,
+                )
+                .await
+                .map_err(storage)?;
                 return Ok(LookupResult::Rows(
                     rows.into_iter()
                         .map(|row| {
                             Ok(LookupResourceInfo {
+                                binding: super::super::bindings::files::source(&row)
+                                    .map_err(storage)?,
                                 id: row.try_get("id").map_err(storage)?,
                                 name: row.try_get("name").map_err(storage)?,
                                 group: None,
@@ -192,7 +202,7 @@ impl LookupReader for PostgresLookupStore {
             if matches!(request.target, UserActor | RunAsActor) {
                 let mut rows = sqlx::query("SELECT actorid AS id,name FROM users WHERE $1 OR id=$2 ORDER BY name,id LIMIT 50")
                     .bind(caller.administrator).bind(caller.user_id).fetch_all(&self.pool).await.map_err(storage)?
-                    .into_iter().map(|row| Ok(LookupResourceInfo {id: row.try_get("id").map_err(storage)?,name: row.try_get("name").map_err(storage)?,group: (request.target==RunAsActor).then(|| "Users".into())})).collect::<Result<Vec<_>,LookupError>>()?;
+                    .into_iter().map(|row| Ok(LookupResourceInfo { binding:None,id: row.try_get("id").map_err(storage)?,name: row.try_get("name").map_err(storage)?,group: (request.target==RunAsActor).then(|| "Users".into())})).collect::<Result<Vec<_>,LookupError>>()?;
                 if request.target == RunAsActor && caller.service_accounts_enabled {
                     let sql = format!(
                         "{AUTHORIZED_CTE} SELECT resource.actorid AS id,resource.name FROM serviceaccounts resource JOIN actors actor ON actor.id=resource.actorid AND actor.isenabled WHERE resource.archivedatutc IS NULL AND ($4 OR EXISTS (SELECT 1 FROM actor_scope scope JOIN actorroles assignment ON assignment.actorid=scope.actorid JOIN permissions p ON p.roleid=assignment.roleid WHERE p.resourcetype=$2 AND (p.permissionlevel & $3)<>0 AND (p.specificpermissions & $5)=$5) OR EXISTS (SELECT 1 FROM actor_scope scope JOIN resourceaccesses a ON a.actorid=scope.actorid WHERE a.resourcetype=$2 AND a.resourceid=resource.id AND (a.permissionlevel & $3)<>0 AND (a.specificpermissions & $5)=$5)) ORDER BY resource.name,resource.id"
@@ -210,6 +220,7 @@ impl LookupReader for PostgresLookupStore {
                         .into_iter()
                         .map(|row| {
                             Ok(LookupResourceInfo {
+                                binding: None,
                                 id: row.try_get("id").map_err(storage)?,
                                 name: row.try_get("name").map_err(storage)?,
                                 group: Some("Service Accounts".into()),
@@ -232,6 +243,7 @@ impl LookupReader for PostgresLookupStore {
                     .map_err(|error| LookupError::Storage(error.to_string()))?;
                 transaction.commit().await.map_err(storage)?;
                 return Ok(LookupResult::Rows(vec![LookupResourceInfo {
+                    binding: None,
                     id: identity.instance_id,
                     name: "License".into(),
                     group: None,

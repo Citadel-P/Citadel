@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 pub mod actor;
+pub mod config_file;
+pub mod environment;
+pub mod file_binding;
 pub mod postgres;
 pub use actor::ActorId;
 pub mod permissions;

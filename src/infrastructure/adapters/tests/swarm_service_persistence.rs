@@ -271,6 +271,69 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         1
     );
 
+    // A file-only edit must survive a narrow operation. Only full Apply
+    // receives the content and acknowledges its revision.
+    let mut desired = current.spec.clone();
+    desired.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+        bindings: None,
+        path: "app.conf".into(),
+        target: "/etc/app.conf".into(),
+        revision: None,
+        content: Some("new revision".into()),
+    }]);
+    let edited = store
+        .update(
+            actor,
+            true,
+            created.id,
+            &UpdateSwarmService {
+                spec: desired,
+                row_version: current.row_version,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(edited.has_pending_desired_changes);
+    for kind in [
+        ServiceOperationKind::Scale,
+        ServiceOperationKind::ForceUpdate,
+        ServiceOperationKind::Apply,
+    ] {
+        let claim = store
+            .claim_operation(
+                actor,
+                true,
+                citadel_swarm_services::ServiceOperationRequest {
+                    id: created.id,
+                    kind,
+                    replicas: (kind == ServiceOperationKind::Scale).then_some(3),
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap();
+        let full = kind == ServiceOperationKind::Apply;
+        assert_eq!(
+            claim.spec.config_files.as_ref().unwrap()[0]
+                .content
+                .as_deref(),
+            full.then_some("new revision")
+        );
+        store.mark_attempted(&claim).await.unwrap();
+        store
+            .complete_operation(actor, &claim, &completed)
+            .await
+            .unwrap();
+        let observed = store.get_authorized(actor, true, created.id).await.unwrap();
+        assert_eq!(observed.has_pending_desired_changes, !full);
+        assert_eq!(
+            observed.spec.config_files.as_ref().unwrap()[0]
+                .content
+                .as_deref(),
+            Some("new revision")
+        );
+    }
+
     // Invalid persisted values fail at the repository boundary, before an API view exists.
     sqlx::query("UPDATE swarmservices SET operationstate='InvalidState' WHERE id=$1")
         .bind(created.id)
@@ -321,6 +384,8 @@ fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
         replicas: Some(replicas),
         command: Vec::new(),
         arguments: Vec::new(),
+        config_files: None,
+        environment_import: Vec::new(),
         environment: Vec::new(),
         labels: BTreeMap::new(),
         user: None,

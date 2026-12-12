@@ -10,6 +10,7 @@ pub(super) fn map_stack(
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
+            files_pending: row.try_get("files_pending").map_err(storage)?,
             catalog_git: row
                 .try_get::<Option<Value>, _>("catalog_git")
                 .map_err(storage)?

@@ -126,6 +126,7 @@ pub(crate) async fn lookup_platform_resources(
     let rows: Vec<_> = names
         .into_iter()
         .map(|name| citadel_discovery::LookupResourceInfo {
+            binding: None,
             id: Uuid::nil(),
             name,
             group: None,

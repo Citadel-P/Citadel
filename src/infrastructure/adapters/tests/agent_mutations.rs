@@ -581,6 +581,9 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
             &Default::default(),
             &stack_claim(),
             &StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![StackSourceFile {
                     relative_path: "compose.yml".to_owned(),
                     content: b"services:\n  web:\n    image: nginx\n".to_vec(),
@@ -840,6 +843,8 @@ fn deployment_command() -> RuntimeDeploymentCommand {
             volumes: None,
             networks: None,
             command: None,
+            config_files: None,
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         environment_variables: vec!["TOKEN=resolved".to_owned()],

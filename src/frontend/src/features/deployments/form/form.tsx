@@ -1,3 +1,7 @@
+import { ManagedFiles } from '@/components/custom/workload-files';
+import { EnvironmentImportDialog } from '@/components/custom/environment-import';
+import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { importMappings, usePendingImport } from '@/lib/environment-import';
 import { ResourceLimitWarning, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
@@ -153,15 +157,16 @@ export const DeploymentForm = ({
     containerId: string;
     enabled: boolean;
   } | null>(null);
+  const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<DeploymentInput>>({});
   const queryClient = useQueryClient();
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
 
-  const { mutateAsync: createDeployment } = useMutate('createDeployment');
+  const { mutateAsync: createDeployment, savePrivate: createWithImport } = useMutate('createDeployment');
   const { mutateAsync: adoptContainer } = useMutate('adoptContainer');
-  const { mutateAsync: updateDeployment } = useMutate('updateDeployment');
+  const { mutateAsync: updateDeployment, savePrivate: updateWithImport } = useMutate('updateDeployment');
   const { data: deploymentCfg } = useRead('getDeploymentConfig', { deploymentId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
@@ -242,19 +247,22 @@ export const DeploymentForm = ({
     : adoptionIssues;
   const adoptionContainerName = adoptionDraft?.source.name?.replace(/^\/+/, '') ?? '';
   const hasAdoptionBlocker = adoptionIssues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker);
-  const resolveAdoptionConfirmation = useCallback((confirmed: boolean) => {
-    const resolver = adoptionConfirmationResolver.current;
-    adoptionConfirmationResolver.current = null;
-    setAdoptionConfirmationOpen(false);
-    resolver?.(confirmed);
-  }, []);
+  const resolveAdoptionConfirmation = useCallback(
+    (confirmed: boolean) => {
+      const resolver = adoptionConfirmationResolver.current;
+      adoptionConfirmationResolver.current = null;
+      setAdoptionConfirmationOpen(false);
+      resolver?.(confirmed);
+    },
+    [setAdoptionConfirmationOpen],
+  );
   const confirmAdoption = useCallback(
     () =>
       new Promise<boolean>((resolve) => {
         adoptionConfirmationResolver.current = resolve;
         setAdoptionConfirmationOpen(true);
       }),
-    [],
+    [setAdoptionConfirmationOpen],
   );
   const formDraftKey = adoptFrom
     ? `deployment:adopt:${adoptFrom}`
@@ -263,7 +271,12 @@ export const DeploymentForm = ({
       : `deployment:${id ?? 'new'}`;
   const scopedDraftKey = useFormDraftKey(formDraftKey);
 
-  const original = resource ?? ({} as DeploymentConfigView);
+  const latest = resource ?? ({} as DeploymentConfigView);
+  const { original, stale } = useWorkloadDraft(
+    mode === 'edit' ? id : undefined,
+    latest,
+    pendingImport.length > 0 || Object.keys(update).length > 0,
+  );
 
   // Fallback Logic: Check `update` first, then `original`.
   const currentPlatformId = update.platformId ?? original.platformId;
@@ -380,6 +393,10 @@ export const DeploymentForm = ({
     refreshData();
   }, [metadataChanged, refreshData]);
 
+  const importedSpec = () => ({
+    environmentImport: pendingImport,
+    environmentVariables: importMappings(currentSpec.environmentVariables ?? [], pendingImport),
+  });
   const { save: handleSave, isPending } = useSaveResource<DeploymentInput, any>({
     mode,
     basePath: 'deployments',
@@ -409,11 +426,22 @@ export const DeploymentForm = ({
         });
       }
 
-      return createDeployment({ data: payload as CreateDeploymentInput });
+      const data = payload as CreateDeploymentInput;
+      if (pendingImport.length)
+        return createWithImport({
+          data: { ...data, spec: { ...data.spec, ...importedSpec() } },
+        });
+      return createDeployment({ data });
     },
     onUpdate: async (payload) => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
-      return updateDeployment({ id, data: payload });
+      const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: payload.spec };
+      if (pendingImport.length)
+        return updateWithImport({
+          id,
+          data: { ...data, spec: { ...payload.spec, ...importedSpec() } },
+        });
+      return updateDeployment({ id, data });
     },
     onRefresh: refreshData,
   });
@@ -818,28 +846,51 @@ export const DeploymentForm = ({
             ),
           }),
           defineField({
+            key: 'spec.configFiles',
+            label: 'Files',
+            render: (value, set) => (
+              <ManagedFiles
+                lookup={resourceBindingLookupData?.data}
+                saved={original.spec?.configFiles}
+                files={value}
+                disabled={disabled || !!duplicateFrom || !!adoptFrom}
+                onChange={(configFiles) => set((prev) => ({ spec: { ...prev.spec!, configFiles } }))}
+              />
+            ),
+          }),
+          defineField({
             key: 'spec.environmentVariables',
             label: 'Container Variables',
             description:
               'Select the environment keys injected into the container. Use KEY to expose a matching Citadel variable or KEY=${OTHER_KEY} to map a value.',
             required: false,
             render: (value, set) => (
-              <MonacoToArrayEditor
-                value={value}
-                helperText="# db_password=${POSTGRES_PASSWORD}"
-                language="key_value"
-                completionItems={effectiveConfigurationNames}
-                completionItemDetail="Citadel variable or secret"
-                validateItem={validateDeploymentEnvironmentVariable}
-                onChange={(environmentVariables: string[] | undefined) =>
-                  set((prev) => ({
-                    spec: {
-                      ...prev.spec!,
-                      environmentVariables: environmentVariables ?? [],
-                    },
-                  }))
-                }
-              />
+              <>
+                {!disabled && !adoptFrom && !duplicateFrom && (
+                  <EnvironmentImportDialog
+                    mappings={value ?? []}
+                    bindings={effectiveConfigurationNames}
+                    pending={pendingImport}
+                    onChange={setPendingImport}
+                  />
+                )}
+                <MonacoToArrayEditor
+                  value={value}
+                  helperText="# db_password=${POSTGRES_PASSWORD}"
+                  language="key_value"
+                  completionItems={effectiveConfigurationNames}
+                  completionItemDetail="Citadel variable or secret"
+                  validateItem={validateDeploymentEnvironmentVariable}
+                  onChange={(environmentVariables: string[] | undefined) =>
+                    set((prev) => ({
+                      spec: {
+                        ...prev.spec!,
+                        environmentVariables: environmentVariables ?? [],
+                      },
+                    }))
+                  }
+                />
+              </>
             ),
           }),
           defineField({
@@ -1160,6 +1211,10 @@ export const DeploymentForm = ({
       mode,
       id,
       effectiveConfigurationNames,
+      original.spec?.configFiles,
+      resourceBindingLookupData?.data,
+      pendingImport,
+      setPendingImport,
       validateDeploymentEnvironmentVariable,
       disabled,
       adoptFrom,
@@ -1223,23 +1278,46 @@ export const DeploymentForm = ({
           {issue.message}
         </AlertMessage>
       ))}
+      {resource?.filesPending && (
+        <AlertMessage type="info" title="Redeployment required">
+          Redeploy to apply the saved configuration file changes.
+        </AlertMessage>
+      )}
+      {stale && (
+        <AlertMessage type="warning" title="Configuration changed">
+          Your edits are still open. Copy them before discarding the draft to load the latest version.
+        </AlertMessage>
+      )}
       <FormShell
         mode={mode}
         schema={schema}
         original={original}
         update={update}
         setUpdate={setUpdate}
-        onSave={handleSave}
+        pendingChanges={pendingImport.length > 0}
+        onReset={() => {
+          setPendingImport([]);
+          setUpdate({});
+        }}
+        onSave={async (value) => {
+          await handleSave(value);
+          if (pendingImport.length) {
+            setPendingImport([]);
+            void queryClient.invalidateQueries({ queryKey: ['lookup'] });
+            void queryClient.invalidateQueries({ queryKey: ['getResourceBindings'] });
+          }
+        }}
         pending={isPending}
         disabled={disabled}
         saveDisabled={
+          stale ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft || hasAdoptionBlocker))
         }
         saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review copy' : 'Save'}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : formDraftKey}
-        draftVersion={1}
+        draftVersion={original.rowVersion ?? 1}
       />
       {copyReview.review}
       <ActionWithDialog

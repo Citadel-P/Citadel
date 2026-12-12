@@ -143,6 +143,7 @@ pub(super) const AUTHORIZED_CTES: &str =
 pub(super) const PROJECTION: &str = r#"
 SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
        d.status, d.controlstate, d.rowversion, d.spec,
+       (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
        CASE WHEN d.autoupdatestate_lastcheckedat = '-infinity'::timestamptz
             THEN TIMESTAMPTZ '0001-01-01 00:00:00+00'
             ELSE d.autoupdatestate_lastcheckedat END AS autoupdatestate_lastcheckedat,
@@ -204,7 +205,7 @@ pub(super) async fn get_authorized(
 WHERE d.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) = ANY($4))
 LIMIT 1"#
     );
-    sqlx::query(AssertSqlSafe(query.as_str()))
+    let mut result = sqlx::query(AssertSqlSafe(query.as_str()))
         .bind(actor_id.value())
         .bind(administrator)
         .bind(id)
@@ -214,7 +215,15 @@ LIMIT 1"#
         .map_err(storage)?
         .map(map_deployment)
         .transpose()?
-        .ok_or(DeploymentError::NotFound)
+        .ok_or(DeploymentError::NotFound)?;
+    if result.resource.spec.config_files.is_some() {
+        let mut conn = pool.acquire().await.map_err(storage)?;
+        super::super::config_files::Owner::Deployment(id)
+            .load(&mut conn, &mut result.resource.spec.config_files)
+            .await
+            .map_err(DeploymentError::Storage)?;
+    }
+    Ok(result)
 }
 
 pub(super) async fn available_duplicate_name(

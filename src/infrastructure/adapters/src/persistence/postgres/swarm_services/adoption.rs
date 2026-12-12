@@ -366,6 +366,8 @@ fn definition(service: &SwarmServiceMessage) -> Result<SwarmServiceSpec, SwarmSe
             .map_err(|_| validation("Unsupported Service setting in Docker inspection."))
     }
     Ok(SwarmServiceSpec {
+        config_files: None,
+        environment_import: Vec::new(),
         image: SwarmServiceImageInfo::External {
             registry_id: Uuid::nil(),
             image_tag: d.image.clone(),

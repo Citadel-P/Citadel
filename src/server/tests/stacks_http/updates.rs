@@ -309,6 +309,9 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 self.resume.notified().await;
             }
             Ok(StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![citadel_stacks::StackSourceFile {
                     relative_path: "compose.yml".into(),
                     content: b"services:\n  web:\n    image: nginx:alpine\n".to_vec(),

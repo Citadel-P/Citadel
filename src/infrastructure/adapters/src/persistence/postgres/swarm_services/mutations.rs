@@ -41,6 +41,44 @@ impl PostgresSwarmServiceRepository {
     }
 }
 impl PostgresSwarmServiceRepository {
+    async fn save_import(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        spec: &citadel_swarm_services::SwarmServiceSpec,
+    ) -> Result<(), SwarmServiceError> {
+        if spec.environment_import.is_empty() {
+            return Ok(());
+        }
+        ensure_access(
+            tx,
+            actor,
+            administrator,
+            id,
+            policy::WriteSwarmServiceBindings::REQUIREMENT,
+        )
+        .await?;
+        super::super::bindings::import::save(
+            tx,
+            citadel_bindings::ResourceBindingScope::SwarmService,
+            id,
+            &spec.environment_import,
+            spec.environment.as_slice(),
+            self.protector.as_deref(),
+        )
+        .await
+        .map_err(|error| match error {
+            citadel_bindings::BindingError::Conflict(message) => {
+                SwarmServiceError::Conflict(message)
+            }
+            citadel_bindings::BindingError::Validation(message) => {
+                SwarmServiceError::Validation(message)
+            }
+            _ => SwarmServiceError::Storage("Could not save imported bindings.".into()),
+        })
+    }
     pub(super) fn create_impl<'a>(
         &'a self,
         actor_id: ActorId,
@@ -53,7 +91,11 @@ impl PostgresSwarmServiceRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let id = Uuid::now_v7();
-            create_in_transaction(&mut tx, actor_id, administrator, id, input).await?;
+            let mut input = input.clone();
+            save_configs(&mut tx, id, &mut input.spec).await?;
+            create_in_transaction(&mut tx, actor_id, administrator, id, &input).await?;
+            self.save_import(&mut tx, actor_id, administrator, id, &input.spec)
+                .await?;
             tx.commit().await.map_err(storage)?;
             get_authorized(&self.pool, actor_id, administrator, id).await
         })
@@ -88,6 +130,15 @@ impl PostgresSwarmServiceRepository {
                 .ok_or(SwarmServiceError::NotFound)?;
             let platform_id = old_row.try_get("platformid").map_err(storage)?;
             let old_snapshot = activity_snapshot(&old_row)?;
+            let mut input = input.clone();
+            if input.spec.config_files.is_none() {
+                input.spec.config_files =
+                    citadel_swarm_services::SwarmServiceSpec::from_storage_value(
+                        old_row.try_get("spec").map_err(storage)?,
+                    )?
+                    .config_files;
+            }
+            save_configs(&mut tx, id, &mut input.spec).await?;
             let synthetic = CreateSwarmService {
                 name: String::new(),
                 platform_id,
@@ -121,6 +172,8 @@ impl PostgresSwarmServiceRepository {
                 ActivityStatus::Success,
             )
             .await?;
+            self.save_import(&mut tx, actor_id, administrator, id, &input.spec)
+                .await?;
             tx.commit().await.map_err(storage)?;
             get_authorized(&self.pool, actor_id, administrator, id).await
         })
@@ -467,4 +520,37 @@ pub(crate) async fn create_in_transaction(
     )
     .await?;
     Ok(())
+}
+
+async fn save_configs(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    spec: &mut citadel_swarm_services::SwarmServiceSpec,
+) -> Result<(), SwarmServiceError> {
+    if spec.configs.len() + spec.config_files.as_ref().map_or(0, Vec::len) > 100 {
+        return Err(SwarmServiceError::Validation(
+            "Use at most 100 Configs.".into(),
+        ));
+    }
+    let targets = spec
+        .mounts
+        .iter()
+        .map(|m| m.target.clone())
+        .chain(
+            spec.configs
+                .iter()
+                .map(|c| format!("/{}", c.target_name.trim_start_matches('/'))),
+        )
+        .chain(spec.secrets.iter().map(|c| {
+            if c.target_name.starts_with('/') {
+                c.target_name.clone()
+            } else {
+                format!("/run/secrets/{}", c.target_name)
+            }
+        }))
+        .collect();
+    super::super::config_files::Owner::Service(id)
+        .save(tx, &mut spec.config_files, targets)
+        .await
+        .map_err(SwarmServiceError::Validation)
 }

@@ -871,9 +871,9 @@ const FormNavigationLink = ({
     aria-label={`${item.label}${item.error ? ', Needs attention' : item.dirty ? ', Edited' : ''}`}
     aria-current={active ? 'location' : undefined}
     className={cn(
-      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-muted-foreground transition-colors duration-100 after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:after:transition-none',
+      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-sidebar-foreground/80 transition-colors duration-100 *:relative before:pointer-events-none before:absolute before:inset-y-0.5 before:left-0 before:right-2 before:rounded-md before:transition-colors hover:text-sidebar-foreground hover:before:bg-sidebar-accent after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:before:transition-none motion-reduce:after:transition-none',
       nested ? 'pl-5' : 'pl-2',
-      active && 'font-medium text-foreground after:bg-primary',
+      active && 'font-medium text-sidebar-foreground after:bg-primary',
     )}
     onClick={(event) => {
       event.preventDefault();
@@ -977,6 +977,7 @@ export function FormShell<T>({
   draftKey: unscopedDraftKey,
   draftVersion: schemaVersion,
   onReset,
+  pendingChanges = false,
   saveLabel = 'Save',
   saveDisabled = false,
   confirmSave,
@@ -994,6 +995,7 @@ export function FormShell<T>({
   draftKey?: string;
   draftVersion?: string | number;
   onReset?: () => void;
+  pendingChanges?: boolean;
   saveLabel?: string;
   saveDisabled?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
@@ -1112,7 +1114,7 @@ export function FormShell<T>({
     return () => cancelAnimationFrame(frame);
   }, [navigationTargetKey]);
 
-  const hasChanges = useMemo(() => !areValuesEqual(effectiveOriginal, merged), [effectiveOriginal, merged]);
+  const hasChanges = pendingChanges || !areValuesEqual(effectiveOriginal, merged);
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
   const canSave = hasChanges;
 

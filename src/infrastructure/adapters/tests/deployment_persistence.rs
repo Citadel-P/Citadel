@@ -638,6 +638,8 @@ fn local_spec(volume: Option<&str>) -> DeploymentSpec {
         volumes: volume.map(|value| vec![value.to_owned()]),
         networks: None,
         command: None,
+        config_files: None,
+        environment_import: Vec::new(),
         environment_variables: None,
     }
 }
@@ -846,4 +848,157 @@ async fn deployment_health_uses_current_owned_observations_and_authorized_reads(
         .unwrap();
     assert_eq!(read.probe_health.missing, Some(1));
     assert_ne!(read.probe_health.status, Health::Healthy);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn deployment_file_import_is_atomic() {
+    let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
+        .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");
+    MigrationRunner::migrate(&database_url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&database_url)
+        .await
+        .unwrap();
+    let store =
+        PostgresDeploymentRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap(),
+        ));
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let suffix = Uuid::now_v7().simple().to_string();
+    let platform_id = Uuid::now_v7();
+    sqlx::query(
+        r#"INSERT INTO platforms(
+               id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,
+               platformdescriptor,status,volumecount)
+           VALUES($1,'unix:///var/run/docker-swarm.sock','Local',1,0,1048576,$2,0,
+                  '{"$type":"Docker"}'::json,'Online',0)"#,
+    )
+    .bind(platform_id)
+    .bind(format!("workload-{suffix}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let entry = |name: &str, secret| citadel_primitives::environment::EnvironmentImport {
+        name: name.into(),
+        value: if secret { "secret-sentinel" } else { "demo" }.into(),
+        secret,
+        override_inherited: false,
+    };
+    let mut spec = local_spec(None);
+    spec.environment_variables = Some(vec!["SITE".into(), "TOKEN".into()]);
+    let binding_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable','CONFIG_GREETING','Global','hi')")
+        .bind(binding_id).execute(&pool).await.unwrap();
+    let link = citadel_primitives::file_binding::FileBinding {
+        name: "CONFIG_GREETING".into(),
+        binding_id,
+        scope: "Global".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    };
+    spec.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+        bindings: Some(vec![link.clone()]),
+        path: "app.conf".into(),
+        target: "/etc/app.conf".into(),
+        revision: None,
+        content: Some("config-sentinel ${CONFIG_GREETING}".into()),
+    }]);
+    spec.environment_import = vec![entry("SITE", false), entry("TOKEN", true)];
+    let created = store
+        .create(
+            actor,
+            true,
+            &CreateDeployment {
+                name: format!("import-{suffix}"),
+                platform_id,
+                description: None,
+                spec: spec.clone(),
+                tag_ids: vec![],
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    let encrypted: String=sqlx::query_scalar("SELECT encryptedvalue FROM internalsecretvalues s JOIN resourcebindings b ON s.secretid=b.secretid WHERE b.resourceid=$1 AND b.name='TOKEN'").bind(created.id).fetch_one(&pool).await.unwrap();
+    assert!(!encrypted.contains("secret-sentinel"));
+    let persisted: String =
+        sqlx::query_scalar("SELECT row_to_json(d)::text FROM deployments d WHERE id=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!persisted.contains("secret-sentinel"));
+    assert!(!persisted.contains("config-sentinel"));
+    assert!(created.files_pending);
+    let file = &created.spec.config_files.as_ref().unwrap()[0];
+    assert!(file.revision.is_some());
+    assert_eq!(
+        file.content.as_deref(),
+        Some("config-sentinel ${CONFIG_GREETING}")
+    );
+    assert_eq!(file.bindings.as_deref(), Some(std::slice::from_ref(&link)));
+    spec.config_files = Some(vec![file.clone()]);
+    spec.environment_variables
+        .as_mut()
+        .unwrap()
+        .push("EXTRA".into());
+    spec.environment_import = vec![entry("EXTRA", false), entry("TOKEN", true)];
+    assert!(
+        store
+            .update_config(actor, true, created.id, created.row_version, &spec)
+            .await
+            .is_err()
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM resourcebindings WHERE resourceid=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 2);
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM workloadconfigfiles WHERE deploymentid=$1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    spec.environment_import.clear();
+    spec.config_files = None;
+    let saved = store
+        .update_config(actor, true, created.id, created.row_version, &spec)
+        .await
+        .unwrap();
+    assert_eq!(saved.spec.config_files.as_ref().unwrap()[0], *file);
+    assert!(saved.files_pending);
+    let claim = store.claim_apply(actor, true, created.id).await.unwrap();
+    store
+        .complete_apply(
+            actor,
+            &claim,
+            &citadel_deployments::RuntimeDeploymentResult {
+                docker_container_id: format!("container-{suffix}"),
+                docker_image_id: "fixture".into(),
+                state: citadel_deployments::RuntimeContainerState::Running,
+            },
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    let applied = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert!(!applied.files_pending);
+    spec.config_files = Some(vec![]);
+    let cleared = store
+        .update_config(actor, true, created.id, applied.row_version, &spec)
+        .await
+        .unwrap();
+    assert!(cleared.spec.config_files.is_none());
+    assert!(cleared.files_pending);
 }

@@ -80,7 +80,10 @@ pub(super) fn build(
                     dynamic_tasks.clone(),
                 ),
             ),
-            Arc::new(PostgresDeploymentRepository::new(pool.clone())),
+            Arc::new(
+                PostgresDeploymentRepository::new(pool.clone())
+                    .with_protector(secret_protector.clone()),
+            ),
             Arc::new(
                 DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
                     .with_image_cache(image_cache.clone())
@@ -116,7 +119,7 @@ pub(super) fn build(
                     dynamic_tasks.clone(),
                 ),
             ),
-            Arc::new(PostgresSwarmServiceRepository::new(pool.clone())),
+            Arc::new(PostgresSwarmServiceRepository::new(pool.clone()).with_protector(secret_protector.clone())),
             Arc::new(swarm_runtime.clone()),
             Arc::new(PostgresSwarmServiceBindingResolver::with_resolver(pool.clone(), runtime.secret_values.clone())),
             cancellation.clone(),
@@ -141,7 +144,9 @@ pub(super) fn build(
             Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
                 dynamic_tasks.clone(),
             )),
-            Arc::new(PostgresStackRepository::new(pool.clone())),
+            Arc::new(
+                PostgresStackRepository::new(pool.clone()).with_protector(secret_protector.clone()),
+            ),
             Arc::new(stack_runtime.clone()),
             Arc::new(PostgresStackBindingResolver::with_resolver(
                 pool.clone(),

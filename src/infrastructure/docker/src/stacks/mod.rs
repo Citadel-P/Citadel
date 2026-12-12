@@ -1,4 +1,5 @@
 //! Shared local Compose/Swarm execution with no database or Core routing dependency.
+pub(crate) mod config_files;
 mod engine_access;
 mod environment;
 mod source_access;
@@ -115,10 +116,51 @@ impl LocalStackApply {
             .collect::<Result<Vec<_>, _>>()?;
         let working_directory = resolve_source_path(root, &source.working_directory)?;
         source_access::input_paths(&files, &working_directory, root).await?;
-        let (mut contents, mut entries) = environment::repository_inputs(&files).await?;
+        let (mut contents, mut entries) = environment::repository_inputs(&files, swarm).await?;
         entries.extend_from_slice(environment);
         let (_, native) = environment::inputs(&entries)?;
-        contents.push_str(&environment::inputs(environment)?.0);
+        let bindings = environment::inputs(environment)?.0;
+        if let Some(relative) = source
+            .generated_env_path
+            .as_deref()
+            .filter(|v| !v.is_empty())
+        {
+            if !working_directory.starts_with(root)
+                || relative
+                    .split('/')
+                    .any(|p| matches!(p, ".git" | ".citadel"))
+            {
+                return Err(StackError::Validation(
+                    "Choose a generated environment path within the staged project.".into(),
+                ));
+            }
+            let path = resolve_staged_path(&working_directory, relative)?;
+            let parent = path
+                .parent()
+                .ok_or_else(citadel_stacks::environment::invalid)?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(runtime_io)?;
+            if !tokio::fs::canonicalize(parent)
+                .await
+                .map_err(runtime_io)?
+                .starts_with(tokio::fs::canonicalize(root).await.map_err(runtime_io)?)
+            {
+                return Err(citadel_stacks::environment::invalid());
+            }
+            use tokio::io::AsyncWriteExt;
+            let mut file = tokio::fs::File::create_new(&path).await.map_err(|_| {
+                StackError::Validation(
+                    "The generated environment path conflicts with a project file. Choose a different path.".into(),
+                )
+            })?;
+            set_private_file(&path).await?;
+            file.write_all(bindings.as_bytes())
+                .await
+                .map_err(runtime_io)?;
+            file.flush().await.map_err(runtime_io)?;
+        }
+        contents.push_str(&bindings);
         let private = tempfile::tempdir().map_err(runtime_io)?;
         let mut process_env = docker_environment(self.client.endpoint(), &[])?;
         process_env.push(format!("HOME={}", private.path().display()));
@@ -131,7 +173,14 @@ impl LocalStackApply {
         let configured_entries = environment;
         let environment = process_env.as_slice();
 
-        async {
+        let visible_progress = progress;
+        let progress = if source.private_environment {
+            None
+        } else {
+            progress
+        };
+        let mut prepared = config_files::PreparedVolumes::default();
+        let outcome = async {
             let compose_paths = source
                 .compose_paths
                 .iter()
@@ -190,7 +239,7 @@ impl LocalStackApply {
             }
             if self.pre_deploy.is_some() {
                 source_access::input_paths(&files, &working_directory, root).await?;
-                let (updated, selected) = environment::repository_inputs(&files).await?;
+                let (updated, selected) = environment::repository_inputs(&files, swarm).await?;
                 environment::inputs(&selected)?;
                 contents = updated + &environment::inputs(configured_entries)?.0;
             }
@@ -204,6 +253,7 @@ impl LocalStackApply {
                 .cloned()
                 .collect::<Vec<_>>();
             source_access::check(&source_paths, &working_directory, root).await?;
+            config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
             let compose_config = |labels: Option<&Path>| {
                 let mut args = compose_args(
                     &compose_paths,
@@ -262,6 +312,7 @@ impl LocalStackApply {
                     ownership.as_ref(),
                     config,
                     &working_directory,
+                    source.private_environment.then_some(root),
                     environment,
                     cancellation,
                 )
@@ -290,6 +341,7 @@ impl LocalStackApply {
                     ownership.as_ref(),
                     config,
                     &working_directory,
+                    source.private_environment.then_some(root),
                     environment,
                     cancellation,
                 )
@@ -476,6 +528,10 @@ impl LocalStackApply {
                 }
                 prepend_docker_config(&mut up, docker_config.as_deref());
                 self.check_worker_evidence()?;
+                if cancellation.is_cancelled() {
+                    return Err(StackError::Cancelled);
+                }
+                prepared.submitted();
                 let mut result = run_process(
                     &self.docker,
                     &up,
@@ -506,7 +562,38 @@ impl LocalStackApply {
                 })
             }
         }
-        .await
+        .await;
+        prepared.discard(&self.client).await;
+        if !source.private_environment {
+            return outcome;
+        }
+        // Compose diagnostics can quote arbitrary source text, including parts
+        // of a multiline value. Only forward typed policy results.
+        match outcome {
+            Ok(mut result) => {
+                result.messages.retain(|m| {
+                    m.event_type == StackApplyEventType::PolicyFinding && m.policy_rule.is_some()
+                });
+                for item in &mut result.messages {
+                    item.message = item.policy_rule.as_ref()
+                        .and_then(citadel_stacks::StackPolicyRule::remedy);
+                    item.service = None;
+                    if let Some(progress) = visible_progress {
+                        progress.send(item.clone()).await;
+                    }
+                }
+                if result.status != StackReleaseStatus::Healthy && result.messages.is_empty() {
+                    return Err(StackError::Validation(
+                        "Docker could not apply the Stack. Check the Compose document and attached environment files.".into(),
+                    ));
+                }
+                Ok(result)
+            }
+            Err(StackError::Cancelled) => Err(StackError::Cancelled),
+            Err(_) => Err(StackError::Validation(
+                "Docker could not verify the Stack. Check Compose references, policy and attached files.".into(),
+            )),
+        }
     }
 }
 pub(crate) fn temporary_run_root(stack_id: Uuid) -> PathBuf {

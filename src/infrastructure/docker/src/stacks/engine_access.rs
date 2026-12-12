@@ -132,12 +132,14 @@ fn check_rendered_ownership(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
     ownership: Option<&serde_json::Value>,
     args: Vec<String>,
     directory: &Path,
+    private_root: Option<&Path>,
     environment: &[String],
     cancellation: &CancellationToken,
 ) -> Result<super::protections::Assessment, StackError> {
@@ -181,6 +183,39 @@ pub(super) async fn check_rendered(
     }
     let mut project: Project =
         serde_json::from_value(document.clone()).map_err(|_| unreadable())?;
+    if let Some(root) = private_root {
+        // A variable may select an ordinary data directory. Never let it
+        // select a staged file, its parent, or the private workspace itself.
+        for mount in project
+            .services
+            .values()
+            .flat_map(|service| &service.volumes)
+        {
+            let path = match mount.kind.as_str() {
+                "bind" => Some(mount.source.as_deref().ok_or_else(unreadable)?),
+                "volume" => mount
+                    .source
+                    .as_ref()
+                    .and_then(|v| project.volumes.get(v))
+                    .and_then(|v| v.driver_opts.get("device"))
+                    .map(String::as_str),
+                _ => None,
+            };
+            let Some(path) = path else { continue };
+            let path = directory.join(path);
+            if path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+                || root.starts_with(&path)
+                || path.starts_with(root)
+                    && tokio::fs::try_exists(path)
+                        .await
+                        .map_err(|_| unreadable())?
+            {
+                return Err(unreadable());
+            }
+        }
+    }
     if !runtime.service_names.is_empty() {
         // Compose config includes depends_on services. A service-scoped up uses
         // --no-deps and only changes the explicitly requested services.

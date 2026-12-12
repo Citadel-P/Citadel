@@ -32,7 +32,10 @@ const DEFAULT_REALTIME_AUTH_RECHECK_SECONDS: u64 = 30;
 const DEFAULT_REALTIME_SNAPSHOT_LIMIT: usize = 1_024;
 const DEFAULT_EDGE_GRPC_PORT: u16 = 8001;
 const DEFAULT_FORWARD_LIMIT: usize = 1;
-const DEFAULT_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
+// Four MiB of UTF-8 files can occupy six times as many bytes in escaped
+// JSON. Only workload writes raise the normal 2 MiB JSON extractor limit.
+pub(crate) const WORKLOAD_BODY_LIMIT_BYTES: usize = (6 * 4 + 2) * 1024 * 1024;
+const DEFAULT_BODY_LIMIT_BYTES: usize = WORKLOAD_BODY_LIMIT_BYTES;
 const DEFAULT_REQUESTS_PER_MINUTE: u64 = 600;
 const DEFAULT_SERVICE_ACCOUNT_LAST_USED_CAPACITY: usize = 10_000;
 const DEFAULT_MFA_CHALLENGE_MINUTES: u64 = 5;

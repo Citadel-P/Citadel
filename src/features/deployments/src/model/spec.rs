@@ -223,6 +223,10 @@ pub struct DeploymentSpec {
     pub command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_variables: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
+    #[serde(default, skip_serializing)]
+    pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
 }
 
 impl DeploymentSpec {
@@ -296,6 +300,8 @@ impl DeploymentSpec {
     #[must_use]
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
+        copy.config_files = None;
+        copy.environment_import.clear();
         copy.update_behavior = UpdateBehavior::Disabled;
         if let DeploymentImageInfo::Build {
             redeploy_on_build, ..
@@ -346,6 +352,12 @@ fn json_error(error: serde_json::Error) -> DeploymentError {
 
 #[derive(Serialize, Deserialize)]
 struct StoredDeploymentSpec {
+    #[serde(
+        default,
+        rename = "ConfigFiles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
     #[serde(rename = "Image", alias = "image")]
     image: StoredDeploymentImageInfo,
     #[serde(rename = "UpdateBehavior", alias = "updateBehavior")]
@@ -476,6 +488,7 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
             networks: value.networks.clone(),
             command: value.command.clone(),
             environment_variables: value.environment_variables.clone(),
+            config_files: citadel_primitives::config_file::metadata(&value.config_files),
         }
     }
 }
@@ -546,6 +559,8 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             networks: value.networks,
             command: value.command,
             environment_variables: value.environment_variables,
+            config_files: value.config_files,
+            environment_import: Vec::new(),
         }
     }
 }

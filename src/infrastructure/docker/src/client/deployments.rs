@@ -234,3 +234,88 @@ pub fn parse_mount(value: &str) -> Result<Value, DeploymentError> {
         "ReadOnly": read_only,
     }))
 }
+
+pub fn with_configs(
+    mut body: serde_json::Value,
+    targets: impl IntoIterator<Item = (String, String)>,
+) -> Result<serde_json::Value, DeploymentError> {
+    let mounts = body["HostConfig"]["Mounts"]
+        .as_array_mut()
+        .ok_or_else(|| DeploymentError::Validation("Invalid Deployment mounts.".into()))?;
+    for (name, target) in targets {
+        if !valid_file_name(&name)
+            || !target.starts_with('/')
+            || target == "/"
+            || mounts.iter().any(|m| m["Target"] == target)
+        {
+            return Err(DeploymentError::Validation(
+                "Choose a separate absolute destination for each configuration file.".into(),
+            ));
+        }
+        mounts.push(serde_json::json!({"Type":"volume","Source":name,"Target":target,"ReadOnly":true,"VolumeOptions":{"NoCopy":true,"Subpath":"content"}}));
+    }
+    Ok(body)
+}
+
+fn valid_file_name(name: &str) -> bool {
+    name.strip_prefix("citadel-file-")
+        .and_then(|v| v.split_once('-'))
+        .is_some_and(|(owner, id)| {
+            owner.len() == 32
+                && id.len() == 32
+                && owner
+                    .bytes()
+                    .chain(id.bytes())
+                    .all(|b| b.is_ascii_hexdigit())
+        })
+}
+impl DockerClient {
+    pub async fn prepare_configs(
+        &self,
+        image: &str,
+        files: std::collections::HashMap<String, String>,
+        cancel: &CancellationToken,
+    ) -> Result<(), DeploymentError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        if files.len() > 64
+            || files.values().map(String::len).sum::<usize>() > 4 * 1024 * 1024
+            || files.iter().any(|(name, data)| {
+                !valid_file_name(name) || data.len() > 500 * 1024 || data.contains('\0')
+            })
+        {
+            return Err(DeploymentError::Validation(
+                "Invalid managed configuration file.".into(),
+            ));
+        }
+        if !self
+            .negotiated_version()
+            .await
+            .is_ok_and(|v| v >= super::ApiVersion::new(1, 45))
+        {
+            return Err(DeploymentError::Validation(
+                "Managed files require Docker Engine API 1.45 or newer.".into(),
+            ));
+        }
+        use crate::stacks::config_files::{PreparedVolumes, prepare_file};
+        let mut prepared = PreparedVolumes::default();
+        for (name, data) in files {
+            if cancel.is_cancelled() {
+                prepared.discard(self).await;
+                return Err(DeploymentError::Cancelled);
+            }
+            if prepare_file(&mut prepared, self, image, &name, data.as_bytes(), cancel)
+                .await
+                .is_err()
+            {
+                prepared.discard(self).await;
+                return Err(DeploymentError::Validation(
+                    "Docker could not prepare the managed file. Check storage access and retry."
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}

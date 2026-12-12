@@ -14,6 +14,11 @@ export const useDeploymentGroup = (deploymentId: string) => {
     (deployment: DeploymentView) => {
       if (deployment.id !== deploymentId) return;
 
+      const configKey = ['getDeploymentConfig', { deploymentId }];
+      const config = queryClient.getQueryData<ResourceResponse<'getDeploymentConfig'>>(configKey)?.data;
+      if (config && deployment.rowVersion > config.rowVersion) {
+        void queryClient.invalidateQueries({ queryKey: configKey });
+      }
       const previous = queryClient.getQueryData<ResourceResponse<'getDeployment'>>([
         'getDeployment',
         { deploymentId },

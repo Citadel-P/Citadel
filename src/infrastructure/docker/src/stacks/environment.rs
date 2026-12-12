@@ -6,19 +6,7 @@ use tempfile::NamedTempFile;
 
 const PREFIX: &str = "CITADEL_STACK_INPUT_";
 
-fn valid_key(key: &str) -> bool {
-    let mut chars = key.bytes();
-    chars
-        .next()
-        .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
-        && chars.all(|c| c == b'_' || c.is_ascii_alphanumeric())
-}
-
-fn invalid() -> StackError {
-    StackError::Validation(
-        "Invalid Stack interpolation variable. Use one NAME=value assignment per line.".into(),
-    )
-}
+use citadel_stacks::environment::{invalid, valid_key};
 
 pub(super) fn inputs(entries: &[String]) -> Result<(String, Vec<String>), StackError> {
     let mut dotenv = String::new();
@@ -76,6 +64,7 @@ pub(super) async fn read_source(path: &Path, budget: usize) -> Result<Vec<u8>, S
 
 pub(super) async fn repository_inputs(
     files: &[std::path::PathBuf],
+    native_swarm: bool,
 ) -> Result<(String, Vec<String>), StackError> {
     let mut entries = Vec::new();
     let mut dotenv = String::new();
@@ -86,62 +75,11 @@ pub(super) async fn repository_inputs(
         let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
         dotenv.push_str(text);
         dotenv.push('\n');
-        let mut lines = text.lines();
-        while let Some(line) = lines.next() {
-            let line = line.trim_start();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (key, value) = line
-                .strip_prefix("export ")
-                .unwrap_or(line)
-                .split_once('=')
-                .ok_or_else(invalid)?;
-            let key = key.trim();
-            if !valid_key(key) {
-                return Err(invalid());
-            }
-            let value = value.trim();
-            let value = if value.starts_with(['\'', '"']) {
-                let quote = value.chars().next().unwrap();
-                let mut value = String::new();
-                let mut rest = &line.split_once('=').ok_or_else(invalid)?.1.trim_start()[1..];
-                loop {
-                    let mut escaped = false;
-                    let mut closed = false;
-                    for (index, ch) in rest.char_indices() {
-                        if ch == quote && !escaped {
-                            let suffix = rest[index + 1..].trim_start();
-                            if !suffix.is_empty() && !suffix.starts_with('#') {
-                                return Err(invalid());
-                            }
-                            closed = true;
-                            break;
-                        }
-                        if escaped && ch == quote {
-                            value.pop();
-                        }
-                        value.push(ch);
-                        escaped = ch == '\\' && !escaped;
-                    }
-                    if closed {
-                        break;
-                    }
-                    rest = lines.next().ok_or_else(invalid)?;
-                    value.push('\n');
-                }
-                value
-            } else {
-                value
-                    .split_once(" #")
-                    .map_or(value, |(v, _)| v.trim_end())
-                    .to_owned()
-            };
-            remaining = remaining
-                .checked_sub(std::mem::size_of::<String>())
-                .ok_or_else(invalid)?;
-            entries.push(format!("{key}={value}"));
-        }
+        entries.extend(citadel_stacks::environment::parse_project(
+            text,
+            &mut remaining,
+            native_swarm,
+        )?);
     }
     Ok((dotenv, entries))
 }
@@ -239,7 +177,7 @@ mod tests {
         let file = dir.path().join("stack.env");
         let text = "LABEL='a # value' # comment\nDESCRIPTION='first\nsecond'\nNEXT=last\n";
         tokio::fs::write(&file, text).await.unwrap();
-        let (_, entries) = repository_inputs(&[file]).await.unwrap();
+        let (_, entries) = repository_inputs(&[file], true).await.unwrap();
         assert_eq!(
             entries,
             ["LABEL=a # value", "DESCRIPTION=first\nsecond", "NEXT=last"]

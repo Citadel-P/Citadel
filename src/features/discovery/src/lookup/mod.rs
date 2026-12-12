@@ -9,6 +9,8 @@ pub struct LookupResourceInfo {
     pub id: Uuid,
     pub name: String,
     pub group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<citadel_primitives::file_binding::FileBinding>,
 }
 
 #[derive(Debug, Clone, Copy)]

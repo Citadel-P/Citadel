@@ -362,3 +362,15 @@ before deploying an older revision.
 Automatic-update activity reports the commit actually applied. If the branch
 advances between an update check and deployment, this can be newer than the commit
 shown by the earlier check.
+
+## Private environment files
+
+In **Config → Files**, browse the deployed commit and the selected repository revision. When the commits differ, use the comparison to review repository changes. These views require repository access and show committed files only.
+
+Under **Config → Files**, choose **Add environment file** or **Upload files** to supply a private env file that is intentionally absent from Git. With a working directory of `apps/api`, attach `.env` to stage `apps/api/.env`. Repository file selections are still relative to the repository root. Private project selections follow them, then explicit Bindings take precedence.
+
+Only private attachments support [links inside files](/guides/variables-and-secrets#bindings-in-workload-files) on a Git Stack. Check the service paths in each commit. Citadel rechecks them on Apply and leaves committed text unchanged.
+
+Citadel stages an isolated copy of the selected commit. If Git starts tracking the same path, move or remove the private attachment before applying again. Edit committed files in Git. For a reproducible rollback, pin the commit. A tracked branch may have advanced.
+
+For standalone services, mount committed text files with a relative read-only bind or a file-backed Config. Use a data volume when the service needs to write. Do not combine managed file mounts with deploy hooks. See [project files](/resources/stacks/web-editor#attach-project-files) for size and staging requirements.

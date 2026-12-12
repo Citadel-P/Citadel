@@ -9,7 +9,11 @@ service DeploymentService {
     rpc ApplyWithAdmission (ApplyDeploymentRequest) returns (ApplyDeploymentResponse);
 }
 
-message VerifyDeploymentAdmissionRequest { repeated string sources = 1; }
+message VerifyDeploymentAdmissionRequest {
+  repeated string sources = 1;
+  string image_id = 2;
+  map<string, string> config_contents = 3;
+}
 
 message ApplyDeploymentRequest {
     string imageId = 1;
@@ -30,6 +34,7 @@ message DeploymentSpec {
   repeated string volumes = 7;
   repeated string networks = 8;
   repeated string command = 9;
+  map<string, string> config_targets = 10;
 }
 
 message ResourceSpec {

@@ -104,6 +104,7 @@ pub trait DeploymentBindingResolverPort: Send + Sync {
         &'a self,
         deployment_id: Uuid,
         referenced_names: &'a [String],
+        links: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>>;
 }
 
@@ -115,6 +116,7 @@ impl DeploymentBindingResolverPort for EmptyDeploymentBindingResolver {
         &'a self,
         _deployment_id: Uuid,
         _referenced_names: &'a [String],
+        _: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
         Box::pin(async { Ok(ResolvedDeploymentBindings::default()) })
     }

@@ -57,9 +57,27 @@ impl PostgresSwarmServiceRepository {
                     "The Docker Swarm cluster identity is unavailable.".to_owned(),
                 ));
             }
-            sqlx::query("UPDATE swarmservices SET spec=$2,desiredspechash=$3,operationid=$4,operationkind=$5,operationstate='Prepared',targetdesiredspechash=$3,targetruntimehash=NULL,expectedforceupdate=NULL,attemptedat=NULL,completedat=NULL,observeddockerversion=NULL,resultcode=NULL,resultmessage=NULL,warnings=NULL,targetrowversion=$6,preparedat=$7,operationactorid=$8,operationclusterid=$10,basedockerversion=dockerversionindex,controlstate='Processing',controlstartedat=$9,controltriggeredby=$8,rowversion=rowversion+1,updatedat=$7 WHERE id=$1")
+            sqlx::query("UPDATE swarmservices SET spec=$2,desiredspechash=$3,operationid=$4,operationkind=$5,operationstate='Prepared',targetdesiredspechash=CASE WHEN $5 <> 'Apply' AND lastapplieddesiredspechash IS DISTINCT FROM desiredspechash THEN COALESCE(lastapplieddesiredspechash,'') ELSE $3 END,targetruntimehash=NULL,expectedforceupdate=NULL,attemptedat=NULL,completedat=NULL,observeddockerversion=NULL,resultcode=NULL,resultmessage=NULL,warnings=NULL,targetrowversion=$6,preparedat=$7,operationactorid=$8,operationclusterid=$10,basedockerversion=dockerversionindex,controlstate='Processing',controlstartedat=$9,controltriggeredby=$8,rowversion=rowversion+1,updatedat=$7 WHERE id=$1")
                 .bind(id).bind(spec.to_storage_value()?).bind(&desired).bind(operation_id).bind(kind.as_str()).bind(new_version).bind(now).bind(actor_id.value()).bind(now.timestamp()).bind(cluster_id)
                 .execute(&mut *tx).await.map_err(database_error)?;
+            if kind == ServiceOperationKind::Apply && spec.config_files.is_some() {
+                ensure_access(
+                    &mut tx,
+                    actor_id,
+                    administrator,
+                    row.try_get("platformid").map_err(storage)?,
+                    PermissionRequirement {
+                        resource_type: ResourceType::Platform,
+                        level: PermissionLevel::Write,
+                        specific: None,
+                    },
+                )
+                .await?;
+                super::super::config_files::Owner::Service(id)
+                    .load(&mut tx, &mut spec.config_files)
+                    .await
+                    .map_err(SwarmServiceError::Storage)?;
+            }
             let claim = ServiceOperationClaim {
                 actor_id: actor_id.value(),
                 operation_id,

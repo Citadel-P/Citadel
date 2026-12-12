@@ -31,6 +31,7 @@ pub struct DeploymentCapabilities {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentView {
+    pub row_version: i64,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +80,8 @@ pub struct DeploymentView {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentConfigView {
+    pub files_pending: bool,
+    pub row_version: i64,
     pub id: Uuid,
     pub name: String,
     pub platform_id: Uuid,
@@ -166,6 +169,7 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
         let permission = value.effective_permission;
         let value = value.resource;
         Ok(Self {
+            row_version: value.row_version,
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,
@@ -198,6 +202,8 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
 impl From<citadel_deployments::DeploymentConfig> for DeploymentConfigView {
     fn from(value: citadel_deployments::DeploymentConfig) -> Self {
         Self {
+            files_pending: value.files_pending,
+            row_version: value.row_version,
             id: value.id,
             name: value.name,
             platform_id: value.platform_id,
@@ -335,6 +341,7 @@ mod tests {
     #[test]
     fn api_serialization_omits_null_properties_like_the_dotnet_contract() {
         let view = DeploymentView {
+            row_version: 1,
             probe_health: Default::default(),
             copy_eligibility: None,
             backup_coverage: None,
@@ -368,6 +375,8 @@ mod tests {
                 volumes: None,
                 networks: None,
                 command: None,
+                config_files: None,
+                environment_import: Vec::new(),
                 environment_variables: None,
             },
             platform_status: PlatformStatus::Online,

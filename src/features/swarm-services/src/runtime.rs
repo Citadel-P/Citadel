@@ -51,6 +51,7 @@ pub trait SwarmServiceBindingResolverPort: Send + Sync {
         &'a self,
         service_id: Uuid,
         referenced_names: &'a [String],
+        links: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedSwarmServiceBindings, SwarmServiceError>>;
 }
 
@@ -61,6 +62,7 @@ impl SwarmServiceBindingResolverPort for EmptySwarmServiceBindingResolver {
         &'a self,
         _service_id: Uuid,
         _referenced_names: &'a [String],
+        _: &'a [citadel_primitives::file_binding::FileBinding],
     ) -> BoxFuture<'a, Result<ResolvedSwarmServiceBindings, SwarmServiceError>> {
         Box::pin(async { Ok(ResolvedSwarmServiceBindings::default()) })
     }

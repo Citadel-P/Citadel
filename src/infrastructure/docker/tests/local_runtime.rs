@@ -437,6 +437,9 @@ async fn build_rejects_unsafe_dockerfile_paths_and_cancels_running_process() {
 
 fn stack_source() -> StackApplySource {
     StackApplySource {
+        config_volumes: Default::default(),
+        private_environment: false,
+        generated_env_path: None,
         files: vec![StackSourceFile {
             relative_path: "compose.yml".into(),
             content: b"services: {}".to_vec(),
@@ -1182,5 +1185,284 @@ async fn conversion_checks_both_models_before_stopping_compose() {
             "{error}"
         );
         assert!(!fixture.0.join("mutation").exists());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated disposable CITADEL_FILES_TEST_SOCKET with caddy:2-alpine loaded"]
+async fn managed_config_survives_staging_cleanup_restart_and_rollback() {
+    use citadel_stacks::{
+        StackOperationClaim, StackSpec,
+        files::{FileKind, StackFile},
+    };
+    use uuid::Uuid;
+    let socket = std::env::var("CITADEL_FILES_TEST_SOCKET").unwrap();
+    assert!(socket.starts_with("/tmp/"));
+    let endpoint = DockerEndpoint::Unix(socket.into());
+    let fixture = Fixture::new("");
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.client = citadel_docker::client::DockerClient::with_endpoint(
+        endpoint.clone(),
+        Duration::from_secs(30),
+        "/host",
+    )
+    .unwrap();
+    runtime.project_name = format!("files-{}", Uuid::now_v7().simple());
+    runtime.docker = "docker".into();
+    runtime.pull_images = false;
+    runtime.admission.storage.read_existing = true;
+    let compose = r#"services:
+  web:
+    image: caddy:${TAG}
+    env_file: [.env, ./env/web.env]
+    environment:
+      APP_MODE: production
+    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro']
+"#;
+    let docker = |args: &[&str]| {
+        let output = std::process::Command::new("docker")
+            .arg("-H")
+            .arg(endpoint.docker_host().unwrap())
+            .args(["compose", "-p", &runtime.project_name])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let mut spec = StackSpec::WebEditor {
+        compose_file: compose.into(),
+        common: Default::default(),
+        update_behavior: citadel_stacks::StackUpdateBehavior::Disabled,
+    };
+    let owner = Uuid::now_v7();
+    let first = Uuid::now_v7();
+    for (revision, text) in [
+        (first, "revision-one"),
+        (Uuid::now_v7(), "revision-two"),
+        (first, "revision-one"),
+    ] {
+        let caddyfile = format!(":80 {{\n    respond \"{text}\"\n}}\n");
+        let mut source = stack_source();
+        source.files[0].content = compose.as_bytes().to_vec();
+        spec.common_mut().files = Some(
+            [
+                (".env", "TAG=2-alpine\r\nSITE_NAME=demo", true),
+                (
+                    "env/web.env",
+                    "TAG=service-only\nAPP_MODE=development",
+                    false,
+                ),
+                ("Caddyfile", caddyfile.as_str(), false),
+            ]
+            .into_iter()
+            .map(|(path, value, project)| StackFile {
+                bindings: None,
+                path: path.into(),
+                kind: if path == "Caddyfile" {
+                    FileKind::Config
+                } else {
+                    FileKind::Environment
+                },
+                project,
+                content: Some(value.into()),
+                revision: Some(if path == "Caddyfile" {
+                    revision
+                } else {
+                    Uuid::now_v7()
+                }),
+            })
+            .collect(),
+        );
+        let claim = StackOperationClaim {
+            stack_id: owner,
+            release_id: Uuid::now_v7(),
+            platform_id: Uuid::now_v7(),
+            name: runtime.project_name.clone(),
+            project_name: runtime.project_name.clone(),
+            platform_type: citadel_platforms::PlatformKind::Docker,
+            spec: spec.clone(),
+            row_version: 1,
+            actor_id: Uuid::now_v7(),
+            operation: "Apply".into(),
+            service_names: vec![],
+        };
+        citadel_stacks::files::prepare(&mut source, &claim).unwrap();
+        if text == "revision-two" {
+            // Admission inspects the actual external volume. A rejection must
+            // discard the staged revision and leave revision one available.
+            runtime.admission.policy.mode = citadel_platforms::security::PolicyMode::Enforced;
+            let denied = runtime
+                .apply(&source, &[], None, &CancellationToken::new(), None)
+                .await;
+            assert!(!matches!(denied, Ok(result) if result.status == StackReleaseStatus::Healthy));
+            assert!(
+                matches!(runtime.client.inspect_volume(&source.config_volumes["Caddyfile"]).await,
+                Err(citadel_docker::client::DockerError::Api { status, .. }) if status.as_u16() == 404)
+            );
+            runtime
+                .client
+                .inspect_volume(&format!(
+                    "citadel-file-{}-{}",
+                    owner.simple(),
+                    first.simple()
+                ))
+                .await
+                .unwrap();
+            runtime.admission.policy.mode = citadel_platforms::security::PolicyMode::Evaluate;
+        }
+        let result = runtime
+            .apply(&source, &[], None, &CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.status, StackReleaseStatus::Healthy);
+        docker(&["restart", "web"]);
+        let output = docker(&[
+            "exec",
+            "-T",
+            "web",
+            "sh",
+            "-ec",
+            r#"test -f /etc/caddy/Caddyfile && test -f /etc/passwd && test "$APP_MODE" = production && test "$TAG" = service-only && test "$SITE_NAME" = demo && wget -qO- http://127.0.0.1:80/"#,
+        ]);
+        assert_eq!(output, text);
+    }
+    docker(&["down"]);
+}
+
+#[test]
+fn nested_git_files_stay_private_and_reject_committed_collisions() {
+    use citadel_stacks::{
+        StackOperationClaim, StackSpec,
+        files::{FileKind, StackFile, prepare},
+    };
+    use uuid::Uuid;
+    let mut source = stack_source();
+    source.working_directory = "apps/api".into();
+    source.compose_paths = vec!["apps/api/compose.yml".into()];
+    source.files[0].relative_path = source.compose_paths[0].clone();
+    source.files[0].content = b"services:\n  web:\n    image: caddy:2\n    env_file: .env\n    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro']".to_vec();
+    source.files.push(StackSourceFile {
+        relative_path: "apps/api/Caddyfile".into(),
+        content: b":80".to_vec(),
+    });
+    source.resolved_commit_sha = Some("a".repeat(40));
+    let mut spec:StackSpec = serde_json::from_value(serde_json::json!({
+        "$type":"Git", "gitRepoId":Uuid::now_v7(), "branch":"main", "workingDirectory":source.working_directory,
+        "composePaths":source.compose_paths,
+    })).unwrap();
+    spec.common_mut().files = Some(vec![StackFile {
+        bindings: None,
+        path: ".env".into(),
+        kind: FileKind::Environment,
+        project: true,
+        revision: Some(Uuid::now_v7()),
+        content: Some("TAG=one".into()),
+    }]);
+    let mut claim = StackOperationClaim {
+        stack_id: Uuid::now_v7(),
+        release_id: Uuid::now_v7(),
+        platform_id: Uuid::now_v7(),
+        actor_id: Uuid::now_v7(),
+        row_version: 1,
+        name: "web".into(),
+        project_name: "web".into(),
+        platform_type: citadel_platforms::PlatformKind::Docker,
+        spec,
+        operation: "Apply".into(),
+        service_names: vec![],
+    };
+    let mut first = source.clone();
+    prepare(&mut first, &claim).unwrap();
+    assert_eq!(first.env_file_paths, ["apps/api/.env"]);
+    assert_eq!(first.config_volumes.len(), 1);
+    assert_eq!(source.files.len(), 2);
+    let mut second = source.clone();
+    let file = &mut claim.spec.common_mut().files.as_mut().unwrap()[0];
+    file.revision = Some(Uuid::now_v7());
+    file.content = Some("TAG=two".into());
+    prepare(&mut second, &claim).unwrap();
+    assert_eq!(first.config_volumes, second.config_volumes);
+    assert_eq!(second.files.last().unwrap().content, b"TAG=two");
+    source.files.push(StackSourceFile {
+        relative_path: "apps/api/.env".into(),
+        content: b"TAG=committed".to_vec(),
+    });
+    let error = prepare(&mut source, &claim).unwrap_err().to_string();
+    assert!(error.contains("apps/api/.env"));
+    assert!(!error.contains("TAG="));
+    assert_eq!(source.files.last().unwrap().content, b"TAG=committed");
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated disposable CITADEL_FILES_TEST_SOCKET with caddy:2-alpine loaded"]
+async fn deployment_managed_config_survives_recreation_and_failed_preparation() {
+    use citadel_docker::client::{DockerClient, deployments::with_configs};
+    let socket = std::env::var("CITADEL_FILES_TEST_SOCKET").unwrap();
+    assert!(socket.starts_with("/tmp/"));
+    let endpoint = DockerEndpoint::Unix(socket.into());
+    let client =
+        DockerClient::with_endpoint(endpoint.clone(), Duration::from_secs(30), "/host").unwrap();
+    let cancel = CancellationToken::new();
+    let owner = uuid::Uuid::now_v7().simple();
+    let name = format!("deployment-{owner}");
+    let volume = format!("citadel-file-{owner}-{}", uuid::Uuid::now_v7().simple());
+    let image = "caddy:2-alpine";
+    let config = std::collections::HashMap::from([(
+        volume.clone(),
+        ":80 {\n respond \"managed\"\n}\n".to_string(),
+    )]);
+    // A failed writer must not poison future attempts at this revision.
+    assert!(
+        client
+            .prepare_configs("missing:writer", config.clone(), &cancel)
+            .await
+            .is_err()
+    );
+    assert!(matches!(client.inspect_volume(&volume).await,
+        Err(citadel_docker::client::DockerError::Api { status, .. }) if status.as_u16() == 404));
+    let body = with_configs(
+        serde_json::json!({"Image":image,"HostConfig":{"Mounts":[]}}),
+        [(volume.clone(), "/etc/caddy/Caddyfile".to_string())],
+    )
+    .unwrap();
+    for _ in 0..2 {
+        client
+            .prepare_configs(image, config.clone(), &cancel)
+            .await
+            .unwrap();
+        let deployed = client
+            .apply_container_config(&name, image, &body, &cancel)
+            .await
+            .unwrap();
+        let id = &deployed.docker_container_id;
+        let wrong =
+            std::collections::HashMap::from([(volume.clone(), "unrelated content".to_string())]);
+        assert!(client.prepare_configs(image, wrong, &cancel).await.is_err());
+        let output = std::process::Command::new("docker")
+            .arg("-H")
+            .arg(endpoint.docker_host().unwrap())
+            .args([
+                "exec",
+                id,
+                "sh",
+                "-ec",
+                "test -f /etc/passwd && test -f /etc/caddy/Caddyfile || exit 1
+                 for i in 1 2 3 4 5; do wget -qO- http://127.0.0.1:80/ && exit 0; sleep 1; done
+                 exit 1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"managed");
+        client.delete_container(id, true, true).await.unwrap();
     }
 }

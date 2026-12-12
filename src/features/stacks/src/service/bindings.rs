@@ -73,16 +73,49 @@ pub(super) const fn state_action_status(action: StackAction) -> StackReleaseStat
 pub(super) fn resolve_environment(
     model: &ComposeModel,
     resolved: &ResolvedStackBindings,
+    source: &crate::StackApplySource,
 ) -> Result<(Vec<String>, Vec<String>), StackError> {
     let mut values = BTreeMap::new();
     for binding in &resolved.entries {
         values.insert(binding.name.to_ascii_lowercase(), binding);
     }
     let mut environment = Vec::with_capacity(model.variables.len());
-    let mut redactions = Vec::new();
+    let mut redactions = resolved
+        .entries
+        .iter()
+        .filter(|entry| entry.secret)
+        .map(|entry| entry.value.to_string())
+        .collect::<Vec<_>>();
+    redactions.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut selected = BTreeSet::new();
+    let mut remaining = 12 * 1024 * 1024usize;
+    for path in &source.env_file_paths {
+        let file = source
+            .files
+            .iter()
+            .find(|f| f.relative_path == *path)
+            .ok_or_else(|| validation(&format!("Missing Compose environment file '{path}'.")))?;
+        remaining = remaining
+            .checked_sub(file.content.len())
+            .ok_or_else(crate::environment::invalid)?;
+        let text = std::str::from_utf8(&file.content).map_err(|_| crate::environment::invalid())?;
+        let entries = crate::environment::parse(text, &mut remaining).map_err(|_| {
+            validation(&format!(
+                "Invalid assignment in Compose environment file '{path}'."
+            ))
+        })?;
+        for entry in entries {
+            if let Some((key, value)) = entry.split_once('=') {
+                selected.insert(key.to_owned());
+                if !source.private_environment && !value.is_empty() {
+                    redactions.push(value.to_owned());
+                }
+            }
+        }
+    }
     for name in &model.variables {
         let Some(binding) = values.get(&name.to_ascii_lowercase()) else {
-            if model.optional_variables.contains(name) {
+            if selected.contains(name) || model.optional_variables.contains(name) {
                 continue;
             }
             return Err(validation(&format!(
@@ -90,16 +123,18 @@ pub(super) fn resolve_environment(
             )));
         };
         environment.push(format!("{name}={}", binding.value.as_str()));
-        if binding.secret {
-            redactions.push(binding.value.to_string());
-        }
     }
     Ok((environment, redactions))
 }
 
 pub(super) fn redact(mut message: String, secrets: &[String]) -> String {
     for value in secrets.iter().filter(|value| !value.is_empty()) {
-        message = message.replace(value, "********");
+        if message.contains(value) {
+            if value.contains('*') || message.len() > 65536 {
+                return "Sensitive output hidden.".into();
+            }
+            message = message.replace(value, "********");
+        }
     }
     message
 }
@@ -141,4 +176,61 @@ pub fn import_runtime_fingerprint(claim: &StackImportClaim) -> String {
         claim.service_names.join("\n"),
         claim.runtime_fingerprint.clone(),
     ])
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+    #[test]
+    fn only_project_files_satisfy_required_variables() {
+        let mut source = crate::StackApplySource {
+            files: vec![crate::StackSourceFile {
+                relative_path: ".env".into(),
+                content: b"TAG=test\r\n".to_vec(),
+            }],
+            compose_paths: vec![],
+            env_file_paths: vec![],
+            working_directory: ".".into(),
+            resolved_commit_sha: None,
+            labels_override_path: None,
+            private_environment: true,
+            generated_env_path: None,
+            config_volumes: Default::default(),
+        };
+        let model =
+            crate::parse_compose(
+                &["services: {web: {image: 'caddy:${TAG:?sentinel}'}}".to_owned()],
+            )
+            .unwrap();
+        let bindings = crate::ResolvedStackBindings { entries: vec![] };
+        let error = resolve_environment(&model, &bindings, &source).unwrap_err();
+        assert!(!error.to_string().contains("sentinel"));
+        let file_only = crate::ResolvedStackBindings {
+            entries: vec![crate::StackBinding {
+                name: "PRIVATE_KEY".into(),
+                value: "sentinel".to_owned().into(),
+                secret: true,
+                snapshot: crate::ResourceBindingSnapshot {
+                    name: "PRIVATE_KEY".into(),
+                    scope: "Stack".into(),
+                    kind: "Secret".into(),
+                    value: "********".into(),
+                    secret_id: None,
+                    secret_delivery_mode: None,
+                    target_path: None,
+                },
+            }],
+        };
+        let no_vars = crate::parse_compose(&["services: {web: {image: caddy}}".into()]).unwrap();
+        let (environment, redactions) = resolve_environment(&no_vars, &file_only, &source).unwrap();
+        assert!(environment.is_empty());
+        assert_eq!(redact("x-sentinel-y".into(), &redactions), "x-********-y");
+        source.env_file_paths.push(".env".into());
+        assert!(
+            resolve_environment(&model, &bindings, &source)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
 }

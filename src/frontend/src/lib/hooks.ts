@@ -84,9 +84,20 @@ export function useMutate<TResource extends KnownResourceName>(
 
   return {
     ...mutation,
+    // React Query retains mutation variables. Private inputs must stay in the
+    // form and the request, including when a failed save can be retried.
+    async savePrivate(variables: UseMutateVariables<TResource>) {
+      try {
+        return await invokeResource<TResource>(apiClient, resource, variables);
+      } catch (error) {
+        notifyRequestError(error);
+        throw error;
+      }
+    },
     validationErrors,
   } as UseMutationResult<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>, unknown> & {
     validationErrors: ReturnType<typeof useGetValidationErrors>;
+    savePrivate: (variables: UseMutateVariables<TResource>) => Promise<ResourceResponse<TResource>>;
   };
 }
 

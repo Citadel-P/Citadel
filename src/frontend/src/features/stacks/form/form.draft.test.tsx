@@ -1,3 +1,4 @@
+import { StackFiles } from '@/components/custom/workload-files';
 import { StackForm } from './form';
 import { renderCitadel } from '@/test/render-citadel';
 import standaloneStarter from './standalone-starter.yaml?raw';
@@ -134,4 +135,66 @@ it.each(['', compose, standaloneStarter])('preserves edited Compose on a platfor
   await user.click(screen.getByRole('combobox', { name: 'Platform' }));
   await user.click(screen.getByRole('option', { name: /Production Swarm/ }));
   expect(editor).toHaveValue(value);
+});
+
+it('keeps new private env files in memory across editor switches and out of the saved draft', async () => {
+  const app = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await app.user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await app.user.click(screen.getByRole('option', { name: /Web Editor/ }));
+  const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
+  const yaml = 'services:\n  web: { image: nginx, env_file: .env }';
+  fireEvent.change(editor(), { target: { value: yaml } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
+  expect(screen.getByRole('checkbox', { name: 'Use for Compose variables' })).toBeChecked();
+  fireEvent.change(editor(), { target: { value: 'TOKEN=private-sentinel' } });
+  fireEvent.click(screen.getByRole('button', { name: 'compose.yml' }));
+  expect(editor()).toHaveValue(yaml);
+  fireEvent.click(screen.getByRole('button', { name: /^\.env/ }));
+  expect(editor()).toHaveValue('TOKEN=private-sentinel');
+  expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');
+  app.unmount();
+});
+
+it('opens a private revision only on request and reauthorizes the download outside the query cache', async () => {
+  const file = { path: '.env', kind: 'Environment', project: true, revision: 'rev-1' };
+  const app = renderCitadel(
+    <StackFiles
+      stackId="stack"
+      files={[file]}
+      saved={[file]}
+      canReveal
+      canWrite={false}
+      git={false}
+      change={vi.fn()}
+    />,
+  );
+  const read = vi.fn().mockResolvedValue({ data: [{ ...file, content: 'PASSWORD=private-sentinel' }] });
+  app.apiClient.api.getStackFiles = read;
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = () => 'blob:stack-file';
+      static revokeObjectURL = revoke;
+    },
+  );
+  try {
+    await app.user.click(screen.getByRole('button', { name: '.env' }));
+    expect(read).not.toHaveBeenCalled();
+    await app.user.click(screen.getByRole('button', { name: 'Reveal private file' }));
+    expect(await screen.findByDisplayValue('PASSWORD=private-sentinel')).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: 'Download file' }));
+    expect(read.mock.calls.map((call) => call[1])).toEqual([
+      { revision: file.revision, download: false },
+      { revision: file.revision, download: true },
+    ]);
+    expect(click).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:stack-file'), { timeout: 3000 });
+    expect(JSON.stringify(app.queryClient.getQueriesData({}))).not.toContain('private-sentinel');
+  } finally {
+    vi.unstubAllGlobals();
+    click.mockRestore();
+    app.unmount();
+  }
 });

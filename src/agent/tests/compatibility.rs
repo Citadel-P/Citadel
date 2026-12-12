@@ -248,7 +248,12 @@ async fn start_agent(values: &HashMap<&str, String>) -> (tokio::process::Child, 
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     let address = format!("http://127.0.0.1:{port}");
-    let mut child = tokio::process::Command::new("/app/citadel-agent")
+    let mut child =
+        tokio::process::Command::new(if std::path::Path::new("/app/citadel-agent").exists() {
+            "/app/citadel-agent"
+        } else {
+            env!("CARGO_BIN_EXE_citadel-agent")
+        })
         .envs(values)
         .env("CITADEL_AGENT_ID", "7fb4c244-485a-4b80-9611-b29e456adf65")
         .env("CITADEL_AGENT_PORT", port.to_string())
@@ -278,6 +283,16 @@ async fn start_agent(values: &HashMap<&str, String>) -> (tokio::process::Child, 
 #[tokio::test]
 #[ignore = "requires test-agent-compatibility.sh; never run on a shared Docker daemon"]
 async fn direct_and_edge_build_pools_execute_real_docker_operations() {
+    check_profiles(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated compatibility daemon with redis:7-alpine and a disposable database"]
+async fn direct_and_edge_mount_managed_files() {
+    check_profiles(true).await;
+}
+
+async fn check_profiles(files_only: bool) {
     assert!(
         docker(&["info", "--format", "{{.Name}}"])
             .await
@@ -319,6 +334,9 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
     });
 
     for profile in ["direct", "edge-agent", "edge-build-agent"] {
+        if files_only && profile == "edge-build-agent" {
+            continue;
+        }
         let id = Uuid::now_v7();
         let target = if profile == "edge-build-agent" {
             EdgeTarget::build_pool(id)
@@ -422,6 +440,15 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             );
             Wire::Edge(next)
         };
+        if files_only {
+            check_files(&wire, id).await;
+            running.kill().await.unwrap();
+            if profile != "direct" {
+                store.revoke(&target).await.unwrap();
+            }
+            println!("{profile} verified managed files after restart");
+            continue;
+        }
         let ready: CheckBuildHostResponse = wire
             .unary(
                 Kind::ImageCheckBuildHost,
@@ -777,8 +804,93 @@ async fn direct_and_edge_build_pools_execute_real_docker_operations() {
             "{profile}: build, secret, auth push/pull, stacks, Swarm mutation, timeout and cancellation passed"
         );
     }
-    swarm::check(&pool, &store, &registry, &core_url, &fixture.root).await;
+    if !files_only {
+        swarm::check(&pool, &store, &registry, &core_url, &fixture.root).await;
+    }
     fixture.stop.cancel();
     core.await.unwrap();
     pool.close().await;
+}
+
+async fn check_files(wire: &Wire, id: Uuid) {
+    let project = format!("files-{}", id.simple());
+    let name = format!("citadel-file-{}-{}", id.simple(), Uuid::now_v7().simple());
+    let compose = format!(
+        r#"services:
+  cache:
+    image: redis:${{TAG}}
+    network_mode: none
+    cgroup: private
+    security_opt: ["no-new-privileges:true"]
+    command: ["sleep","300"]
+    env_file: [.env, ./env/web.env]
+    environment:
+      APP_MODE: production
+    volumes:
+      - type: volume
+        source: {name}
+        target: /etc/example.conf
+        read_only: true
+        volume:
+          nocopy: true
+          subpath: content
+volumes:
+  {name}:
+    external: true
+"#
+    );
+    let mut admission = citadel_platforms::security::WorkloadAdmission::default();
+    admission.storage.read_existing = true;
+    let request = StackApplyRequest {
+        stack_name: project.clone(),
+        project_name: Some(project.clone()),
+        workload_admission_json: serde_json::to_string(&admission).unwrap(),
+        source_working_directory: Some(".".into()),
+        source_compose_file_paths: vec!["compose.yml".into()],
+        source_env_file_paths: vec![".env".into()],
+        config_volumes: [("example.conf".into(), name.clone())].into(),
+        private_environment: true,
+        source_files: [
+            ("compose.yml", compose.as_str()),
+            (".env", "TAG=7-alpine\nSITE_NAME=demo"),
+            ("env/web.env", "TAG=service-only\nAPP_MODE=dev"),
+            ("example.conf", "revision-one"),
+        ]
+        .into_iter()
+        .map(|(path, text)| StackSourceFile {
+            relative_path: path.into(),
+            content: text.as_bytes().into(),
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
+        .stream(
+            Kind::StackApplyWithAdmissionStream,
+            "/citadel.stacks.v1.StackService/ApplyWithAdmission",
+            request,
+        )
+        .await;
+    let mut healthy = false;
+    while let Some(item) = stream.next().await {
+        let item = item.unwrap();
+        assert!(!format!("{item:?}").contains("service-only"));
+        if item.r#type == 4 {
+            assert_eq!(item.exit_code, Some(0), "{item:?}");
+            healthy |= item.stack_status.as_deref() == Some("Healthy");
+        }
+    }
+    assert!(healthy);
+    let container = docker(&[
+        "ps",
+        "-q",
+        "--filter",
+        &format!("label=com.docker.compose.project={project}"),
+    ])
+    .await;
+    let container = container.trim();
+    docker(&["restart", "-t", "1", container]).await;
+    docker(&["exec",container,"sh","-ec",r#"test -f /etc/passwd && test "$(cat /etc/example.conf)" = revision-one && test "$TAG" = service-only && test "$SITE_NAME" = demo && test "$APP_MODE" = production"#]).await;
+    docker(&["rm", "-fv", container]).await;
+    docker(&["volume", "rm", &name]).await;
 }

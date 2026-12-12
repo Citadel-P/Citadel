@@ -199,6 +199,9 @@ message UpdateManagedSwarmServiceRequest {
   string registryAuth = 6;
   string workloadAdmissionJson = 7;
   PreparedSwarmAdmission prepared = 8;
+  // A narrow update never carries a desired task spec.
+  optional int32 scaleReplicas = 9;
+  bool forceUpdate = 10;
 }
 
 message DeleteManagedSwarmServiceRequest { string operationId = 1; string serviceId = 2; }

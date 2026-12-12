@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { Link, useLocation } from 'react-router';
-import { Sidebar as SidebarRoot, SidebarProvider, useSidebar } from '@/components/ui/sidebar';
+import { SidebarProvider, useSidebar } from '@/components/ui/sidebar';
 import { renderCitadel } from '@/test/render-citadel';
+import { Sidebar } from './sidebar';
 import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
 
@@ -46,10 +47,7 @@ function Harness({ open = true, drawer = false }: { open?: boolean; drawer?: boo
   return (
     <SidebarProvider defaultOpen={open}>
       {drawer ? (
-        <SidebarRoot>
-          <SidebarMenu />
-          <SidebarUtilities />
-        </SidebarRoot>
+        <Sidebar />
       ) : (
         <>
           <SidebarMenu />
@@ -72,6 +70,19 @@ beforeEach(() => {
     (media) =>
       ({ matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
   );
+});
+
+it.each([true, false])('describes unresolved alerts in navigation (expanded: %s)', async (open) => {
+  const { user } = renderCitadel(<Harness open={open} />);
+  const alerts = screen.getByRole('link', { name: 'Alerts' });
+  expect(alerts).toHaveAccessibleDescription('3 unresolved');
+  if (open) {
+    expect(screen.getByText('3')).toBeVisible();
+  } else {
+    expect(screen.queryByText('3')).not.toBeInTheDocument();
+    await user.hover(alerts);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Alerts · 3 unresolved');
+  }
 });
 
 it('highlights Platforms on inventory routes in icon-only navigation', async () => {
@@ -190,7 +201,7 @@ it('filters individual Configuration destinations by permission', async () => {
   expect(screen.queryByRole('menuitem', { name: 'Bindings' })).not.toBeInTheDocument();
 });
 
-it('opens utility menus inside mobile navigation and closes the drawer after selection', async () => {
+async function openMobileNavigation() {
   vi.mocked(window.matchMedia).mockImplementation(
     (media) =>
       ({
@@ -203,6 +214,18 @@ it('opens utility menus inside mobile navigation and closes the drawer after sel
   const { user } = renderCitadel(<Harness drawer />, { route: '/deployments' });
   await user.click(screen.getByRole('button', { name: 'Open navigation' }));
   expect(screen.getByRole('dialog')).toBeVisible();
+  return user;
+}
+
+it('closes the mobile drawer after navigating from the main menu', async () => {
+  const user = await openMobileNavigation();
+  await user.click(screen.getByRole('link', { name: 'Stacks' }));
+  expect(screen.getByTestId('location')).toHaveTextContent('/stacks');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('opens utility menus inside mobile navigation and closes the drawer after selection', async () => {
+  const user = await openMobileNavigation();
   await user.click(screen.getByRole('button', { name: 'Administration' }));
   expect(screen.getByRole('menuitem', { name: 'Instance' })).toBeVisible();
   await user.click(screen.getByRole('menuitem', { name: 'Instance' }));

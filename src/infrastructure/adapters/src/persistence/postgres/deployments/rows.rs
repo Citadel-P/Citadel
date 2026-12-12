@@ -30,6 +30,7 @@ pub(super) fn map_deployment(
         row.try_get("autoupdatestate_lasterror").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: Deployment {
+            files_pending: row.try_get("files_pending").map_err(storage)?,
             probe_health: citadel_deployments::health::assess(
                 serde_json::from_value(row.try_get("health_members").map_err(storage)?)
                     .map_err(storage)?,

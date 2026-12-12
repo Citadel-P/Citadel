@@ -14,10 +14,15 @@ impl DeploymentService for Runtime {
         &self,
         req: Request<VerifyDeploymentAdmissionRequest>,
     ) -> Result<Response<()>, Status> {
+        let req = req.into_inner();
         self.docker
-            .verify_workload_binds(&req.into_inner().sources)
+            .verify_workload_binds(&req.sources)
             .await
             .map_err(Status::failed_precondition)?;
+        self.docker
+            .prepare_configs(&req.image_id, req.config_contents, &self.shutdown)
+            .await
+            .map_err(error)?;
         Ok(Response::new(()))
     }
 
@@ -101,6 +106,7 @@ fn create_body(r: &ApplyDeploymentRequest) -> Result<Value, Status> {
         stop_timeout: spec.life_cycle_spec.as_ref().and_then(|v| v.stop_timeout),
     }
     .body()
+    .and_then(|body| citadel_docker::client::deployments::with_configs(body, spec.config_targets))
     .map_err(error)
 }
 fn error(e: DeploymentError) -> Status {
@@ -123,6 +129,7 @@ mod tests {
             image_id: "nginx".into(),
             name: "test".into(),
             spec: Some(DeploymentSpec {
+                config_targets: Default::default(),
                 ports: vec!["8080:80".into(), "53/udp".into()],
                 volumes: vec!["data:/data:ro".into()],
                 networks: vec!["frontend".into()],

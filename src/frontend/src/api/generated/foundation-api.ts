@@ -225,6 +225,7 @@ export const foundationOperations = {
   getStackConfig: { method: 'GET', path: '/api/v1/stacks/{stackId}/_cfg' },
   getStackDrift: { method: 'GET', path: '/api/v1/stacks/{stackId}/drift' },
   getStackDuplicateDraft: { method: 'GET', path: '/api/v1/stacks/{stackId}/duplicate-draft' },
+  getStackFiles: { method: 'GET', path: '/api/v1/stacks/{stackId}/files' },
   getStackStats: { method: 'GET', path: '/api/v1/stacks/{stackId}/stats' },
   getStackTags: { method: 'GET', path: '/api/v1/stacks/{stackId}/tags' },
   getSwarmConfig: { method: 'GET', path: '/api/v1/platforms/{platformId}/swarm/configs/{resourceId}' },

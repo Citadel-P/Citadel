@@ -249,7 +249,8 @@ describe('SwarmServiceForm', () => {
     const webhookHeading = within(form).getByRole('heading', { name: 'Webhook' });
     expect(advancedHeading.compareDocumentPosition(webhookHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const navigation = screen.getByRole('navigation', { name: 'Form sections' });
-    expect(within(navigation).getAllByRole('link')).toHaveLength(12);
+    expect(within(navigation).getAllByRole('link')).toHaveLength(13);
+    expect(within(navigation).getByRole('link', { name: 'Files' })).toBeVisible();
     expect(within(navigation).queryByRole('link', { name: 'Mounts' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Auto Update' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Placement Constraints' })).not.toBeInTheDocument();

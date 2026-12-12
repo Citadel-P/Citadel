@@ -338,6 +338,9 @@ impl StackService {
     ) -> Result<crate::StackApplySource, StackError> {
         match spec {
             StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
+                config_volumes: Default::default(),
+                private_environment: false,
+                generated_env_path: None,
                 files: vec![StackSourceFile {
                     relative_path: "compose.yml".to_owned(),
                     content: compose_file.as_bytes().to_vec(),

@@ -44,6 +44,8 @@ fn spec() -> DeploymentSpec {
         volumes: None,
         networks: None,
         command: None,
+        config_files: None,
+        environment_import: Vec::new(),
         environment_variables: None,
     }
 }
@@ -1138,6 +1140,8 @@ async fn create_rejects_new_auto_deploy_without_its_entitlement() {
             volumes: None,
             networks: None,
             command: None,
+            config_files: None,
+            environment_import: Vec::new(),
             environment_variables: None,
         },
         tag_ids: Vec::new(),

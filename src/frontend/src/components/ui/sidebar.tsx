@@ -181,7 +181,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          'relative h-svh w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear',
+          'relative h-svh w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-out motion-reduce:transition-none',
           'group-data-[collapsible=offcanvas]:w-0',
           'group-data-[collapsible=icon]:w-[var(--sidebar-width-icon)]',
         )}
@@ -189,7 +189,7 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-[var(--sidebar-width)] transition-[left,right,width] duration-200 ease-linear lg:flex',
+          'fixed inset-y-0 z-10 hidden h-svh w-[var(--sidebar-width)] transition-[left,right,width] duration-200 ease-out motion-reduce:transition-none lg:flex',
           side === 'left'
             ? 'left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]'
             : 'right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]',
@@ -362,8 +362,13 @@ function SidebarMenuButton({
       data-sidebar="menu-button"
       data-active={isActive}
       className={cn(
-        'peer/menu-button flex h-(--control-height) w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
-        'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
+        'peer/menu-button relative flex h-(--control-height) w-full items-center gap-2.5 overflow-hidden rounded-lg px-3 text-left text-sm font-medium text-sidebar-foreground/85 outline-hidden transition-colors duration-150 motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0',
+        'focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+        isMobile && 'min-h-10',
+        isActive
+          ? 'bg-sidebar-foreground/10 font-semibold text-sidebar-foreground'
+          : 'hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5 [&>[data-sidebar-icon]]:text-muted-foreground',
+        'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
       )}
       {...props}
@@ -377,7 +382,16 @@ function SidebarMenuButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="right" align="center" hidden={state !== 'collapsed' || isMobile} {...tooltipProps} />
+      <TooltipContent
+        side="right"
+        align="center"
+        hidden={state !== 'collapsed' || isMobile}
+        {...tooltipProps}
+        className={cn(
+          '[--primary:var(--sidebar-primary)] [--primary-foreground:var(--sidebar-primary-foreground)]',
+          tooltipProps.className,
+        )}
+      />
     </Tooltip>
   );
 }
@@ -409,7 +423,7 @@ function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'div'>) 
     <div
       data-slot="sidebar-menu-badge"
       className={cn(
-        'pointer-events-none absolute top-1/2 right-2 flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-full bg-destructive/10 px-1 text-xs font-medium leading-none text-destructive tabular-nums',
+        'pointer-events-none absolute top-1/2 right-2 flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-full bg-sidebar-foreground px-1 text-xs font-medium leading-none text-sidebar tabular-nums',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}
@@ -467,7 +481,7 @@ function SidebarMenuSubButton({
       data-slot="sidebar-menu-sub-button"
       data-active={isActive}
       className={cn(
-        'flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
+        'flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sm font-normal text-sidebar-foreground outline-hidden transition-colors duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
         className,
       )}
       {...props}

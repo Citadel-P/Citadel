@@ -184,7 +184,7 @@ pub(super) async fn get_authorized(
     let query = format!(
         "{AUTHORIZED_CTES}{PROJECTION} WHERE s.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) >= 1) LIMIT 1"
     );
-    sqlx::query(AssertSqlSafe(query.as_str()))
+    let mut result = sqlx::query(AssertSqlSafe(query.as_str()))
         .bind(actor_id.value())
         .bind(administrator)
         .bind(id)
@@ -193,7 +193,15 @@ pub(super) async fn get_authorized(
         .map_err(storage)?
         .map(map_service)
         .transpose()?
-        .ok_or(SwarmServiceError::NotFound)
+        .ok_or(SwarmServiceError::NotFound)?;
+    if result.resource.spec.config_files.is_some() {
+        let mut conn = pool.acquire().await.map_err(storage)?;
+        super::super::config_files::Owner::Service(id)
+            .load(&mut conn, &mut result.resource.spec.config_files)
+            .await
+            .map_err(SwarmServiceError::Storage)?;
+    }
+    Ok(result)
 }
 
 pub(super) async fn available_service_name(

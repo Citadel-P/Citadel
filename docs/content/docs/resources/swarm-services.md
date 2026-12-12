@@ -13,6 +13,14 @@ If the Platform requires non-root tasks, enter a numeric non-root UID in **User*
 Enable **Read-only root filesystem** when the application can run with only its
 explicit writable mounts. Both settings apply to every replica.
 
+## Files and environment
+
+In **Config → Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
+
+Citadel-managed configuration files support [variable links](/guides/variables-and-secrets#bindings-in-workload-files). Review `${NAME}` below the editor. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
+
+Choose **Import .env** under **Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
+
 ## Health
 
 The **Health** icon in the table and beside **Backup** shows the current tasks'

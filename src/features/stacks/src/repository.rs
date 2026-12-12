@@ -136,6 +136,13 @@ pub trait StackRepository: Send + Sync {
         administrator: bool,
         filter: &'a StackFilter,
     ) -> BoxFuture<'a, Result<Vec<AuthorizedResource<crate::Stack>>, StackError>>;
+    fn files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        request: crate::files::FileRequest,
+    ) -> BoxFuture<'_, Result<Vec<crate::files::StackFile>, StackError>>;
     fn get_authorized(
         &self,
         actor: ActorId,

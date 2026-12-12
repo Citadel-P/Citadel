@@ -58,7 +58,7 @@ pub fn router(state: StacksHttpState) -> Router {
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(list))
-        .normalized_routes(affects_tag_usage(utoipa_axum::routes!(create)))
+        .workload_write(affects_tag_usage(utoipa_axum::routes!(create)))
         .normalized_routes(utoipa_axum::routes!(delete))
         .normalized_routes(utoipa_axum::routes!(rename))
         .normalized_routes(utoipa_axum::routes!(apply))
@@ -72,9 +72,10 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(get))
         .normalized_routes(utoipa_axum::routes!(check_updates))
         .normalized_routes(utoipa_axum::routes!(get_config))
+        .normalized_routes(utoipa_axum::routes!(files))
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
         .normalized_routes(utoipa_axum::routes!(releases))
-        .normalized_routes(utoipa_axum::routes!(update))
+        .workload_write(utoipa_axum::routes!(update))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(update_metadata)))
         .normalized_routes(utoipa_axum::routes!(drift))
         .normalized_routes(utoipa_axum::routes!(update_drift_policy))
@@ -1434,6 +1435,60 @@ async fn releases(
                 &headers,
             )?,
         })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/stacks/{stackId}/files",
+    operation_id = "getStackFiles",
+    tag = "Stacks",
+    summary = "List attached Stack files or open a current revision",
+    responses(
+        (status = 200, description = "Authorized files", body = [StackFileView], content_type = "application/json"),
+        crate::openapi::errors::ResourceErrors
+    ),
+    params(("stackId" = uuid::Uuid, Path),("revision" = Option<uuid::Uuid>,Query), ("download" = Option<bool>, Query)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn files(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<StackFilesQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> HttpResult {
+    let (principal, id) =
+        actor_and_id::<policy::ReadStack>(&state, principal, path, &headers).await?;
+    let Query(query) = api_result(query.map_err(invalid_query), &headers)?;
+    let result = api_result(
+        state
+            .stacks
+            .files(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                match query.revision {
+                    Some(revision) if query.download => {
+                        citadel_stacks::files::FileRequest::Download(revision)
+                    }
+                    Some(revision) => citadel_stacks::files::FileRequest::Reveal(revision),
+                    None => citadel_stacks::files::FileRequest::Metadata,
+                },
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(
+            result
+                .into_iter()
+                .map(StackFileView::from)
+                .collect::<Vec<_>>(),
+        )
         .into_response(),
     ))
 }

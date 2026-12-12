@@ -22,6 +22,7 @@ pub struct CreateDeploymentInput {
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchDeploymentInput {
+    pub row_version: Option<i64>,
     // The editor submits the full form. Configuration PATCH only
     // applies platform/spec; identity, rename and metadata have their own paths.
     #[serde(rename = "id")]
