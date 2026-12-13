@@ -486,31 +486,23 @@ async fn reconcile_stacks(
             .try_get::<&str, _>("status")?
             .parse::<StackReleaseStatus>()
             .map_err(sqlx::Error::Protocol)?;
-        // An owned apply/state/delete operation completes its own claim. Neither
-        // Docker events nor inventory may mistake it for abandoned Processing state.
-        let owned = row.try_get::<String, _>("controlstate")? == "Processing"
-            && row
-                .try_get::<Option<Uuid>, _>("controltriggeredby")?
-                .is_some();
-        if owned
-            || matches!(
-                old,
-                StackReleaseStatus::Applying | StackReleaseStatus::Pending
-            )
+        // Pending also describes a restarting container on an idle Stack.
+        let processing = row.try_get::<&str, _>("controlstate")? == "Processing";
+        if old == StackReleaseStatus::Applying
+            || (processing
+                && (old == StackReleaseStatus::Pending
+                    || row
+                        .try_get::<Option<Uuid>, _>("controltriggeredby")?
+                        .is_some()))
             || (!activities && old == StackReleaseStatus::Created)
         {
             continue;
         }
         let id: Uuid = row.try_get("id")?;
-        if !activities && row.try_get::<String, _>("controlstate")? == "Processing" {
-            if !matches!(
-                old,
-                StackReleaseStatus::Applying | StackReleaseStatus::Pending
-            ) {
-                changed = true;
-                sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1")
-                    .bind(id).execute(&mut **tx).await?;
-            }
+        if !activities && processing {
+            changed = true;
+            sqlx::query("UPDATE stacks SET controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1")
+                .bind(id).execute(&mut **tx).await?;
             continue;
         }
         let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,lower(state) FROM containers WHERE stackid=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
@@ -528,8 +520,11 @@ async fn reconcile_stacks(
             )
         };
         if old == next
+            || (old == StackReleaseStatus::Failed
+                && next == StackReleaseStatus::Pending
+                && containers.iter().any(|(_, state)| state == "created"))
             || (activities
-                && row.try_get::<String, _>("controlstate")? == "Processing"
+                && processing
                 && (next == StackReleaseStatus::Pending
                     || (next == StackReleaseStatus::Degraded
                         && !removed.allow_degraded_while_processing)))
@@ -616,6 +611,13 @@ fn observed_deployment_status(
     activities: bool,
 ) -> DeploymentStatus {
     match state {
+        // A rejected Docker Start leaves the container in Created.
+        Some(state)
+            if old == DeploymentStatus::Failed.as_str()
+                && state.eq_ignore_ascii_case("created") =>
+        {
+            DeploymentStatus::Failed
+        }
         Some(state) => deployment_status(state),
         None if !activities && old == DeploymentStatus::Created.as_str() => {
             DeploymentStatus::Created

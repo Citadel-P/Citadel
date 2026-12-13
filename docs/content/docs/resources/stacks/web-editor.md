@@ -96,7 +96,7 @@ services:
 
 The service runs `caddy:2-alpine` with `APP_MODE=production`. Only `env/web.env` is passed to the container through `env_file`.
 
-Use **Variable references** to [link variables and secrets](/guides/variables-and-secrets#bindings-in-workload-files) in a private env file. To link a secret, leave **Compose interpolation** off and reference the file through the intended service’s `env_file`. Configuration files accept variable links only.
+In a private env file, open **Variable references** and select **Link variable** or **Link secret**. Choose **Link all** to [link all eligible names in this file](/guides/variables-and-secrets#environment-and-configuration-files). To link a secret, leave **Compose interpolation** off and reference the file through the intended service’s `env_file`. Configuration files accept variable links only.
 
 If several files supply the same Compose variable, the last selected file wins. Explicit Bindings take precedence over all selected files.
 
@@ -108,7 +108,7 @@ The editor stays read-only while Citadel loads the initial Stack files. A dot be
 
 Reloading the same tab while signed in restores your draft, including edits to `.env` files. Once you edit a private file, Citadel keeps the Stack draft in that tab so edits in another tab cannot replace it. Private file contents are encrypted and omitted from **Preview Changes**.
 
-Wait for the encrypted draft confirmation before reloading. **Save** before closing the tab or signing out. If the editor reports that edits are only in memory, save or download the files before leaving. Encrypted drafts require HTTPS or localhost and available browser storage.
+Wait for the encrypted draft confirmation before reloading. Citadel keeps the draft while **Save** is in progress. If saving fails, you can retry without re-entering the files. Wait for a successful save before closing the tab or signing out. If the editor reports that edits are only in memory, save or download the files before leaving. Encrypted drafts require HTTPS or localhost and available browser storage.
 
 If **File contents needed** appears, open the affected file. Choose **Restore saved version** to use the last saved file at that path and keep your other edits. For a new file, paste the contents again or remove the file. **Discard draft** removes all unsaved changes to this Stack.
 
@@ -130,7 +130,9 @@ Docker output can include values from private env files, so Citadel hides that
 output during Apply. For recognized failures, the progress sheet and Activity
 show a short explanation. For example, if a published port is in use, change
 the host port in `ports` from `8085:80` to an available mapping such as
-`8086:80`, save and redeploy. Unrecognized errors stay generic.
+`8086:80`, save and redeploy. If Docker leaves a container in `Created` after
+the failed start, the Stack stays **Failed** until it starts or you retry.
+Unrecognized errors stay generic.
 
 ## Variables And Secrets
 

@@ -144,7 +144,7 @@ export function createEnvironmentParser(names: string[], resourceLabel: string, 
         length: key.length,
       });
     } else {
-      for (const match of line.matchAll(/\$\{([^}]*)(?:\}|$)/g)) {
+      for (const match of line.matchAll(/(?<!\$)\$\{([^}]*)(?:\}|$)/g)) {
         if (!match[0].endsWith('}') || !environmentNamePattern.test(match[1])) {
           return { key, references, error: 'Use `${NAME}` for a binding reference.' };
         }
@@ -152,7 +152,7 @@ export function createEnvironmentParser(names: string[], resourceLabel: string, 
       }
     }
     const missing = lookupReady && references.find(({ name }) => !known.has(name));
-    const error = missing ? `${missing.name} is not defined in ${resourceLabel} or global variables.` : null;
+    const error = missing ? `${missing.name} is missing from ${resourceLabel} and global Bindings.` : null;
     return { key, references, error };
   };
 }

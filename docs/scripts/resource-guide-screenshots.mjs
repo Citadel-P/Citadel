@@ -61,18 +61,16 @@ export async function captureDeployment({ page, lookups, id, expect, captureThem
   lookups.ResourceBinding = [{ id: binding.bindingId, name: binding.name, binding }];
   await captureThemes("deployments/add", async (capture) => {
     const button = name => page.getByRole("button", { name, exact: true });
-    await button("Import .env").click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Upload environment file").setInputFiles({
+    const environment = page.getByRole("group", { name: "Environment editor" });
+    await environment.getByLabel("Upload environment file").setInputFiles({
       name: ".env", mimeType: "text/plain",
-      buffer: Buffer.from("LOG_LEVEL=info\nDB_PASSWORD=example-only\nAPI_HOST=api.example.com"),
+      buffer: Buffer.from("APP_NAME=Citadel\nAPP_ENV=development\nAPP_VERSION=1.0.0\nAPI_URL=https://${API_HOST}\nLOG_LEVEL=${LOG_LEVEL}"),
     });
-    await expect(dialog.getByText("Review import")).toBeVisible();
-    await expect(dialog.getByRole("radiogroup", { name: "Destination for DB_PASSWORD" })
-      .getByRole("radio", { name: "Secret" })).toBeChecked();
-    await capture("deployment-env-import", dialog);
-    await page.keyboard.press("Escape");
+    await expect(environment.getByText("Missing", { exact: true })).toBeVisible();
+    await expect(environment.locator(".file-variable").first()).toBeVisible();
+    await capture("deployment-env-import", environment);
 
+    const dialog = page.getByRole("dialog");
     await button("Add configuration file").click();
     await dialog.getByLabel("Filename").fill("settings.toml");
     await dialog.getByLabel("Container destination").fill("/etc/app/settings.toml");
@@ -80,7 +78,7 @@ export async function captureDeployment({ page, lookups, id, expect, captureThem
     const files = page.getByRole("group", { name: "Project files" }).locator("..");
     await files.locator(".view-lines").click();
     await page.keyboard.insertText('[api]\nhost = "${API_HOST}"\ntimeout = 30');
-    await button("Use Citadel variable").click();
+    await button("Link variable").click();
     await expect(files.locator(".file-variable").first()).toBeVisible();
     await capture("deployment-config-file", files);
   });

@@ -356,6 +356,22 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         .await
         .unwrap();
     assert_activity(&pool, failed.id, "Failure", Some(conflict)).await;
+    for activities in [false, true] {
+        let changed =
+            citadel_adapters::persistence::postgres::platforms::status::reconcile_deployments(
+                &pool,
+                platform_id,
+                Some(&[failed.id]),
+                activities,
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed, 0);
+    }
+    assert_eq!(
+        deployment_state(&pool, failed.id).await,
+        ("Failed".to_owned(), "Idle".to_owned())
+    );
     let retry = store.claim_apply(actor, true, failed.id).await.unwrap();
     assert_eq!(
         retry.existing_docker_container_id.as_deref(),

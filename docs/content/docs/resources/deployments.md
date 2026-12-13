@@ -124,6 +124,8 @@ and the second is the container port.
 If a host port is already in use, open **Config → Networks → Ports** and change
 the first number to a free port, for example from `8085:80` to `8086:80`.
 Save and select **Redeploy**. The container still listens on port `80`.
+Docker can leave the failed container in `Created` with its name reserved.
+Redeploy replaces the container linked to this Deployment using the saved port mapping.
 
 A container port alone, such as `80/tcp`, does not publish a host port.
 The Deployment editor does not support a host IP prefix. To bind a port to
@@ -156,27 +158,19 @@ Enter one variable per line. Use a literal like `LOG_LEVEL=info` for non-sensiti
 
 **Variable references** shows each referenced variable or secret. Select a line number to jump to its use. If a name is marked **Missing**, correct the reference or define the binding before deploying.
 
-Choose **Import .env** to [stage scoped bindings](/guides/variables-and-secrets#import-environment-assignments) from a file or pasted assignments.
+Choose **Load .env** to [load assignments into the editor](/guides/variables-and-secrets#load-an-environment-file), or paste them directly. Literal values stay in the configuration. Loading and saving leave existing bindings unchanged.
 
-In **Review import**, keep `LOG_LEVEL` as a **Variable** and mark `DB_PASSWORD` as a **Secret**. Here `API_HOST` already exists. Leave it on **Skip** to keep using the inherited value.
+In this example, `API_URL` uses the global variable `API_HOST`. You can save now and add the missing `LOG_LEVEL` binding before deploying.
 
-![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import.png)
-![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import-dark.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import-dark.png)
 
-Select **Stage 2 keys**. The editor shows references such as `LOG_LEVEL=${LOG_LEVEL}` and `DB_PASSWORD=${DB_PASSWORD}`. Imported values stay hidden. Save the Deployment to create the bindings, then redeploy to use them.
-
-You can either expose a matching binding by name:
+Use the same name on both sides or map a binding to a different container variable.
 
 ```text
-APP_ENV
-POSTGRES_PASSWORD
-```
-
-Or map one runtime environment key to another Citadel binding:
-
-```text
+LOG_LEVEL=${LOG_LEVEL}
 DATABASE_PASSWORD=${POSTGRES_PASSWORD}
-PUBLIC_URL=${APP_PUBLIC_URL}
+PUBLIC_URL=https://${API_HOST}
 ```
 
 Define referenced values on the deployment `Bindings` tab or as global bindings. At deploy time, Citadel resolves only the referenced keys, injects them into the container environment, and redacts secret values from logs and activity output.
@@ -187,9 +181,9 @@ For more detail, see [Variables and secrets](/guides/variables-and-secrets).
 
 Under **Config → Configuration Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
 
-When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
+When adopting a container, finish adoption before adding files or loading a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
 
-To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Use Citadel variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
+To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Link variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
 
 ![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
 ![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)

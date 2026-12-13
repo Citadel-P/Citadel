@@ -10,8 +10,9 @@ use citadel_primitives::{
 use citadel_swarm_services::permissions as policy;
 use citadel_swarm_services::{
     CreateSwarmService, RenameSwarmService, RuntimeServiceResult, ServiceDeletionClaim,
-    ServiceOperationClaim, ServiceOperationKind, SwarmServiceError, SwarmServiceFilter,
-    SwarmServiceOperation, SwarmServiceRepository, SwarmServiceSpec, UpdateSwarmService,
+    ServiceOperationClaim, ServiceOperationFailure, ServiceOperationKind, SwarmServiceError,
+    SwarmServiceFilter, SwarmServiceOperation, SwarmServiceRepository, SwarmServiceSpec,
+    UpdateSwarmService,
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;

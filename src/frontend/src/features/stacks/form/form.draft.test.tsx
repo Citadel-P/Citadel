@@ -9,14 +9,14 @@ import { screen, fireEvent, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
-const live = { version: 12, loading: false };
+const live = { version: 12, loading: false, saving: false };
 const reader = { active: false, reveal: false };
 const savePrivate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
   useMutate: () => ({ mutateAsync: vi.fn(), savePrivate, isPending: false }),
-  useSaveResource: ({ onUpdate }: { onUpdate: () => Promise<void> }) => ({ save: onUpdate, isPending: false }),
+  useSaveResource: ({ onUpdate }: { onUpdate: () => Promise<void> }) => ({ save: onUpdate, isPending: live.saving }),
   useRead: (key: string, params: { stackId?: string } = {}) => {
     if (key.startsWith('getStack') && !params?.stackId) return { data: undefined };
     if (params.stackId === 'shared' && key === 'getStackFiles') {
@@ -507,6 +507,8 @@ it('sends restored files only through the private save path', async () => {
   const retry = mountEdit();
   await retry.user.click(await screen.findByRole('button', { name: 'saved.env' }));
   expect(await screen.findByDisplayValue('CUSTOM=fresh-value')).toBeVisible();
+  await retry.user.click(screen.getByRole('button', { name: 'compose.yml' }));
+  fireEvent.change(editor(), { target: { value: 'services: {} # edited after the private file' } });
   await retry.user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   expect(savePrivate).toHaveBeenCalledTimes(2);
   expect(sessionStorage.length).toBe(0);
@@ -550,6 +552,30 @@ it('waits for the initial attachment set before accepting Compose edits', () => 
   } finally {
     live.version = 12;
     live.loading = false;
+  }
+});
+
+it('waits for Save to settle before reporting a conflicting Compose edit', () => {
+  const view = () => (
+    <Routes>
+      <Route path="/stacks/edit/:id" element={<StackForm mode="edit" />} />
+    </Routes>
+  );
+  const { rerender } = renderCitadel(view(), { route: '/stacks/edit/empty' });
+  const compose = 'services: { web: { image: nginx, ports: ["8087:80"] } }';
+  fireEvent.change(screen.getByRole('textbox', { name: 'Compose editor' }), { target: { value: compose } });
+  try {
+    live.saving = true;
+    live.version = 13;
+    rerender(view());
+    expect(screen.queryByText('Stack changed')).not.toBeInTheDocument();
+    live.saving = false;
+    rerender(view());
+    expect(screen.getByText('Stack changed')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(compose);
+  } finally {
+    live.saving = false;
+    live.version = 12;
   }
 });
 

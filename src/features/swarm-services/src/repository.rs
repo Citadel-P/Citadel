@@ -14,6 +14,12 @@ pub struct ServiceOperationRequest {
     pub expected_version: Option<i64>,
 }
 
+pub enum ServiceOperationFailure<'a> {
+    Rejected,
+    OutcomeUnknown,
+    Rollout(&'a RuntimeServiceResult),
+}
+
 pub trait SwarmServiceRepository: Send + Sync {
     /// Ownership is scoped by Platform because Docker IDs can repeat across daemons.
     fn owns_runtime_service<'a>(
@@ -138,7 +144,7 @@ pub trait SwarmServiceRepository: Send + Sync {
         actor_id: ActorId,
         claim: &'a ServiceOperationClaim,
         message: &'a str,
-        outcome_unknown: bool,
+        failure: ServiceOperationFailure<'a>,
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>>;
     /// Keyset page of Docker-accepted rollouts; excludes in-flight dispatches.
     fn active_operation_claims(

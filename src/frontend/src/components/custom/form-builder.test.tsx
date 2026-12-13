@@ -251,11 +251,12 @@ describe('FormShell', () => {
   });
   it('merges changed fields into the payload and resets the dirty state after saving', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    const { user } = renderCitadel(<FormHarness onSave={onSave} />);
+    const { user } = renderCitadel(<FormHarness onSave={onSave} draftKey="successful-save" />);
 
     const nameInput = screen.getByRole('textbox', { name: 'Name input' });
     await user.clear(nameInput);
     await user.type(nameInput, 'worker');
+    expect(localStorage.getItem(storageKey('successful-save'))).toBeTruthy();
     await user.click(enabledSaveButton()!);
 
     await waitFor(() => {
@@ -265,6 +266,7 @@ describe('FormShell', () => {
       });
     });
     expect(enabledSaveButton()).toBeUndefined();
+    expect(localStorage.getItem(storageKey('successful-save'))).toBeNull();
     expect(nameInput).toHaveValue('worker');
   });
 
@@ -277,6 +279,29 @@ describe('FormShell', () => {
     expect(screen.getByText('Required')).toBeVisible();
     expect(enabledSaveButton()).toBeUndefined();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft until Save succeeds and leaves a newer browser draft intact', async () => {
+    let finish!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const onSave = vi.fn(() => saving);
+    const { user } = renderCitadel(<FormHarness onSave={onSave} draftKey="slow-save" />);
+    const key = storageKey('slow-save');
+    const input = screen.getByRole('textbox', { name: 'Description input' });
+    await user.clear(input);
+    await user.type(input, 'First edit');
+    const draft = localStorage.getItem(key);
+    expect(draft).toBeTruthy();
+    await user.click(enabledSaveButton()!);
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(key)).toBe(draft);
+    const newer = JSON.stringify({ ...JSON.parse(draft!), update: { description: 'Second tab' } });
+    localStorage.setItem(key, newer);
+    finish();
+    await waitFor(() => expect(enabledSaveButton()).toBeUndefined());
+    expect(localStorage.getItem(key)).toBe(newer);
   });
 
   it('preserves the current draft when saving fails', async () => {

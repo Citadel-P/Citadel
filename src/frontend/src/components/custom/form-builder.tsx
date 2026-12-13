@@ -105,11 +105,6 @@ interface FieldShellProps {
   children: React.ReactNode;
 }
 
-type DraftInfo = {
-  hasDraft: boolean;
-  savedAt?: string;
-};
-
 interface StoredDraft<T> {
   version?: string | number;
   update: Partial<T>;
@@ -944,16 +939,16 @@ function persistDraft<T>(
   version: string | number | undefined,
   update: Partial<T>,
   storage?: DraftStorage,
-): string | undefined {
+  savedAt = new Date().toISOString(),
+): StoredDraft<T> | undefined {
   try {
-    const savedAt = new Date().toISOString();
     const payload: StoredDraft<T> = {
       version,
       update,
       savedAt,
     };
     (storage ?? localStorage).setItem(key, JSON.stringify(payload));
-    return savedAt;
+    return payload;
   } catch {
     return undefined;
   }
@@ -978,7 +973,7 @@ export function FormShell<T>({
   update,
   setUpdate,
   onSave,
-  disabled,
+  disabled: readOnly,
   mode = 'edit',
   pending = false,
   draftKey: unscopedDraftKey,
@@ -1017,12 +1012,13 @@ export function FormShell<T>({
   groupHeaderDivider?: boolean;
 }) {
   const draftKey = useFormDraftKey(unscopedDraftKey);
+  const disabled = readOnly || pending;
 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
   const [optimisticOriginal, setOptimisticOriginal] = useState<T | null>(null);
 
-  const [draftInfo, setDraftInfo] = useState<DraftInfo>({ hasDraft: false });
+  const [draft, setDraft] = useState<StoredDraft<T>>();
   const [draftFailed, setDraftFailed] = useState(false);
   const [draftLoadedBanner, setDraftLoadedBanner] = useState(false);
 
@@ -1134,7 +1130,7 @@ export function FormShell<T>({
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
   const canSave = hasChanges;
 
-  const lastSavedAtLabel = draftInfo.savedAt ? fromNow(draftInfo.savedAt as any) : undefined;
+  const lastSavedAtLabel = draft?.savedAt ? fromNow(draft.savedAt as any) : undefined;
 
   const previousOriginalRef = useRef(original);
 
@@ -1166,13 +1162,13 @@ export function FormShell<T>({
       setOptimisticOriginal(null);
       setTouched({});
       setPreviewOpen(false);
-      setDraftInfo({ hasDraft: false });
+      setDraft(undefined);
       setDraftLoadedBanner(false);
       setDraftFailed(false);
       lastDraftKey.current = draftKey;
     }
     if (!draftKey) return;
-    const stored = loadDraft<Partial<T>>(draftKey, draftVersion, draftStorage);
+    const stored = loadDraft<T>(draftKey, draftVersion, draftStorage);
     if (!stored || !stored.update) return;
 
     const restored = restoreDraft(stored.update);
@@ -1180,11 +1176,11 @@ export function FormShell<T>({
       clearDraft(draftKey, draftStorage);
       return;
     }
-    persistDraft(draftKey, draftVersion, restored, draftStorage);
+    const restoredDraft = persistDraft<T>(draftKey, draftVersion, restored, draftStorage, stored.savedAt);
     setUpdate((prev) => deepMerge<Partial<T>>(prev ?? {}, restored));
     // Synchronize the form banner with the draft restored from external storage.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDraftInfo({ hasDraft: true, savedAt: stored.savedAt });
+    setDraft(restoredDraft ?? stored);
     setDraftLoadedBanner(true);
   }, [draftKey, draftVersion, draftStorage, setUpdate, safeDraft]);
 
@@ -1212,15 +1208,13 @@ export function FormShell<T>({
         if (!Object.keys(safeUpdate).length) {
           clearDraft(draftKey, draftStorage);
           setDraftFailed(false);
-          setDraftInfo({ hasDraft: false });
+          setDraft(undefined);
           setDraftLoadedBanner(false);
           return;
         }
-        const savedAt = persistDraft<Partial<T>>(draftKey, draftVersion, safeUpdate, draftStorage);
-        setDraftFailed(!savedAt);
-        if (savedAt) {
-          setDraftInfo({ hasDraft: true, savedAt });
-        }
+        const saved = persistDraft<T>(draftKey, draftVersion, safeUpdate, draftStorage);
+        setDraftFailed(!saved);
+        if (saved) setDraft(saved);
       }
     },
     [disabled, update, setUpdate, draftKey, draftVersion, draftStorage, safeDraft, normalizeUpdate],
@@ -1251,7 +1245,7 @@ export function FormShell<T>({
     setTouched({});
     if (draftKey && typeof window !== 'undefined') {
       clearDraft(draftKey, draftStorage);
-      setDraftInfo({ hasDraft: false, savedAt: undefined });
+      setDraft(undefined);
       setDraftLoadedBanner(false);
     }
   }, [onReset, setUpdate, draftKey, draftStorage]);
@@ -1292,33 +1286,28 @@ export function FormShell<T>({
     const valid = validateAll(merged);
     if (!valid) return;
 
-    let backupDraft: StoredDraft<Partial<T>> | null = null;
     try {
       if (confirmSave && !(await confirmSave(merged as T))) return;
 
-      if (draftKey && typeof window !== 'undefined') {
-        backupDraft = loadDraft<Partial<T>>(draftKey, draftVersion, draftStorage);
-        clearDraft(draftKey, draftStorage);
-      }
-
       const savedValue = merged as T;
       await onSave(savedValue);
+      if (draftKey && draft && areValuesEqual(draft, loadDraft<T>(draftKey, undefined, draftStorage))) {
+        clearDraft(draftKey, draftStorage);
+      }
+      if (lastDraftKey.current !== draftKey) return;
       setDraftFailed(false);
       setOptimisticOriginal(savedValue);
       setUpdate({});
       setTouched({});
 
       if (draftKey && typeof window !== 'undefined') {
-        setDraftInfo({ hasDraft: false, savedAt: undefined });
+        setDraft(undefined);
         setDraftLoadedBanner(false);
       }
     } catch (error) {
       notifyRequestError(error);
-      if (draftKey && typeof window !== 'undefined' && backupDraft && backupDraft.update) {
-        persistDraft<Partial<T>>(draftKey, backupDraft.version, safeDraft(backupDraft.update), draftStorage);
-      }
     }
-  }, [validateAll, merged, confirmSave, onSave, draftKey, draftVersion, draftStorage, setUpdate, safeDraft]);
+  }, [validateAll, merged, confirmSave, onSave, draftKey, draft, draftStorage, setUpdate]);
 
   /* -------------------------------------------------------------------------- */
   /*                                    UI                                     */
@@ -1463,6 +1452,7 @@ export function FormShell<T>({
 
         {/* Main */}
         <main
+          inert={pending}
           className={cn(
             'flat-form-controls flex min-w-0 flex-1 flex-col',
             groupedSections ? 'gap-(--section-gap)' : 'gap-4',

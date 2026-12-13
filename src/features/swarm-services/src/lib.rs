@@ -38,7 +38,7 @@ pub use service::{
     checkable_image,
 };
 
-pub use repository::{ServiceOperationRequest, SwarmServiceRepository};
+pub use repository::{ServiceOperationFailure, ServiceOperationRequest, SwarmServiceRepository};
 
 pub use runtime::{
     EmptySwarmServiceBindingResolver, ResolvedSwarmServiceBinding, ResolvedSwarmServiceBindings,

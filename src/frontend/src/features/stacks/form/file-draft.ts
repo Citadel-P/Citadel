@@ -167,8 +167,7 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
   const clear = useCallback(() => {
     generation.current++;
     setState(undefined);
-    if (slot) clearPrivateDraft(slot);
-  }, [slot]);
+  }, []);
 
   const edit = useCallback(
     (files?: StackFileView[]) => {
@@ -176,6 +175,7 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
       const privateFiles = files?.map((file, i) => (file.content != null && masked?.[i].content == null ? file : null));
       if (!files || !masked || !privateFiles?.some(Boolean)) {
         clear();
+        if (slot) clearPrivateDraft(slot);
         return masked;
       }
       const current = ++generation.current;
@@ -202,7 +202,7 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
       });
       return safe;
     },
-    [clear, key, scope, draftStorage],
+    [clear, key, scope, slot, draftStorage],
   );
 
   useDraftUnloadWarning(status === 'saving' || status === 'failed');

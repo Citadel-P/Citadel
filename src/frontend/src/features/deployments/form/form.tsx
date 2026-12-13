@@ -3,7 +3,6 @@ import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
 import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
-import { usePendingImport } from '@/lib/environment-import';
 import { ResourceLimitWarning, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
@@ -139,7 +138,7 @@ const EMPTY_ADOPTION_ISSUES: AdoptionIssue[] = [];
 export const DeploymentForm = ({
   mode,
   metadataChanged,
-  disabled,
+  disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
@@ -158,7 +157,6 @@ export const DeploymentForm = ({
     containerId: string;
     enabled: boolean;
   } | null>(null);
-  const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<DeploymentInput>>({});
   const reconcileQuery = useQueryReconciliation();
   const reconcile = useWorkloadReconciliation('Deployment', id);
@@ -166,9 +164,9 @@ export const DeploymentForm = ({
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
 
-  const { mutateAsync: createDeployment, savePrivate: createWithImport } = useMutate('createDeployment');
+  const { mutateAsync: createDeployment } = useMutate('createDeployment');
   const { mutateAsync: adoptContainer } = useMutate('adoptContainer');
-  const { mutateAsync: updateDeployment, savePrivate: updateWithImport } = useMutate('updateDeployment');
+  const { mutateAsync: updateDeployment } = useMutate('updateDeployment');
   const { data: deploymentCfg } = useRead('getDeploymentConfig', { deploymentId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
@@ -190,6 +188,8 @@ export const DeploymentForm = ({
   });
 
   const resource: DeploymentConfigView | undefined = deploymentCfg?.data;
+  const waitingForBaseline = mode === 'edit' && !resource;
+  const disabled = readOnly || waitingForBaseline;
   const duplicateDraft = duplicateDraftData?.data;
   const adoptionDraft = adoptionDraftData?.data;
   const duplicateWarnings = duplicateDraft?.warnings ?? [];
@@ -277,7 +277,7 @@ export const DeploymentForm = ({
   const { original, stale } = useWorkloadDraft(
     mode === 'edit' ? id : undefined,
     latest,
-    !!pendingImport || Object.keys(update).length > 0,
+    Object.keys(update).length > 0,
   );
 
   // Fallback Logic: Check `update` first, then `original`.
@@ -385,10 +385,6 @@ export const DeploymentForm = ({
     if (metadataChanged && scopedDraftKey) localStorage.removeItem(scopedDraftKey);
   }, [metadataChanged, scopedDraftKey]);
 
-  const importedSpec = pendingImport && {
-    environmentImport: pendingImport.entries,
-    environmentVariables: pendingImport.mappings,
-  };
   const { save: handleSave, isPending } = useSaveResource<DeploymentInput, any>({
     mode,
     basePath: 'deployments',
@@ -417,23 +413,14 @@ export const DeploymentForm = ({
       }
 
       const data = payload as CreateDeploymentInput;
-      if (pendingImport)
-        return createWithImport({
-          data: { ...data, spec: { ...data.spec, ...importedSpec } },
-        });
       return createDeployment({ data });
     },
     onUpdate: async (payload) => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
       const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: payload.spec };
-      if (pendingImport)
-        return updateWithImport({
-          id,
-          data: { ...data, spec: { ...payload.spec, ...importedSpec } },
-        });
       return updateDeployment({ id, data });
     },
-    onRefresh: () => reconcile(!!pendingImport),
+    onRefresh: () => reconcile(),
   });
 
   const schema = useMemo(
@@ -847,9 +834,7 @@ export const DeploymentForm = ({
                 names={effectiveConfigurationNames}
                 lookup={resourceBindingLookupData?.data}
                 disabled={disabled}
-                canImport={!adoptFrom && !duplicateFrom}
-                pending={pendingImport}
-                onImport={setPendingImport}
+                canLoad={!adoptFrom && !duplicateFrom}
                 onChange={(environmentVariables) =>
                   set((previous) => ({ spec: { ...previous.spec!, environmentVariables } }))
                 }
@@ -1191,8 +1176,6 @@ export const DeploymentForm = ({
       original.spec?.configFiles,
       original.spec?.environmentVariables,
       resourceBindingLookupData?.data,
-      pendingImport,
-      setPendingImport,
       disabled,
       adoptFrom,
       duplicateFrom,
@@ -1260,7 +1243,7 @@ export const DeploymentForm = ({
           Redeploy to apply the saved configuration file changes.
         </AlertMessage>
       )}
-      {stale && (
+      {stale && !isPending && (
         <AlertMessage type="warning" title="Configuration changed">
           Your edits are still open. Copy them before discarding the draft to load the latest version.
         </AlertMessage>
@@ -1272,18 +1255,13 @@ export const DeploymentForm = ({
         update={update}
         setUpdate={setUpdate}
         normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
-        pendingChanges={!!pendingImport}
-        onReset={() => {
-          setPendingImport(null);
-          setUpdate({});
-        }}
+        onReset={() => setUpdate({})}
         onSave={async (value) => {
           await handleSave(
             value.spec?.configFiles
               ? { ...value, spec: { ...value.spec, configFiles: value.spec.configFiles.map(fileForSave) } }
               : value,
           );
-          if (pendingImport) setPendingImport(null);
         }}
         pending={isPending}
         disabled={disabled}
@@ -1294,7 +1272,7 @@ export const DeploymentForm = ({
         }
         saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review copy' : 'Save'}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
-        draftKey={duplicateFrom ? undefined : formDraftKey}
+        draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
         draftVersion={original.rowVersion ?? 1}
       />
       {copyReview.review}

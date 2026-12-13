@@ -154,10 +154,11 @@ export function bindingReview(
       (saved.destinations ?? []).length === (proposed.destinations ?? []).length &&
       (saved.destinations ?? []).every((key) => proposed.destinations?.includes(key))
     );
+    const linkLabel = saved ? 'Confirm source' : source?.kind === 'Secret' ? 'Link secret' : 'Link variable';
     if (source && !saved) {
       const message = blocked
         ? `Citadel secret "${row.name}" can only be linked in a service-only environment file.`
-        : `Citadel ${source.kind.toLowerCase()} "${row.name}" is not linked. Choose “Use Citadel ${source.kind.toLowerCase()}” under Variable references to use it at deploy time.`;
+        : `Citadel ${source.kind.toLowerCase()} "${row.name}" is not linked. Choose “${linkLabel}” under Variable references to use it at deploy time.`;
       for (const { lineNumber, startColumn } of row.occurrences) {
         diagnostics.push({
           lineNumber,
@@ -169,7 +170,7 @@ export function bindingReview(
       }
     }
     const lines = row.occurrences.map(({ lineNumber }) => lineNumber);
-    return { ...row, lines, source, proposed, blocked, linked, stale: !!saved && !linked };
+    return { ...row, lines, source, proposed, blocked, linked, linkLabel, stale: !!saved && !linked };
   });
   const items = new Set(references.assignments.keys());
   for (const binding of sources.values()) {

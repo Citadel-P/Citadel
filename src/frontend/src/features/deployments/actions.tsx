@@ -17,7 +17,7 @@ export const isProcessing = (resource: DeploymentView) => resource.controlState 
 export const deployAction: ToggleAction<DeploymentView, any> = {
   key: 'deployToggle',
   type: 'toggle',
-  predicate: (r: DeploymentView) => r.status !== DeploymentStatus.Created,
+  predicate: (r: DeploymentView) => r.status !== DeploymentStatus.Created || !!r.dockerContainerId,
   primary: {
     title: 'Deploy',
     icon: Rocket,

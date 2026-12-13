@@ -56,7 +56,7 @@ function isSafeCredentialValue(key: string, value: unknown): boolean {
 
 // Editors remain draftable. Detect common embedded credentials without attempting
 // to parse or rewrite arbitrary scripts/Compose files; use stored secret references there.
-function containsCredential(value: string): boolean {
+export function containsCredential(value: string): boolean {
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return true;
   if (/[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)) return true;
   // Scan required references as plain references so spaces and colons in their

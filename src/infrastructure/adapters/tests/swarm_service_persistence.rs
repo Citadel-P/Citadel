@@ -8,9 +8,9 @@ use citadel_database::MigrationRunner;
 use citadel_identity::SYSTEM_ACTOR_ID;
 use citadel_primitives::ActorId;
 use citadel_swarm_services::{
-    CreateSwarmService, RuntimeServiceResult, SchedulingMode, ServiceOperationKind,
-    SwarmServiceFilter, SwarmServiceImageInfo, SwarmServiceRepository, SwarmServiceSpec,
-    UpdateBehavior, UpdateSwarmService,
+    CreateSwarmService, RuntimeServiceResult, SchedulingMode, ServiceOperationFailure,
+    ServiceOperationKind, SwarmServiceFilter, SwarmServiceImageInfo, SwarmServiceRepository,
+    SwarmServiceSpec, UpdateBehavior, UpdateSwarmService,
 };
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
@@ -654,7 +654,12 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         "{failure}"
     );
     store
-        .fail_operation(actor, &next, &failure.to_string(), true)
+        .fail_operation(
+            actor,
+            &next,
+            &failure.to_string(),
+            ServiceOperationFailure::OutcomeUnknown,
+        )
         .await
         .unwrap();
     sqlx::query("UPDATE swarmservices SET preparedat=now()-interval '4 minutes',attemptedat=now()-interval '4 minutes',completedat=now()-interval '1 minute' WHERE id=$1").bind(created.id).execute(&pool).await.unwrap();
@@ -701,7 +706,12 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
             .contains("Host bind mounts require an administrator")
     );
     store
-        .fail_operation(actor, &denied, &error.to_string(), false)
+        .fail_operation(
+            actor,
+            &denied,
+            &error.to_string(),
+            ServiceOperationFailure::Rejected,
+        )
         .await
         .unwrap();
     let findings: Vec<String> =
@@ -778,7 +788,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
                 actor,
                 &checked_again,
                 "Test fixture did not observe a rollout",
-                false,
+                ServiceOperationFailure::Rejected,
             )
             .await
             .unwrap();
@@ -865,7 +875,161 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceDeleted'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    check_failed_first_rollout(&pool, &mut snapshot, registry, true).await;
+    check_failed_first_rollout(&pool, &mut snapshot, registry, false).await;
     pool.close().await;
+}
+
+async fn check_failed_first_rollout(
+    pool: &sqlx::PgPool,
+    snapshot: &mut citadel_platforms::RuntimeInventorySnapshot,
+    registry: Uuid,
+    via_inventory: bool,
+) {
+    use citadel_adapters::persistence::postgres::platforms::inventory::store::PostgresInventoryProjectionStore;
+    use citadel_platforms::{InventoryProjectionStore, RuntimeSwarmService};
+    use citadel_swarm_services::{PortPublishMode, ServiceOperationRequest, SwarmServicePort};
+
+    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let mut desired = spec(registry, 1);
+    desired.ports.push(SwarmServicePort {
+        target_port: 80,
+        published_port: Some(8085),
+        protocol: "tcp".into(),
+        publish_mode: PortPublishMode::Ingress,
+    });
+    let created = store
+        .create(
+            actor,
+            true,
+            &CreateSwarmService {
+                name: format!("retry-{}", Uuid::now_v7()),
+                platform_id: snapshot.platform_id,
+                description: None,
+                spec: desired.clone(),
+                tag_ids: vec![],
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    let request = ServiceOperationRequest {
+        id: created.id,
+        kind: ServiceOperationKind::Apply,
+        replicas: None,
+        expected_version: None,
+    };
+    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    store.mark_attempted(&claim).await.unwrap();
+    sqlx::query("UPDATE swarmservices SET targetruntimehash='target',preparedat=now()-interval '5 seconds' WHERE id=$1")
+        .bind(created.id).execute(pool).await.unwrap();
+    let docker_id = format!("paused-{}", created.id);
+    let error = "port '8085' is already in use";
+    let result = RuntimeServiceResult {
+        docker_service_id: docker_id.clone(),
+        version_index: 7,
+        accepted: true,
+        rollout_complete: false,
+        rollout_error: Some(error.into()),
+        runtime_hash: "target".into(),
+        applied_digest: None,
+        warnings: vec![],
+        policy_violations: vec![],
+        admission_notices: vec![],
+    };
+    if via_inventory {
+        let service = RuntimeSwarmService {
+            id: docker_id.clone(),
+            version_index: 7,
+            desired_task_count: 1,
+            update_state: "Paused".into(),
+            update_message: Some(error.into()),
+            runtime_hash: "target".into(),
+            labels: BTreeMap::from([
+                ("com.citadel.managed".into(), "true".into()),
+                ("com.citadel.service-id".into(), created.id.to_string()),
+                (
+                    "com.citadel.operation-id".into(),
+                    claim.operation_id.to_string(),
+                ),
+            ]),
+            ..Default::default()
+        }
+        .normalize_ownership();
+        snapshot.swarm.as_mut().unwrap().services = vec![service];
+        snapshot.observed_at = chrono::Utc::now();
+        PostgresInventoryProjectionStore::new(pool.clone())
+            .persist(snapshot)
+            .await
+            .unwrap();
+    } else {
+        store
+            .fail_operation(
+                actor,
+                &claim,
+                error,
+                ServiceOperationFailure::Rollout(&result),
+            )
+            .await
+            .unwrap();
+    }
+    let failed = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert_eq!(
+        failed.current_operation.as_ref().unwrap().state,
+        citadel_swarm_services::SwarmServiceOperationState::Rejected
+    );
+    desired.ports[0].published_port = Some(8087);
+    store
+        .update(
+            actor,
+            true,
+            created.id,
+            &UpdateSwarmService {
+                row_version: failed.row_version,
+                spec: desired,
+            },
+        )
+        .await
+        .unwrap();
+    let retry = store.claim_operation(actor, true, request).await.unwrap();
+    assert_eq!(retry.docker_service_id.as_deref(), Some(docker_id.as_str()));
+    assert_eq!(retry.docker_version_index, Some(7));
+    assert_eq!(retry.spec.ports[0].published_port, Some(8087));
+    store.mark_attempted(&retry).await.unwrap();
+    if via_inventory {
+        snapshot.observed_at = chrono::Utc::now();
+        PostgresInventoryProjectionStore::new(pool.clone())
+            .persist(snapshot)
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .fail_operation(
+                actor,
+                &claim,
+                error,
+                ServiceOperationFailure::Rollout(&result)
+            )
+            .await
+            .is_err()
+    );
+    let recovered = RuntimeServiceResult {
+        version_index: 8,
+        rollout_complete: true,
+        rollout_error: None,
+        runtime_hash: "corrected".into(),
+        ..result
+    };
+    store
+        .complete_operation(actor, &retry, &recovered)
+        .await
+        .unwrap();
+    let state: (String, String, String, i64) = sqlx::query_as(
+        "SELECT operationstate,controlstate,dockerserviceid,dockerversionindex FROM swarmservices WHERE id=$1",
+    ).bind(created.id).fetch_one(pool).await.unwrap();
+    assert_eq!(state, ("Completed".into(), "Idle".into(), docker_id, 8));
 }
 
 #[derive(Clone, Copy)]

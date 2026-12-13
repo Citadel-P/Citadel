@@ -12,7 +12,7 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 2. Select **Add Binding → Add secret key**, name it `API_TOKEN`, and choose that stored secret.
    Use **Environment variable** delivery.
 3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service's `environment`,
-   or enter `API_TOKEN` under **Environment** on a Deployment or an independent
+   or enter `API_TOKEN=${API_TOKEN}` under **Environment** on a Deployment or an independent
    Swarm Service.
 4. Save and deploy. Verify the application's authenticated operation without
    printing the secret in logs or a terminal.
@@ -103,13 +103,17 @@ Default and alternative expressions don't receive inline highlights. Use `$$` to
 
 ### Environment and configuration files
 
-Typing `${NAME}` or selecting an editor suggestion leaves the placeholder for Compose or the application to interpret until you explicitly link it. **Compose interpolation** controls whether an environment file supplies values to `compose.yml`. It doesn't link placeholders inside the file.
+Citadel resolves `${NAME}` automatically in **Config → Environment** on Deployments and independent Swarm Services. In a **configuration file** or an **attached Stack environment file**, the same placeholder might belong to the application or Compose. Citadel leaves it alone until you link it.
 
-Review the source and destination, then choose **Use Citadel variable** or **Use Citadel secret** to substitute the value at deployment. The highlight appears once you link the reference. If several matches are eligible, **Use all Citadel matches** approves them together. Choose **Unlink** to keep the placeholder and stop substituting the Citadel value.
+Under **Variable references**, review the source and destination of each match. A yellow underline marks an unlinked match. You can save the file with the placeholder unchanged.
+
+- Choose **Link variable** or **Link secret** to substitute the value at deployment. The editor highlights linked variables in green and secrets in amber.
+- **Link all** appears when the current file has at least two eligible names. The number on the button counts each name once, including eligible secrets. Changed sources still require **Confirm source**.
+- Choose **Unlink** to stop substitution and keep the placeholder in the file.
+
+**Compose interpolation** controls whether a Stack environment file supplies values to `compose.yml`. It doesn't link placeholders inside the file.
 
 Undoing a text edit restores the reviewed link if you restore the placeholder before saving. Changing a secret’s destination requires a fresh confirmation. Saving after removing the last reference drops its link.
-
-In environment and configuration files, a yellow underline flags a matching Citadel Binding that you haven't linked. Hover over the placeholder for details. Linking clears the warning. You can still save the file with unlinked placeholders. If the file can't use a matching secret, the warning explains where you can link it.
 
 | File | Variables | Secrets |
 | --- | --- | --- |
@@ -128,7 +132,7 @@ DB_PORT=5432
 DB_PASSWORD=${POSTGRES_PASSWORD}
 ```
 
-Under **Variable references**, link both names. Check that `DB_HOST` uses the global variable and that the Stack secret `POSTGRES_PASSWORD` maps to `DB_PASSWORD`.
+Under **Variable references**, check that `DB_HOST` uses the global variable and that the Stack secret `POSTGRES_PASSWORD` maps to `DB_PASSWORD`. Choose **Link all (2)** to link both names.
 
 ![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env.png)
 ![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env-dark.png)
@@ -155,7 +159,7 @@ Save and apply the Stack. The API gets four assignments. It gets no extra `POSTG
 - **Save** records the template and its source choices. A full Apply reads current values, including rotated secrets. A Stack rollback uses the selected revision's choices with current Binding values. A literal password in that revision would instead restore the old password. New Bindings never take over unlinked expressions automatically.
 - If a source disappears, changes kind, loses access, is recreated or is shadowed, Apply stops. Open the file, review the source, then choose **Confirm source** for the replacement or **Unlink**. Save and apply again.
 
-Opening or downloading a private file returns the saved template with its placeholders intact. Committed Git files, external Docker Configs, arbitrary mounts and the generated Bindings file are outside this editor's substitution rules. **Import .env** remains a one-time import.
+Opening or downloading a private file returns the saved template with its placeholders intact. Committed Git files, external Docker Configs, arbitrary mounts and the generated Bindings file are outside this editor's substitution rules. For Deployments and independent Swarm Services, see [Load an environment file](#load-an-environment-file).
 
 ## Git Stack Env Files
 
@@ -441,22 +445,26 @@ Global secrets can be inherited by multiple resources. Resource-specific secrets
 can be used only by their owning resource or through an authorized copy. Creating
 or knowing a secret's identifier does not grant access to use it elsewhere.
 
-## Import environment assignments
+## Load an environment file
 
-Open **Environment** on a Deployment or an independent Swarm Service. Choose **Import .env**. Drop a UTF-8 file into the dialog or browse for one to preview it. You can also paste assignments and select **Preview import**. Each import supports up to 100 assignments and 256 KiB. For each key, choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
+Open **Config → Environment** on a Deployment or an independent Swarm Service. Choose **Load .env** or paste the assignments directly into the editor. Loading a file replaces the editor contents after confirmation if you already have entries.
 
-If you delete a workload variable and import the same name again, **Save** creates a new binding. Existing configuration files keep their original links. Before deploying, open each flagged file under **Config → Configuration Files**. Under **Variable references**, choose **Confirm source** to use the replacement variable or **Unlink** to leave the placeholder literal. Save the changes.
+```dotenv
+APP_NAME=Citadel
+APP_ENV=development
+APP_VERSION=1.0.0
+LOG_LEVEL=${LOG_LEVEL}
+```
 
-If an imported key would override a global variable linked to a configuration file, Citadel rejects the save. Skip that key or unlink the global variable first.
+Only `LOG_LEVEL` appears under **Variable references**. The first three values go directly to the application. **Save** records the text in the workload configuration and leaves your bindings unchanged.
 
-In unquoted assignments, a space before `#` starts a comment. For example, `EMPTY= # comment` sets an empty value and `VALUE=#literal` keeps the hash.
+If `LOG_LEVEL` is **Missing**, you can still save. Open **Bindings**, add a variable named `LOG_LEVEL` with the value `debug`, then deploy or apply. The application receives `LOG_LEVEL=debug`. An unresolved reference stops the operation before Citadel replaces the container or updates the Service.
 
-Duplicate names and conflicts default to Skip. Fix duplicate keys in the source first. Choosing a conflicting mapping replaces it with the key itself. A new scoped binding can shadow an inherited value. Change existing scoped bindings separately. Expressions remain literal and no shell runs.
+**Keep passwords and tokens in Bindings.** Literal values are visible to readers of the configuration and may appear in browser drafts. Replace credentials with references such as `DB_PASSWORD=${DB_PASSWORD}` before loading the file.
 
-Staging adds references such as `APP_NAME=${APP_NAME}` to the editor and keeps the imported values hidden. **Variable references** marks them as **Staged**. Editing or removing a staged key cancels its import. **Clear import** restores any mappings the remaining staged keys replaced.
-
-An override takes precedence regardless of case, but references inside `${…}` must match the new name exactly. If you stage `HOST` over a global `host`, the editor marks `${host}` as **Missing**. Use `${HOST}` to reference the staged variable or clear the import to keep using the global binding.
-
-Imported values stay in memory until you save. Reloading the page discards the import. Saving writes the selected values and environment mappings together and discards the original file. Redeploy the Deployment or apply the Service to use the new environment.
+- Choose a UTF-8 file up to 256 KiB with one `KEY=value` assignment per line and unique keys. Blank lines and lines beginning with `#` stay in the editor and are skipped at runtime.
+- Everything after the first `=` is value text, including quotes, spaces and inline `#` characters. Use `EMPTY=` for an empty value. Citadel does not run shell commands or expand earlier assignments.
+- `${NAME}` uses the exact spelling of the effective binding. A workload binding named `HOST` takes precedence over a global `host`, so use `${HOST}` in that case. Existing bare keys still match without regard to case.
+- Use `$${NAME}` to pass the literal text `${NAME}`. Citadel expands references once, leaving any placeholders inside the binding value intact.
 
 Stacks retain private env files as encrypted revisions. Reading metadata requires Stack binding read access. Changes require binding write access. Opening or downloading stored text also requires **Reveal private env files**. A writer can replace a masked file without revealing the previous text. Applications that receive these values can read them.

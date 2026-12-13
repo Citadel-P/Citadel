@@ -110,7 +110,11 @@ it.each([
     seed();
     await user.click(save);
     expect(stale('r1')).toEqual([false, false, false]);
-    const literal = { ...resource, rowVersion: 2, spec: { ...resource.spec, [field]: ['KEY=value'] } };
+    const literal = {
+      ...resource,
+      rowVersion: 2,
+      spec: { ...resource.spec, [field]: ['# settings', '', 'KEY=value'] },
+    };
     act(() => fake.emit(event, literal, 'update'));
     await screen.findByText('2');
     expect(stale('r1')).toEqual([false, false, false]);

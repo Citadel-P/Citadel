@@ -2342,7 +2342,7 @@ export const StackForm = ({
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
       )}
-      {conflict && (
+      {conflict && !isPending && (
         <AlertMessage type="warning" title="Stack changed">
           The Stack changed while you were editing. Copy your edits, then reset the form to load the latest version.
         </AlertMessage>

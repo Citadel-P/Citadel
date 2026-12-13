@@ -1,6 +1,8 @@
 vi.mock('@/lib/use-profile-date-time', () => ({ useProfileDateTimeFormatter: () => String }));
 
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '@/test/server';
 import { describe, expect, it } from 'vitest';
 import {
   ActivityEventType,
@@ -13,7 +15,7 @@ import {
   PlatformStatus,
   UpdateBehavior,
 } from '@/api/generated/api.types';
-import { renderCitadel } from '@/test/render-citadel';
+import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { DeploymentForm } from './form';
 import { DeploymentFormComponents } from './index';
 
@@ -57,6 +59,77 @@ it('puts Environment before Configuration Files and Auto Update', () => {
     'Configuration Files',
     'Auto Update',
   ]);
+});
+
+it('restores a port edit and handles a live save notification before the PATCH response', async () => {
+  const id = '019f0000-0000-7000-8000-000000000010';
+  const config = {
+    id,
+    name: 'web',
+    platformId: '019f0000-0000-7000-8000-000000000011',
+    rowVersion: 11,
+    spec: { image: { $type: 'Local', imageId: 'nginx' }, networks: ['bridge'], ports: ['8085:8080'] },
+  };
+  server.use(
+    http.get(`http://localhost/api/v1/deployments/${id}/_cfg`, () => HttpResponse.json(config)),
+    http.get('http://localhost/api/v1/lookup', () => HttpResponse.json([])),
+    http.get('http://localhost/api/v1/buildProjects', () => HttpResponse.json({ projects: [] })),
+    http.get('http://localhost/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
+    http.get('http://localhost/api/v1/images/:platform/nginx/_ports', () => HttpResponse.json({ ports: ['8080'] })),
+    http.get('http://localhost/api/v1/platforms/:platform/security/workloads/Deployment/:id', () =>
+      HttpResponse.json(null),
+    ),
+  );
+  const open = () =>
+    renderCitadelRoutes([{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" /> }], {
+      route: `/deployments/edit/${id}`,
+      auth: { accessToken: `header.${btoa(JSON.stringify({ sub: 'port-test' }))}.signature` },
+    });
+  const first = open();
+  fireEvent.change(await screen.findByPlaceholderText('Host port'), { target: { value: '8086' } });
+  first.unmount();
+  const { queryClient } = open();
+  await waitFor(() => expect(screen.getByPlaceholderText('Host port')).toHaveValue(8086));
+
+  const configKey = ['getDeploymentConfig', { deploymentId: id }];
+  const saved = { ...config, rowVersion: 12, filesPending: true, spec: { ...config.spec, ports: ['8086:8080'] } };
+  let finishSave!: () => void;
+  const response = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  const url = `http://localhost/api/v1/deployments/${id}`;
+  server.use(
+    http.get(`${url}/_cfg`, () => HttpResponse.json(saved)),
+    http.patch(url, async () => {
+      queryClient.setQueryData(configKey, { data: saved });
+      await response;
+      return HttpResponse.json(saved);
+    }),
+  );
+  try {
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(await screen.findByText('Redeployment required')).toBeVisible();
+    expect(screen.queryByText('Configuration changed')).not.toBeInTheDocument();
+  } finally {
+    finishSave();
+  }
+  await waitFor(() => expect(screen.queryByText('Discard draft')).not.toBeInTheDocument());
+  expect(screen.getByPlaceholderText('Host port')).toHaveValue(8086);
+
+  fireEvent.change(screen.getByPlaceholderText('Host port'), { target: { value: '8087' } });
+  queryClient.setQueryData(configKey, { data: { ...config, rowVersion: 13 } });
+  expect(await screen.findByText('Configuration changed')).toBeVisible();
+  expect(screen.getByPlaceholderText('Host port')).toHaveValue(8087);
+});
+
+it('offers Redeploy for a container left in Created after a failed start', () => {
+  const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const resource = { ...deployment(DeploymentStatus.Created), name: 'web' };
+  const { rerender } = renderCitadel(<Actions resource={{ ...resource, dockerContainerId: null }} />);
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeEnabled();
+
+  rerender(<Actions resource={resource} />);
+  expect(screen.getByRole('button', { name: 'Redeploy' })).toBeEnabled();
 });
 
 it('emphasizes Redeploy while an image update is available', () => {

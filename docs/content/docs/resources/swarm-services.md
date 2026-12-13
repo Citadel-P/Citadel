@@ -15,13 +15,13 @@ explicit writable mounts. Both settings apply to every replica.
 
 ## Environment and configuration files
 
-When adopting a Service, finish adoption before adding files or importing an environment file.
+When adopting a Service, finish adoption before adding files or loading an environment file.
 
-Choose **Import .env** under **Config → Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
+Under **Config → Environment**, choose **Load .env** or paste [environment assignments](/guides/variables-and-secrets#load-an-environment-file). Values like `APP_ENV=production` stay literal. Define references like `${LOG_LEVEL}` in **Bindings** before a full Apply. For services belonging to a Stack, edit the Stack instead.
 
 In **Config → Configuration Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
 
-In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Use Citadel variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
+In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Link variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
 
 ## Health
 
@@ -91,7 +91,8 @@ before retrying after a connection failure.
 **Rollout in progress** means the manager accepted the operation. If a task
 fails later, check **Activities** for the reported cause. For a published port
 conflict, choose a free published port, keep the target port unchanged and
-apply the Service again.
+apply the Service again. If Docker accepted the Service before the rollout
+failed, Citadel uses the recorded Docker service ID to update it on retry.
 
 Global Services cannot be scaled by replica count. Scheduling mode cannot be
 changed after the first successful Apply; create another Service when you

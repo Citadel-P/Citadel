@@ -1164,6 +1164,7 @@ async fn stack_sync_preserves_active_releases_and_recovers_stale_processing() {
         ("Created", "Idle", None, "Created", "Idle"),
         ("Applying", "Processing", None, "Applying", "Processing"),
         ("Pending", "Processing", None, "Pending", "Processing"),
+        ("Pending", "Idle", None, "Degraded", "Idle"),
         ("Degraded", "Processing", None, "Degraded", "Idle"),
         (
             "Healthy",
@@ -2440,6 +2441,53 @@ async fn stack_inventory_skips_busy_resources_and_reconciles_on_the_next_sweep()
         .await
         .unwrap();
     assert_eq!(status, "Stopped");
+    let version: i64 = sqlx::query_scalar("SELECT rowversion FROM stacks WHERE id=$1")
+        .bind(stack)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stackreleases SET status='Failed' WHERE id=$1")
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    inventory.containers[0].state = "created".into();
+    inventory.containers[1].state = "running".into();
+    inventory.observed_at += chrono::Duration::seconds(1);
+    store.persist(&inventory).await.unwrap();
+    let observed: (String, i64) = sqlx::query_as(
+        "SELECT r.status,s.rowversion FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1",
+    )
+    .bind(stack)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(observed, ("Failed".into(), version));
+    inventory.containers[0].state = "running".into();
+    inventory.observed_at += chrono::Duration::seconds(1);
+    store.persist(&inventory).await.unwrap();
+    let recovered: String = sqlx::query_scalar("SELECT status FROM stackreleases WHERE id=$1")
+        .bind(release)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(recovered, "Healthy");
+    for (state, expected) in [
+        ("restarting", "Pending"),
+        ("running", "Healthy"),
+        ("restarting", "Pending"),
+        ("exited", "Degraded"),
+    ] {
+        inventory.containers[0].state = state.into();
+        inventory.observed_at += chrono::Duration::seconds(1);
+        store.persist(&inventory).await.unwrap();
+        let observed: String = sqlx::query_scalar("SELECT status FROM stackreleases WHERE id=$1")
+            .bind(release)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(observed, expected, "after a transition to {state}");
+    }
     pool.close().await;
 }
 

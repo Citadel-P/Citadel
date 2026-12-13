@@ -296,7 +296,10 @@ export const MonacoEditor = ({
         const environment = completionMode === 'environment';
         if (environment && beforeCursor.includes('=') && variableStartIndex < 0) return { suggestions: [] };
         if (completionMode === 'variable' || (environment && variableStartIndex >= 0)) {
-          if (variableStartIndex < 0 || (variableDetail && beforeCursor[variableStartIndex - 1] === '$'))
+          if (
+            variableStartIndex < 0 ||
+            ((environment || variableDetail) && beforeCursor[variableStartIndex - 1] === '$')
+          )
             return { suggestions: [] };
 
           const typed = beforeCursor.slice(variableStartIndex + 2);
@@ -501,6 +504,7 @@ export interface MonacoToArrayEditorProps extends Pick<
   value?: string[];
   language: SupportedLanguage;
   helperText?: string;
+  preserveLines?: boolean;
   unique?: boolean;
   duplicateMessage?: string | ((value: string) => string);
   requiredMessage?: string;
@@ -514,6 +518,7 @@ export const MonacoToArrayEditor = ({
   value,
   language,
   helperText,
+  preserveLines,
   unique,
   duplicateMessage,
   requiredMessage,
@@ -536,17 +541,18 @@ export const MonacoToArrayEditor = ({
     [cleanHelper],
   );
 
-  const textToArray = (text: string): string[] => {
-    return text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !line.startsWith('#'));
-  };
+  const textToArray = useCallback(
+    (text: string): string[] => {
+      if (preserveLines) return text ? text.split(/\r?\n/) : [];
+      return text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('#'));
+    },
+    [preserveLines],
+  );
 
-  const [raw, setRaw] = useState(() => {
-    const initial = generateDisplayContent(value);
-    return initial;
-  });
+  const [raw, setRaw] = useState(() => generateDisplayContent(value));
   const rawRef = useRef(raw);
   const prevArrayValueRef = useRef<string[] | undefined>(value);
 
@@ -625,7 +631,7 @@ export const MonacoToArrayEditor = ({
       rawRef.current = expected;
       setRaw(expected);
     }
-  }, [value, cleanHelper, generateDisplayContent]);
+  }, [value, generateDisplayContent, textToArray]);
 
   return (
     <>

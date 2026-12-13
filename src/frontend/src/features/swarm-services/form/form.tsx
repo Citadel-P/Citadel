@@ -3,7 +3,6 @@ import { ManagedFiles } from '@/components/custom/workload-files';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
 import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
-import { usePendingImport } from '@/lib/environment-import';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -163,7 +162,6 @@ export const SwarmServiceForm = ({
   const adopt = useMutate('adoptSwarmService');
   const updateService = useMutate('updateSwarmService');
   const reconcile = useWorkloadReconciliation('SwarmService', id);
-  const [pendingImport, setPendingImport] = usePendingImport(JSON.stringify([id, disabled, adoptFrom, duplicateFrom]));
   const [update, setUpdate] = useState<Partial<FormValue>>({});
   const platformsQuery = useRead('listPlatforms');
   const registriesQuery = useRead('listRegistries');
@@ -256,7 +254,7 @@ export const SwarmServiceForm = ({
   const { original, stale } = useWorkloadDraft(
     mode === 'edit' ? id : undefined,
     latest,
-    !!pendingImport || Object.keys(update).length > 0,
+    Object.keys(update).length > 0,
   );
 
   useEffect(() => {
@@ -327,15 +325,11 @@ export const SwarmServiceForm = ({
       ? 'Build images do not support Registry update checks.'
       : 'Auto update is unavailable for an image pinned by digest.';
 
-  const importedSpec = pendingImport && {
-    environmentImport: pendingImport.entries,
-    environment: pendingImport.mappings,
-  };
   const { save, isPending } = useSaveResource<FormValue, any>({
     mode,
     basePath: currentPlatformId ? `platforms/${currentPlatformId}/services` : 'swarm-services',
     entityName: 'Swarm Service',
-    onRefresh: () => reconcile(!!pendingImport),
+    onRefresh: () => reconcile(),
     onCreate: (payload) => {
       if (adoptFrom && adoptionDraft) {
         return adopt.mutateAsync({
@@ -345,25 +339,13 @@ export const SwarmServiceForm = ({
         });
       }
       const data = toCreateInput(payload);
-      if (pendingImport)
-        return create.savePrivate({
-          data: { ...data, spec: { ...data.spec, ...importedSpec } },
-        });
       return create.mutateAsync({ data });
     },
     onUpdate: (payload) =>
-      pendingImport
-        ? updateService.savePrivate({
-            id: id!,
-            data: {
-              spec: { ...prepareSwarmServiceSpecForWrite(payload.spec), ...importedSpec },
-              rowVersion: original.rowVersion!,
-            },
-          })
-        : updateService.mutateAsync({
-            id: id!,
-            data: { spec: prepareSwarmServiceSpecForWrite(payload.spec), rowVersion: original.rowVersion! },
-          }),
+      updateService.mutateAsync({
+        id: id!,
+        data: { spec: prepareSwarmServiceSpecForWrite(payload.spec), rowVersion: original.rowVersion! },
+      }),
   });
 
   const schema = useMemo(
@@ -716,9 +698,7 @@ export const SwarmServiceForm = ({
                 names={configurationNames}
                 lookup={resourceBindingLookupData?.data}
                 disabled={disabled}
-                canImport={!adoptFrom && !duplicateFrom}
-                pending={pendingImport}
-                onImport={setPendingImport}
+                canLoad={!adoptFrom && !duplicateFrom}
                 onChange={(environment) => set((previous) => ({ spec: { ...previous.spec!, environment } }))}
               />
             ),
@@ -1382,8 +1362,6 @@ export const SwarmServiceForm = ({
       original.spec?.configFiles,
       original.spec?.environment,
       resourceBindingLookupData?.data,
-      pendingImport,
-      setPendingImport,
     ],
   );
 
@@ -1416,7 +1394,7 @@ export const SwarmServiceForm = ({
           {issue.message}
         </AlertMessage>
       ))}
-      {stale && (
+      {stale && !isPending && (
         <AlertMessage type="warning" title="Configuration changed">
           Your edits are still open. Copy them before discarding the draft to load the latest version.
         </AlertMessage>
@@ -1427,15 +1405,8 @@ export const SwarmServiceForm = ({
         update={update}
         setUpdate={setUpdate}
         normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
-        pendingChanges={!!pendingImport}
-        onReset={() => {
-          setPendingImport(null);
-          setUpdate({});
-        }}
-        onSave={async (value) => {
-          await save(value);
-          if (pendingImport) setPendingImport(null);
-        }}
+        onReset={() => setUpdate({})}
+        onSave={save}
         pending={isPending}
         disabled={disabled}
         mode={mode}

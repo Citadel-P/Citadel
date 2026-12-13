@@ -105,7 +105,7 @@ export function VariableReferences({
                         type="button"
                         size="xs"
                         onClick={() => change?.([...remaining(), row.proposed!])}>
-                        {row.stale ? 'Confirm source' : 'Use Citadel ' + row.proposed.kind.toLowerCase()}
+                        {row.linkLabel}
                       </Button>
                     )}
                     {editable && (row.linked || row.stale) && (
@@ -133,7 +133,7 @@ export function VariableReferences({
               variant="outline"
               className="ml-auto"
               onClick={() => change?.([...links, ...matches.map((row) => row.proposed!)])}>
-              Use all Citadel matches ({matches.length})
+              Link all ({matches.length})
             </Button>
           )}
         </div>

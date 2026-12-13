@@ -1025,7 +1025,8 @@ async fn check_partial_swarm_apply(private_environment: bool) {
         .bind(fixture.stack_id).bind(&fixture.project_name).fetch_one(&fixture.pool).await.unwrap();
     assert!(
         retained,
-        "a partial first Swarm Apply must retain its live project"
+        "a partial first Swarm Apply must retain its live project: {:?}",
+        failed.messages
     );
     let store = PostgresStackRepository::new(fixture.pool.clone());
     let actor = citadel_primitives::ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);

@@ -21,7 +21,7 @@ export function refreshWorkloadBindings(
   mappings?: string[] | null,
 ) {
   // Imports require a bare key. It may already be mapped when a scoped value overrides an inherited one.
-  if (!mappings?.some((mapping) => !mapping.includes('='))) return;
+  if (!mappings?.some((mapping) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(mapping.trim()))) return;
   for (const queryKey of bindingQueries(scope, id)) {
     void client.cancelQueries({ queryKey, fetchStatus: 'fetching' });
     void client.invalidateQueries({ queryKey });

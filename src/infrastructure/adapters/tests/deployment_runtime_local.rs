@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use std::path::Path;
 use std::time::Duration;
 
 use citadel_adapters::connectors::routing::deployments::DeploymentRuntimeRouter;
@@ -46,8 +45,12 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     .await
     .unwrap();
 
-    let docker =
-        DockerClient::new(Path::new("/var/run/docker.sock"), Duration::from_secs(10)).unwrap();
+    let docker = DockerClient::new(
+        std::env::var("CITADEL_RUNTIME_DOCKER_SOCKET")
+            .unwrap_or_else(|_| "/var/run/docker.sock".into()),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
     let cancellation = CancellationToken::new();
     let mut command = RuntimeDeploymentCommand {
@@ -129,9 +132,38 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     assert!(messages.is_empty(), "{messages:?}");
     assert!(command.private_cgroup_namespace && command.no_new_privileges);
 
+    let holder = docker
+        .create_container(
+            &format!("port-holder-{deployment_id}"),
+            &serde_json::json!({
+                "Image": command.image_id,
+                "Cmd": ["sleep", "60"],
+                "ExposedPorts": {"80/tcp": {}},
+                "HostConfig": {"PortBindings": {"80/tcp": [{"HostPort": "0"}]}}
+            }),
+        )
+        .await
+        .unwrap();
+    docker.start_container(&holder).await.unwrap();
+    let owner = docker.inspect_container_document(&holder).await.unwrap();
+    let port = owner["NetworkSettings"]["Ports"]["80/tcp"][0]["HostPort"]
+        .as_str()
+        .unwrap();
+    let mut blocked = command.clone();
+    blocked.spec.ports = Some(vec![format!("{port}:80")]);
+    let rejected = runtime
+        .apply_container(platform_id, &blocked, &cancellation)
+        .await;
+    let rejected = rejected.unwrap();
+    runtime
+        .delete_container(platform_id, &rejected.docker_container_id, &cancellation)
+        .await
+        .unwrap();
+    command.spec.ports = Some(vec!["0:80".into(), "53/udp".into()]);
     let applied = runtime
         .apply_container(platform_id, &command, &cancellation)
         .await;
+    docker.delete_container(&holder, false, true).await.unwrap();
     let container_id = match &applied {
         Ok(result) => Some(result.docker_container_id.clone()),
         Err(_) => docker
@@ -195,7 +227,16 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
         .unwrap();
     pool.close().await;
 
+    assert_eq!(rejected.state, RuntimeContainerState::Created);
+    assert!(
+        rejected
+            .start_error
+            .as_deref()
+            .is_some_and(|s| s.contains("already in use")),
+        "{rejected:?}"
+    );
     let applied = applied.unwrap();
+    assert_ne!(applied.docker_container_id, rejected.docker_container_id);
     assert_eq!(applied.state, RuntimeContainerState::Running);
     let document = inspected
         .expect("created container")
