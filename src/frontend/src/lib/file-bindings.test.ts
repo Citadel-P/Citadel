@@ -87,7 +87,10 @@ it('marks only eligible unlinked env references at their exact columns', () => {
     true,
   );
   const { diagnostics, rows } = bindingReview(refs, lookup, [], true);
-  const warning = { severity: DiagnosticSeverity.Warning, message: expect.stringContaining('"token" is not linked') };
+  const warning = {
+    severity: DiagnosticSeverity.Warning,
+    message: expect.stringContaining('"token" is not linked. Choose “Link secret”'),
+  };
   expect(diagnostics).toEqual([
     { ...warning, lineNumber: 1, startColumn: 18, endColumn: 26 },
     { ...warning, lineNumber: 2, startColumn: 3, endColumn: 11 },
@@ -100,7 +103,9 @@ it('marks repeated config variables but skips escaped and nested expressions', (
   const variable = { name: 'HOST', scope: 'Stack', bindingId: 'host', kind: 'Variable' };
   const catalog = [{ id: 'host', name: 'HOST', binding: variable }];
   const refs = fileReferences('$${HOST} ${HOST}:${HOST} ${X:-${HOST}}', false);
-  expect(bindingReview(refs, catalog, [], false).diagnostics).toMatchObject([
+  const { diagnostics } = bindingReview(refs, catalog, [], false);
+  expect(diagnostics[0].message).toContain('“Link variable”');
+  expect(diagnostics).toMatchObject([
     { lineNumber: 1, startColumn: 10, endColumn: 17, severity: DiagnosticSeverity.Warning },
     { lineNumber: 1, startColumn: 18, endColumn: 25, severity: DiagnosticSeverity.Warning },
   ]);

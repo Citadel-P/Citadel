@@ -121,6 +121,12 @@ and the second is the container port.
 5353:53/udp
 ```
 
+If a host port is already in use, open **Config → Networks → Ports** and change
+the first number to a free port, for example from `8085:80` to `8086:80`.
+Save and select **Redeploy**. The container still listens on port `80`.
+Docker can leave the failed container in `Created` with its name reserved.
+Redeploy replaces the container linked to this Deployment using the saved port mapping.
+
 A container port alone, such as `80/tcp`, does not publish a host port.
 The Deployment editor does not support a host IP prefix. To bind a port to
 `127.0.0.1`, use a [Compose Stack](/getting-started/first-stack).
@@ -146,13 +152,38 @@ See [Volumes](/resources/docker/volumes) to create storage or browse its content
 
 Deployment storage policies include explicitly named volume sources and supported bind mounts discovered from the synchronized container, such as `/srv/app/config:/etc/app`. Host-path backups require Platform write access.
 
-## Files
+## Environment
 
-Under **Config → Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
+Enter one variable per line. Use a literal like `LOG_LEVEL=info` for non-sensitive values. Store passwords and tokens in **Bindings** and reference them by name.
 
-When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
+**Variable references** shows each referenced variable or secret. Select a line number to jump to its use. If a name is marked **Missing**, correct the reference or define the binding before deploying.
 
-To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Use Citadel variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
+Choose **Load .env** to [load assignments into the editor](/guides/variables-and-secrets#load-an-environment-file), or paste them directly. Literal values stay in the configuration. Loading and saving leave existing bindings unchanged.
+
+In this example, `API_URL` uses the global variable `API_HOST`. You can save now and add the missing `LOG_LEVEL` binding before deploying.
+
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import-dark.png)
+
+Use the same name on both sides or map a binding to a different container variable.
+
+```text
+LOG_LEVEL=${LOG_LEVEL}
+DATABASE_PASSWORD=${POSTGRES_PASSWORD}
+PUBLIC_URL=https://${API_HOST}
+```
+
+Define referenced values on the deployment `Bindings` tab or as global bindings. At deploy time, Citadel resolves only the referenced keys, injects them into the container environment, and redacts secret values from logs and activity output.
+
+For more detail, see [Variables and secrets](/guides/variables-and-secrets).
+
+## Configuration Files
+
+Under **Config → Configuration Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
+
+When adopting a container, finish adoption before adding files or loading a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
+
+To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Link variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
 
 ![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
 ![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
@@ -160,35 +191,6 @@ To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_
 Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
 
 Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.
-
-## Container Variables
-
-Use **Container Variables** to inject environment variables into the container. Choose **Import .env** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments) in one save.
-
-In **Review import**, keep `LOG_LEVEL` as a **Variable** and mark `DB_PASSWORD` as a **Secret**. Here `API_HOST` already exists. Leave it on **Skip** to keep using the inherited value.
-
-![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import.png)
-![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import-dark.png)
-
-Select **Stage 2 keys**, then save the Deployment to create the bindings.
-
-You can either expose a matching binding by name:
-
-```text
-APP_ENV
-POSTGRES_PASSWORD
-```
-
-Or map one runtime environment key to another Citadel binding:
-
-```text
-DATABASE_PASSWORD=${POSTGRES_PASSWORD}
-PUBLIC_URL=${APP_PUBLIC_URL}
-```
-
-Define referenced values on the deployment `Bindings` tab or as global bindings. At deploy time, Citadel resolves only the referenced keys, injects them into the container environment, and redacts secret values from logs and activity output.
-
-For more detail, see [Variables and secrets](/guides/variables-and-secrets).
 
 ## Auto Update
 
@@ -212,6 +214,10 @@ Use **Check for updates** on a deployed external image to query its registry
 immediately. This manual check records whether an image update is available but
 does not pull, redeploy, or alert. It remains available when periodic update
 behavior is disabled.
+
+Citadel compares the registry image with the digest recorded at deployment.
+Saving a port or environment change keeps that digest. If you change the
+registry, image name, or tag, deploy the new image before checking for updates.
 
 On the Deployments page, use **Updates available** to show only deployments
 with a detected image update. This filter works with search, tags, and the
@@ -282,6 +288,8 @@ Do not use labels reserved by Citadel.
 Use **Deploy** for the first apply of a created deployment.
 
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
+
+After you save a change that needs a new container, **Redeploy** pulses until you apply or revert the change. An available image update also highlights **Redeploy**.
 
 Runtime actions:
 

@@ -829,6 +829,7 @@ export const StackForm = ({
     edit: editFiles,
     clear: clearFiles,
     status: fileDraftStatus,
+    draftStorage,
     scopeChanged,
   } = useFileDraft(scopedDraftKey, fileScope, update.files);
   if (scopeChanged) {
@@ -1595,67 +1596,61 @@ export const StackForm = ({
                         />
                       ),
                     }),
-                    defineField<StackInput, 'spec.fileSetId'>({
-                      key: 'spec.fileSetId',
-                      ignoreFormDisabled: true,
-                      dirtyKey: 'files',
-                      label: 'Files',
-                      description: 'Private attachments are staged after the selected Git env files.',
-                      render: (_, set) => (
-                        <div className="space-y-3">
-                          {!isComposeImport && currentGitRepository && (
-                            <div className="flex flex-wrap items-center gap-2 text-sm">
-                              <span>Source files</span>
-                              {deployedCommit && (
-                                <GitRepositoryBrowseAction
-                                  resource={currentGitRepository}
-                                  branch={currentGitBranch}
-                                  commitSha={deployedCommit}
-                                  title={'Deployed · ' + shortSha(deployedCommit)}
-                                />
-                              )}
-                              {synchronizedCommit && (
-                                <GitRepositoryBrowseAction
-                                  resource={currentGitRepository}
-                                  branch={currentGitBranch}
-                                  commitSha={synchronizedCommit}
-                                  title={
-                                    (currentPinnedCommit
-                                      ? 'Pinned'
-                                      : deployedCommit
-                                        ? 'Latest'
-                                        : 'Synchronized source') +
-                                    ' · ' +
-                                    shortSha(synchronizedCommit)
-                                  }
-                                />
-                              )}
-                              {deployedCommit && synchronizedCommit && deployedCommit !== synchronizedCommit && (
-                                <GitRepositoryCompareAction
-                                  repositoryId={currentGitRepository.id}
-                                  repositoryName={currentGitRepository.name}
-                                  baseCommitSha={deployedCommit}
-                                  headCommitSha={synchronizedCommit}
-                                />
-                              )}
-                              {synchronizedCommit && (
-                                <code className="break-all text-xs text-muted-foreground">{synchronizedCommit}</code>
-                              )}
-                            </div>
-                          )}
-                          <StackFiles
-                            key={fileEpoch}
-                            git
-                            {...fileProps}
-                            change={changeFiles(set)}
-                            directory={
-                              (update.spec as any)?.workingDirectory ?? (original.spec as any)?.workingDirectory
-                            }
-                          />
-                        </div>
-                      ),
-                    }),
                   ],
+                }),
+                defineField<StackInput, 'spec.fileSetId'>({
+                  key: 'spec.fileSetId',
+                  ignoreFormDisabled: true,
+                  dirtyKey: 'files',
+                  label: 'Files',
+                  description: 'Private attachments are staged after the selected Git env files.',
+                  render: (_, set) => (
+                    <div className="space-y-3">
+                      {!isComposeImport && currentGitRepository && (
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <span>Source files</span>
+                          {deployedCommit && (
+                            <GitRepositoryBrowseAction
+                              resource={currentGitRepository}
+                              branch={currentGitBranch}
+                              commitSha={deployedCommit}
+                              title={'Deployed · ' + shortSha(deployedCommit)}
+                            />
+                          )}
+                          {synchronizedCommit && (
+                            <GitRepositoryBrowseAction
+                              resource={currentGitRepository}
+                              branch={currentGitBranch}
+                              commitSha={synchronizedCommit}
+                              title={
+                                (currentPinnedCommit ? 'Pinned' : deployedCommit ? 'Latest' : 'Synchronized source') +
+                                ' · ' +
+                                shortSha(synchronizedCommit)
+                              }
+                            />
+                          )}
+                          {deployedCommit && synchronizedCommit && deployedCommit !== synchronizedCommit && (
+                            <GitRepositoryCompareAction
+                              repositoryId={currentGitRepository.id}
+                              repositoryName={currentGitRepository.name}
+                              baseCommitSha={deployedCommit}
+                              headCommitSha={synchronizedCommit}
+                            />
+                          )}
+                          {synchronizedCommit && (
+                            <code className="break-all text-xs text-muted-foreground">{synchronizedCommit}</code>
+                          )}
+                        </div>
+                      )}
+                      <StackFiles
+                        key={fileEpoch}
+                        git
+                        {...fileProps}
+                        change={changeFiles(set)}
+                        directory={(update.spec as any)?.workingDirectory ?? (original.spec as any)?.workingDirectory}
+                      />
+                    </div>
+                  ),
                 }),
               ]
             : currentStackSource === StackSource.WebEditor
@@ -1744,33 +1739,6 @@ export const StackForm = ({
                     );
                   },
                 }),
-                defineField<StackInput, 'spec.updateBehavior'>({
-                  key: 'spec.updateBehavior',
-                  label: 'Auto Update',
-                  description:
-                    currentStackSource === StackSource.Git
-                      ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
-                      : 'Choose how to handle newer registry images for this stack.',
-                  render: (value, set) => {
-                    return (
-                      <div className="flex flex-col gap-2">
-                        <ItemSelector
-                          collection={licensedUpdateBehaviors}
-                          value={value}
-                          disabled={disabled || !!duplicateFrom}
-                          onChange={(updateBehavior: StackUpdateBehavior) => {
-                            set((prev) => ({
-                              spec: {
-                                ...prev.spec!,
-                                updateBehavior: updateBehavior,
-                              },
-                            }));
-                          }}
-                        />
-                      </div>
-                    );
-                  },
-                }),
                 defineGroupField<StackInput>({
                   id: 'build_image_bindings',
                   label: 'Build Images',
@@ -1802,6 +1770,33 @@ export const StackForm = ({
                       ),
                     }),
                   ],
+                }),
+                defineField<StackInput, 'spec.updateBehavior'>({
+                  key: 'spec.updateBehavior',
+                  label: 'Auto Update',
+                  description:
+                    currentStackSource === StackSource.Git
+                      ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
+                      : 'Choose how to handle newer registry images for this stack.',
+                  render: (value, set) => {
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <ItemSelector
+                          collection={licensedUpdateBehaviors}
+                          value={value}
+                          disabled={disabled || !!duplicateFrom}
+                          onChange={(updateBehavior: StackUpdateBehavior) => {
+                            set((prev) => ({
+                              spec: {
+                                ...prev.spec!,
+                                updateBehavior: updateBehavior,
+                              },
+                            }));
+                          }}
+                        />
+                      </div>
+                    );
+                  },
                 }),
               ]
             : []),
@@ -2347,7 +2342,7 @@ export const StackForm = ({
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
       )}
-      {conflict && (
+      {conflict && !isPending && (
         <AlertMessage type="warning" title="Stack changed">
           The Stack changed while you were editing. Copy your edits, then reset the form to load the latest version.
         </AlertMessage>
@@ -2423,6 +2418,7 @@ export const StackForm = ({
               : undefined
         }
         draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
+        draftStorage={draftStorage}
         draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />
       {copyReview.review}

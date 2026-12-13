@@ -873,15 +873,23 @@ volumes:
         )
         .await;
     let mut healthy = false;
+    let mut clean_checks = 0;
     while let Some(item) = stream.next().await {
         let item = item.unwrap();
         assert!(!format!("{item:?}").contains("service-only"));
+        if item.r#type == StackApplyEventType::PolicyFinding as i32 {
+            assert!(item.policy_rule_json.is_none());
+            assert!(item.policy_service.is_none());
+            assert!(item.message.is_none());
+            clean_checks += 1;
+        }
         if item.r#type == 4 {
             assert_eq!(item.exit_code, Some(0), "{item:?}");
             healthy |= item.stack_status.as_deref() == Some("Healthy");
         }
     }
     assert!(healthy);
+    assert_eq!(clean_checks, 1);
     let container = docker(&[
         "ps",
         "-q",
@@ -1032,6 +1040,7 @@ async fn check_failed_apply(
     expected: StackApplyEventType,
     finding_mode: Option<PolicyMode>,
 ) {
+    let swarm = request.orchestration_mode == StackOrchestrationMode::DockerSwarm as i32;
     let mut stream: BoxStream<'_, Result<StackApplyResponse, Status>> = wire
         .stream(
             Kind::StackApplyWithAdmissionStream,
@@ -1041,8 +1050,17 @@ async fn check_failed_apply(
         .await;
     let mut last = None;
     let mut findings = Vec::new();
+    let mut port_conflict = false;
     while let Some(frame) = stream.next().await {
         let frame = frame.unwrap();
+        if swarm {
+            assert!(!format!("{frame:?}").contains("39481"));
+            port_conflict |= frame.r#type == StackApplyEventType::SystemMessage as i32
+                && frame
+                    .message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("published port is already in use"));
+        }
         assert!(!format!("{frame:?}").contains("service-only"));
         assert!(frame.policy_service.is_none());
         if frame.r#type == StackApplyEventType::PolicyFinding as i32 {
@@ -1051,6 +1069,7 @@ async fn check_failed_apply(
         last = Some(frame);
     }
     let completion = last.unwrap();
+    assert!(!swarm || port_conflict);
     assert_eq!(completion.r#type, expected as i32, "{completion:?}");
     assert_eq!(completion.stack_status.as_deref(), Some("Failed"));
     assert_eq!(completion.exit_code, Some(1));

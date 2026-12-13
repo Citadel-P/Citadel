@@ -101,7 +101,7 @@ it('shares reference counts, sources and line navigation without offering manual
   expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
   expect(screen.getByText('3 references')).toBeVisible();
   expect(screen.getAllByText('.env')).toHaveLength(2);
-  expect(screen.queryByRole('button', { name: /Use Citadel|Unlink/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Link variable|Link secret|Link all|Unlink/ })).toBeNull();
   const host = within(screen.getByText('HOST').parentElement!);
   expect(host.getByText('Line 2')).toBeVisible();
   await user.click(host.getByRole('button', { name: 'Next reference line' }));
@@ -110,7 +110,8 @@ it('shares reference counts, sources and line navigation without offering manual
   expect(screen.getByText('Variable references')).toBeVisible();
   expect(screen.getByText('1 to review')).toBeVisible();
   expect(screen.getByText('Variable')).toHaveClass(categoryColors.emerald.chip);
-  expect(button('Use Citadel variable')).toBeEnabled();
+  expect(button('Link variable')).toBeEnabled();
+  expect(screen.queryByRole('button', { name: /Link all/ })).toBeNull();
 });
 
 it('shows service usage and interpolation help without flagging application placeholders', async () => {
@@ -251,6 +252,28 @@ it('requires an absolute container destination for managed files and allows edit
   expect(screen.getByLabelText('Container destination')).toHaveValue('/app/config.json');
 });
 
+it('flags a re-imported variable even on an inactive config file until the new source is confirmed', async () => {
+  const binding = { bindingId: 'original', name: 'SITE', kind: 'Variable', scope: 'Deployment' };
+  const replacement = { ...binding, bindingId: 'replacement' };
+  const lookup = [{ id: replacement.bindingId, name: binding.name, binding: replacement }];
+  function Managed() {
+    const [files, setFiles] = useState<ConfigFile[]>([
+      { path: 'first.json', target: '/etc/first.json', content: '{}' },
+      { ...config, target: '/etc/app.json', content: '{"site":"${SITE}"}', bindings: [binding] },
+    ]);
+    return <ManagedFiles files={files} lookup={lookup} disabled={false} onChange={setFiles} />;
+  }
+  const { user } = renderCitadel(<Managed />);
+  expect(within(button('app.json')).getByLabelText('Review variable references')).toBeVisible();
+  await user.click(button('app.json'));
+  expect(screen.getByText(/A linked variable is missing or changed/)).toBeVisible();
+  await user.click(button('Confirm source'));
+  expect(screen.queryByLabelText('Review variable references')).toBeNull();
+  expect(screen.queryByText(/A linked variable is missing or changed/)).toBeNull();
+  expect(screen.getByText('Linked to Citadel')).toBeVisible();
+  expect(screen.getByLabelText('json')).toHaveValue('{"site":"${SITE}"}');
+});
+
 it('requires explicit linking, reviews new secret destinations and blocks project use', async () => {
   const lookup = [
     {
@@ -274,7 +297,7 @@ it('requires explicit linking, reviews new secret destinations and blocks projec
   expect(screen.getByText('1 to review')).toBeVisible();
   expect(screen.getByText('Secret')).not.toBeVisible();
   await user.click(screen.getByText('Variable references'));
-  await user.click(button('Use Citadel secret'));
+  await user.click(button('Link secret'));
   expect(field).toHaveValue('PASSWORD=${TOKEN}');
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN' } });
   fireEvent.change(field, { target: { value: 'PASSWORD=${TOKEN}' } });
@@ -301,9 +324,9 @@ it('records source-only edits and leaves placeholders unchanged through bulk rev
   const { user } = renderCitadel(<WebEditor saved={saved} lookup={lookup} />);
   await user.click(button('app.json'));
   expect(screen.getAllByText('Global')).toHaveLength(2);
-  expect(screen.getAllByRole('button', { name: 'Use Citadel variable' })).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: 'Link variable' })).toHaveLength(2);
   expect(within(button('app.json')).queryByTitle('Unsaved changes')).toBeNull();
-  await user.click(button('Use all Citadel matches (2)'));
+  await user.click(button('Link all (2)'));
   expect(screen.getByLabelText('json')).toHaveValue(saved[0].content);
   expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
   expect(screen.queryByText('View diff')).not.toBeInTheDocument();
@@ -314,6 +337,31 @@ it('records source-only edits and leaves placeholders unchanged through bulk rev
   expect(screen.getByText('Not linked')).toBeVisible();
   expect(button('Unlink')).toBeVisible();
   expect(screen.getByText('1 to review')).toBeVisible();
+});
+
+it('links only eligible names and leaves changed sources for individual confirmation', async () => {
+  const lookup = ['HOST', 'PORT', 'MODE', 'TOKEN', 'REGION'].map((name) => ({
+    id: name,
+    name,
+    binding: { name, kind: name === 'TOKEN' ? 'Secret' : 'Variable', scope: 'Stack', bindingId: name },
+  }));
+  const saved = [
+    {
+      ...config,
+      content: '${HOST}:${PORT} ${HOST} ${MODE} ${TOKEN} ${UNKNOWN} ${REGION}',
+      bindings: [{ ...lookup[2].binding, bindingId: 'old-mode' }, lookup[4].binding],
+    },
+  ];
+  const { user } = renderCitadel(<WebEditor saved={saved} lookup={lookup} />);
+  await user.click(button('app.json'));
+  await user.click(button('Link all (2)'));
+  expect(screen.queryByRole('button', { name: /Link all/ })).toBeNull();
+  expect(button('Confirm source')).toBeVisible();
+  expect(screen.getByText('Review source')).toBeVisible();
+  expect(screen.getByText(/Secret links require/)).toBeVisible();
+  expect(screen.getByText('Not linked')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'Unlink' })).toHaveLength(4);
+  expect(screen.getByLabelText('json')).toHaveValue(saved[0].content);
 });
 
 it.each(['Environment', 'Config'])('keeps the approved %s source through undo, save and reopen', async (kind) => {

@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use std::path::Path;
 use std::time::Duration;
 
 use citadel_adapters::connectors::routing::deployments::DeploymentRuntimeRouter;
@@ -18,9 +17,18 @@ use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[tokio::test]
-#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL and a Docker Unix socket"]
-async fn local_apply_creates_observes_and_deletes_a_real_container() {
+#[path = "fixtures/container_exec.rs"]
+mod container_exec;
+
+struct Fixture {
+    pool: sqlx::PgPool,
+    docker: DockerClient,
+    runtime: DeploymentRuntimeRouter,
+    platform_id: Uuid,
+    command: RuntimeDeploymentCommand,
+}
+
+async fn fixture() -> Fixture {
     let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
         .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");
     let image = std::env::var("CITADEL_RUNTIME_IMAGE")
@@ -46,10 +54,14 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     .await
     .unwrap();
 
-    let docker =
-        DockerClient::new(Path::new("/var/run/docker.sock"), Duration::from_secs(10)).unwrap();
+    let docker = DockerClient::new(
+        std::env::var("CITADEL_RUNTIME_DOCKER_SOCKET")
+            .unwrap_or_else(|_| "/var/run/docker.sock".into()),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
-    let cancellation = CancellationToken::new();
+
     let mut command = RuntimeDeploymentCommand {
         no_new_privileges: false,
         private_cgroup_namespace: false,
@@ -101,6 +113,27 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
         .await
         .unwrap();
     command.deployment_id = deployment.id;
+    Fixture {
+        pool,
+        docker,
+        runtime,
+        platform_id,
+        command,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL and a Docker Unix socket"]
+async fn local_apply_creates_observes_and_deletes_a_real_container() {
+    let Fixture {
+        pool,
+        docker,
+        runtime,
+        platform_id,
+        mut command,
+    } = fixture().await;
+    let deployment_id = command.deployment_id;
+    let cancellation = CancellationToken::new();
     check_inherited_no_new_privileges(&pool, platform_id, &command, &cancellation).await;
 
     let evaluate = citadel_platforms::security::WorkloadPolicy {
@@ -129,9 +162,38 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     assert!(messages.is_empty(), "{messages:?}");
     assert!(command.private_cgroup_namespace && command.no_new_privileges);
 
+    let holder = docker
+        .create_container(
+            &format!("port-holder-{deployment_id}"),
+            &serde_json::json!({
+                "Image": command.image_id,
+                "Cmd": ["sleep", "60"],
+                "ExposedPorts": {"80/tcp": {}},
+                "HostConfig": {"PortBindings": {"80/tcp": [{"HostPort": "0"}]}}
+            }),
+        )
+        .await
+        .unwrap();
+    docker.start_container(&holder).await.unwrap();
+    let owner = docker.inspect_container_document(&holder).await.unwrap();
+    let port = owner["NetworkSettings"]["Ports"]["80/tcp"][0]["HostPort"]
+        .as_str()
+        .unwrap();
+    let mut blocked = command.clone();
+    blocked.spec.ports = Some(vec![format!("{port}:80")]);
+    let rejected = runtime
+        .apply_container(platform_id, &blocked, &cancellation)
+        .await;
+    let rejected = rejected.unwrap();
+    runtime
+        .delete_container(platform_id, &rejected.docker_container_id, &cancellation)
+        .await
+        .unwrap();
+    command.spec.ports = Some(vec!["0:80".into(), "53/udp".into()]);
     let applied = runtime
         .apply_container(platform_id, &command, &cancellation)
         .await;
+    docker.delete_container(&holder, false, true).await.unwrap();
     let container_id = match &applied {
         Ok(result) => Some(result.docker_container_id.clone()),
         Err(_) => docker
@@ -183,19 +245,18 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
                     != Some(&offline_command.deployment_id.to_string())
             })
     );
-    sqlx::query("DELETE FROM deployments WHERE id=$1")
-        .bind(command.deployment_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM platforms WHERE id=$1")
-        .bind(platform_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    pool.close().await;
+    dispose(pool, platform_id, deployment_id).await;
 
+    assert_eq!(rejected.state, RuntimeContainerState::Created);
+    assert!(
+        rejected
+            .start_error
+            .as_deref()
+            .is_some_and(|s| s.contains("already in use")),
+        "{rejected:?}"
+    );
     let applied = applied.unwrap();
+    assert_ne!(applied.docker_container_id, rejected.docker_container_id);
     assert_eq!(applied.state, RuntimeContainerState::Running);
     let document = inspected
         .expect("created container")
@@ -298,4 +359,188 @@ async fn check_inherited_no_new_privileges(
         ),
         "{rejected:?}"
     );
+}
+
+async fn dispose(pool: sqlx::PgPool, platform_id: Uuid, deployment_id: Uuid) {
+    sqlx::query("DELETE FROM deployments WHERE id=$1")
+        .bind(deployment_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(platform_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Engine API 1.45+"]
+async fn local_replacement_rotates_and_removes_files_and_fences_old_observations() {
+    use citadel_primitives::config_file::ConfigFile;
+    let Fixture {
+        pool,
+        docker,
+        runtime,
+        platform_id,
+        mut command,
+    } = fixture().await;
+    let id = command.deployment_id;
+    let cancel = CancellationToken::new();
+    let actor = container_exec::volume_user(&pool, platform_id).await;
+    let mut volumes = Vec::new();
+    let mut last_id = None;
+    for version in 1..=3 {
+        command.spec.labels = Some(
+            [(
+                citadel_deployments::APPLY_VERSION_LABEL.to_owned(),
+                version.to_string(),
+            )]
+            .into(),
+        );
+        command.spec.config_files = (version < 3).then(|| {
+            vec![ConfigFile {
+                path: "app.conf".into(),
+                target: "/etc/citadel-test.conf".into(),
+                revision: Some(Uuid::now_v7()),
+                content: Some(format!("revision-{version}")),
+                bindings: None,
+            }]
+        });
+        command.environment_variables = if version < 3 {
+            vec![format!("APP_REVISION={version}")]
+        } else {
+            Vec::new()
+        };
+        runtime
+            .admit_container(platform_id, actor, &mut command, &cancel)
+            .await
+            .unwrap();
+        if let Some(files) = &command.spec.config_files {
+            volumes.push(files[0].volume(id).unwrap());
+        }
+        let applied = runtime
+            .apply_container(platform_id, &command, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(applied.state, RuntimeContainerState::Running, "{applied:?}");
+        let current = applied.docker_container_id;
+        assert_ne!(last_id.as_ref(), Some(&current));
+        assert!(
+            runtime
+                .observe_deployment(platform_id, id, version - 1, &cancel)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let observed = runtime
+            .observe_deployment(platform_id, id, version, &cancel)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(observed.docker_container_id, current);
+        let check = if version < 3 {
+            format!(
+                r#"test "$APP_REVISION" = {version} && grep -qx revision-{version} /etc/citadel-test.conf"#
+            )
+        } else {
+            r#"test -z "${APP_REVISION+x}" && test ! -e /etc/citadel-test.conf"#.into()
+        };
+        container_exec::check(&docker, &current, &check).await;
+        if version == 1 {
+            docker
+                .delete_container(&current, false, true)
+                .await
+                .unwrap();
+        } else {
+            runtime
+                .delete_container(platform_id, &current, &cancel)
+                .await
+                .unwrap();
+        }
+        assert!(
+            runtime
+                .observe_deployment(platform_id, id, version, &cancel)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        last_id = Some(current);
+    }
+    for volume in volumes {
+        docker.delete_volume(&volume, false).await.unwrap();
+    }
+    dispose(pool, platform_id, id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Unix socket"]
+async fn local_retry_after_missing_image_leaves_an_unrelated_name_owner_intact() {
+    let Fixture {
+        pool,
+        docker,
+        runtime,
+        platform_id,
+        command,
+    } = fixture().await;
+    let cancel = CancellationToken::new();
+    let mut missing = command.clone();
+    missing.image_id = format!("fixture-missing-{}:latest", command.deployment_id);
+    let error = runtime
+        .apply_container(platform_id, &missing, &cancel)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("image"), "{error}");
+
+    let unrelated = docker
+        .create_container(
+            &command.name,
+            &serde_json::json!({
+                "Image": command.image_id,
+                "Cmd": ["sleep", "180"]
+            }),
+        )
+        .await
+        .unwrap();
+    docker.start_container(&unrelated).await.unwrap();
+    let error = runtime
+        .apply_container(platform_id, &command, &cancel)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("already uses this name"),
+        "{error}"
+    );
+    let owner = docker.inspect_container_document(&unrelated).await.unwrap();
+    assert_eq!(owner["Name"], format!("/{}", command.name));
+    assert_eq!(owner["State"]["Running"], true);
+    assert!(
+        owner["Config"]["Labels"]
+            .get("com.citadel.deployment-id")
+            .is_none()
+    );
+    docker
+        .delete_container(&unrelated, false, true)
+        .await
+        .unwrap();
+
+    let result = runtime
+        .apply_container(platform_id, &command, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(result.state, RuntimeContainerState::Running);
+    let own = docker
+        .inspect_container_document(&result.docker_container_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        own["Config"]["Labels"]["com.citadel.deployment-id"],
+        command.deployment_id.to_string()
+    );
+    runtime
+        .delete_container(platform_id, &result.docker_container_id, &cancel)
+        .await
+        .unwrap();
+    dispose(pool, platform_id, command.deployment_id).await;
 }

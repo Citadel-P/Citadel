@@ -68,10 +68,12 @@ enum ContainerRestartPolicy {
 message ApplyDeploymentResponse {
     string container_id = 1;
     DeployedContainerState deployed_container_state = 2;
+    optional string start_error = 3;
 }
 
 enum DeployedContainerState {
      Running = 0;
     Exited = 1;
     Timeout = 2;
+    Created = 3;
 }

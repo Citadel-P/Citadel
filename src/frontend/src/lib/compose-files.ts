@@ -52,6 +52,7 @@ export type ComposeVariable = {
   key: string;
   lines: number[];
   binding?: FileBinding;
+  hint?: string;
   source: string;
   status: 'resolved' | 'missing' | 'default' | 'deferred' | 'conditional';
 };
@@ -64,6 +65,13 @@ export function composeVariables(
 ) {
   const known = new Map<string, FileBinding | undefined>(bindings.map((name) => [name.toLowerCase(), undefined]));
   for (const { name, binding } of lookup) if (binding) known.set(name.toLowerCase(), binding);
+  // Match Core's collect_variables. A braced expression anywhere in the
+  // document supplies that exact environment name to bare references too.
+  const requested = new Set<string>();
+  for (const match of text.matchAll(/(?<!\$)\$\{([^}]*)\}/g)) {
+    const name = match[1].split(/[:?+-]/, 1)[0];
+    if (/^[A-Za-z_]\w*$/.test(name)) requested.add(name);
+  }
   const selected = files
     .filter((f) => f.project)
     .reverse()
@@ -101,8 +109,11 @@ export function composeVariables(
       const lines = previous?.lines ?? [];
       lines.push(index + 1);
       const name = key.toLowerCase();
-      const binding = known.get(name);
-      const file = known.has(name) ? undefined : selected.find((f) => !f.names || f.names.has(key));
+      const bound = requested.has(key) && known.has(name);
+      const binding = bound ? known.get(name) : undefined;
+      const file = bound ? undefined : selected.find((f) => !f.names || f.names.has(key));
+      const expression = '${' + key + '}';
+      const hint = !bound && known.has(name) ? `Use ${expression} for the Citadel binding.` : undefined;
       // Highlight each occurrence independently. A default and a direct reference
       // to the same name can appear on the same line.
       if ((binding || file?.names) && (!operator || operator.endsWith('?'))) {
@@ -115,15 +126,15 @@ export function composeVariables(
         });
       }
       if (previous?.status === 'resolved' || previous?.status === 'deferred') continue;
-      if (known.has(name)) {
+      if (bound) {
         variables.set(key, { key, lines, source: 'Bindings', status: 'resolved', binding });
       } else if (file?.names) {
-        variables.set(key, { key, lines, source: file.path, status: 'resolved' });
+        variables.set(key, { key, lines, source: file.path, status: 'resolved', hint });
       } else if (file) {
-        variables.set(key, { key, lines, source: 'Checked on deploy', status: 'deferred' });
+        variables.set(key, { key, lines, source: 'Checked on deploy', status: 'deferred', hint });
       } else if (!operator || operator.endsWith('?')) {
-        variables.set(key, { key, lines, source: 'Missing', status: 'missing' });
-        warn(`${key} is missing. Add a binding or define it in a Compose environment file.`);
+        variables.set(key, { key, lines, source: 'Missing', status: 'missing', hint });
+        warn(`${key} is missing. Define it in a Compose environment file or use ${expression} with a Citadel binding.`);
       } else if (previous?.status !== 'missing') {
         if (operator.endsWith('-'))
           variables.set(key, { key, lines, source: 'Using Compose default', status: 'default' });

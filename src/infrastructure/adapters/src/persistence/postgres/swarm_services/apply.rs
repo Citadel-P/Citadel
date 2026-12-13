@@ -247,9 +247,18 @@ impl PostgresSwarmServiceRepository {
         actor_id: ActorId,
         claim: &'a ServiceOperationClaim,
         message: &'a str,
-        outcome_unknown: bool,
+        failure: ServiceOperationFailure<'a>,
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
         Box::pin(async move {
+            let outcome_unknown = matches!(failure, ServiceOperationFailure::OutcomeUnknown);
+            let accepted = match failure {
+                ServiceOperationFailure::Rollout(result)
+                    if result.accepted && !result.docker_service_id.is_empty() =>
+                {
+                    Some(result)
+                }
+                _ => None,
+            };
             let state = if outcome_unknown {
                 citadel_swarm_services::SwarmServiceOperationState::OutcomeUnknown
             } else {
@@ -264,8 +273,16 @@ impl PostgresSwarmServiceRepository {
             let row = sqlx::query("SELECT name,platformid,operationkind,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
-            let changed=sqlx::query("UPDATE swarmservices SET operationstate=$3,completedat=$4,resultcode=$5,resultmessage=$6,health=CASE WHEN $7 THEN health ELSE 'Failed' END,synchronizationstate=$8,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$4 WHERE id=$1 AND operationid=$2 AND operationstate IN ('Prepared','PendingAcceptance','Accepted')")
+            let changed = sqlx::query("UPDATE swarmservices SET operationstate=$3,completedat=$4,resultcode=$5,resultmessage=$6,
+                health=CASE WHEN $7 THEN health ELSE 'Failed' END,synchronizationstate=$8,controlstate='Idle',
+                controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$4,
+                dockerserviceid=COALESCE(dockerserviceid,$9),dockerversionindex=GREATEST(dockerversionindex,$10),
+                observeddockerversion=GREATEST(observeddockerversion,$10)
+                WHERE id=$1 AND operationid=$2 AND operationstate IN ('Prepared','PendingAcceptance','Accepted')
+                AND ($9 IS NULL OR dockerserviceid IS NULL OR dockerserviceid=$9)")
                 .bind(claim.id).bind(claim.operation_id).bind(state.as_str()).bind(Utc::now()).bind(if outcome_unknown{"OutcomeUnknown"}else{"RolloutFailed"}).bind(message).bind(outcome_unknown).bind(sync.as_str())
+                .bind(accepted.map(|result| &result.docker_service_id))
+                .bind(accepted.map(|result| result.version_index))
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(SwarmServiceError::Conflict(

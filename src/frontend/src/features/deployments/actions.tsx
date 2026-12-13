@@ -17,11 +17,11 @@ export const isProcessing = (resource: DeploymentView) => resource.controlState 
 export const deployAction: ToggleAction<DeploymentView, any> = {
   key: 'deployToggle',
   type: 'toggle',
-  predicate: (r: DeploymentView) => r.status !== DeploymentStatus.Created,
+  predicate: (r: DeploymentView) => r.status !== DeploymentStatus.Created || !!r.dockerContainerId,
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    emphasized: true,
+    pendingHint: () => 'Deploy to apply the saved configuration.',
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -49,6 +49,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
       const multiSelect = Array.isArray(resources) && resources.length > 1;
 
       return {
+        isPending: selected?.status === DeploymentStatus.Applying,
         canExecute:
           !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
         run: () => openSheet({ kind: 'deploy', payload: { id: selected.id, name: selected.name, recreate: true } }),

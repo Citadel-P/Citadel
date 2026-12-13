@@ -36,6 +36,7 @@ export const ActionButton = forwardRef<
     onBlur?: React.FocusEventHandler<HTMLButtonElement>;
     loading?: boolean;
     disabledReason?: string;
+    hint?: string;
   }
 >(
   (
@@ -47,6 +48,7 @@ export const ActionButton = forwardRef<
       iconPosition = 'right',
       disabled,
       disabledReason,
+      hint,
       className,
       loading,
       onClick,
@@ -67,6 +69,7 @@ export const ActionButton = forwardRef<
         )}
         onClick={onClick}
         onBlur={onBlur}
+        aria-busy={loading || undefined}
         disabled={disabled || loading}
         ref={ref}>
         {iconPosition === 'left' && renderIcon}
@@ -75,6 +78,14 @@ export const ActionButton = forwardRef<
       </Button>
     );
 
+    if (!disabled && hint) {
+      return (
+        <Tooltip>
+          <TooltipTrigger asChild>{button}</TooltipTrigger>
+          <TooltipContent>{hint}</TooltipContent>
+        </Tooltip>
+      );
+    }
     if (!disabled || !disabledReason) return button;
 
     return (
@@ -142,6 +153,8 @@ export const ActionWithDialog = ({
   onClick,
   additional,
   targetClassName,
+  pendingHint,
+  loading,
   variant,
   open: controlledOpen,
   onOpenChange,
@@ -158,6 +171,8 @@ export const ActionWithDialog = ({
   onClick?: () => void | Promise<unknown>;
   additional?: ReactNode;
   targetClassName?: string;
+  pendingHint?: string;
+  loading?: boolean;
   variant?: ButtonVariant;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -200,14 +215,18 @@ export const ActionWithDialog = ({
       {renderTrigger && (
         <DialogTrigger asChild>
           <ActionButton
-            className={targetClassName}
+            hint={pendingHint}
+            className={cn(
+              targetClassName,
+              pendingHint && !disabled && !loading && !isLoading && 'motion-safe:animate-pending-action',
+            )}
             title={title}
             icon={icon}
             iconPosition={iconPosition}
             disabled={disabled}
             disabledReason={disabledReason}
             onClick={() => setOpen(true)}
-            loading={isLoading}
+            loading={isLoading || loading}
             variant={triggerVariant(variant)}
           />
         </DialogTrigger>

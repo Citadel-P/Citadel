@@ -7,10 +7,21 @@ pub(super) fn map_stack(
     let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
     let level: i32 = row.try_get("permission_level").map_err(storage)?;
     let specific: i32 = row.try_get("permission_specific").map_err(storage)?;
+    let id = row.try_get("id").map_err(storage)?;
+    let name: String = row.try_get("name").map_err(storage)?;
+    let desired: Option<String> = row.try_get("desired_project").map_err(storage)?;
+    let applied: Option<String> = row.try_get("applied_project").map_err(storage)?;
+    let project_changed = applied.is_some_and(|project| {
+        project != desired.unwrap_or_else(|| normalize_project_name(&name, id))
+    });
+    let files_pending: bool = row.try_get("files_pending").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
-            files_pending: row.try_get("files_pending").map_err(storage)?,
+            files_pending,
+            has_pending_desired_changes: files_pending
+                || project_changed
+                || row.try_get("spec_pending").map_err(storage)?,
             catalog_git: row
                 .try_get::<Option<Value>, _>("catalog_git")
                 .map_err(storage)?
@@ -41,8 +52,8 @@ pub(super) fn map_stack(
                 row.try_get::<&str, _>("controlstate").map_err(storage)? == "Processing",
                 Utc::now().timestamp_millis(),
             ),
-            id: row.try_get("id").map_err(storage)?,
-            name: row.try_get("name").map_err(storage)?,
+            id,
+            name,
             description: row.try_get("description").map_err(storage)?,
             stack_source: parse_stack_source(row.try_get("stacksource").map_err(storage)?)?,
             stack_update_state: StackUpdateState::from_storage_value(

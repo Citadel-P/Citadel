@@ -97,6 +97,7 @@ pub struct StackView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<crate::api::resources::schema_models::stacks::StackCatalogGitSchema>)]
     pub catalog_git: Option<citadel_stacks::StackCatalogGit>,
+    pub has_pending_desired_changes: bool,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,6 +156,7 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
         let value = value.resource;
         Ok(Self {
             catalog_git: value.catalog_git,
+            has_pending_desired_changes: value.has_pending_desired_changes,
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,

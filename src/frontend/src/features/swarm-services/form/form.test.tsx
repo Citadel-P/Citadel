@@ -2,6 +2,8 @@ import { createManagedSwarmService } from '@/test/factories/resources';
 import {
   ManagedSwarmServiceView,
   PlatformType,
+  PortPublishMode,
+  SchedulingMode,
   SwarmServiceResources,
   SwarmNetworkView,
   SwarmServiceSpec,
@@ -10,7 +12,7 @@ import {
   WebhookProvider,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import {
   getServiceNetworkOptions,
@@ -20,14 +22,14 @@ import {
   SwarmServiceForm,
 } from './form';
 
+const mutate = vi.hoisted(() => vi.fn());
 const platformId = '00000000-0000-0000-0000-000000000200';
 
 vi.mock('@/lib/hooks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/hooks')>();
   return {
     ...actual,
-    useMutate: () => ({ mutateAsync: vi.fn() }),
-    useSaveResource: () => ({ save: vi.fn(), isPending: false }),
+    useMutate: () => ({ mutateAsync: mutate }),
     useRead: (resource: string) => {
       if (resource === 'listPlatforms') {
         return {
@@ -145,14 +147,16 @@ vi.mock('@/features/tags/components', () => ({
 vi.mock('@/lib/monaco', () => ({
   MonacoToArrayEditor: ({
     helperText,
+    completionMode,
     validateItem,
   }: {
     helperText?: string;
+    completionMode?: string;
     validateItem?: (value: string) => string | null;
   }) => (
     <div>
       <textarea aria-label={helperText ?? 'Editor'} />
-      {helperText === '# LOG_LEVEL=${LOG_LEVEL}' && (
+      {completionMode === 'environment' && (
         <span data-testid="environment-diagnostic">{validateItem?.('LOG_LEVEL=${LOG_LEVELs}')}</span>
       )}
     </div>
@@ -236,7 +240,6 @@ describe('SwarmServiceForm', () => {
     expect(screen.getAllByText('Image').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Networks').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Storage').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Configuration').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Advanced').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Resources and Placement').length).toBeGreaterThan(0);
     const resourceProfile = screen.getByRole('combobox', { name: 'Resources' });
@@ -250,13 +253,24 @@ describe('SwarmServiceForm', () => {
     const webhookHeading = within(form).getByRole('heading', { name: 'Webhook' });
     expect(advancedHeading.compareDocumentPosition(webhookHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const navigation = screen.getByRole('navigation', { name: 'Form sections' });
-    expect(within(navigation).getAllByRole('link')).toHaveLength(13);
-    expect(within(navigation).getByRole('link', { name: 'Files' })).toBeVisible();
+    const sections = within(navigation)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    expect(sections.slice(0, 8)).toEqual([
+      'Details',
+      'Platform and Scheduling',
+      'Image',
+      'Networks',
+      'Storage',
+      'Environment',
+      'Configuration Files',
+      'Auto Update',
+    ]);
+    expect(sections.at(-1)).toBe('Labels');
     expect(within(navigation).queryByRole('link', { name: 'Mounts' })).not.toBeInTheDocument();
-    expect(within(navigation).queryByRole('link', { name: 'Auto Update' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Placement Constraints' })).not.toBeInTheDocument();
     expect(screen.getByTestId('environment-diagnostic')).toHaveTextContent(
-      'LOG_LEVELs is not defined in Service or global variables.',
+      'LOG_LEVELs is missing from Service and global Bindings.',
     );
   }, 10_000);
 
@@ -284,6 +298,64 @@ describe('SwarmServiceForm', () => {
     await user.click(button('File actions'));
     await user.click(screen.getByRole('menuitem', { name: 'Remove file' }));
     expect(button('Preview Changes')).toBeDisabled();
+  });
+
+  it('saves a loaded environment with missing references without requesting binding creation', async () => {
+    const resource = createManagedSwarmService({ id: 'service-id', platformId, rowVersion: 1 });
+    resource.spec = { ...resource.spec, schedulingMode: SchedulingMode.Replicated, replicas: 1 };
+    const { user } = renderCitadel(
+      <Routes>
+        <Route path="/services/edit/:id" element={<SwarmServiceForm mode="edit" resource={resource} />} />
+      </Routes>,
+      { route: '/services/edit/service-id' },
+    );
+    const lines = ['# example', 'APP_NAME=Citadel', '', 'TOKEN=${UNKNOWN}', ''];
+    const file = new File([lines.join('\n')], '.env');
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new TextEncoder().encode(lines.join('\n')).buffer,
+    });
+    await user.upload(screen.getByLabelText('Upload environment file'), file);
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(mutate).toHaveBeenCalledOnce();
+    const { spec } = mutate.mock.calls[0][0].data;
+    expect(spec.environment).toEqual(lines);
+    expect(spec).not.toHaveProperty('environmentImport');
+  });
+
+  it('keeps a published port edit through a live save and flags subsequent conflicts', async () => {
+    const resource = createManagedSwarmService({ id: 'service-id', platformId });
+    const view = (rowVersion: number, publishedPort: number) => {
+      const ports = [{ targetPort: 80, publishedPort, protocol: 'tcp', publishMode: PortPublishMode.Ingress }];
+      const spec = { ...resource.spec, schedulingMode: SchedulingMode.Replicated, replicas: 1, ports };
+      return (
+        <Routes>
+          <Route
+            path="/services/edit/:id"
+            element={<SwarmServiceForm mode="edit" resource={{ ...resource, spec, rowVersion }} />}
+          />
+        </Routes>
+      );
+    };
+    const { user, rerender } = renderCitadel(view(1, 8085), { route: '/services/edit/service-id' });
+    let finish!: () => void;
+    mutate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const port = () => screen.getByLabelText('Published port 1');
+    fireEvent.change(port(), { target: { value: '8086' } });
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(mutate).toHaveBeenCalledOnce();
+    rerender(view(2, 8086));
+    expect(screen.queryByText('Configuration changed')).not.toBeInTheDocument();
+    await act(async () => finish());
+    fireEvent.change(port(), { target: { value: '8087' } });
+    rerender(view(3, 8088));
+    expect(screen.getByText('Configuration changed')).toBeVisible();
+    expect(port()).toHaveValue(8087);
+    expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
   });
 
   it('hydrates an external registry and image reference when editing', () => {

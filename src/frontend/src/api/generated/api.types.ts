@@ -3661,6 +3661,7 @@ export interface DeploymentView {
   description?: string | null;
   dockerContainerId?: string | null;
   dockerImageId?: string | null;
+  hasPendingDesiredChanges: boolean;
   /** @format uuid */
   id: string;
   /** @format uuid */
@@ -8735,6 +8736,7 @@ export interface StackView {
   driftPolicy: StackDriftPolicy;
   /** Copied storage fixes this Stack to its destination Platform. */
   hasCopiedStorage: boolean;
+  hasPendingDesiredChanges: boolean;
   /** @format uuid */
   id: string;
   latestActivityView: LatestActivityView | null;

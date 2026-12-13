@@ -28,6 +28,7 @@ export interface CommandAction<R, K extends KnownResourceName> {
   confirmationDescription?: ReactNode;
   destructive?: boolean;
   emphasized?: boolean | ((resource: R) => boolean);
+  pendingHint?: (resource: R) => string | undefined;
   invalidate?: KnownResourceName;
   variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
   useVariables?: (resources: R[] | R) => UseMutateVariables<K>;
@@ -72,6 +73,7 @@ type ToggleConfig<R, K extends KnownResourceName> = {
   invalidate?: KnownResourceName;
   destructive?: boolean;
   emphasized?: CommandAction<R, K>['emphasized'];
+  pendingHint?: CommandAction<R, K>['pendingHint'];
   resourceType?: ResourceType;
   requiredCapabilities?: CapabilityKey[];
 };
@@ -195,12 +197,16 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
 
   const Info: ButtonActionComponent<R> = ({ resource }) => {
     const { run, isPending, canExecute, disabledReason } = useExecutor(resource);
-    const emphasized = typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized;
+    const pendingHint = act.pendingHint?.(resource);
+    const emphasized =
+      !!pendingHint || (typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized);
     const variant = act.variant || (act.destructive ? 'destructive' : emphasized && canExecute ? 'default' : 'outline');
     if (act.confirm || act.destructive) {
       return (
         <ActionWithDialog
           name={resource.name}
+          pendingHint={pendingHint}
+          loading={isPending}
           title={title}
           iconPosition="left"
           icon={<act.icon className="h-4 w-4" />}

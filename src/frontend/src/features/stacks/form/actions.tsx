@@ -7,7 +7,17 @@ import { deployAction, pauseAction, startAction, stopAction, syncAction, useVari
 import { hasStackUpdateAvailable } from '../update-status';
 
 const { info: actions } = createActionsBuilder<StackView>()
-  .addAction({ ...deployAction, secondary: { ...deployAction.secondary, emphasized: hasStackUpdateAvailable } })
+  .addAction({
+    ...deployAction,
+    secondary: {
+      ...deployAction.secondary,
+      emphasized: hasStackUpdateAvailable,
+      pendingHint: (resource) =>
+        resource.hasPendingDesiredChanges
+          ? 'Configuration has changed since the last deployment. Redeploy to apply changes.'
+          : undefined,
+    },
+  })
   .addAction(syncAction)
   .addAction(startAction)
   .addAction(stopAction)

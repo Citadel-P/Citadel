@@ -230,9 +230,9 @@ impl SwarmServiceRepository for PostgresSwarmServiceRepository {
         actor_id: ActorId,
         claim: &'a ServiceOperationClaim,
         message: &'a str,
-        outcome_unknown: bool,
+        failure: ServiceOperationFailure<'a>,
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
-        self.fail_operation_impl(actor_id, claim, message, outcome_unknown)
+        self.fail_operation_impl(actor_id, claim, message, failure)
     }
 
     fn active_operation_claims(

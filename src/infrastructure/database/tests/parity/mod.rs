@@ -15,6 +15,7 @@ mod job_history_indexes;
 mod memory_breakdown;
 mod query_indexes;
 mod statistics_storage;
+mod workload_apply_baselines;
 
 // Dedicated child databases keep these destructive migration probes independent
 // of each other and of the existing checksum-tampering test.

@@ -82,7 +82,7 @@ fn preserving_provenance_only_applies_to_same_build_project() {
         applied_build_run_id: None,
         applied_at: None,
     }
-    .preserving_build_provenance_from(&current);
+    .preserving_provenance_from(&current);
     assert!(matches!(
         next,
         DeploymentImageInfo::Build {
@@ -106,6 +106,39 @@ fn build_spec(project: Uuid, redeploy_on_build: bool) -> DeploymentSpec {
             applied_at: None,
         },
         ..spec()
+    }
+}
+
+#[test]
+fn external_image_updates_only_keep_the_stored_digest_for_the_same_registry_and_tag() {
+    let current = DeploymentSpec {
+        image: DeploymentImageInfo::External {
+            registry_id: Uuid::from_u128(0x100),
+            image_tag: "nginx:alpine".into(),
+            resolved_digest: Some("nginx@sha256:applied".into()),
+        },
+        ports: Some(vec!["8086:8080/tcp".into()]),
+        ..spec()
+    };
+    let update = |patch| merge_spec(&current, patch).unwrap().for_update(&current);
+    let edited = update(json!({"ports":["8087:8080/tcp"]}));
+    assert_eq!(edited.image, current.image);
+    assert_eq!(edited.ports.unwrap(), ["8087:8080/tcp"]);
+    for digest in [json!(null), json!("sha256:client")] {
+        let edited = update(json!({"image":{"resolvedDigest":digest}}));
+        assert_eq!(edited.image, current.image);
+    }
+    for patch in [
+        json!({"image":{"imageTag":"nginx:latest"}}),
+        json!({"image":{"registryId":Uuid::from_u128(0x200)}}),
+    ] {
+        assert!(matches!(
+            update(patch).image,
+            DeploymentImageInfo::External {
+                resolved_digest: None,
+                ..
+            }
+        ));
     }
 }
 
@@ -607,6 +640,7 @@ impl DeploymentRuntime for SignalledPendingRuntime {
 #[derive(Default)]
 struct SuccessfulApplyRuntime {
     reject_at_deletion_count: Option<usize>,
+    start_error: Option<String>,
     deletions: AtomicUsize,
     commands: Arc<Mutex<Vec<RuntimeDeploymentCommand>>>,
 }
@@ -662,11 +696,16 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<RuntimeDeploymentResult, DeploymentError>> {
         self.commands.lock().unwrap().push(command.clone());
-        async {
+        async move {
             Ok(RuntimeDeploymentResult {
                 docker_container_id: "container".to_owned(),
                 docker_image_id: "sha256:image".to_owned(),
-                state: RuntimeContainerState::Running,
+                state: if self.start_error.is_some() {
+                    RuntimeContainerState::Created
+                } else {
+                    RuntimeContainerState::Running
+                },
+                start_error: self.start_error.clone(),
             })
         }
         .boxed()
@@ -940,6 +979,56 @@ async fn recreate_rejects_overlapping_config_mounts_before_delete() {
 }
 
 #[tokio::test]
+async fn rejected_start_reports_the_reason_once_and_masks_secrets() {
+    struct Bindings;
+    impl DeploymentBindingResolverPort for Bindings {
+        fn resolve<'a>(
+            &'a self,
+            _: Uuid,
+            _: &'a [String],
+            _: &'a [citadel_primitives::file_binding::FileBinding],
+        ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
+            Box::pin(async {
+                Ok(ResolvedDeploymentBindings {
+                    entries: vec![resolved_binding("TOKEN", "private-token", true)],
+                })
+            })
+        }
+    }
+    let id = Uuid::now_v7();
+    let failures = Arc::new(AtomicUsize::new(0));
+    let mut store = apply_store(id, Arc::default(), failures.clone());
+    store
+        .apply_claim
+        .as_mut()
+        .unwrap()
+        .spec
+        .environment_variables = Some(vec!["TOKEN".into()]);
+    let service = DeploymentService::new(
+        Arc::new(TestTasks::default()),
+        Arc::new(store),
+        Arc::new(SuccessfulApplyRuntime {
+            start_error: Some("invalid command private-token".into()),
+            ..Default::default()
+        }),
+        Arc::new(AllowEntitlements),
+        Arc::new(Bindings),
+        CancellationToken::new(),
+    );
+    let mut progress = service
+        .apply(ActorId::new(Uuid::now_v7()), true, id, true)
+        .await
+        .unwrap();
+    let mut errors = Vec::new();
+    while let Some(item) = progress.recv().await {
+        assert!(!format!("{item:?}").contains("private-token"));
+        errors.extend(item.error_message);
+    }
+    assert_eq!(errors, ["Deployment failed: invalid command ********"]);
+    assert_eq!(failures.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
 async fn recreate_requires_admission_before_delete_and_again_before_create() {
     for expected_deletions in [0, 1] {
         let id = Uuid::now_v7();
@@ -1066,6 +1155,7 @@ async fn stale_apply_reconciliation_finishes_only_a_running_container() {
             docker_container_id: "recovered".to_owned(),
             docker_image_id: "sha256:image".to_owned(),
             state: RuntimeContainerState::Running,
+            start_error: None,
         }))),
         Arc::new(AllowEntitlements),
         Arc::new(crate::EmptyDeploymentBindingResolver),

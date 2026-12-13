@@ -84,15 +84,113 @@ async fn deployment_apply_checks_the_created_namespace_before_start() {
 }
 
 #[tokio::test]
+async fn deployment_apply_keeps_the_container_and_reports_docker_start_failures() {
+    use citadel_deployments::RuntimeContainerState;
+    for (state, expected, detail) in [
+        (
+            r#"{"Status":"created","ExitCode":128,"Error":"failed to set up container networking: Bind for 127.0.0.1:8085 failed: port is already allocated"}"#,
+            RuntimeContainerState::Created,
+            "Host port 8085 is already in use",
+        ),
+        (
+            r#"{"Status":"created","Error":""}"#,
+            RuntimeContainerState::Created,
+            "invalid mount target",
+        ),
+        (
+            r#"{"Status":"exited","ExitCode":17}"#,
+            RuntimeContainerState::Exited,
+            "exited with code 17",
+        ),
+        (
+            r#"{"Status":"exited","OOMKilled":true,"Health":{"Status":"starting"}}"#,
+            RuntimeContainerState::Exited,
+            "out of memory",
+        ),
+        (
+            r#"{"Status":"running","Running":true,"Health":{"Status":"unhealthy"}}"#,
+            RuntimeContainerState::Exited,
+            "failed its health check",
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("tcp://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let docker =
+            DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
+        let server = async {
+            for path in [
+                "/version",
+                "/containers/create",
+                "/containers/id/start",
+                "/containers/id/json",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert!(request(&mut socket).await.contains(path));
+                match path {
+                    "/version" => {
+                        respond(
+                            &mut socket,
+                            r#"{"ApiVersion":"1.49","MinAPIVersion":"1.41"}"#,
+                        )
+                        .await
+                    }
+                    "/containers/create" => respond(&mut socket, r#"{"Id":"id"}"#).await,
+                    "/containers/id/start" if state.contains("port is already allocated") => {
+                        socket.write_all(b"HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                    }
+                    "/containers/id/start" if expected == RuntimeContainerState::Created => {
+                        let body = r#"{"message":"invalid mount target"}"#;
+                        socket.write_all(format!("HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                    }
+                    "/containers/id/start" => respond(&mut socket, "").await,
+                    _ => respond(&mut socket, &format!(r#"{{"Id":"id","State":{state}}}"#)).await,
+                }
+            }
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let body = serde_json::json!({});
+        let apply = docker.apply_container_config("web", "image", &body, &cancel);
+        let ((), result) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(server, apply)
+        })
+        .await
+        .unwrap();
+        let result = result.unwrap();
+        assert_eq!(result.docker_container_id, "id");
+        assert_eq!(result.state, expected);
+        assert!(
+            result.start_error.as_deref().unwrap().contains(detail),
+            "{result:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
+    for (status, body) in [
+        ("504 Gateway Timeout", "upstream timed out"),
+        ("500 Internal Server Error", ""),
+        ("500 Internal Server Error", "no response from upstream"),
+        ("500 Internal Server Error", r#"{"message":"  "}"#),
+        ("502 Bad Gateway", r#"{"message":"bad gateway"}"#),
+    ] {
+        observe_ambiguous_start(status, body).await;
+    }
+}
+
+async fn observe_ambiguous_start(status: &'static str, body: &'static str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("tcp://{}", listener.local_addr().unwrap())
         .parse()
         .unwrap();
     let server = tokio::spawn(async move {
-        for step in 0..4 {
+        let mut starts = 0;
+        for step in 0..5 {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let (headers, body) = request_details(&mut socket).await;
+            let (headers, request_body) = request_details(&mut socket).await;
+            starts += usize::from(headers.contains("/containers/created/start"));
             match step {
                 0 => {
                     respond(
@@ -103,16 +201,24 @@ async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
                 }
                 1 => {
                     assert!(headers.contains("/containers/create?name=test"));
-                    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&request_body).unwrap();
                     assert_eq!(body["Image"], "test:v1");
                     assert_eq!(body["HostConfig"]["Memory"], 104857600);
                     respond(&mut socket, r#"{"Id":"created"}"#).await;
                 }
                 2 => {
                     assert!(headers.contains("/containers/created/start"));
-                    socket.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                    socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
                 }
                 3 => {
+                    assert!(headers.contains("/containers/created/json"));
+                    respond(
+                        &mut socket,
+                        r#"{"Id":"created","State":{"Status":"created"}}"#,
+                    )
+                    .await;
+                }
+                4 => {
                     assert!(headers.contains("/containers/created/json"));
                     respond(
                         &mut socket,
@@ -123,6 +229,7 @@ async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
                 _ => unreachable!(),
             }
         }
+        assert_eq!(starts, 1);
     });
     let docker = DockerClient::with_endpoint(endpoint, Duration::from_secs(2), "/host").unwrap();
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -137,6 +244,7 @@ async fn deployment_apply_observes_state_after_an_ambiguous_start_failure() {
         .unwrap();
     assert_eq!(result.docker_container_id, "created");
     assert_eq!(result.docker_image_id, "image-id");
+    assert!(result.start_error.is_none());
     assert_eq!(
         result.state,
         citadel_deployments::RuntimeContainerState::Running

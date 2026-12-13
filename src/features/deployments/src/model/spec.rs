@@ -131,8 +131,20 @@ impl DeploymentImageInfo {
     }
 
     #[must_use]
-    pub fn preserving_build_provenance_from(self, current: &Self) -> Self {
+    pub fn preserving_provenance_from(self, current: &Self) -> Self {
         match (self, current) {
+            (
+                Self::External {
+                    registry_id,
+                    image_tag,
+                    ..
+                },
+                Self::External {
+                    registry_id: current_registry,
+                    image_tag: current_tag,
+                    ..
+                },
+            ) if registry_id == *current_registry && image_tag == *current_tag => current.clone(),
             (
                 Self::Build {
                     build_project_id,
@@ -368,7 +380,7 @@ impl DeploymentSpec {
 
     #[must_use]
     pub fn for_update(mut self, current: &Self) -> Self {
-        self.image = self.image.preserving_build_provenance_from(&current.image);
+        self.image = self.image.preserving_provenance_from(&current.image);
         self
     }
 

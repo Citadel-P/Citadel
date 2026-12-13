@@ -388,6 +388,7 @@ async fn deployment_apply_resolves_only_its_installed_digest() {
         docker_container_id: format!("container-{}", Uuid::now_v7()),
         docker_image_id: "image".into(),
         state: citadel_deployments::RuntimeContainerState::Running,
+        start_error: None,
     };
     deployments
         .complete_apply(f.actor, &claim, &result, Some("sha256:new"), &[])

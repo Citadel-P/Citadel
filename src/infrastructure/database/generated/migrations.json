@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 27,
+  "schemaVersion": 30,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "f730963ffae71b77536cd820f5b85d16e80b85469b325e177c7531ffa28a2203"
+    "sha256": "c85d4b054587a035a8c44816a0ebc9afc2872195e5adef196779b434eafb9b82"
   },
   "migrations": [
     {
@@ -218,6 +218,30 @@
       "name": "workload_file_state",
       "file": "0027_workload_file_state.sql",
       "sha256": "9f2784d815f5f99713393f1c8088f6bf7a408469850122c6deb13f6626ecabeb",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0028",
+      "name": "workload_apply_baselines",
+      "file": "0028_workload_apply_baselines.sql",
+      "sha256": "1aefc925f263d4fc65e94c6343ef38dd579d61d94f9a8bfefd94361c3398cd34",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0029",
+      "name": "stack_rejected_apply_baselines",
+      "file": "0029_stack_rejected_apply_baselines.sql",
+      "sha256": "896adc8d04a4aeca64d35811eea1a6c36a7c430f6a925b9306ca3c9b47e0f8e5",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0030",
+      "name": "stack_repeated_apply_baselines",
+      "file": "0030_stack_repeated_apply_baselines.sql",
+      "sha256": "0a57ba08983e7b423dbfe6f2fa49a173de70417bf70e614b26b5b77dfe6bcb48",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

@@ -145,6 +145,7 @@ impl DeploymentRuntime for RecordingRuntime {
                 docker_container_id: "docker-applied".to_owned(),
                 docker_image_id: image,
                 state: RuntimeContainerState::Running,
+                start_error: None,
             })
         }
         .boxed()
@@ -392,7 +393,7 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
             "name":format!("defaulted-{suffix}"),"platformId":platform_id,
             "spec":{
                 "image":{"$type":"External","registryId":"00000000-0000-0000-0000-000000000100","imageTag":"nginx"},
-                "ports":[],"networks":["bridge"]
+                "ports":["8086:8080/tcp"],"networks":["bridge"]
             }
         })),
     ).await;
@@ -1012,6 +1013,40 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
         &digests,
     )
     .await;
+    let edited = request(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/deployments/{defaulted_id}"),
+        Some(admin.clone()),
+        Some(json!({"spec":{"ports":["8087:8080/tcp"]}})),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited = response_json(edited).await;
+    let digest = format!("sha256:{}", "b".repeat(64));
+    assert_eq!(edited["spec"]["image"]["resolvedDigest"], digest);
+    assert_eq!(edited["hasPendingDesiredChanges"], true);
+    let activity: Value = sqlx::query_scalar(
+        "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentUpdated' ORDER BY createdat DESC, id DESC LIMIT 1",
+    )
+    .bind(defaulted_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut expected = activity["OldDeployment"]["Spec"].clone();
+    assert_eq!(expected["Image"]["ResolvedDigest"], digest);
+    assert_eq!(expected["Ports"], json!(["8086:8080/tcp"]));
+    expected["Ports"] = json!(["8087:8080/tcp"]);
+    assert_eq!(activity["NewDeployment"]["Spec"], expected);
+    service
+        .check_updates(
+            admin.actor_id,
+            true,
+            defaulted_id,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     {
         let observations = alerts.0.lock().unwrap();
         for kind in ["DeploymentAutoUpdated", "DeploymentAutoDeployFailed"] {

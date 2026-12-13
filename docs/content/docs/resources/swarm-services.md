@@ -13,15 +13,15 @@ If the Platform requires non-root tasks, enter a numeric non-root UID in **User*
 Enable **Read-only root filesystem** when the application can run with only its
 explicit writable mounts. Both settings apply to every replica.
 
-## Files and environment
+## Environment and configuration files
 
-In **Config → Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
+When adopting a Service, finish adoption before adding files or loading an environment file.
 
-When adopting a Service, finish adoption before adding files or importing an environment file.
+Under **Config → Environment**, choose **Load .env** or paste [environment assignments](/guides/variables-and-secrets#load-an-environment-file). Values like `APP_ENV=production` stay literal. Define references like `${LOG_LEVEL}` in **Bindings** before a full Apply. For services belonging to a Stack, edit the Stack instead.
 
-In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Use Citadel variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
+In **Config → Configuration Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
 
-Choose **Import .env** under **Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
+In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Link variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
 
 ## Health
 
@@ -47,13 +47,19 @@ Open Citadel's **Swarm Services** page, create a Service, and choose a Docker
 Swarm Platform. Configure the image, task command and environment, replicated
 or global mode, networks,
 published ports, storage, Swarm Secrets and Configs, placement, resources,
-health, restart, rolling-update policy, and Docker Service labels. Enter labels
+health, restart, rolling-update policy, and Docker Service labels. Under **Advanced → Labels**, enter labels
 as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
-The Environment editor supports Citadel variables and environment-delivered
-secrets. Use `KEY` to inject a binding with the same name, or
+For a deployed Service, **Apply** pulses while the saved configuration differs from the last applied configuration. An available image update also highlights **Apply**.
+
+Under **Environment**, enter one assignment per line. Use a literal like
+`LOG_LEVEL=info` for non-sensitive values. **Variable references** lists the
+variables and secrets used by the tasks. Select a line number to jump to a
+reference.
+
+Use `KEY` to inject a binding with the same name, or
 `KEY=${OTHER_KEY}` to map another binding. Unknown references are marked in the
 editor and Apply rejects them before contacting Docker. Only referenced
 bindings are injected into the Service tasks. The Apply progress sheet reports
@@ -81,6 +87,12 @@ Apply, Scale, and Restart Tasks send invisible keepalive data during quiet rollo
 periods to keep the progress connection active. Closing the progress sheet does
 not cancel a claimed operation; check the Service status and activity history
 before retrying after a connection failure.
+
+**Rollout in progress** means the manager accepted the operation. If a task
+fails later, check **Activities** for the reported cause. For a published port
+conflict, choose a free published port, keep the target port unchanged and
+apply the Service again. If Docker accepted the Service before the rollout
+failed, Citadel uses the recorded Docker service ID to update it on retry.
 
 Global Services cannot be scaled by replica count. Scheduling mode cannot be
 changed after the first successful Apply; create another Service when you

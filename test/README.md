@@ -156,6 +156,28 @@ in the change review, rather than appending benchmark histories here.
 
 ## Docker and Agent tests
 
+### Workload regression tests
+
+Use a disposable daemon and a fresh `CITADEL_WORKLOAD_DATABASE_URL` for each suite.
+Set `CITADEL_RUNTIME_DOCKER_SOCKET` to the daemon's Unix socket and `DOCKER_HOST`
+to the same socket with the `unix://` prefix. Preload `CITADEL_RUNTIME_IMAGE`
+on that daemon. Use a Linux image with `sh`, `sleep` and `grep`.
+
+| Suite | What it verifies |
+| --- | --- |
+| `deployment_runtime_local` | Port conflicts, configuration file rotation and removal, and recovery observations for the correct Apply version |
+| `stack_runtime_local` with `compose_` | Partial startup, scoped environment changes, missing containers, orphan cleanup and volume contents |
+| `stack_runtime_local` with `local_swarm_` | Partial rollout ownership, service pruning and environment changes on a Swarm manager |
+| `swarm_service_runtime_local` | Ingress port conflicts on create and update, corrected retries and service identity |
+
+Run the selected adapter test with `-- --ignored --test-threads=1`. Managed
+Deployment files require Docker API 1.45 or newer. The Stack harness
+[`test-stack-runtime.sh`](scripts/test-stack-runtime.sh) includes both Swarm
+suites when `CITADEL_RUN_SWARM_LIFECYCLE=true` and the daemon is already a
+Swarm manager. The zero-replica cases inspect manager state without starting tasks.
+
+### Agent tests
+
 Requires Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
 Core/Agent pair, then increase scope as needed:
 

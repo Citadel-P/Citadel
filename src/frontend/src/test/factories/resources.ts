@@ -47,6 +47,7 @@ export const createStack = (overrides: Partial<StackView> = {}): StackView => ({
   probeHealth: createWorkloadHealth(),
   capabilities: null,
   hasCopiedStorage: false,
+  hasPendingDesiredChanges: false,
   id: '00000000-0000-0000-0000-000000000001',
   name: 'api',
   latestActivityView: null,

@@ -168,6 +168,10 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         store.claim_apply(actor, true, created.id, None, None).await,
         Err(citadel_stacks::StackError::Conflict(_))
     ));
+    assert!(matches!(
+        store.claim_delete(actor, true, &[created.id]).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
     store
         .complete_apply(
             actor,
@@ -242,7 +246,17 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
+    assert!(!current.has_pending_desired_changes);
     assert_eq!(updated.status, StackReleaseStatus::Healthy);
+    assert!(updated.has_pending_desired_changes);
+    assert!(!updated.files_pending);
+    assert!(
+        store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     assert!(
         store
             .releases(actor, true, created.id)
@@ -269,6 +283,13 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         )
         .await
         .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
     let releases = store.releases(actor, true, created.id).await.unwrap();
     assert_eq!(releases.len(), 1);
     assert!(
@@ -284,6 +305,14 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .rename(actor, true, created.id, &renamed)
         .await
         .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes,
+        "pinning the existing project on rename does not change the workload"
+    );
     let deleting = store
         .claim_delete(actor, true, &[created.id])
         .await
@@ -443,6 +472,36 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .await
         .unwrap(),
         1
+    );
+
+    let edited = store
+        .update(
+            actor.into(),
+            true,
+            created.id,
+            stopped.row_version,
+            &UpdateStack {
+                name: None,
+                platform_id: None,
+                description: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(stopped.row_version),
+            },
+            &spec("nginx:stopped-edit", Some(&first_claim.project_name)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.status, StackReleaseStatus::Stopped);
+    assert!(edited.has_pending_desired_changes);
+    assert!(
+        store
+            .drift_monitor_candidates(None, 25)
+            .await
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate.id != created.id)
     );
 
     let failed_import_name = format!("failed-import-{suffix}");
@@ -1238,6 +1297,108 @@ async fn concurrency_fixture() -> (
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn scoped_apply_compares_build_selection_and_preserves_pending_stack_edits() {
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let success = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    let mut full = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let binding = serde_json::from_value(json!({
+        "serviceName":"web", "buildProjectId":Uuid::now_v7(),
+        "appliedImageReference":"app:v1", "appliedAt":"2026-01-01T00:00:00Z"
+    }))
+    .unwrap();
+    full.spec.common_mut().build_image_bindings.push(binding);
+    store
+        .complete_apply(actor, &full, &success, &[], None, None)
+        .await
+        .unwrap();
+
+    let mut scoped = store
+        .claim_apply_versioned(
+            actor,
+            true,
+            stack.id,
+            None,
+            None,
+            citadel_stacks::StackApplyOptions {
+                service_names: vec!["web".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    scoped.spec.common_mut().build_image_bindings[0].applied_at = Some(chrono::Utc::now());
+    store
+        .complete_apply(actor, &scoped, &success, &[], None, None)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+
+    // Keep an unrelated Compose edit pending through another service-only Apply.
+    let mut changed = spec("nginx:next", None);
+    changed.common_mut().build_image_bindings = scoped.spec.common().build_image_bindings.clone();
+    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
+        .bind(scoped.release_id)
+        .bind(changed.to_storage_value().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let partial = store
+        .claim_apply_versioned(
+            actor,
+            true,
+            stack.id,
+            None,
+            None,
+            citadel_stacks::StackApplyOptions {
+                service_names: vec!["web".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .complete_apply(actor, &partial, &success, &[], None, None)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+
+    let mut selected = full.spec.clone();
+    selected.common_mut().build_image_bindings[0].build_project_id = Uuid::now_v7();
+    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
+        .bind(partial.release_id)
+        .bind(selected.to_storage_value().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn failed_project_change_keeps_the_deployed_reservation() {
     let (pool, store, actor, stack) = concurrency_fixture().await;
     let original = store
@@ -1381,6 +1542,28 @@ async fn stack_completion_records_findings_and_notices_separately() {
         info["Result"]["Notices"],
         json!([citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE])
     );
+
+    let failed = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let advisory = "Set no-new-privileges on this service.";
+    store
+        .record_apply_finding(stack.id, failed.release_id, failed.row_version, advisory)
+        .await
+        .unwrap();
+    store
+        .reject_apply(actor, &failed, "Compose removal failed.")
+        .await
+        .unwrap();
+    let warnings: serde_json::Value = sqlx::query_scalar(
+        "SELECT info::jsonb #> '{Result,Warnings}' FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied' AND status='Failure'",
+    )
+    .bind(stack.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(warnings, json!([advisory]));
 }
 
 #[tokio::test]
@@ -1499,6 +1682,14 @@ async fn expired_swarm_apply_unlocks_policy_and_fences_late_completion() {
         claim.platform_type,
         citadel_platforms::PlatformKind::DockerSwarm
     );
+    assert!(matches!(
+        store.claim_apply(actor, true, stack.id, None, None).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert!(matches!(
+        store.claim_delete(actor, true, &[stack.id]).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
     store
         .record_apply_finding(
             stack.id,
@@ -2869,6 +3060,9 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
                 step < 3 || outcome != "rejected",
                 "{outcome}, step {step}"
             );
+            if saved.files_pending {
+                assert!(saved.has_pending_desired_changes);
+            }
             if step == 2 {
                 let count: i64 =
                     sqlx::query_scalar("SELECT count(*) FROM stackfilerevisions WHERE stackid=$1")

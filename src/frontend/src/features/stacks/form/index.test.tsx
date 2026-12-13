@@ -145,6 +145,24 @@ describe('Stack subheader', () => {
     expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
   });
 
+  it.each([PlatformType.Docker, PlatformType.DockerSwarm])('highlights the first Deploy on %s', (type) => {
+    const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+    renderCitadel(<Actions resource={{ ...stack(type), name: 'web', hasPendingDesiredChanges: false }} />);
+    expect(screen.getByRole('button', { name: 'Deploy' })).toHaveClass('motion-safe:animate-pending-action');
+  });
+
+  it('highlights pending configuration independently of image and Git updates', async () => {
+    const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+    const resource = { ...stack(PlatformType.Docker), name: 'web', status: StackReleaseStatus.Healthy };
+    const { user, rerender } = renderCitadel(<Actions resource={resource} />);
+    const button = () => screen.getByRole('button', { name: 'Redeploy' });
+    expect(button()).toHaveAttribute('data-variant', 'outline');
+    rerender(<Actions resource={{ ...resource, hasPendingDesiredChanges: true }} />);
+    expect(button()).toHaveAttribute('data-variant', 'default');
+    await user.click(button());
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('emphasizes Redeploy when a service image has an update', () => {
     const ActionButtons = StackFormComponents.EditForm!.Header.ActionButtons;
     const resource = { ...stack(PlatformType.DockerSwarm), name: 'web', status: StackReleaseStatus.Healthy };

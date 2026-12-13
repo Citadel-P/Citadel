@@ -4165,3 +4165,74 @@ ALTER TABLE workloadconfigfiles ADD COLUMN claimed boolean NOT NULL DEFAULT true
 ALTER TABLE workloadconfigfiles ALTER COLUMN claimed SET DEFAULT false;
 ALTER TABLE stackfilesets ADD COLUMN claimed boolean NOT NULL DEFAULT true;
 ALTER TABLE stackfilesets ALTER COLUMN claimed SET DEFAULT false;
+
+-- Keep the last full Apply independent of health snapshots, which expire on claim.
+ALTER TABLE stacks ADD COLUMN lastappliedspec jsonb;
+UPDATE stacks s SET lastappliedspec = COALESCE(s.healthappliedspec, r.spec)
+FROM stackreleases r WHERE r.id=s.currentstackreleaseid AND r.status <> 'Created';
+
+-- Use retained Apply history when available. Adopted workloads and installations
+-- with pruned history start tracking configuration edits from the current spec.
+ALTER TABLE deployments ADD COLUMN lastappliedspec jsonb;
+UPDATE deployments d SET lastappliedspec = COALESCE((
+    SELECT a.info::jsonb #> '{Deployment,Spec}' FROM activityevents a
+    WHERE a.resourceid=d.id AND a.eventtype='DeploymentApplied'
+      AND a.status IN ('Success','Warning')
+    ORDER BY a.createdat DESC, a.id DESC LIMIT 1
+), d.spec) WHERE d.status <> 'Created';
+
+-- 0028 could copy a rejected release into the baseline after an Apply
+-- claim cleared health evidence. Keep independent full-Apply baselines.
+-- Without matching successful history, leave the baseline unknown.
+UPDATE stacks s SET lastappliedspec = (
+    SELECT previous.spec
+    FROM stackreleases previous
+    WHERE previous.stackid = s.id AND previous.platformid = current_release.platformid
+      AND previous.status = 'Healthy'
+      AND previous.spec->>'FileSetId' IS NOT DISTINCT FROM s.lastappliedfilesetid::text
+      AND (s.lastappliedgitcommitsha IS NULL OR
+           previous.source->>'ResolvedCommitSha' = s.lastappliedgitcommitsha)
+    ORDER BY previous.createdat DESC, previous.id DESC
+    LIMIT 1
+)
+FROM stackreleases current_release
+WHERE current_release.id = s.currentstackreleaseid
+  AND current_release.status IN ('Applying', 'Failed', 'TimedOut')
+  AND s.healthappliedspec IS NULL
+  AND s.lastappliedspec = current_release.spec;
+
+-- A rejected retry reuses the successful release row. Restore the baseline
+-- displaced by 0029 only when the latest successful operation proves it.
+UPDATE stacks s SET lastappliedspec = r.spec
+FROM stackreleases r
+JOIN platforms p ON p.id = r.platformid
+CROSS JOIN LATERAL (
+    SELECT a.platformid, a.eventtype, a.createdbyactorid,
+           CASE WHEN pg_input_is_valid(a.info, 'jsonb') THEN
+               a.info::jsonb -> (CASE WHEN a.eventtype = 'StackRollback' THEN 'NewStack' ELSE 'Stack' END)
+                             -> 'StackRelease'
+           END AS snapshot
+    FROM activityevents a
+    WHERE a.resourceid = r.stackid AND a.resourcetype = 'Stack'
+      AND a.eventtype IN ('StackApplied', 'StackRollback')
+      AND a.status IN ('Success', 'Warning')
+    ORDER BY a.createdat DESC, a.id DESC
+    LIMIT 1
+) history
+WHERE r.id = s.currentstackreleaseid AND r.stackid = s.id
+  AND r.status IN ('Applying', 'Failed', 'TimedOut')
+  AND s.healthappliedspec IS NULL AND s.lastappliedspec IS DISTINCT FROM r.spec
+  AND history.platformid = r.platformid
+  AND history.snapshot->>'PlatformId' = r.platformid::text
+  AND history.snapshot->>'Version' = r.version
+  AND history.snapshot->'Spec' = r.spec
+  AND r.spec->>'FileSetId' IS NOT DISTINCT FROM s.lastappliedfilesetid::text
+  AND (s.lastappliedgitcommitsha IS NULL OR
+       r.source->>'ResolvedCommitSha' = s.lastappliedgitcommitsha)
+  -- Service-only Applies share the StackApplied event. Only the Standalone
+  -- image and build workers request them, both as the system actor.
+  AND (history.eventtype = 'StackRollback'
+       OR p.platformdescriptor->>'$type' = 'DockerSwarm'
+       OR history.createdbyactorid <> '00000000-0000-0000-0000-000000000001'
+       OR (r.spec->>'UpdateBehavior' IN ('Disabled', 'Notify', 'StackAutoDeploy')
+           AND r.spec->'BuildImageBindings' = '[]'::jsonb));

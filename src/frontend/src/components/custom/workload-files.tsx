@@ -30,7 +30,12 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { VariableReferences } from './file-binding-review';
-import { bindingLabel, bindingReview, fileReferences as scanReferences } from '@/lib/file-bindings';
+import {
+  bindingEditorClass,
+  highlightBindings,
+  bindingReview,
+  fileReferences as scanReferences,
+} from '@/lib/file-bindings';
 import type { ConfigFile, LookupResourceInfo, StackFileView } from '@/api/generated/api.types';
 import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
@@ -111,7 +116,7 @@ export function StackFiles({
   compose,
   savedCompose,
   bindings = [],
-  lookup = [],
+  lookup,
   saved = [],
   stackId,
   git,
@@ -236,8 +241,7 @@ export function StackFiles({
     onEditor: setEditor,
     minHeight: file ? 176 : 340,
     fillHeight: expanded,
-    className:
-      'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10',
+    className: bindingEditorClass,
     modelPath: 'file:///citadel-' + encodeURIComponent(scope) + '/' + modelId,
     onModel: (model: { dispose: () => void }) => {
       models.set(modelId, model);
@@ -247,7 +251,7 @@ export function StackFiles({
   const content = file?.content ?? revealed?.content ?? (file && !file.revision ? '' : undefined);
   const links = useMemo(() => file?.bindings ?? revealed?.bindings ?? [], [file?.bindings, revealed?.bindings]);
   const review = useMemo(
-    () => bindingReview(scanReferences(content ?? '', environment), lookup, links, environment && !file?.project),
+    () => bindingReview(scanReferences(content ?? '', environment), lookup ?? [], links, environment && !file?.project),
     [content, environment, lookup, links, file?.project],
   );
   // Color the original text without changing its width, cursor positions or clipboard value.
@@ -265,19 +269,7 @@ export function StackFiles({
             })),
           )
       : composeHighlights;
-    if (!references.length) return;
-    const highlights = editor.createDecorationsCollection(
-      references.map(({ lineNumber, startColumn, endColumn, binding }) => ({
-        range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
-        options: {
-          inlineClassName: !binding ? 'file-env' : binding.kind === 'Secret' ? 'file-secret' : 'file-variable',
-          hoverMessage: file
-            ? undefined
-            : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
-        },
-      })),
-    );
-    return () => highlights.clear();
+    return highlightBindings(editor, references, !file);
   }, [editor, file, review, composeHighlights]);
   const patch = (changes: Partial<Draft>) =>
     change(files.map((item, i) => (i === active ? { ...item, ...changes } : item)));
@@ -550,6 +542,7 @@ export function StackFiles({
               const Icon = !item ? FileCode2 : item.kind === 'Environment' ? LockKeyhole : FileText;
               const selected = item ? active === i : !file;
               const locked = isLocked(item);
+              const stale = managed && lookup && item?.bindings?.some(review.sourceChanged);
               return (
                 <Button
                   key={i}
@@ -574,6 +567,8 @@ export function StackFiles({
                     <TriangleAlert aria-label="File contents needed" className="size-3.5 text-status-warning" />
                   ) : issues[i] ? (
                     <CircleAlert aria-label="Invalid path" className="size-3.5 text-destructive" />
+                  ) : stale ? (
+                    <TriangleAlert aria-label="Review variable references" className="size-3.5 text-status-warning" />
                   ) : (
                     dirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Unsaved changes" />
                   )}
@@ -754,6 +749,11 @@ export function StackFiles({
                 </Button>
               )}
             </div>
+          )}
+          {managed && lookup && review.rows.some((row) => row.stale) && (
+            <p role="status" className="px-3 pb-2 text-xs text-status-warning-foreground">
+              A linked variable is missing or changed. Review Variable references below before deploying.
+            </p>
           )}
           {issues[active] && (
             <p role="alert" className="px-3 pb-2 text-sm text-destructive">

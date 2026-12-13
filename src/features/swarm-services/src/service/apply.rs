@@ -1,4 +1,6 @@
 use super::*;
+use crate::ServiceOperationFailure;
+
 impl SwarmServiceService {
     pub(super) async fn report_operation_observation(
         &self,
@@ -169,7 +171,12 @@ impl SwarmServiceService {
                         let message = error.to_string();
                         let persisted = self
                             .store
-                            .fail_operation(actor_id, &claim, &message, false)
+                            .fail_operation(
+                                actor_id,
+                                &claim,
+                                &message,
+                                ServiceOperationFailure::Rejected,
+                            )
                             .await;
                         self.report_operation_observation(&claim, kind.as_str(), &message, true)
                             .await;
@@ -300,7 +307,12 @@ impl SwarmServiceService {
                 );
                 let persisted = self
                     .store
-                    .fail_operation(actor_id, &claim, message, false)
+                    .fail_operation(
+                        actor_id,
+                        &claim,
+                        message,
+                        ServiceOperationFailure::Rollout(&result),
+                    )
                     .await;
                 self.report_operation_observation(&claim, kind.as_str(), message, true)
                     .await;
@@ -317,13 +329,15 @@ impl SwarmServiceService {
             }
             Ok(Err(error)) => {
                 let message = redact(error.to_string(), &redaction_values);
-                let unknown = matches!(
-                    error,
-                    SwarmServiceError::Runtime(_) | SwarmServiceError::Cancelled
-                );
+                let failure = match error {
+                    SwarmServiceError::Runtime(_) | SwarmServiceError::Cancelled => {
+                        ServiceOperationFailure::OutcomeUnknown
+                    }
+                    _ => ServiceOperationFailure::Rejected,
+                };
                 let persisted = self
                     .store
-                    .fail_operation(actor_id, &claim, &message, unknown)
+                    .fail_operation(actor_id, &claim, &message, failure)
                     .await;
                 self.report_operation_observation(&claim, kind.as_str(), &message, true)
                     .await;
@@ -343,7 +357,12 @@ impl SwarmServiceService {
                     "Service operation timed out before its Docker outcome could be confirmed.";
                 let persisted = self
                     .store
-                    .fail_operation(actor_id, &claim, message, true)
+                    .fail_operation(
+                        actor_id,
+                        &claim,
+                        message,
+                        ServiceOperationFailure::OutcomeUnknown,
+                    )
                     .await;
                 self.report_operation_observation(&claim, kind.as_str(), message, true)
                     .await;
@@ -442,7 +461,7 @@ impl SwarmServiceService {
                             actor_id,
                             &claim,
                             result.rollout_error.as_deref().unwrap(),
-                            false,
+                            ServiceOperationFailure::Rollout(&result),
                         )
                         .await?;
                     self.report_operation_observation(

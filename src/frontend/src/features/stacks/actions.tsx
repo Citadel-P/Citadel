@@ -60,7 +60,7 @@ export const deployAction: ToggleAction<StackView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    emphasized: true,
+    pendingHint: () => 'Deploy to apply the saved configuration.',
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -88,6 +88,7 @@ export const deployAction: ToggleAction<StackView, any> = {
       const multiSelect = Array.isArray(resources) && resources.length > 1;
 
       return {
+        isPending: selected?.status === StackReleaseStatus.Applying,
         canExecute:
           !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
         run: () =>

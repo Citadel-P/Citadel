@@ -1,4 +1,5 @@
 import type { FileBinding, LookupResourceInfo } from '@/api/generated/api.types';
+import type { editor as Monaco } from 'monaco-editor';
 import type { MonacoDiagnostic } from '@/lib/monaco';
 import { DiagnosticSeverity } from '@/lib/monaco/diagnostics';
 
@@ -80,8 +81,47 @@ export function fileReferences(text: string, environment: boolean) {
   return { rows: [...groups.values()], assignments };
 }
 
-export function bindingLabel(binding: FileBinding) {
+export const bindingEditorClass =
+  'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
+
+export type BindingHighlight = {
+  lineNumber: number;
+  startColumn: number;
+  endColumn: number;
+  binding?: Pick<FileBinding, 'kind' | 'scope'>;
+};
+
+export function highlightBindings(
+  editor: Monaco.IStandaloneCodeEditor,
+  references: BindingHighlight[],
+  automatic: boolean,
+) {
+  if (!references.length) return;
+  const highlights = editor.createDecorationsCollection(
+    references.map(({ lineNumber, startColumn, endColumn, binding }) => ({
+      range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
+      options: {
+        inlineClassName: !binding ? 'file-env' : binding.kind === 'Secret' ? 'file-secret' : 'file-variable',
+        hoverMessage: !automatic
+          ? undefined
+          : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
+      },
+    })),
+  );
+  return () => highlights.clear();
+}
+
+export function bindingLabel(binding: Pick<FileBinding, 'kind' | 'scope'>) {
   return binding.scope === 'Global' ? `Global ${binding.kind.toLowerCase()}` : binding.kind;
+}
+
+function sameBindingSource(saved: FileBinding, source?: FileBinding) {
+  return (
+    saved.bindingId === source?.bindingId &&
+    saved.scope === source.scope &&
+    saved.kind === source.kind &&
+    (saved.secretRef ?? null) === (source.secretRef ?? null)
+  );
 }
 
 export function bindingReview(
@@ -110,17 +150,15 @@ export function bindingReview(
     const linked = !!(
       saved &&
       proposed &&
-      saved.bindingId === proposed.bindingId &&
-      saved.scope === proposed.scope &&
-      saved.kind === proposed.kind &&
-      (saved.secretRef ?? null) === (proposed.secretRef ?? null) &&
+      sameBindingSource(saved, proposed) &&
       (saved.destinations ?? []).length === (proposed.destinations ?? []).length &&
       (saved.destinations ?? []).every((key) => proposed.destinations?.includes(key))
     );
+    const linkLabel = saved ? 'Confirm source' : source?.kind === 'Secret' ? 'Link secret' : 'Link variable';
     if (source && !saved) {
       const message = blocked
         ? `Citadel secret "${row.name}" can only be linked in a service-only environment file.`
-        : `Citadel ${source.kind.toLowerCase()} "${row.name}" is not linked. Choose “Use Citadel ${source.kind.toLowerCase()}” under Variable references to use it at deploy time.`;
+        : `Citadel ${source.kind.toLowerCase()} "${row.name}" is not linked. Choose “${linkLabel}” under Variable references to use it at deploy time.`;
       for (const { lineNumber, startColumn } of row.occurrences) {
         diagnostics.push({
           lineNumber,
@@ -132,7 +170,7 @@ export function bindingReview(
       }
     }
     const lines = row.occurrences.map(({ lineNumber }) => lineNumber);
-    return { ...row, lines, source, proposed, blocked, linked, stale: !!saved && !linked };
+    return { ...row, lines, source, proposed, blocked, linked, linkLabel, stale: !!saved && !linked };
   });
   const items = new Set(references.assignments.keys());
   for (const binding of sources.values()) {
@@ -141,6 +179,7 @@ export function bindingReview(
   return {
     rows,
     diagnostics,
+    sourceChanged: (link: FileBinding) => !sameBindingSource(link, sources.get(link.name.toLowerCase())),
     items: [...items],
     detail(name: string, line: number, hover = false) {
       if (hover) {

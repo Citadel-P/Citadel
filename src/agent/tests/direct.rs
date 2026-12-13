@@ -135,6 +135,9 @@ async fn mock_docker(
             json!({"Name":value["Name"],"Driver":"local","Scope":"local","Labels":value["Labels"],"Options":value["DriverOpts"]})
         }
         "/v1.49/containers/create" if uri.contains("late-helper") => { tokio::time::sleep(Duration::from_secs(2)).await; json!({"Id":"late-helper","Warnings":[]}) },
+        "/v1.49/containers/create" if uri.contains("name=port-conflict")=>json!({"Id":"blocked-container","Warnings":[]}),
+        "/v1.49/containers/blocked-container/start"=>return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        "/v1.49/containers/blocked-container/json"=>json!({"Id":"blocked-container","State":{"Status":"created","Error":"Bind for 127.0.0.1:8085 failed: port is already allocated"}}),
         "/v1.49/containers/create"=>json!({"Id":"created-container","Warnings":[]}),
         "/v1.49/containers/created-container/start"=>return axum::http::StatusCode::NO_CONTENT.into_response(),
         "/v1.49/containers/created-container/json"=>json!({"Id":"created-container","HostConfig":{"CgroupnsMode":"private"},"State":{"Running":true,"Status":"running"}}),
@@ -416,6 +419,38 @@ async fn container_inspection_preserves_nulls_false_zero_large_numbers_and_netwo
             .global_i_pv6_address
             .as_deref(),
         Some("::1")
+    );
+}
+
+#[tokio::test]
+async fn deployment_apply_returns_start_failure_with_container_identity() {
+    use citadel_contracts::citadel::deployments::v1::*;
+    let host = Harness::start().await;
+    let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
+    let result = client
+        .apply_with_admission(signed(
+            &host.id,
+            ApplyDeploymentRequest {
+                name: "port-conflict".into(),
+                image_id: "nginx".into(),
+                ..Default::default()
+            },
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
+            [12; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(result.container_id, "blocked-container");
+    assert_eq!(
+        result.deployed_container_state,
+        DeployedContainerState::Created as i32
+    );
+    assert!(
+        result
+            .start_error
+            .unwrap()
+            .contains("Host port 8085 is already in use")
     );
 }
 

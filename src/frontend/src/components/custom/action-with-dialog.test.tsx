@@ -24,6 +24,23 @@ describe('ActionWithDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('keeps the motion-safe glow on while pending changes can be applied, including on initial load', () => {
+    const action = { name: 'nginx', title: 'Redeploy', icon: <Rocket />, pendingHint: 'Pending' };
+    const button = () => screen.getByRole('button', { name: 'Redeploy' });
+    const glow = 'motion-safe:animate-pending-action';
+    const { rerender } = renderCitadel(<ActionWithDialog {...action} />);
+    expect(button()).toHaveClass(glow);
+
+    rerender(<ActionWithDialog {...action} loading />);
+    expect(button()).not.toHaveClass(glow);
+    rerender(<ActionWithDialog {...action} disabled />);
+    expect(button()).not.toHaveClass(glow);
+    rerender(<ActionWithDialog {...action} />);
+    expect(button()).toHaveClass(glow);
+    rerender(<ActionWithDialog {...action} pendingHint={undefined} />);
+    expect(button()).not.toHaveClass(glow);
+  });
+
   it('outlines a destructive trigger and keeps its confirmation solid', async () => {
     const { user } = renderCitadel(
       <ActionWithDialog name="nginx" title="Delete" icon={<Rocket />} variant="destructive" onClick={vi.fn()} />,

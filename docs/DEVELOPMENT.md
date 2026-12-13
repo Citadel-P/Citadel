@@ -12,6 +12,8 @@ Python 3.10+, rustup with the pinned `rust-toolchain.toml`, Linux Node.js 24/npm
 Docker with Compose, and native build dependencies (`build-essential`,
 `pkg-config`, `libssl-dev`, `ripgrep` on Ubuntu). Core and the Docker CLI must use
 the same daemon/socket. On WSL, enable Docker Desktop integration for the distro.
+For local Swarm Stack tests, check that `docker stack deploy --help` lists
+`--detach`. Citadel uses `--detach=false` to wait for the rollout.
 
 ```bash
 cargo fetch --locked

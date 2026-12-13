@@ -5,6 +5,7 @@ mod environment;
 mod source_access;
 pub use engine_access::{exposes_socket, swarm_volume_mount};
 mod protections;
+mod rollout;
 
 use crate::client::DockerEndpoint;
 use citadel_stacks::{
@@ -181,6 +182,7 @@ impl LocalStackApply {
         };
         let mut prepared = config_files::PreparedVolumes::default();
         let mut submitted = false;
+        let mut rollout = rollout::Diagnostics::default();
         let outcome = async {
             let compose_paths = source
                 .compose_paths
@@ -420,39 +422,14 @@ impl LocalStackApply {
                 prepend_docker_config(&mut args, docker_config.as_deref());
                 // Swarm can create some services before stack deploy fails.
                 submitted = true;
-                let result = match tokio::time::timeout(
-                    std::time::Duration::from_secs(300),
-                    run_process(
-                        &self.docker,
-                        &args,
-                        &working_directory,
-                        environment,
+                let result = rollout
+                    .run(
+                        process_command(&self.docker, &args, &working_directory, environment),
                         cancellation,
                         progress,
-                    ),
-                )
-                .await
-                {
-                    Ok(result) => result?,
-                    Err(_) => {
-                        let item = StackProgressItem {
-                            service: None,
-                            policy_rule: None,
-                            event_type: StackApplyEventType::StdErr,
-                            message: Some("Swarm deployment timed out after 5 minutes.".into()),
-                            exit_code: None,
-                            stack_status: None,
-                            severity: None,
-                        };
-                        if let Some(progress) = progress {
-                            progress.send(item.clone()).await;
-                        }
-                        StackRuntimeResult {
-                            status: StackReleaseStatus::Failed,
-                            messages: vec![item],
-                        }
-                    }
-                };
+                        Some(std::time::Duration::from_secs(300)),
+                    )
+                    .await?;
                 append_messages_bounded(&mut messages, result.messages);
                 if result.status != StackReleaseStatus::Healthy && convert_compose_to_swarm {
                     if let Some(progress) = progress {
@@ -536,15 +513,14 @@ impl LocalStackApply {
                 }
                 prepared.submitted();
                 submitted = true;
-                let mut result = run_process(
-                    &self.docker,
-                    &up,
-                    &working_directory,
-                    environment,
-                    cancellation,
-                    progress,
-                )
-                .await?;
+                let mut result = rollout
+                    .run(
+                        process_command(&self.docker, &up, &working_directory, environment),
+                        cancellation,
+                        progress,
+                        None,
+                    )
+                    .await?;
                 append_messages_bounded(&mut messages, result.messages);
                 if result.status == StackReleaseStatus::Healthy
                     && let Some(command) = self.post_deploy.as_ref()
@@ -569,14 +545,21 @@ impl LocalStackApply {
         .await;
         prepared.discard(&self.client).await;
         if !source.private_environment {
-            return outcome;
+            let mut result = outcome?;
+            rollout.report(&mut result, visible_progress).await;
+            return Ok(result);
         }
         // Compose diagnostics can quote arbitrary source text, including parts
-        // of a multiline value. Only forward typed policy results.
+        // of a multiline value. Only forward typed policy results, including
+        // the empty PolicyFinding that records a completed clean assessment.
         match outcome {
             Ok(mut result) => {
-                result.messages.retain(|m| {
-                    matches!(m.event_type,StackApplyEventType::PolicyFinding | StackApplyEventType::CommandCompleted) && m.policy_rule.is_some()
+                result.messages.retain(|m| match m.event_type {
+                    StackApplyEventType::PolicyFinding => {
+                        m.policy_rule.is_some() || (m.message.is_none() && m.service.is_none())
+                    }
+                    StackApplyEventType::CommandCompleted => m.policy_rule.is_some(),
+                    _ => false,
                 });
                 for item in &mut result.messages {
                     item.message = item.policy_rule.as_ref()
@@ -586,11 +569,14 @@ impl LocalStackApply {
                         progress.send(item.clone()).await;
                     }
                 }
-                if !submitted && result.status != StackReleaseStatus::Healthy && result.messages.is_empty() {
+                if !submitted && result.status != StackReleaseStatus::Healthy
+                    && !result.messages.iter().any(|m| m.event_type == StackApplyEventType::CommandCompleted)
+                {
                     return Err(StackError::Validation(
                         "Docker could not apply the Stack. Check the Compose document and attached environment files.".into(),
                     ));
                 }
+                rollout.report(&mut result, visible_progress).await;
                 Ok(result)
             }
             Err(StackError::Cancelled) => Err(StackError::Cancelled),
@@ -914,6 +900,16 @@ pub(crate) async fn run_process(
     cancellation: &CancellationToken,
     progress: Option<&citadel_stacks::StackProgress>,
 ) -> Result<StackRuntimeResult, StackError> {
+    let command = process_command(program, args, directory, environment);
+    collect_process(command, cancellation, progress, &mut Default::default()).await
+}
+
+fn process_command(
+    program: &str,
+    args: &[String],
+    directory: &Path,
+    environment: &[String],
+) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -931,13 +927,14 @@ pub(crate) async fn run_process(
             command.env(name, value);
         }
     }
-    collect_process(command, cancellation, progress).await
+    command
 }
 
-pub(crate) async fn collect_process(
+async fn collect_process(
     mut command: Command,
     cancellation: &CancellationToken,
     progress: Option<&citadel_stacks::StackProgress>,
+    diagnostics: &mut rollout::Diagnostics,
 ) -> Result<StackRuntimeResult, StackError> {
     if cancellation.is_cancelled() {
         return Err(StackError::Cancelled);
@@ -956,8 +953,8 @@ pub(crate) async fn collect_process(
         () = cancellation.cancelled() => Err(StackError::Cancelled),
         result = async {
             let (stdout, stderr) = tokio::try_join!(
-                read_process_output(stdout, StackApplyEventType::StdOut, progress),
-                read_process_output(stderr, StackApplyEventType::StdErr, progress),
+                read_process_output(stdout, StackApplyEventType::StdOut, progress, &mut diagnostics.stdout),
+                read_process_output(stderr, StackApplyEventType::StdErr, progress, &mut diagnostics.stderr),
             )?;
             // Keep the leader unreaped while descendants can hold inherited pipes.
             let status = child.wait().await.map_err(runtime_io)?;
@@ -1002,6 +999,7 @@ pub(crate) async fn read_process_output(
     mut reader: impl tokio::io::AsyncRead + Unpin,
     event_type: StackApplyEventType,
     progress: Option<&citadel_stacks::StackProgress>,
+    diagnostic: &mut Option<&'static str>,
 ) -> Result<Vec<StackProgressItem>, StackError> {
     let mut messages = Vec::new();
     let mut retained = 0usize;
@@ -1013,8 +1011,15 @@ pub(crate) async fn read_process_output(
         for &byte in &chunk[..count] {
             if matches!(byte, b'\n' | b'\r') {
                 if !oversized {
-                    emit_process_line(&pending, event_type, progress, &mut messages, &mut retained)
-                        .await;
+                    emit_process_line(
+                        &pending,
+                        event_type,
+                        progress,
+                        &mut messages,
+                        &mut retained,
+                        diagnostic,
+                    )
+                    .await;
                 }
                 pending.clear();
                 oversized = false;
@@ -1029,8 +1034,15 @@ pub(crate) async fn read_process_output(
         }
         if count == 0 {
             if !oversized {
-                emit_process_line(&pending, event_type, progress, &mut messages, &mut retained)
-                    .await;
+                emit_process_line(
+                    &pending,
+                    event_type,
+                    progress,
+                    &mut messages,
+                    &mut retained,
+                    diagnostic,
+                )
+                .await;
             }
             break;
         }
@@ -1044,10 +1056,14 @@ pub(crate) async fn emit_process_line(
     progress: Option<&citadel_stacks::StackProgress>,
     messages: &mut Vec<StackProgressItem>,
     retained: &mut usize,
+    diagnostic: &mut Option<&'static str>,
 ) {
     let line = String::from_utf8_lossy(bytes);
     if line.trim().is_empty() {
         return;
+    }
+    if let Some(reason) = crate::diagnostics::workload_failure(&line) {
+        *diagnostic = Some(reason);
     }
     let item = StackProgressItem {
         service: None,

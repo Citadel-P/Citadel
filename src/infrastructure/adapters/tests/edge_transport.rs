@@ -1019,6 +1019,7 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
                 ApplyDeploymentResponse {
                     container_id: "edge-container".into(),
                     deployed_container_state: DeployedContainerState::Running as i32,
+                    start_error: None,
                 }
                 .encode_to_vec(),
             );

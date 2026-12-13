@@ -179,42 +179,34 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
     let f = Fixture::new(Some(Uuid::from_u128(0x100))).await;
     completed(f.apply().await).await;
     let current = f.store.get_authorized(f.actor, true, f.id).await.unwrap();
-    let mut spec = current.spec.clone().unwrap();
-    let StackSpec::WebEditor { compose_file, .. } = &mut spec else {
-        unreachable!()
-    };
-    *compose_file =
-        "services:\n  web:\n    image: nginx:alpine\n    command: sleep infinity\n".into();
-    f.store
+    let edited = f.service
         .update(
-            f.actor.into(),
+            f.actor,
             true,
             f.id,
-            current.row_version,
-            &UpdateStack {
+            UpdateStack {
                 name: None,
                 platform_id: None,
                 description: None,
                 stack_source: None,
-                spec: None,
+                spec: Some(json!({
+                    "composeFile": "services:\n  web:\n    image: nginx:alpine\n    ports: ['8087:8080']\n"
+                })),
                 drift_policy: None,
                 row_version: Some(current.row_version),
             },
-            &spec,
         )
         .await
         .unwrap();
+    assert!(edited.has_pending_desired_changes);
+    assert_eq!(edited.stack_update_state, current.stack_update_state);
+    f.assert_images("sha256:pulled", false, StackReleaseStatus::Healthy)
+        .await;
     completed(f.apply().await).await;
     let releases = f.store.releases(f.actor, true, f.id).await.unwrap();
     let old_release = releases
         .iter()
-        .find(|release| {
-            !release
-                .spec
-                .compose_file()
-                .unwrap()
-                .contains("sleep infinity")
-        })
+        .find(|release| !release.spec.compose_file().unwrap().contains("8087:8080"))
         .unwrap();
     f.seed_stale_images().await;
     f.scanner.mode.store(3, Ordering::Relaxed);
@@ -243,7 +235,7 @@ async fn rollback_refreshes_the_observed_images_of_the_restored_release() {
             .unwrap()
             .compose_file()
             .unwrap()
-            .contains("sleep infinity")
+            .contains("8087:8080")
     );
     f.dispose().await;
 }

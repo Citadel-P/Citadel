@@ -1246,7 +1246,14 @@ async fn redundant_settlement_and_explicit_delivery_share_lock_order() {
         queued.unwrap(),
         citadel_stacks::StackWebhookOutcome::Queued
     ));
-    assert_eq!(queued_webhooks(&pool, stack.id).await, vec![(Some(b), 0)]);
+    assert_eq!(
+        queued_webhooks(&pool, stack.id).await,
+        vec![(Some(b.clone()), 0)]
+    );
+    branch.set_head(&b);
+    drain_webhooks(&service).await;
+    assert_eq!(installed_commit(&pool, stack.id).await, Some(b));
+    assert!(queued_webhooks(&pool, stack.id).await.is_empty());
 }
 
 #[tokio::test]

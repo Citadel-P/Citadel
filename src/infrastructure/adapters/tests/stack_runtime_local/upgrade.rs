@@ -23,7 +23,13 @@ async fn database_at(version: &str) -> (String, PgPool, String, PgPool) {
         .await
         .unwrap();
     url.set_path(&database);
-    let pool = PgPool::connect(url.as_str()).await.unwrap();
+    // This fixture reuses the same pool across migrations that change query result types.
+    let options = url
+        .as_str()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .statement_cache_capacity(0);
+    let pool = PgPool::connect_with(options).await.unwrap();
     sqlx::raw_sql("CREATE TABLE citadel_schema_migrations (id text PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, started_at timestamptz NOT NULL, completed_at timestamptz, failure text)")
         .execute(&pool).await.unwrap();
     let catalog: serde_json::Value =

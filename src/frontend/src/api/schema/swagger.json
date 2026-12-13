@@ -9168,6 +9168,9 @@
               "null"
             ]
           },
+          "hasPendingDesiredChanges": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -9233,6 +9236,7 @@
         },
         "required": [
           "rowVersion",
+          "hasPendingDesiredChanges",
           "probeHealth",
           "id",
           "name",
@@ -28665,6 +28669,9 @@
             "description": "Copied storage fixes this Stack to its destination Platform.",
             "type": "boolean"
           },
+          "hasPendingDesiredChanges": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -28760,6 +28767,7 @@
           }
         },
         "required": [
+          "hasPendingDesiredChanges",
           "probeHealth",
           "id",
           "name",

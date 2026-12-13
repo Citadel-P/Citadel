@@ -284,8 +284,22 @@ pub(crate) async fn reconcile(
                 ));
             }
             Outcome::Failure(state, code, message) => {
-                sqlx::query("UPDATE swarmservices SET operationstate=$2,resultcode=$3,resultmessage=$4,completedat=$5,health='Failed',synchronizationstate=CASE WHEN $2='OwnershipConflict' THEN 'OwnershipConflict' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1")
-                    .bind(id).bind(state).bind(code).bind(&message).bind(snapshot.observed_at).execute(&mut **tx).await.map_err(storage)?;
+                let rollout = live.filter(|service| {
+                    matches!(code, "RolloutPaused" | "TaskFailed")
+                        && hash.as_deref().is_some_and(|target| {
+                            !target.is_empty() && target == service.runtime_hash
+                        })
+                });
+                let message = citadel_docker::diagnostics::explain_failure(message);
+                sqlx::query("UPDATE swarmservices SET operationstate=$2,resultcode=$3,resultmessage=$4,completedat=$5,health='Failed',
+                    synchronizationstate=CASE WHEN $2='OwnershipConflict' THEN 'OwnershipConflict' ELSE 'DesiredChangesPending' END,
+                    controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,
+                    dockerserviceid=COALESCE(dockerserviceid,$6),dockerversionindex=GREATEST(dockerversionindex,$7),
+                    observeddockerversion=GREATEST(observeddockerversion,$7) WHERE id=$1")
+                    .bind(id).bind(state).bind(code).bind(&message).bind(snapshot.observed_at)
+                    .bind(rollout.map(|service| &service.id))
+                    .bind(rollout.map(|service| service.version_index))
+                    .execute(&mut **tx).await.map_err(storage)?;
                 activity = Some((
                     ActivityEventInfo::swarm_service_operation_failed(
                         operation_id,

@@ -853,6 +853,9 @@ async fn deployment_health_uses_current_owned_observations_and_authorized_reads(
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn deployment_file_import_is_atomic() {
+    use citadel_adapters::persistence::postgres::deployments::bindings::PostgresDeploymentBindingResolver;
+    use citadel_deployments::DeploymentBindingResolverPort;
+
     let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
         .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");
     MigrationRunner::migrate(&database_url).await.unwrap();
@@ -861,11 +864,12 @@ async fn deployment_file_import_is_atomic() {
         .connect(&database_url)
         .await
         .unwrap();
-    let store =
-        PostgresDeploymentRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
-            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
-                .unwrap(),
-        ));
+    let protector = std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    );
+    let store = PostgresDeploymentRepository::new(pool.clone()).with_protector(protector.clone());
+    let resolver = PostgresDeploymentBindingResolver::new(pool.clone(), protector).unwrap();
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let suffix = Uuid::now_v7().simple().to_string();
     let platform_id = Uuid::now_v7();
@@ -1027,6 +1031,7 @@ async fn deployment_file_import_is_atomic() {
                 docker_container_id: format!("container-{suffix}"),
                 docker_image_id: "fixture".into(),
                 state: citadel_deployments::RuntimeContainerState::Running,
+                start_error: None,
             },
             None,
             &[],
@@ -1059,4 +1064,68 @@ async fn deployment_file_import_is_atomic() {
     let count: (i64,i64) = sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE claimed) FROM workloadconfigfiles WHERE deploymentid=$1")
         .bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, (2, 1));
+
+    // Re-import after deleting the workload bindings. A saved file must keep
+    // its original source until the user explicitly confirms the replacement.
+    let site_id = || {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM resourcebindings WHERE resourceid=$1 AND name='SITE'",
+        )
+        .bind(created.id)
+        .fetch_one(&pool)
+    };
+    let mut site = citadel_primitives::file_binding::FileBinding {
+        name: "SITE".into(),
+        scope: "Deployment".into(),
+        binding_id: site_id().await.unwrap(),
+        ..link
+    };
+    spec.config_files = Some(vec![citadel_primitives::config_file::ConfigFile {
+        content: Some("site=${SITE}".into()),
+        bindings: Some(vec![site.clone()]),
+        revision: None,
+        ..file.clone()
+    }]);
+    let linked = store
+        .update_config(actor, true, created.id, version, &spec)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM resourcebindings WHERE resourceid=$1")
+        .bind(created.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    spec.config_files = None;
+    spec.environment_import = vec![entry("SITE", false), entry("TOKEN", true)];
+    let imported = store
+        .update_config(actor, true, created.id, linked.row_version, &spec)
+        .await
+        .unwrap();
+    assert_eq!(imported.spec.config_files, linked.spec.config_files);
+    let replacement = site_id().await.unwrap();
+    assert_ne!(replacement, site.binding_id);
+    assert!(matches!(
+        resolver
+            .resolve(created.id, &[], std::slice::from_ref(&site))
+            .await,
+        Err(DeploymentError::Validation(_))
+    ));
+
+    site.binding_id = replacement;
+    spec.environment_import.clear();
+    spec.config_files = imported.spec.config_files.clone();
+    spec.config_files.as_mut().unwrap()[0].bindings = Some(vec![site]);
+    let confirmed = store
+        .update_config(actor, true, created.id, imported.row_version, &spec)
+        .await
+        .unwrap();
+    let file = &confirmed.spec.config_files.as_ref().unwrap()[0];
+    assert_ne!(
+        file.revision,
+        linked.spec.config_files.as_ref().unwrap()[0].revision
+    );
+    resolver
+        .resolve(created.id, &[], file.bindings.as_ref().unwrap())
+        .await
+        .unwrap();
 }

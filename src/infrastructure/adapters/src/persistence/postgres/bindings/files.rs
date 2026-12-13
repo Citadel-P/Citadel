@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
-pub(crate) const REVIEW: &str = "A file binding is no longer available or its source changed. Review sources in Config → Files.";
+pub(crate) const REVIEW: &str = "A file binding is missing or has changed. Open Variable references in the affected file and confirm the new source or unlink it.";
 
 pub(crate) fn source(row: &PgRow) -> Result<Option<FileBinding>, sqlx::Error> {
     // Check eligibility after choosing the winner. A revoked workload secret

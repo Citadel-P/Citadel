@@ -30,7 +30,7 @@ if [ "${CITADEL_RUN_SWARM_LIFECYCLE:-false}" = "true" ]; then
     echo "CITADEL_RUN_SWARM_LIFECYCLE=true requires an already active Swarm manager." >&2
     exit 1
   fi
-  cargo test --locked -p citadel-adapters --test stack_runtime_local \
+  cargo test --locked -p citadel-adapters --test stack_runtime_local --test swarm_service_runtime_local \
     local_swarm_ \
     -- --ignored --test-threads=1
 fi

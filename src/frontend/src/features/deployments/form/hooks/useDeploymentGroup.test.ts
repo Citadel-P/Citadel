@@ -47,6 +47,32 @@ describe('useDeploymentGroup', () => {
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it('follows pending configuration through realtime saves, stale events and reverts', async () => {
+    const fake = new FakeRealtimeConnection();
+    const current = createExternalDeployment('sha256:applied');
+    server.use(http.get(`http://localhost/api/v1/deployments/${deploymentId}`, () => HttpResponse.json(current)));
+    const Redeploy = () => {
+      const { deployment } = useDeploymentGroup(deploymentId);
+      return deployment ? createElement(DeploymentActions.deployToggle, { resource: deployment }) : null;
+    };
+    renderCitadel(createElement(Redeploy), {
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
+      },
+    });
+    const button = () => screen.getByRole('button', { name: 'Redeploy' });
+    await waitFor(() => expect(button()).toHaveAttribute('data-variant', 'outline'));
+    await waitFor(() => expect(fake.listenerCount('DeploymentInfoUpdated')).toBe(1));
+    const saved = { ...current, rowVersion: 2, hasPendingDesiredChanges: true };
+    act(() => fake.emit('DeploymentInfoUpdated', saved, 'update'));
+    await waitFor(() => expect(button()).toHaveAttribute('data-variant', 'default'));
+    act(() => fake.emit('DeploymentInfoUpdated', current, 'update'));
+    expect(button()).toHaveAttribute('data-variant', 'default');
+    act(() => fake.emit('DeploymentInfoUpdated', { ...current, rowVersion: 3 }, 'update'));
+    await waitFor(() => expect(button()).toHaveAttribute('data-variant', 'outline'));
+  });
+
   it('enables update checks from the successful redeploy notification without refetching', async () => {
     const fake = new FakeRealtimeConnection();
     const beforeRedeploy = createExternalDeployment(null);
@@ -201,6 +227,7 @@ describe('mergeDeploymentInfo', () => {
 const createExternalDeployment = (resolvedDigest: string | null): DeploymentView =>
   ({
     probeHealth: createWorkloadHealth(),
+    hasPendingDesiredChanges: false,
     rowVersion: 1,
     id: deploymentId,
     name: 'nginx',

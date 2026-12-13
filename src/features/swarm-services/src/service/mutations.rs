@@ -162,32 +162,13 @@ impl SwarmServiceService {
                     .any(|name| name.eq_ignore_ascii_case(&entry.name))
             })
             .collect::<Vec<_>>();
-        for name in &referenced {
-            if !selected
+        let environment = citadel_primitives::environment::render(
+            &claim.spec.environment,
+            selected
                 .iter()
-                .any(|entry| entry.name.eq_ignore_ascii_case(name))
-            {
-                return Err(validation(&format!(
-                    "Service references undefined Citadel variable or secret '{name}'."
-                )));
-            }
-        }
-        let mut environment = Vec::with_capacity(claim.spec.environment.len());
-        for configured in &claim.spec.environment {
-            if !configured.contains('=') && valid_binding_name(configured) {
-                let binding = selected
-                    .iter()
-                    .find(|entry| entry.name.eq_ignore_ascii_case(configured))
-                    .expect("referenced binding was validated");
-                environment.push(format!("{configured}={}", binding.value.as_str()));
-                continue;
-            }
-            let mut value = configured.clone();
-            for binding in &selected {
-                value = value.replace(&format!("${{{}}}", binding.name), binding.value.as_str());
-            }
-            environment.push(value);
-        }
+                .map(|entry| (entry.name.as_str(), entry.value.as_str())),
+        )
+        .map_err(SwarmServiceError::Validation)?;
         let redaction_values = selected
             .iter()
             .filter(|entry| entry.secret)

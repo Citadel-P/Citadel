@@ -1,4 +1,4 @@
-//! Write-only input for a workload save. Only the mapping belongs in the spec.
+//! Deployment and Swarm Service environment assignments and explicit binding imports.
 use serde::Deserialize;
 
 #[derive(Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -29,12 +29,8 @@ pub fn validate_import(
     }
     let mut names = std::collections::BTreeSet::new();
     for entry in entries {
-        let mut bytes = entry.name.bytes();
         if entry.name.len() > 128
-            || !bytes
-                .next()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-            || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || !valid_name(&entry.name)
             || entry.value.contains('\0')
             || entry.value.len() > 65536
             || !names.insert(entry.name.to_ascii_lowercase())
@@ -55,9 +51,140 @@ pub fn validate_import(
     Ok(())
 }
 
+fn valid_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+// Use the same scan for lookup and rendering. Never interpret a substituted value as input.
+fn expand<'a>(
+    entries: &[String],
+    mut resolve: impl FnMut(&str, bool) -> Result<&'a str, String>,
+) -> Result<Vec<String>, String> {
+    let mut output = Vec::new();
+    for (index, line) in entries.iter().enumerate() {
+        let line = line.trim_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let number = index + 1;
+        let Some((key, mut rest)) = line.split_once('=') else {
+            let name = line.trim_end();
+            if !valid_name(name) {
+                return Err(format!("Invalid environment key on line {number}."));
+            }
+            output.push(format!("{name}={}", resolve(name, true)?));
+            continue;
+        };
+        let key = key.trim_end();
+        if key.is_empty() || key.contains("${") {
+            return Err(format!("Invalid environment key on line {number}."));
+        }
+        let mut assignment = format!("{key}=");
+        while let Some((prefix, tail)) = rest.split_once("${") {
+            assignment.push_str(prefix);
+            if prefix.ends_with('$') {
+                assignment.push('{');
+                rest = tail;
+                continue;
+            }
+            let Some((name, suffix)) = tail.split_once('}').filter(|(name, _)| valid_name(name))
+            else {
+                return Err(format!(
+                    "Invalid binding reference on environment line {number}. Use ${{NAME}}."
+                ));
+            };
+            assignment.push_str(resolve(name, false)?);
+            rest = suffix;
+        }
+        assignment.push_str(rest);
+        output.push(assignment);
+    }
+    Ok(output)
+}
+
+pub fn referenced_names(entries: &[String]) -> Result<Vec<String>, String> {
+    let mut names = Vec::<String>::new();
+    expand(entries, |name, _| {
+        if !names.iter().any(|key| key.eq_ignore_ascii_case(name)) {
+            names.push(name.to_owned());
+        }
+        Ok("")
+    })?;
+    Ok(names)
+}
+
+pub fn render<'a>(
+    entries: &[String],
+    bindings: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+) -> Result<Vec<String>, String> {
+    expand(entries, |name, shorthand| {
+        bindings.clone()
+            .find(|(key, _)| *key == name || shorthand && key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+            .ok_or_else(|| format!("Missing environment binding '{name}'. Check the spelling or add it in Bindings."))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_preserves_literals_and_expands_only_explicit_references_once() {
+        let entries = [
+            "# ${NOT_USED}",
+            "",
+            "APP_NAME=Citadel",
+            "EMPTY=",
+            "TEXT=one=two # three ",
+            "LOG_LEVEL=${LOG_LEVEL}",
+            "URL=${HOST}:${PORT}",
+            "ESC=$${UNBOUND}",
+            "token",
+        ]
+        .map(String::from);
+        assert_eq!(
+            referenced_names(&entries).unwrap(),
+            ["LOG_LEVEL", "HOST", "PORT", "token"]
+        );
+        let bindings = [
+            ("APP_NAME", "ignored"),
+            ("LOG_LEVEL", "debug"),
+            ("HOST", "${PORT}"),
+            ("PORT", "80"),
+            ("TOKEN", "secret"),
+        ];
+        assert_eq!(
+            render(&entries, bindings.into_iter()).unwrap(),
+            [
+                "APP_NAME=Citadel",
+                "EMPTY=",
+                "TEXT=one=two # three ",
+                "LOG_LEVEL=debug",
+                "URL=${PORT}:80",
+                "ESC=${UNBOUND}",
+                "token=secret"
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_or_mismatched_names_fail_without_disclosing_the_assignment() {
+        for line in [
+            "URL=private${host}",
+            "URL=private${MISSING}",
+            "URL=private${BROKEN",
+        ] {
+            let error = render(&[line.to_owned()], [("HOST", "secret")].into_iter()).unwrap_err();
+            assert!(!error.contains("private"));
+            assert!(!error.contains("secret"));
+        }
+    }
+
     #[test]
     fn imports_require_unique_mappings_and_hide_values() {
         let item = EnvironmentImport {
