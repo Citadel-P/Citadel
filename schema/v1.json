@@ -7535,6 +7535,7 @@
         "enum": [
           "All",
           "Problems",
+          "Security",
           "Updates"
         ],
         "type": "string"
@@ -7639,6 +7640,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "canConfigureSecurity": {
+            "type": "boolean"
+          },
           "problems": {
             "format": "int64",
             "type": "integer"
@@ -7648,6 +7652,27 @@
               "$ref": "#/components/schemas/DashboardFleetRow"
             },
             "type": "array"
+          },
+          "security": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "securityPlatformId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "securityState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DashboardSecurityState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "states": {
             "items": {
@@ -7669,6 +7694,8 @@
           "alerts",
           "total",
           "problems",
+          "security",
+          "canConfigureSecurity",
           "updates",
           "rows"
         ],
@@ -7690,6 +7717,15 @@
             "description": "The newer value that raised the reason, such as an available image digest or remote commit.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "findings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -7721,6 +7757,12 @@
             "format": "uuid",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
               "null"
             ]
           }
@@ -7889,6 +7931,16 @@
           "href"
         ],
         "type": "object"
+      },
+      "DashboardSecurityState": {
+        "enum": [
+          "Disabled",
+          "NoWorkloads",
+          "Pending",
+          "Incomplete",
+          "Checked"
+        ],
+        "type": "string"
       },
       "DashboardSharingMode": {
         "enum": [

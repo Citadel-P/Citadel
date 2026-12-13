@@ -43,7 +43,7 @@ export const catalogue = {
   ),
   NeedsAttention: definition(
     'Needs attention',
-    'Resources with current problems or available updates.',
+    'Resources with problems, security findings or available updates.',
     CitadelIcons.Alert,
     'Overview',
     7,

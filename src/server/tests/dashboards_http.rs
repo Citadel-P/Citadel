@@ -1370,3 +1370,152 @@ async fn shared_accounts_can_read_dashboards_but_cannot_change_them() {
         StatusCode::OK,
     ).await;
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_DASHBOARD_DATABASE_URL"]
+async fn attention_tracks_current_security_checks_for_visible_workloads() {
+    let url = std::env::var("CITADEL_DASHBOARD_DATABASE_URL").unwrap();
+    citadel_database::MigrationRunner::migrate(&url)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, true).await;
+    let reader = actor(&pool, false).await;
+    let app = router(DashboardsHttpState {
+        dashboards: Arc::new(PostgresDashboardRepository::new(pool.clone())),
+        entitlements: Arc::new(StaticEntitlementService::new(false)),
+        identity: identity(&pool, []),
+    });
+    let platform = Uuid::now_v7();
+    let deployment = Uuid::now_v7();
+    let stack = Uuid::now_v7();
+    let release = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,workloadpolicy)
+        VALUES($1,'Security fixture','','Local',1,0,1024,0,'{"$type":"DockerStandalone"}','Online',0,'{"mode":"Disabled"}')"#)
+        .bind(platform).execute(&pool).await.unwrap();
+    sqlx::query(r#"INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status,autoupdatestate_status,autoupdatestate_currentdigest,autoupdatestate_remotedigest)
+        VALUES($1,$2,'Web',$3,'{"Image":{"ResolvedDigest":"sha256:one"}}','Failed','UpdateAvailable','sha256:one','sha256:two')"#)
+        .bind(deployment).bind(admin.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,driftpolicy,stacksource,stackupdatestate) VALUES ($1,'Private Stack',$2,'{}','Inline','{}')")
+        .bind(stack).bind(admin.actor_id.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version) VALUES ($1,$2,$3,$4,'{}','Running','1')")
+        .bind(release).bind(stack).bind(platform).bind(admin.actor_id.value()).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE stacks SET currentstackreleaseid=$1 WHERE id=$2")
+        .bind(release)
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES (gen_random_uuid(),$1,$2,$3,1,0)")
+        .bind(reader.actor_id.value()).bind(deployment).bind(ResourceType::Deployment as i32).execute(&pool).await.unwrap();
+    let security = "dashboards/fleet?read=Attention&tab=Security";
+    let get =
+        |path: &'static str| call(&app, &admin, Method::GET, path, Value::Null, StatusCode::OK);
+    let limited = || {
+        call(
+            &app,
+            &reader,
+            Method::GET,
+            security,
+            Value::Null,
+            StatusCode::OK,
+        )
+    };
+    let disabled = get(security).await;
+    assert_eq!(disabled["securityState"], "Disabled");
+    assert_eq!(disabled["securityPlatformId"], json!(platform));
+    assert_eq!(disabled["canConfigureSecurity"], true);
+    let read_only = limited().await;
+    assert_eq!(read_only["canConfigureSecurity"], false);
+    assert!(read_only.get("securityPlatformId").is_none());
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES (gen_random_uuid(),$1,$2,$3,2,0)")
+        .bind(reader.actor_id.value()).bind(platform).bind(ResourceType::Platform as i32).execute(&pool).await.unwrap();
+    assert_eq!(limited().await["canConfigureSecurity"], false);
+    sqlx::query(
+        "UPDATE resourceaccesses SET specificpermissions=$1 WHERE actorid=$2 AND resourceid=$3",
+    )
+    .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
+    .bind(reader.actor_id.value())
+    .bind(platform)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(limited().await["canConfigureSecurity"], true);
+
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Evaluate"}' WHERE id=$1"#)
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get(security).await["securityState"], "Pending");
+    sqlx::query("UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,acknowledged=c.generation,
+        observedat=now(),completedat=now(),validuntil=now()+interval '30 min',findings=ARRAY['First','Second']
+        FROM platforms p WHERE p.id=c.platformid").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE workloadsecuritychecks SET outcome='Unverified',lastattemptat=now(),attemptissue='Missing container' WHERE id=$1")
+        .bind(stack).execute(&pool).await.unwrap();
+    let all = get("dashboards/fleet?read=Attention").await;
+    assert_eq!(all["total"], 2);
+    assert_eq!(all["problems"], 1);
+    assert_eq!(all["security"], 2);
+    assert_eq!(all["updates"], 1);
+    let page = get("dashboards/fleet?read=Attention&tab=Security&limit=1&offset=1").await;
+    assert_eq!(page["rows"][0]["id"], json!(stack));
+    assert_eq!(
+        page["rows"][0]["reasons"][0]["findings"],
+        json!(["Missing container"])
+    );
+    let visible = limited().await;
+    assert_eq!(visible["security"], 1);
+    assert_eq!(
+        visible["rows"][0]["reasons"][1]["findings"],
+        json!(["First", "Second"])
+    );
+    assert_eq!(
+        get("dashboards/fleet?read=Attention&tab=Security&tags=missing").await["security"],
+        0
+    );
+    assert_eq!(
+        get("dashboards/fleet?read=Attention&tab=Security&kinds=Stack").await["security"],
+        1
+    );
+    sqlx::query("UPDATE workloadsecuritychecks SET validuntil=now() WHERE id=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stale = limited().await;
+    assert_eq!(stale["securityState"], "Incomplete");
+    assert_eq!(stale["rows"], json!([]));
+    sqlx::query("UPDATE workloadsecuritychecks SET findings='{}',validuntil=now()+interval '30 min' WHERE id=$1")
+        .bind(deployment).execute(&pool).await.unwrap();
+    let clean = limited().await;
+    assert_eq!(clean["securityState"], "Checked");
+    assert_eq!(clean["security"], 0);
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Disabled"}' WHERE id=$1"#)
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get(security).await["security"], 0);
+
+    let swarm = Uuid::now_v7();
+    let service = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,workloadpolicy)
+        VALUES($1,'Swarm fixture','swarm','Local',1,0,1024,0,'{"$type":"DockerSwarm"}','Online',0,'{"mode":"Enforced"}')"#)
+        .bind(swarm).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO swarmservices(id,name,dockername,dockerserviceid,platformid,createdbyactorid,desiredspechash,health,spec,synchronizationstate,updatedat)
+        VALUES($1,'Worker','worker','worker-1',$2,$3,'hash','Healthy','{}','InSync',now())")
+        .bind(service).bind(swarm).bind(admin.actor_id.value()).execute(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE workloadsecuritychecks SET outcome='Unverified',lastattemptat=now() WHERE id=$1",
+    )
+    .bind(service)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mixed = get(security).await;
+    assert_eq!(mixed["security"], 1);
+    assert_eq!(mixed["rows"][0]["id"], json!(service));
+    assert_eq!(mixed["rows"][0]["reasons"][0]["findings"], json!([]));
+    assert_eq!(limited().await["securityState"], "Disabled");
+}

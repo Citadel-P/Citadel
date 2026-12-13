@@ -32,9 +32,9 @@ it('expires fresh zero and keeps a failed or disconnected zero as last known', (
 const endpoint = 'http://localhost/api/v1/platforms/:id/security/hostUpdates';
 const platform = { id: 'local', status: 'Online', platformDescriptor: { $type: 'Docker' } } as PlatformView;
 
-function HostUpdates() {
-  const updates = useHostUpdates(platform);
-  return <HostUpdatesSection platform={platform} canCheck={false} updates={updates} />;
+function HostUpdates({ canCheck = false, target = platform } = {}) {
+  const updates = useHostUpdates(target);
+  return <HostUpdatesSection platform={target} canCheck={canCheck} updates={updates} />;
 }
 
 it('distinguishes a failed package status request from a successful empty result', async () => {
@@ -48,8 +48,71 @@ it('links to host setup when Citadel has no package check', async () => {
   server.use(http.get(endpoint, () => HttpResponse.json(null)));
   renderCitadel(<HostUpdates />);
   expect(await screen.findByText('No package check recorded')).toBeVisible();
+  expect(screen.getByText(/Install it on the Docker host/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Host setup guide' })).toHaveAttribute(
     'href',
     'https://docs.citadelplane.com/operations/host-package-updates/',
   );
+});
+
+const failed = { unavailable: true, checking: false, total: 0, packages: [] };
+
+it('explains a failed first check without claiming PackageKit is missing', async () => {
+  server.use(http.get(endpoint, () => HttpResponse.json(failed)));
+  renderCitadel(<HostUpdates canCheck />);
+  expect(await screen.findByText('PackageKit check failed')).toBeVisible();
+  expect(screen.getByText(/installed and running on the Docker host/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Host setup guide' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  expect(screen.queryByText('Up to date')).toBeNull();
+});
+
+it('does not suggest installation while the host is offline', async () => {
+  server.use(http.get(endpoint, () => HttpResponse.json(null)));
+  renderCitadel(<HostUpdates canCheck target={{ ...platform, status: 'Offline' } as PlatformView} />);
+  expect(await screen.findByText('Host unreachable')).toBeVisible();
+  expect(screen.queryByText(/PackageKit/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled();
+});
+
+it('prevents duplicate checks while PackageKit is busy', async () => {
+  server.use(http.get(endpoint, () => HttpResponse.json({ ...failed, checking: true })));
+  renderCitadel(<HostUpdates canCheck />);
+  expect(await screen.findByRole('button', { name: 'Checking…' })).toBeDisabled();
+  expect(screen.queryByText('PackageKit check failed')).toBeNull();
+});
+
+it('retains the last package list and highlights security updates after a failed refresh', async () => {
+  const time = new Date().toISOString();
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...failed,
+        total: 2,
+        queriedAt: time,
+        refreshedAt: time,
+        packages: [{ name: 'openssl', version: '3.0', architecture: 'amd64', classification: 'Security' }],
+      }),
+    ),
+  );
+  renderCitadel(<HostUpdates />);
+  expect(await screen.findByText('Last known')).toBeVisible();
+  expect(screen.getByText('Last successful check')).toBeVisible();
+  expect(screen.getByText('openssl')).toBeVisible();
+  expect(screen.getByText('Security')).toBeVisible();
+  expect(screen.getByText('Showing 1 of 2 available updates.')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Host setup guide' })).toBeVisible();
+});
+
+it('shows the reason when a manual check is rejected', async () => {
+  server.use(
+    http.get(endpoint, () => HttpResponse.json(null)),
+    http.post(endpoint + '/check', () =>
+      HttpResponse.json({ detail: 'Citadel has no active PackageKit connection.' }, { status: 409 }),
+    ),
+  );
+  const { user } = renderCitadel(<HostUpdates canCheck />);
+  await user.click(await screen.findByRole('button', { name: 'Check again' }));
+  expect(await screen.findByText('Citadel has no active PackageKit connection.')).toBeVisible();
 });

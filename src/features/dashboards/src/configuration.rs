@@ -120,6 +120,7 @@ pub enum FleetMeasure {
 pub enum AttentionTab {
     All,
     Problems,
+    Security,
     Updates,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]

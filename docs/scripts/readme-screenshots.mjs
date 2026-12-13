@@ -103,14 +103,16 @@ export function prepareDashboard({ routes, fixture, id, platform, capturedAt }) 
   ].map(([kind, state, count]) => ({ kind, state, count }));
   const rows = [
     ["Deployment", "checkout-api", "Degraded", "Degraded"],
-    ["Stack", "Storefront", "Healthy", "New Git commit"],
+    ["Stack", "Storefront", "Healthy", "Policy findings"],
     ["SwarmService", "background-worker", "Healthy", "Image update"],
   ].map(([kind, name, state, code], index) => ({
     id: id(110 + index),
     kind,
     name,
     state,
-    reasons: [{ code, occurrences: 1 }],
+    reasons: [code === "Policy findings"
+      ? { code, occurrences: 1, findings: ["Service api: No-new-privileges is off."] }
+      : { code, occurrences: 1 }],
   }));
   const stagingRow = {
     id: id(113),
@@ -127,14 +129,18 @@ export function prepareDashboard({ routes, fixture, id, platform, capturedAt }) 
     const scopeStates = scoped(url, states, [{ kind: "Deployment", state: "Failed", count: 1 }]);
     const scopeRows = scoped(url, rows, [stagingRow]);
     const problems = scopeRows.filter(({ state }) => state !== "Healthy");
-    const updates = scopeRows.filter(({ state }) => state === "Healthy");
-    const results = (tab === "Problems" ? problems : tab === "Updates" ? updates : scopeRows)
+    const security = scopeRows.filter(({ reasons }) => reasons[0].findings);
+    const updates = scopeRows.filter(({ reasons }) => reasons[0].code === "Image update");
+    const results = ({ Problems: problems, Security: security, Updates: updates }[tab] ?? scopeRows)
       .filter((row) => !kinds || kinds.split(",").includes(row.kind));
     const offset = Number(searchParams.get("offset") ?? 0);
     const limit = Number(searchParams.get("limit") ?? 25);
     return {
       alerts: (matchesTags(url, tagNames) ? 2 : 0) + (matchesTags(url, ["storefront"]) ? 1 : 0),
       problems: problems.length,
+      security: security.length,
+      securityState: "Checked",
+      canConfigureSecurity: false,
       updates: updates.length,
       total: scopeRows.length,
       rows: read === "Attention" ? results.slice(offset, offset + limit) : [],

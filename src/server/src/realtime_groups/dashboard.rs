@@ -4,7 +4,7 @@ use crate::api::resources::{
     activities::{authorized::activity_access, views::RecentActivityView},
     dashboards::{
         DashboardFleetQuery, DashboardSourceQuery, DashboardSourceView, SavedDashboardView,
-        dashboard_viewer,
+        dashboard_fleet, dashboard_viewer,
     },
 };
 use crate::realtime::{PublishedRuntimeEvent, RealtimeReadError};
@@ -136,6 +136,13 @@ impl Projection {
                             || f.ids.iter().any(|id| e.affects_resource(Some(*id)))))
             }
             Self::Fleet(f) => {
+                if kind == "PlatformFindings" {
+                    return f.read == FleetRead::Attention
+                        && (f.kinds.is_empty()
+                            || f.kinds.iter().any(|k| {
+                                matches!(k.as_str(), "Deployment" | "Stack" | "SwarmService")
+                            }));
+                }
                 if kind == "Alert" {
                     return matches!(
                         f.read,
@@ -174,11 +181,14 @@ impl Projection {
                 Err(e) => return Err(failure(e)),
             },
             Self::Fleet(f) => json!(
-                reader
-                    .dashboards
-                    .fleet(viewer, f.clone())
-                    .await
-                    .map_err(failure)?
+                dashboard_fleet(
+                    reader.dashboards.as_ref(),
+                    &reader.identity,
+                    viewer,
+                    f.clone()
+                )
+                .await
+                .map_err(failure)?
             ),
             Self::Sources(f) => {
                 let sources = reader
@@ -263,6 +273,11 @@ mod tests {
         e.resource_type = "Alert";
         e.event_kind = "resourceChanged";
         assert!(group.affected_by(&e));
+        e.resource_type = "PlatformFindings";
+        e.event_kind = "assessmentChanged";
+        assert!(group.affected_by(&e));
+        let summary = parse(&scope("getDashboardFleet", json!({"read":"Summary"}))).unwrap();
+        assert!(!summary.affected_by(&e));
         e.resource_type = "Script";
         assert!(!group.affected_by(&e));
         let recent = parse(&scope("listRecentActivities", json!({"limit":5}))).unwrap();

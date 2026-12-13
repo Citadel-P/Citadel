@@ -1,4 +1,5 @@
-import { FindingReason, RuntimeFindings } from './runtime-findings';
+import { FindingReason } from '@/components/custom/finding-list';
+import { RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';

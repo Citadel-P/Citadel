@@ -16,6 +16,27 @@ pub(crate) fn dashboard_viewer(
     }
 }
 
+pub(crate) async fn dashboard_fleet(
+    repository: &dyn citadel_dashboards::DashboardRepository,
+    identity: &IdentityService,
+    viewer: DashboardViewer,
+    filter: citadel_dashboards::FleetFilter,
+) -> Result<citadel_dashboards::FleetPage, citadel_dashboards::DashboardError> {
+    let mut page = repository.fleet(viewer, filter).await?;
+    if page.can_configure_security
+        && (viewer.read_only
+            || (!viewer.administrator
+                && !identity
+                    .platform_security_delegation_enabled()
+                    .await
+                    .map_err(|e| citadel_dashboards::DashboardError::Storage(e.to_string()))?))
+    {
+        page.can_configure_security = false;
+        page.security_platform_id = None;
+    }
+    Ok(page)
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateDashboard {

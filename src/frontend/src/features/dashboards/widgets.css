@@ -213,8 +213,18 @@ button:is(:hover, :focus-visible) > .dashboard-measure-link {
   border-bottom: 1px solid var(--border);
 }
 .dashboard-attention-filter {
+  max-width: 100%;
+  overflow-x: auto;
   border-color: transparent;
   background: color-mix(in srgb, var(--muted) 65%, var(--sidebar));
+}
+@container (max-width: 24rem) {
+  .dashboard-attention-filter > [role='radio'] {
+    padding-inline: 0.25rem;
+  }
+  .dashboard-attention-filter .dashboard-tab-count {
+    padding-inline: 0;
+  }
 }
 .dashboard-attention-empty {
   display: flex;

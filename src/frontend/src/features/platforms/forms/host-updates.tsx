@@ -3,7 +3,19 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { DetailSection } from '@/components/custom/resource-detail';
-import { PackageSearch, RefreshCw, TriangleAlert } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  CircleCheck,
+  CircleHelp,
+  Clock,
+  PackageSearch,
+  RefreshCw,
+  TriangleAlert,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { ownsErrorFeedback } from '@/lib/action-feedback';
+import { StateBadge } from '@/components/custom/state-badge';
 import type { HostUpdatesSummary, HostUpdatesView, NodeAgentCoverage, PlatformView } from '@/api/generated/api.types';
 import { statusIconClass } from '@/components/custom/status-tone';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -60,7 +72,13 @@ export function HostUpdatesSection({
   canCheck: boolean;
   updates: ReturnType<typeof useHostUpdates>;
 }) {
-  const refresh = useMutate('checkHostUpdates');
+  const swarm = platform.platformDescriptor?.$type === 'DockerSwarm';
+  const refresh = useMutate('checkHostUpdates', {
+    ...ownsErrorFeedback,
+    onSuccess: () =>
+      toast.success(swarm ? 'Update check requested on one or more Swarm nodes.' : 'Host update check requested.'),
+  });
+  const checking = refresh.isPending || (!swarm && updates.status === 'Checking');
   return (
     <DetailSection
       title="Host updates"
@@ -71,40 +89,36 @@ export function HostUpdatesSection({
             size="sm"
             variant="outline"
             className="font-normal"
-            disabled={refresh.isPending || platform.status !== 'Online'}
+            disabled={checking || platform.status !== 'Online'}
             onClick={() => refresh.mutate({ id: platform.id })}>
-            <RefreshCw />
-            Check again
+            <RefreshCw className={checking ? 'motion-safe:animate-spin' : undefined} />
+            {checking ? 'Checking…' : 'Check again'}
           </Button>
         )
       }>
-      {platform.platformDescriptor?.$type === 'DockerSwarm' ? (
+      {swarm ? (
         <ClusterUpdates platform={platform} query={updates.cluster} coverage={updates.coverage} />
       ) : (
         <HostUpdateDetails
+          online={platform.status === 'Online'}
           current={updates.observation}
           status={updates.status}
           loading={updates.host.isLoading}
           error={updates.host.error ? requestErrorMessage(updates.host.error) : undefined}
         />
       )}
-      {refresh.isSuccess && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {platform.platformDescriptor?.$type === 'DockerSwarm'
-            ? 'At least one node accepted the package check. Each node reports its own result.'
-            : 'Package check requested. The result will appear here when the host reports it.'}
-        </p>
-      )}
       {refresh.error && (
-        <p role="alert" className="break-words text-sm text-destructive">
-          {requestErrorMessage(refresh.error)}
-        </p>
+        <div role="alert">
+          <AlertMessage type="error" title="Couldn’t start the update check" defaultExpanded>
+            {requestErrorMessage(refresh.error)}
+          </AlertMessage>
+        </div>
       )}
     </DetailSection>
   );
 }
 
-function HostDetail({ platform, node, online = true }: { platform: PlatformView; node?: string; online?: boolean }) {
+function HostDetail({ platform, node, online }: { platform: PlatformView; node?: string; online: boolean }) {
   const result = useRead(
     'getHostUpdates',
     node ? { id: platform.id, query: { dockerNodeId: node } } : { id: platform.id },
@@ -113,22 +127,37 @@ function HostDetail({ platform, node, online = true }: { platform: PlatformView;
   useExpiryClock([expiry(current)]);
   return (
     <HostUpdateDetails
+      online={online}
       current={current}
-      status={hostUpdateStatus(current, online && platform.status === 'Online')}
+      status={hostUpdateStatus(current, online)}
       loading={result.isLoading}
       error={result.error ? requestErrorMessage(result.error) : undefined}
     />
   );
 }
 
+function SetupGuide() {
+  return (
+    <a
+      className="table-link inline-flex items-center gap-1 text-xs"
+      href="https://docs.citadelplane.com/operations/host-package-updates/"
+      target="_blank"
+      rel="noreferrer">
+      Host setup guide <ArrowUpRight aria-hidden="true" className="size-3.5" />
+    </a>
+  );
+}
+
 function HostUpdateDetails({
   current,
   status,
+  online,
   loading,
   error,
 }: {
   current?: HostUpdatesView | null;
   status: string;
+  online: boolean;
   loading: boolean;
   error?: string;
 }) {
@@ -136,48 +165,76 @@ function HostUpdateDetails({
   if (loading) return <p className="text-sm text-muted-foreground">Loading package status…</p>;
   if (error)
     return (
-      <AlertMessage type="error" title="Package status unavailable">
+      <AlertMessage type="error" title="Package status unavailable" defaultExpanded>
         {error}
       </AlertMessage>
     );
-  if (!current)
+  if (!current || status === 'Unavailable') {
+    const failed = online && !!current;
+    const Icon = failed ? TriangleAlert : CircleHelp;
     return (
-      <div className="flex items-start gap-2.5 rounded-md bg-muted/40 p-3">
-        <TriangleAlert className={'mt-0.5 size-4 shrink-0 ' + statusIconClass.warning} aria-hidden="true" />
-        <div className="space-y-0.5">
-          <p className="text-sm">No package check recorded</p>
-          <p className="text-xs text-muted-foreground">
-            To see available updates, connect Citadel to PackageKit on this host.{' '}
-            <a
-              className="table-link"
-              href="https://docs.citadelplane.com/operations/host-package-updates/"
-              target="_blank"
-              rel="noreferrer">
-              Host setup guide
-            </a>
+      <div className="flex items-start gap-2.5">
+        <Icon
+          className={'mt-0.5 size-4 shrink-0 ' + (failed ? statusIconClass.warning : statusIconClass.unknown)}
+          aria-hidden="true"
+        />
+        <div className="space-y-1">
+          <p className="text-sm font-medium">
+            {!online ? 'Host unreachable' : current ? 'PackageKit check failed' : 'No package check recorded'}
           </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {!online
+              ? 'Reconnect the host to check for package updates.'
+              : current
+                ? 'Check that PackageKit is installed and running on the Docker host. Verify that Citadel can reach its D-Bus socket.'
+                : 'Host updates require PackageKit. Install it on the Docker host if needed, then connect Citadel to it through a filtered D-Bus socket.'}
+          </p>
+          {online && <SetupGuide />}
         </div>
       </div>
     );
+  }
+  const stale = status === 'Last known';
+  const fresh = !stale && !current.checking && status !== 'Awaiting check';
+  const count = `${current.total} ${current.total === 1 ? 'update' : 'updates'}`;
   return (
-    <div className="space-y-2 text-sm">
-      <p>{status}</p>
-      {status === 'Last known' && (
-        <p className="text-xs text-muted-foreground">
-          The last successful check found {current.total} {current.total === 1 ? 'update' : 'updates'}. Current package
-          status is unknown.
-        </p>
-      )}
-      {status === 'Unavailable' && (
-        <p className="text-xs text-muted-foreground">
-          Citadel has no successful package check for this host. Check the host connection and PackageKit service.
-        </p>
-      )}
-      {current.queriedAt && (
-        <p className="text-xs text-muted-foreground">
-          Last successful check <Timestamp value={current.queriedAt} formatDateTime={fmt} className="text-xs" />
-        </p>
-      )}
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          {fresh ? (
+            current.total ? (
+              `${count} available`
+            ) : (
+              <>
+                <CircleCheck className={'size-4 ' + statusIconClass.success} aria-hidden="true" />
+                Up to date
+              </>
+            )
+          ) : (
+            <>
+              <StateBadge value={status} tone={stale ? 'unknown' : current.checking ? 'info' : 'queued'} />
+              {current.queriedAt && count}
+            </>
+          )}
+        </div>
+        {current.queriedAt && (
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+            <Clock aria-hidden="true" className="size-3.5" />
+            Last successful check
+            <Timestamp value={current.queriedAt} formatDateTime={fmt} className="text-xs" />
+          </div>
+        )}
+        {stale && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {!online
+              ? 'The host is unreachable. These results may be out of date.'
+              : current.unavailable
+                ? 'The latest PackageKit check failed. Check the host’s package repositories and D-Bus connection.'
+                : 'These results may be out of date.'}
+          </p>
+        )}
+        {stale && online && current.unavailable && <SetupGuide />}
+      </div>
       <PackageList current={current} />
     </div>
   );
@@ -187,14 +244,20 @@ function PackageList({ current }: { current: HostUpdatesView }) {
   return (
     <>
       {current.packages.length > 0 && (
-        <ul className="max-h-64 divide-y overflow-y-auto">
+        <ul aria-label="Available packages" className="max-h-64 divide-y overflow-y-auto rounded-md border">
           {current.packages.map((pkg, index) => (
-            <li className="flex flex-wrap gap-2 py-2" key={index}>
-              <span>{pkg.name}</span>
-              <code>{pkg.version}</code>
-              <span className="text-muted-foreground">
-                {pkg.architecture} {pkg.classification}
-              </span>
+            <li className="flex items-start justify-between gap-2 px-3 py-2" key={index}>
+              <div className="min-w-0 wrap-anywhere">
+                <p className="text-sm">{pkg.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  <code>{pkg.version}</code> · {pkg.architecture}
+                </p>
+              </div>
+              {pkg.classification === 'Security' ? (
+                <StateBadge value="Security" tone="warning" />
+              ) : (
+                <span className="text-xs text-muted-foreground">{pkg.classification}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -239,7 +302,7 @@ function ClusterUpdates({
       {query.isLoading ? (
         <p>Loading Swarm membership…</p>
       ) : query.error ? (
-        <AlertMessage type="error" title="Node coverage unavailable">
+        <AlertMessage type="error" title="Node coverage unavailable" defaultExpanded>
           {requestErrorMessage(query.error)}
         </AlertMessage>
       ) : (
@@ -252,18 +315,24 @@ function ClusterUpdates({
               <li key={node.dockerNodeId}>
                 <button
                   type="button"
-                  className="flex w-full items-center justify-between py-2 text-sm"
+                  className="group flex w-full items-center gap-2 py-2 text-left text-sm hover:text-primary"
                   aria-expanded={expanded === node.dockerNodeId}
                   onClick={() => setExpanded(expanded === node.dockerNodeId ? undefined : node.dockerNodeId)}>
-                  <span>{node.hostname || node.dockerNodeId}</span>
-                  <span className="text-muted-foreground">{label}</span>
+                  <span className="min-w-0 flex-1 truncate">{node.hostname || node.dockerNodeId}</span>
+                  <span className="text-xs text-muted-foreground">{label}</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-3.5 text-muted-foreground group-aria-expanded:rotate-180"
+                  />
                 </button>
                 {expanded === node.dockerNodeId && (
-                  <HostDetail
-                    platform={platform}
-                    node={node.dataSource === 'ManagerConnector' ? undefined : node.dockerNodeId}
-                    online={online}
-                  />
+                  <div className="mb-2 rounded-md bg-muted/40 p-3">
+                    <HostDetail
+                      platform={platform}
+                      node={node.dataSource === 'ManagerConnector' ? undefined : node.dockerNodeId}
+                      online={online}
+                    />
+                  </div>
                 )}
               </li>
             ))}

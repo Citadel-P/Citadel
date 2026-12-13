@@ -2,6 +2,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+pub const HOST_MONITOR_UNAVAILABLE: &str = "Citadel has no active PackageKit connection. Check that PackageKit is installed on the Docker host and that Core or the Agent can reach its D-Bus socket.";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostUpdates {
@@ -82,7 +84,7 @@ pub async fn check_host_updates(
     } else {
         Err(crate::RuntimeCapabilityError::new(
             crate::RuntimeErrorKind::Conflict,
-            "No current Swarm collector accepted a host update check.",
+            "No Swarm node accepted the update check. Verify node connectivity and PackageKit setup on the nodes you want to monitor.",
             false,
         )
         .into())

@@ -791,6 +791,14 @@ export enum DashboardSharingMode {
   Restricted = "Restricted",
 }
 
+export enum DashboardSecurityState {
+  Disabled = "Disabled",
+  NoWorkloads = "NoWorkloads",
+  Pending = "Pending",
+  Incomplete = "Incomplete",
+  Checked = "Checked",
+}
+
 export enum DashboardMetric {
   Cpu = "Cpu",
   Memory = "Memory",
@@ -834,6 +842,7 @@ export enum DashboardChartColor {
 export enum DashboardAttentionTab {
   All = "All",
   Problems = "Problems",
+  Security = "Security",
   Updates = "Updates",
 }
 
@@ -3242,9 +3251,15 @@ export interface DashboardDefault {
 export interface DashboardFleetPage {
   /** @format int64 */
   alerts: number;
+  canConfigureSecurity: boolean;
   /** @format int64 */
   problems: number;
   rows: DashboardFleetRow[];
+  /** @format int64 */
+  security: number;
+  /** @format uuid */
+  securityPlatformId?: string | null;
+  securityState?: DashboardSecurityState | null;
   states: DashboardStateCount[];
   /** @format int64 */
   total: number;
@@ -3258,6 +3273,7 @@ export interface DashboardFleetReason {
   currentEvidence?: string | null;
   /** The newer value that raised the reason, such as an available image digest or remote commit. */
   evidence?: string | null;
+  findings?: string[] | null;
   /** The image reference that an image update concerns. */
   image?: string | null;
   observedAt?: string | null;
@@ -3267,6 +3283,7 @@ export interface DashboardFleetReason {
   service?: string | null;
   /** @format uuid */
   target?: string | null;
+  truncated?: boolean | null;
 }
 
 export interface DashboardFleetRow {

@@ -13,6 +13,7 @@ import Board from './board';
 import { DashboardGrid } from './grid';
 import { makeWidget, metricSettings, supportedConfiguration, type WidgetKind } from './catalogue';
 import {
+  DashboardAttentionTab,
   DashboardFleetKind,
   DashboardSourceKind,
   DashboardMetric,
@@ -754,3 +755,148 @@ it.each([false, true])(
     expect(summaries).toHaveBeenCalledTimes(includeSummary ? 1 : 0);
   },
 );
+
+function renderSecurity(page: Record<string, unknown>, live = false) {
+  const board = fromTemplate('Overview');
+  board.widgets = board.widgets.filter((w) => w.settings.kind === 'NeedsAttention');
+  if (live) {
+    for (const w of board.widgets) {
+      if (w.settings.kind === 'NeedsAttention') w.settings.tab = DashboardAttentionTab.Security;
+    }
+  }
+  server.use(
+    http.get('*/api/v1/dashboards/fleet', () =>
+      HttpResponse.json({
+        states: [],
+        rows: [],
+        total: 0,
+        problems: 0,
+        updates: 0,
+        security: 0,
+        alerts: 0,
+        ...page,
+      }),
+    ),
+    http.get('*/api/v1/application/info', () => HttpResponse.json(live ? { realtimeTransport: 'WebSocketV1' } : {})),
+    http.get('*/api/v1/profile', () => HttpResponse.json({ authorization: { writableResourceTypes: [] } })),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
+  );
+  return renderCitadel(
+    <AppProvider>
+      <DashboardGrid configuration={board} />
+    </AppProvider>,
+  );
+}
+
+it.each([
+  ['Disabled', 'Security checks are disabled on all matching platforms.'],
+  ['Pending', 'Waiting for the first security check.'],
+  ['Incomplete', 'Some security checks are pending or out of date.'],
+  ['NoWorkloads', 'No deployed workloads to check.'],
+  ['Checked', 'No security findings.'],
+])('distinguishes %s security coverage from a clean check', async (securityState, message) => {
+  const { user } = renderSecurity({ securityState });
+  await user.click(await screen.findByRole('radio', { name: securityState === 'Checked' ? 'Security 0' : 'Security' }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Review open alerts/ })).toBeNull();
+});
+
+it('links directly to a configurable disabled platform', async () => {
+  const { user } = renderSecurity({
+    securityState: 'Disabled',
+    canConfigureSecurity: true,
+    securityPlatformId: 'host',
+  });
+  await user.click(await screen.findByRole('radio', { name: 'Security' }));
+  expect(await screen.findByRole('link', { name: 'Configure security' })).toHaveAttribute(
+    'href',
+    '/platforms/edit/host#security',
+  );
+});
+
+it('shows the security reason for a failed stack and groups findings by service', async () => {
+  const { user } = renderSecurity({
+    total: 2,
+    problems: 1,
+    security: 2,
+    rows: [
+      {
+        id: 'counter',
+        name: 'Counter',
+        kind: 'Stack',
+        state: 'Failed',
+        reasons: [
+          { code: 'Failed', occurrences: 1 },
+          {
+            code: 'Policy findings',
+            occurrences: 1,
+            findings: ['Service redis: Missing limit. Set a limit.', 'Service redis: Private namespace required.'],
+          },
+        ],
+      },
+      {
+        id: 'web',
+        name: 'Web',
+        kind: 'Deployment',
+        state: 'Running',
+        reasons: [{ code: 'Security check unverified', occurrences: 1, findings: ['Missing container.'] }],
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('radio', { name: 'Security 2' }));
+  const counter = await screen.findByRole('button', { name: /Counter.*2 policy findings/ });
+  expect(screen.getByText('Security check unverified')).toBeVisible();
+  await user.click(counter);
+  const sheet = within(await screen.findByRole('dialog', { name: 'Counter' }));
+  expect(sheet.getByText('redis')).toBeVisible();
+  expect(sheet.getByText('Set a limit.')).toBeVisible();
+  expect(sheet.getByText('Private namespace required.')).toBeVisible();
+});
+
+it('clears a finding on the saved Security tab when the dashboard receives a clean snapshot', async () => {
+  const live = new FakeRealtimeConnection();
+  vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
+  renderSecurity(
+    {
+      rows: [
+        {
+          id: 'api',
+          name: 'API',
+          kind: 'Deployment',
+          state: 'Running',
+          reasons: [{ code: 'Policy findings', occurrences: 1, findings: ['Missing limit.'] }],
+        },
+      ],
+      security: 1,
+      total: 1,
+    },
+    true,
+  );
+  expect(await screen.findByText('1 policy finding')).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'Security 1' })).toBeChecked();
+  const scope = JSON.stringify({
+    group: 'dashboard',
+    projection: 'getDashboardFleet',
+    tags: [],
+    query: { limit: 5, read: 'Attention', tab: 'Security' },
+  });
+  const snapshot = collectionEventKey(scope, 'DashboardSnapshot');
+  await waitFor(() => expect(live.listenerCount(snapshot)).toBe(1));
+  act(() =>
+    live.emit(snapshot, {
+      states: [],
+      rows: [],
+      total: 0,
+      security: 0,
+      securityState: 'Checked',
+      alerts: 0,
+      updates: 0,
+      problems: 0,
+    }),
+  );
+  expect(await screen.findByText('No security findings.')).toBeVisible();
+  expect(screen.queryByText('1 policy finding')).toBeNull();
+});

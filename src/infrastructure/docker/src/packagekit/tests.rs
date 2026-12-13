@@ -5,6 +5,18 @@ use std::sync::{
 };
 use zbus::object_server::SignalEmitter;
 
+#[tokio::test]
+async fn unconfigured_monitor_explains_packagekit_setup() {
+    use citadel_platforms::PlatformInfoPort;
+    let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();
+    let error = client
+        .refresh_host_updates(&CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("PackageKit"));
+    assert!(error.to_string().contains("Docker host"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn accepted_manual_checks_coalesce_and_survive_the_cooldown() {
     let client = DockerClient::new("/unused.sock", Duration::from_secs(1)).unwrap();

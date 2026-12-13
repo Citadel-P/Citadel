@@ -38,7 +38,7 @@ impl citadel_platforms::PlatformInfoPort for DockerClient {
             } else {
                 Err(citadel_platforms::RuntimeCapabilityError::new(
                     citadel_platforms::RuntimeErrorKind::Unavailable,
-                    "Host update monitoring is unavailable.",
+                    citadel_platforms::host_updates::HOST_MONITOR_UNAVAILABLE,
                     false,
                 ))
             }

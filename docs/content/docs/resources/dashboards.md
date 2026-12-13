@@ -26,6 +26,7 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 | When you want to… | Start here |
 | --- | --- |
 | Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource to inspect the observations behind its status. A resource can also appear under **Updates** if a new image or revision is available. |
+| Investigate a security finding | Open **Needs attention → Security**. Select a workload to see its runtime findings by service or why its check could not finish. |
 | Review an available update | In **Needs attention**, select **Updates**, then a resource. Each image is listed with its stack service, the running and available digests, and when Citadel last checked the registry. For a Git stack, the deployed and latest commits are shown. To go to the resource, use the button at the top of the panel, such as **Open stack**. |
 | See which resources make up a count | In **Resource state**, choose a resource type and select a state count. Search the resulting list by name, image, or platform, then open a resource for details. |
 | Understand an alert | Select **Open alerts** in **Fleet summary**, then an alert in the timeline. This also lets you investigate open alerts when **Needs attention** has no matching resource issues. |
@@ -33,6 +34,14 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 | Compare measurements over time | Use **Chart range** to choose a window from 15 minutes to seven days. Workload memory charts offer **Working set** and **Breakdown** when measurements are available. For a stack, select a service. If it has more than eight service series, open **Full statistics**. |
 
 **Tag Filter** and **Chart range** change the current view. To make either choice the default for everyone who opens the dashboard, change it in **Edit dashboard** and save. Widgets update automatically while the dashboard is open.
+
+### Review workload security
+
+**Security** counts affected Deployments, Stacks and Swarm Services you can view. A Stack with six findings counts once. If it also has an update, it appears in both tabs and counts once in **All**.
+
+The widget uses [runtime checks](/resources/platforms/security#check-deployed-workloads). A rejected configuration alone does not add a finding. After applying a fix, wait for the next check or select **Run now** under **Platform → Security** if you have permission.
+
+Disabled platforms are excluded. If all matching platforms have checks disabled, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message so you can distinguish them from a completed check with no findings.
 
 ### Read a maintenance dashboard
 
