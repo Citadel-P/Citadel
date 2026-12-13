@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 31,
+  "schemaVersion": 32,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "5dd83496b41a47867cf7c8e7db5fffd383c6360e9c2ef07572bb05bf60ba3f1e"
+    "sha256": "fc6efc45f7f817716ee541c9850d04b03be6b5e7dea8791b689d4190165c5ea1"
   },
   "migrations": [
     {
@@ -250,6 +250,14 @@
       "name": "workload_binding_baselines",
       "file": "0031_workload_binding_baselines.sql",
       "sha256": "82ed29f8c696c3a1badc0b8a52a3ac9e4d07e442961ef2a0af594dc9b6bf8f8e",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0032",
+      "name": "workload_binding_resolution",
+      "file": "0032_workload_binding_resolution.sql",
+      "sha256": "2a1b3fe02ab028454d6929cd920cf9d74c7b1c50cb84498344b2986ef8ee760b",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

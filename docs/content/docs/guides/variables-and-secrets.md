@@ -23,7 +23,9 @@ Saving a binding leaves running containers unchanged. When a referenced variable
 
 Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`. If you see **Review bindings**, check the key in **Bindings** and confirm any changed file sources in **Config**.
 
-Tracking starts with the first successful full deployment after upgrading. Citadel can detect changes saved in Citadel. If you rotate a secret directly in an external provider, redeploy the workload manually.
+Tracking starts with the first successful full deployment after upgrading. For Vault secrets, Citadel tracks the provider, address, mount, path, key and version. Renaming a secret or provider or replacing the access token alone leaves the reminder unchanged. If you rotate a secret directly in Vault, redeploy the workload manually.
+
+A new binding can override a Compose default such as `${TOKEN:-fallback}`. If the new secret uses mounted-file delivery or the Stack lacks permission to use it, **Review bindings** appears. Grant access and use environment-variable delivery before redeploying.
 
 Managed [Swarm Services](/resources/swarm-services) support variable and
 secret bindings delivered through environment variables. Reapply the Service to

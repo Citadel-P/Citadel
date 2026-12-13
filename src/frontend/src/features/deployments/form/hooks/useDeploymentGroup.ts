@@ -12,7 +12,7 @@ export const useDeploymentGroup = (deploymentId: string) => {
   const queryClient = useQueryClient();
 
   const handleDeploymentInfoUpdated = useCallback(
-    (deployment: DeploymentView, action: string) => {
+    (deployment: DeploymentView, action: string, hint?: string) => {
       if (deployment.id !== deploymentId || action === 'delete') return;
       const key = ['getDeployment', { deploymentId }];
       const previous = queryClient.getQueryData<ResourceResponse<'getDeployment'>>(key)?.data;
@@ -23,9 +23,13 @@ export const useDeploymentGroup = (deploymentId: string) => {
         deployment.rowVersion,
         previous?.rowVersion,
       );
-      if (previous && deployment.rowVersion > previous.rowVersion) {
-        refreshWorkloadBindings(queryClient, 'Deployment', deploymentId, deployment.spec?.environmentVariables);
-      }
+      refreshWorkloadBindings(
+        queryClient,
+        'Deployment',
+        deploymentId,
+        hint === 'bindings' || (!!previous && previous.bindingStatus !== deployment.bindingStatus),
+        previous && deployment.rowVersion > previous.rowVersion ? deployment.spec?.environmentVariables : undefined,
+      );
       if (
         previous &&
         (previous.dockerContainerId !== deployment.dockerContainerId ||

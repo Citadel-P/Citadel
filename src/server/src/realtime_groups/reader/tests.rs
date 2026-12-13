@@ -450,6 +450,27 @@ fn typed_workload_selection_preserves_full_refreshes_and_truncated_membership() 
         assert!(matches!(selection.style(), RowStyle::Update));
         assert!(selection.platform.is_none());
     }
+    assert!(matches!(
+        selection.detail_style(Some(&change)),
+        RowStyle::UpdatePatch
+    ));
+    change.resource_type = "Binding";
+    let mut subscription = GroupSubscription::new(Group::parse(&format!("stack:{other}")).unwrap());
+    let row = json!({"id":other,"rowVersion":1,"bindingStatus":"Missing"});
+    for event in [None, Some(&change), Some(&change)] {
+        let selection = WorkloadSelection::new(event, "stackIds");
+        let snapshot = rows(
+            "StackInfoUpdated",
+            vec![&row],
+            selection.detail_style(event),
+        )
+        .unwrap();
+        let updates = subscription.apply(snapshot, 1).unwrap();
+        assert_eq!(
+            updates[0].arguments,
+            [row.clone(), json!("update"), json!("bindings")]
+        );
+    }
     change.resource_type = "BackupCoverage";
     change.payload = json!({"stackIds":[other],"deploymentIds":[]});
     let scoped = WorkloadSelection::new(Some(&change), "stackIds");

@@ -3,9 +3,9 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useQueryReconciliation } from './useQueryReconciliation';
 
-type ImportScope = 'Deployment' | 'SwarmService';
+type WorkloadScope = 'Deployment' | 'SwarmService' | 'Stack';
 
-function bindingQueries(scope: ImportScope, id: string) {
+function bindingQueries(scope: WorkloadScope, id: string) {
   return [
     ['lookup', { query: { TargetResourceType: 'ResourceBinding', SourceResourceType: scope, SourceResourceId: id } }],
     ['getResourceBindings', { scope, resourceId: id }],
@@ -16,12 +16,13 @@ function bindingQueries(scope: ImportScope, id: string) {
 // The detail snapshot carries the workload, not its actor-specific binding lookup.
 export function refreshWorkloadBindings(
   client: QueryClient,
-  scope: ImportScope,
+  scope: WorkloadScope,
   id: string,
-  mappings?: string[] | null,
+  invalidated: boolean,
+  importedMappings?: string[] | null,
 ) {
   // Imports require a bare key. It may already be mapped when a scoped value overrides an inherited one.
-  if (!mappings?.some((mapping) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(mapping.trim()))) return;
+  if (!invalidated && !importedMappings?.some((mapping) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(mapping.trim()))) return;
   for (const queryKey of bindingQueries(scope, id)) {
     void client.cancelQueries({ queryKey, fetchStatus: 'fetching' });
     void client.invalidateQueries({ queryKey });
@@ -46,7 +47,7 @@ export function refreshWorkloadConfig(
 }
 
 // Live groups own updates. Fall back only for the affected resource when its group is unavailable.
-export function useWorkloadReconciliation(scope: ImportScope | 'Stack', id?: string) {
+export function useWorkloadReconciliation(scope: WorkloadScope, id?: string) {
   const reconcile = useQueryReconciliation();
   return useCallback(
     (imported = false) => {

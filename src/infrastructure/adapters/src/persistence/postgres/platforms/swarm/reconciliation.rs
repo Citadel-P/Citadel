@@ -270,6 +270,7 @@ pub(crate) async fn reconcile(
                     row.try_get("spec").map_err(storage)?,
                 )?;
                 sqlx::query("UPDATE swarmservices SET dockerserviceid=$2,dockerversionindex=$3,observeddockerversion=$3,operationstate='Completed',completedat=$4,lastapplieddesiredspechash=targetdesiredspechash,
+                lastappliedbindings=CASE WHEN operationkind='Apply' THEN applyingbindings ELSE lastappliedbindings END,applyingbindings=NULL,
                 lastappliedspec=CASE operationkind WHEN 'Apply' THEN spec WHEN 'Scale' THEN jsonb_set(lastappliedspec,'{Replicas}',spec->'Replicas') ELSE lastappliedspec END,lastappliedruntimehash=$5,appliedimagedigest=COALESCE($6,appliedimagedigest),health=CASE WHEN $7=0 THEN 'Stopped' ELSE 'Healthy' END,synchronizationstate=CASE WHEN targetdesiredspechash=desiredspechash THEN 'InSync' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1 WHERE id=$1")
                     .bind(id).bind(&live.id).bind(live.version_index).bind(snapshot.observed_at).bind(&live.runtime_hash).bind(live.image.split_once('@').map(|(_,digest)| digest)).bind(live.desired_task_count)
                     .execute(&mut **tx).await.map_err(storage)?;

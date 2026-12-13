@@ -1,4 +1,4 @@
-import { refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
+import { refreshWorkloadBindings, refreshWorkloadConfig } from '@/hooks/useWorkloadReconciliation';
 import { useCallback } from 'react';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,7 +11,7 @@ export const useStackGroup = (stackId: string) => {
   const { data, isLoading, error, refetch, isFetching } = useRead('getStack', { stackId });
   const queryClient = useQueryClient();
   const handleStackInfoUpdated = useCallback(
-    (stack: StackView, action: string) => {
+    (stack: StackView, action: string, hint?: string) => {
       if (stack.id !== stackId) return;
       const driftQueryKey = ['getStackDrift', { stackId }];
       if (action === 'delete') {
@@ -20,6 +20,12 @@ export const useStackGroup = (stackId: string) => {
       }
       const previous = queryClient.getQueryData<ResourceResponse<'getStack'>>(['getStack', { stackId }])?.data;
       if (previous && stack.rowVersion < previous.rowVersion) return;
+      refreshWorkloadBindings(
+        queryClient,
+        'Stack',
+        stackId,
+        hint === 'bindings' || (!!previous && previous.bindingStatus !== stack.bindingStatus),
+      );
       refreshWorkloadConfig(queryClient, ['getStackConfig', { stackId }], stack.rowVersion, previous?.rowVersion);
       const activityInfo = stack.latestActivityView?.info;
       const info = Array.isArray(activityInfo) ? { ...activityInfo[1], $type: activityInfo[0] } : activityInfo;
