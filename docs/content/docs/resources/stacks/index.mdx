@@ -12,6 +12,15 @@ Stack, it follows the selected container. For a Swarm Stack, select a Service an
 then choose a running Task inside Processes. Process reads require Platform Read
 and Inspect permission and use the [container Processes view](/resources/docker/containers#processes).
 
+## Redeploy after an upgrade
+
+If a repeat deployment failed before Docker ran, Citadel checks the retained
+Activities to identify the last configuration applied to the entire Stack.
+Older records can be missing or leave it unclear whether an automatic update
+covered every service. In that case, **Redeploy** may be highlighted once
+even if the running configuration is current. The next successful full
+deployment establishes a fresh baseline.
+
 ## Health
 
 On Docker Standalone, deployment completes when Compose and any deployment hooks
