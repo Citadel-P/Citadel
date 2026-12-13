@@ -122,6 +122,16 @@ impl WorkloadSelection {
                     })
             })
     }
+    pub(super) fn detail_style(&self, event: Option<&PublishedRuntimeEvent>) -> RowStyle {
+        // A delete followed by recreation may leave both row version and binding
+        // status unchanged. Reconcile the separate lookup on (re)join too.
+        if event.is_none_or(|e| e.resource_type == "Binding") {
+            RowStyle::WorkloadBindings
+        } else {
+            self.style()
+        }
+    }
+
     pub fn style(&self) -> RowStyle {
         if self.platform.is_some() || self.owners.is_some() {
             RowStyle::UpdatePatch
@@ -1117,7 +1127,11 @@ impl ApplicationGroupReader {
                     Some(hint_deadline),
                 )
                 .await;
-                rows("DeploymentInfoUpdated", vec![view], selection.style())
+                rows(
+                    "DeploymentInfoUpdated",
+                    vec![view],
+                    selection.detail_style(e),
+                )
             }
             Topic::Stacks => {
                 let selection = WorkloadSelection::new(e, "stackIds");
@@ -1176,7 +1190,7 @@ impl ApplicationGroupReader {
                     Some(hint_deadline),
                 )
                 .await;
-                rows("StackInfoUpdated", vec![view], selection.style())
+                rows("StackInfoUpdated", vec![view], selection.detail_style(e))
             }
             Topic::StackInfo(..) => {
                 if sample {
@@ -1271,7 +1285,11 @@ impl ApplicationGroupReader {
                     Some(hint_deadline),
                 )
                 .await;
-                rows("SwarmServiceInfoUpdated", vec![view], selection.style())
+                rows(
+                    "SwarmServiceInfoUpdated",
+                    vec![view],
+                    selection.detail_style(e),
+                )
             }
             Topic::SwarmServices(..) | Topic::ManagedSwarmServices => {
                 let selection = WorkloadSelection::new(e, "serviceIds");

@@ -5,7 +5,7 @@ use citadel_stacks::StackBindingResolverPort;
 use citadel_swarm_services::SwarmServiceBindingResolverPort;
 use sqlx::PgPool;
 
-async fn resolve(
+pub(super) async fn resolve(
     pool: &PgPool,
     protector: Arc<dyn SecretProtector>,
     scope: &str,
@@ -228,4 +228,78 @@ async fn only_winning_bindings_resolve_secrets_for_all_workloads() {
     server.abort();
     let _ = server.await;
     pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn optional_stack_reference_checks_delivery_and_grants_when_a_winner_appears() {
+    let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let stack = Uuid::now_v7();
+    let key = format!("TOKEN_{}", stack.simple());
+    let baseline = json!({(key.to_ascii_lowercase()): {}});
+    let status = async || {
+        sqlx::query_scalar::<_, Option<String>>("SELECT workload_binding_status('Stack',$1,$2)")
+            .bind(stack)
+            .bind(&baseline)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, None);
+    let protector = Arc::new(AesGcmSecretProtector::new(&[41; 32]).unwrap());
+    let secret = PostgresBindingRepository::new(pool.clone())
+        .create_internal_secret(
+            &key,
+            &protector.protect(b"fixture-value").unwrap(),
+            citadel_bindings::SecretUseScope::Resource {
+                resource_type: citadel_primitives::ResourceType::Stack,
+                resource_id: stack,
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret',$2,'Stack',$3,$4,'MountedFile')")
+        .bind(Uuid::now_v7()).bind(&key).bind(stack).bind(secret).execute(&pool).await.unwrap();
+    let resolve_stack = async || {
+        resolve(
+            &pool,
+            protector.clone(),
+            "Stack",
+            stack,
+            std::slice::from_ref(&key),
+        )
+        .await
+    };
+    assert_eq!(status().await.as_deref(), Some("Missing"));
+    assert!(resolve_stack().await.is_err());
+    sqlx::query(
+        "UPDATE resourcebindings SET secretdeliverymode='EnvironmentVariable' WHERE secretid=$1",
+    )
+    .bind(secret)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status().await.as_deref(), Some("Changed"));
+    assert!(resolve_stack().await.is_ok());
+    sqlx::query("DELETE FROM secretusegrants WHERE secretid=$1")
+        .bind(secret)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status().await.as_deref(), Some("Missing"));
+    assert!(resolve_stack().await.is_err());
+    sqlx::query("DELETE FROM resourcebindings WHERE secretid=$1")
+        .bind(secret)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM secretdefinitions WHERE id=$1")
+        .bind(secret)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status().await, None);
 }

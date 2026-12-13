@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { LookupResourceType } from '@/api/generated/api.types';
+import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
+import { useStackGroup } from '@/features/stacks/form/hooks/useStackGroup';
+import { useSwarmServiceGroup } from '@/features/swarm-services/hooks/useSwarmServiceGroup';
+import { useRead } from '@/lib/hooks';
+import { FakeRealtimeConnection } from '@/test/fakes/realtime';
+import { server } from '@/test/server';
 import { renderCitadel } from '@/test/render-citadel';
 import type { ConfigFile, StackFileView } from '@/api/generated/api.types';
 import { MonacoEditor } from '@/lib/monaco';
@@ -423,3 +431,82 @@ it('uses the referenced Config kind for a targeted .env upload', async () => {
   expect(await screen.findByText('Configuration')).toBeVisible();
   expect(screen.queryByText(/Service web needs/)).toBeNull();
 });
+
+it.each([
+  {
+    scope: LookupResourceType.Stack,
+    path: 'stacks',
+    event: 'StackInfoUpdated',
+    useDetail: () => useStackGroup('r1').stack,
+  },
+  {
+    scope: LookupResourceType.Deployment,
+    path: 'deployments',
+    event: 'DeploymentInfoUpdated',
+    useDetail: () => useDeploymentGroup('r1').deployment,
+  },
+  {
+    scope: LookupResourceType.SwarmService,
+    path: 'swarmServices',
+    event: 'SwarmServiceInfoUpdated',
+    useDetail: () => useSwarmServiceGroup('r1').service,
+  },
+])(
+  'refreshes $scope file sources without discarding edits when a binding is deleted and recreated',
+  async ({ scope, path, event, useDetail }) => {
+    const fake = new FakeRealtimeConnection();
+    const resource = { id: 'r1', rowVersion: 1, spec: { image: { $type: 'External' } } };
+    const binding = { bindingId: 'original', name: 'SITE', kind: 'Variable', scope: 'Global' };
+    const file = { ...config, target: '/etc/app.json', content: '{"site":"${SITE}"}', bindings: [binding] };
+    let sources = [{ id: binding.bindingId, name: binding.name, binding }];
+    const lookup = vi.fn(() => HttpResponse.json(sources));
+    server.use(
+      http.get('*/api/v1/' + path + '/r1', () => HttpResponse.json(resource)),
+      http.get('*/api/v1/lookup', lookup),
+    );
+    function Editor() {
+      const detail = useDetail();
+      const { data } = useRead('lookup', {
+        query: {
+          TargetResourceType: LookupResourceType.ResourceBinding,
+          SourceResourceType: scope,
+          SourceResourceId: 'r1',
+        },
+      });
+      const [files, setFiles] = useState<ConfigFile[]>([file]);
+      if (!detail) return null;
+      return scope === LookupResourceType.Stack ? (
+        <WebEditor saved={[file]} lookup={data?.data} />
+      ) : (
+        <ManagedFiles files={files} lookup={data?.data} disabled={false} onChange={setFiles} />
+      );
+    }
+    const { user, queryClient } = renderCitadel(<Editor />, {
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: () => fake.start(),
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'app.json' }));
+    await screen.findByText('Linked to Citadel');
+    await waitFor(() => expect(fake.invoke).toHaveBeenCalled());
+    const draft = '{"site":"${SITE}", "editing":true}';
+    fireEvent.change(screen.getByLabelText('json'), { target: { value: draft } });
+    const list = (resourceId: string) => ['getResourceBindings', { scope, resourceId }];
+    for (const id of ['r1', 'r2']) queryClient.setQueryData(list(id), { data: [] });
+    const missing = { ...resource, bindingStatus: 'Missing' };
+    sources = [];
+    act(() => fake.emit(event, missing, 'update'));
+    await screen.findByText('Review source');
+    expect(screen.queryByRole('button', { name: 'Confirm source' })).toBeNull();
+    expect(queryClient.getQueryState(list('r1'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(list('r2'))?.isInvalidated).toBe(false);
+    act(() => fake.emit(event, missing, 'update'));
+    expect(lookup).toHaveBeenCalledTimes(2);
+    sources = [{ id: 'replacement', name: binding.name, binding: { ...binding, scope, bindingId: 'replacement' } }];
+    act(() => fake.emit(event, missing, 'update', 'bindings'));
+    await user.click(await screen.findByRole('button', { name: 'Confirm source' }));
+    expect(screen.getByText('Linked to Citadel')).toBeVisible();
+    expect(screen.getByLabelText('json')).toHaveValue(draft);
+  },
+);

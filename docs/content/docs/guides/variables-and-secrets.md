@@ -17,19 +17,32 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 4. Save and deploy. Verify the application's authenticated operation without
    printing the secret in logs or a terminal.
 
+If another session changes a different binding, the list refreshes and your draft stays open. If the binding you are editing changes or is deleted, Citadel warns you and disables **Save**. Copy your draft before closing the dialog, then check the latest bindings.
+
 ## After changing a binding
 
 Saving a binding leaves running containers unchanged. When a referenced variable or secret changes, **Redeployment required** appears above the workload tabs. Select **Redeploy** on a Deployment or Stack, or **Apply** on a managed Swarm Service. The action pulses until you apply the new values or restore the original binding. A failed operation or a service-only Stack update leaves the reminder in place.
 
 Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`. If you see **Review bindings**, check the key in **Bindings** and confirm any changed file sources in **Config**.
 
-Tracking starts with the first successful full deployment after upgrading. Citadel can detect changes saved in Citadel. If you rotate a secret directly in an external provider, redeploy the workload manually.
+For Vault secrets, Citadel tracks the provider, address, mount, path, key and version. Renaming a secret or provider or replacing the access token alone leaves the reminder unchanged. If you rotate a secret directly in Vault, redeploy the workload manually.
+
+A new binding can override a Compose default such as `${TOKEN:-fallback}`. If the new secret uses mounted-file delivery or the Stack lacks permission to use it, **Review bindings** appears. Grant access and use environment-variable delivery before redeploying.
 
 Managed [Swarm Services](/resources/swarm-services) support variable and
 secret bindings delivered through environment variables. Reapply the Service to
 use changed values. Citadel bindings resolve values for the Service specification;
 they are separate from native Docker Secrets mounted into containers. The Stack
 **Mounted file** delivery limitation described below still applies.
+
+### After an upgrade
+
+If you are upgrading from a build without binding reminders, tracking starts with the first successful full deployment of each workload.
+
+If your previous build already tracked bindings with database migration `0031`, you may see a one-time reminder after upgrading to `0032` or later.
+
+- Workloads using Vault secrets need one full deployment to record which Vault settings they used.
+- A managed Swarm Service may still report changes to a binding you removed if it was the last binding reference and Swarm inventory confirmed the Apply before the upgrade. The next successful full **Apply** clears the obsolete reminder.
 
 ## Variables
 

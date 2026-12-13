@@ -52,6 +52,10 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
                     }),
                 )
                 .route(
+                    "/v1/kv2/data/apps/citadel",
+                    get(|| async { Json(json!({"data":{"data":{"TOKEN":"second-value"}}})) }),
+                )
+                .route(
                     "/v1/kv/data/apps/citadel",
                     get(|headers: HeaderMap| async move {
                         if headers.get("x-vault-token").and_then(|v| v.to_str().ok())
@@ -151,8 +155,92 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     assert!(resolver.test_connection(&test).await.unwrap().success);
     assert_eq!(trap_requests.load(Ordering::SeqCst), 1);
 
-    // The transaction boundary enforces this too, independently of service validation.
     let repository = PostgresBindingRepository::new(pool.clone());
+    let stack_id = Uuid::now_v7();
+    let binding_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret','TOKEN','Stack',$2,$3,'EnvironmentVariable')")
+        .bind(binding_id).bind(stack_id).bind(external_id).execute(&pool).await.unwrap();
+    let resolve = async || {
+        bindings::resolve(
+            &pool,
+            protector.clone(),
+            "Stack",
+            stack_id,
+            &["TOKEN".into()],
+        )
+        .await
+        .unwrap()
+        .remove(0)
+        .1
+    };
+    assert_eq!(resolve().await, "external-value");
+    let baseline: serde_json::Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('token',jsonb_build_object('source',revision,'linked',false))
+         FROM workload_binding_sources('Stack',$1,ARRAY['token'])",
+    )
+    .bind(stack_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for private in [
+        "external-value",
+        "vault-token",
+        token_envelope.as_str(),
+        "apps/citadel",
+    ] {
+        assert!(!baseline.to_string().contains(private));
+    }
+    let status = async || {
+        sqlx::query_scalar::<_, Option<String>>("SELECT workload_binding_status('Stack',$1,$2)")
+            .bind(stack_id)
+            .bind(&baseline)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, None);
+    repository
+        .update_external_secret(
+            external_id,
+            &citadel_bindings::ExternalSecretPatch {
+                name: Some(format!("RENAMED_{}", external_id.simple())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    repository
+        .update_secret_provider(
+            provider_id,
+            &StoredSecretProviderPatch {
+                name: Some(format!("renamed-{provider_id}")),
+                address: Some(format!("http://{address}/")),
+                mount_path: Some("/kv/".into()),
+                protected_token: Some(protector.protect(b"vault-token").unwrap()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status().await, None);
+    for (mount, expected, value) in [
+        ("kv2", Some("Changed"), "second-value"),
+        ("kv", None, "external-value"),
+    ] {
+        repository
+            .update_secret_provider(
+                provider_id,
+                &StoredSecretProviderPatch {
+                    address: Some(format!("http://{address}")),
+                    mount_path: Some(mount.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolve().await, value);
+        assert_eq!(status().await.as_deref(), expected);
+    }
+    // The transaction boundary enforces token replacement on address changes.
     let patch = StoredSecretProviderPatch {
         name: None,
         address: Some(format!("http://{address}/trap")),
@@ -178,6 +266,12 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     };
     repository
         .update_secret_provider(provider_id, &patch)
+        .await
+        .unwrap();
+    assert_eq!(status().await.as_deref(), Some("Changed"));
+    sqlx::query("DELETE FROM resourcebindings WHERE id=$1")
+        .bind(binding_id)
+        .execute(&pool)
         .await
         .unwrap();
     test.token = None;

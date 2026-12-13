@@ -104,7 +104,7 @@ impl Group {
         if event.resource_type == "Binding" {
             return matches!(
                 event.event_kind,
-                "resourceBindingChanged" | "secretDefinitionChanged"
+                "resourceBindingChanged" | "secretDefinitionChanged" | "secretProviderChanged"
             ) && matches!(
                 self.topic(),
                 Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_)
@@ -472,6 +472,8 @@ pub struct GroupRows {
 #[derive(Clone)]
 pub enum RowStyle {
     Update,
+    // Detail joins and binding edits also invalidate the actor's source choices.
+    WorkloadBindings,
     // Upserts only; omitted owners are not deletions.
     UpdatePatch,
     OwnerPatch(Uuid),
@@ -830,10 +832,11 @@ impl GroupSubscription {
                             ],
                         ));
                     }
-                    RowStyle::Update | RowStyle::UpdatePatch => events.push(ClientEvent::new(
-                        batch.target,
-                        vec![json!({"id":removed}), json!("delete")],
-                    )),
+                    RowStyle::Update | RowStyle::WorkloadBindings | RowStyle::UpdatePatch => events
+                        .push(ClientEvent::new(
+                            batch.target,
+                            vec![json!({"id":removed}), json!("delete")],
+                        )),
                     RowStyle::DockerResourcePatch(_)
                     | RowStyle::DaemonPatch(_)
                     | RowStyle::PlatformPatch(_)
@@ -878,6 +881,7 @@ impl GroupSubscription {
                     | RowStyle::DaemonPatch(_)
                     | RowStyle::PlatformPatch(_)
                     | RowStyle::OwnerPatch(_) => unreachable!(),
+                    RowStyle::WorkloadBindings => vec![row, json!("update"), json!("bindings")],
                     // "update" upserts in the existing hooks and avoids duplicate
                     // creates when the initial REST read and group join overlap.
                     RowStyle::Update | RowStyle::UpdatePatch => vec![row, json!("update")],
@@ -929,19 +933,20 @@ mod tests {
         };
         for kind in ["deployment", "stack", "swarm-service"] {
             let group = Group::parse(&format!("{kind}:{id}")).unwrap();
-            event.resource_id = id;
-            assert!(group.affected_by(&event));
-            event.resource_id = Uuid::now_v7();
-            assert!(!group.affected_by(&event));
-            event.resource_id = Uuid::nil();
-            assert!(group.affected_by(&event));
+            for change in [
+                "resourceBindingChanged",
+                "secretDefinitionChanged",
+                "secretProviderChanged",
+            ] {
+                event.event_kind = change;
+                event.resource_id = id;
+                assert!(group.affected_by(&event));
+                event.resource_id = Uuid::now_v7();
+                assert!(!group.affected_by(&event));
+                event.resource_id = Uuid::nil();
+                assert!(group.affected_by(&event));
+            }
         }
-        event.event_kind = "secretDefinitionChanged";
-        assert!(
-            Group::parse(&format!("stack:{id}"))
-                .unwrap()
-                .affected_by(&event)
-        );
     }
 
     #[test]

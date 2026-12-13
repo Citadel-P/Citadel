@@ -54,14 +54,18 @@ export const useSwarmServiceGroup = (id: string) => {
   const { data, isLoading, error, refetch, isFetching } = useRead('getManagedSwarmService', { id });
   const queryClient = useQueryClient();
   const onUpdated = useCallback(
-    (service: ManagedSwarmServiceView, action: string) => {
+    (service: ManagedSwarmServiceView, action: string, hint?: string) => {
       if (service.id !== id || action === 'delete') return;
       const key = ['getManagedSwarmService', { id }];
       const previous = queryClient.getQueryData<ResourceResponse<'getManagedSwarmService'>>(key)?.data;
       if (previous && service.rowVersion < previous.rowVersion) return;
-      if (previous && service.rowVersion > previous.rowVersion) {
-        refreshWorkloadBindings(queryClient, 'SwarmService', id, service.spec.environment);
-      }
+      refreshWorkloadBindings(
+        queryClient,
+        'SwarmService',
+        id,
+        hint === 'bindings' || (!!previous && previous.bindingStatus !== service.bindingStatus),
+        previous && service.rowVersion > previous.rowVersion ? service.spec.environment : undefined,
+      );
       const files = mergeConfigFiles(previous?.spec?.configFiles, service.spec?.configFiles);
       void queryClient.cancelQueries({ queryKey: key, exact: true });
       if (files?.some((file) => file.revision && file.content == null)) {

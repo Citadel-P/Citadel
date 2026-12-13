@@ -526,6 +526,8 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         .bind(platform).bind(format!("platform-{platform}")).bind(serde_json::json!({"$type":"DockerSwarm","clusterId":cluster,"controlAvailable":true})).bind(&cluster).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$3,'docker.io','Enabled')")
         .bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
+    let mut desired = spec(registry, 1);
+    desired.environment.push("APP_NAME".into());
     let created = store
         .create(
             actor,
@@ -534,7 +536,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
                 name: format!("service-{}", Uuid::now_v7()),
                 platform_id: platform,
                 description: None,
-                spec: spec(registry, 1),
+                spec: desired,
                 tag_ids: vec![],
                 duplicate_source: None,
             },
@@ -551,6 +553,26 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
                 replicas: None,
                 expected_version: None,
             },
+        )
+        .await
+        .unwrap();
+    use citadel_adapters::persistence::postgres::swarm_services::bindings::PostgresSwarmServiceBindingResolver;
+    use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+    use citadel_swarm_services::SwarmServiceBindingResolverPort;
+    let binding = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,value) VALUES($1,'Variable','APP_NAME','SwarmService',$2,'one')")
+        .bind(binding).bind(created.id).execute(&pool).await.unwrap();
+    let resolver = PostgresSwarmServiceBindingResolver::new(
+        pool.clone(),
+        std::sync::Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap()),
+    )
+    .unwrap();
+    resolver
+        .resolve(
+            created.id,
+            &claim.spec.environment,
+            &[],
+            Some(claim.row_version),
         )
         .await
         .unwrap();
@@ -619,6 +641,42 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         operation(&pool, created.id).await,
         ("Completed".into(), "Idle".into())
     );
+    let applied = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert_eq!(applied.binding_status, None);
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT applyingbindings IS NULL AND lastappliedbindings ? 'app_name' FROM swarmservices WHERE id=$1"
+    ).bind(created.id).fetch_one(&pool).await.unwrap());
+    sqlx::query("UPDATE resourcebindings SET value='two' WHERE id=$1")
+        .bind(binding)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pending = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert_eq!(pending.binding_status.as_deref(), Some("Changed"));
+    assert!(pending.has_pending_desired_changes);
+    // The original caller can return after inventory has already confirmed the rollout.
+    store
+        .complete_operation(
+            actor,
+            &claim,
+            &RuntimeServiceResult {
+                policy_violations: vec![],
+                admission_notices: vec![],
+                docker_service_id: "runtime-service".into(),
+                version_index: 4,
+                accepted: true,
+                rollout_complete: true,
+                rollout_error: None,
+                runtime_hash: "target".into(),
+                applied_digest: None,
+                warnings: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let duplicate = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert_eq!(duplicate.row_version, applied.row_version);
+    assert_eq!(duplicate.binding_status, pending.binding_status);
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
     let (warnings, notices): (serde_json::Value, serde_json::Value) = sqlx::query_as("SELECT info::jsonb->'Warnings',info::jsonb->'Notices' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'")
