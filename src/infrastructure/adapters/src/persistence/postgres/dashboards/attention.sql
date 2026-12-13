@@ -1,13 +1,10 @@
-, security_checks AS (
-    SELECT o.kind,o.id,w.platformid,
-        CASE WHEN p.workloadpolicy->>'mode'='Disabled' THEN 'Disabled'
-             WHEN p.status<>'Online' THEN 'Offline'
-             WHEN NOT coalesce(w.busy,false) AND c.outcome='Complete' AND c.revision=p.policyrevision
-                  AND c.generation=c.acknowledged AND c.validuntil>now() THEN 'Current'
-             WHEN c.outcome='Unverified' THEN 'Unverified'
-             WHEN c.completedat IS NOT NULL THEN 'Stale' ELSE 'Pending' END AS state,
-        c.validuntil,c.observedat,c.lastattemptat,cardinality(c.findings)>0 AS has_findings
-    FROM owners o
+, policies AS MATERIALIZED (
+    SELECT id,workloadpolicy->>'mode' AS mode,status,policyrevision FROM platforms
+), workload_owners AS NOT MATERIALIZED (
+    SELECT kind,id,permission FROM owners WHERE kind IN ('Deployment','Stack','SwarmService')
+), eligible AS NOT MATERIALIZED (
+    SELECT o.kind,o.id AS owner_id,w.platformid AS owner_platform,w.busy,p.mode,p.status,p.policyrevision
+    FROM workload_owners o
     -- Look up only the authorized owner. Keep the Stack reservation lookup inside
     -- this single-row branch so it cannot expand every Stack for each owner.
     JOIN LATERAL (
@@ -15,28 +12,62 @@
         WHERE kind=o.permission AND id=o.id AND NOT coalesce(draft,false)
         LIMIT 1
     ) w ON true
-    JOIN platforms p ON p.id=w.platformid
-    LEFT JOIN workloadsecuritychecks c ON c.platformid=w.platformid AND c.id=o.id
-    WHERE o.kind IN ('Deployment','Stack','SwarmService')
-      -- When every platform is already in scope and disabled, the platform
-      -- owners alone give the full coverage and configuration result.
-      AND (NOT $2 OR cardinality($3::text[])>0 OR EXISTS (
-          SELECT FROM platforms p WHERE p.workloadpolicy->>'mode' IS DISTINCT FROM 'Disabled'
-             OR p.id NOT IN (SELECT id FROM owners WHERE kind='Platform')
-      ))
+    JOIN policies p ON p.id=w.platformid
+), security_scope AS (
+    -- Platform owners alone determine coverage and configuration when
+    -- every platform is in scope and all have disabled checks.
+    SELECT EXISTS (
+        SELECT FROM policies p WHERE p.mode IS DISTINCT FROM 'Disabled'
+           OR p.id NOT IN (SELECT id FROM owners WHERE kind='Platform')
+    ) AS needed,
+    -- Only workloads incur check lookups. Stop after the 33rd matching owner.
+    NOT EXISTS (SELECT FROM workload_owners OFFSET 32) AS small
+), observations AS NOT MATERIALIZED (
+    SELECT id,platformid,outcome,revision,generation,acknowledged,validuntil,
+           completedat,observedat,lastattemptat,cardinality(findings)>0 AS has_findings
+    FROM workloadsecuritychecks
+), security_checks AS (
+    SELECT w.kind,w.owner_id AS id,w.owner_platform AS platformid,
+        CASE WHEN w.mode='Disabled' THEN 'Disabled'
+             WHEN w.status<>'Online' THEN 'Offline'
+             WHEN NOT coalesce(w.busy,false) AND w.outcome='Complete' AND w.revision=w.policyrevision
+                  AND w.generation=w.acknowledged AND w.validuntil>now() THEN 'Current'
+             WHEN w.outcome='Unverified' THEN 'Unverified'
+             WHEN w.completedat IS NOT NULL THEN 'Stale' ELSE 'Pending' END AS state,
+        w.validuntil,w.observedat,w.lastattemptat,w.has_findings
+    FROM (
+        -- Allow a bulk join when most of the fleet is visible.
+        SELECT w.*,c.*
+        FROM eligible w
+        LEFT JOIN observations c ON c.platformid=w.owner_platform AND c.id=w.owner_id
+        WHERE (SELECT needed AND NOT small FROM security_scope)
+        UNION ALL
+        -- A narrow scope should never build a hash table of the entire fleet.
+        SELECT w.*,c.*
+        FROM eligible w
+        LEFT JOIN LATERAL (
+            SELECT * FROM observations
+            WHERE id=w.owner_id AND platformid=w.owner_platform AND w.mode IS DISTINCT FROM 'Disabled'
+            LIMIT 1
+        ) c ON true
+        WHERE (SELECT needed AND small FROM security_scope)
+    ) w
 ), security_platforms AS (
-    SELECT p.id,p.workloadpolicy->>'mode'='Disabled' AS disabled
-    FROM platforms p WHERE p.id IN (
+    SELECT p.id,p.mode='Disabled' AS disabled
+    FROM policies p WHERE p.id IN (
         SELECT platformid FROM security_checks UNION SELECT id FROM owners WHERE kind='Platform'
     )
 ), coverage AS (
     SELECT CASE
-        WHEN (SELECT bool_and(disabled) FROM security_platforms) THEN 'Disabled'
-        WHEN count(*)=0 THEN 'NoWorkloads'
+        WHEN count(*)=0 THEN CASE WHEN (SELECT bool_and(disabled) FROM security_platforms)
+                                  THEN 'Disabled' ELSE 'NoWorkloads' END
         WHEN bool_and(state='Pending') THEN 'Pending'
         WHEN bool_and(state='Current') THEN 'Checked'
         ELSE 'Incomplete' END AS state,
-        min(validuntil) FILTER (WHERE state='Current') AS valid_until
+        -- Once coverage is incomplete, only expiring findings change the result.
+        CASE WHEN bool_and(state='Current') THEN min(validuntil)
+             ELSE min(validuntil) FILTER (WHERE state='Current' AND has_findings)
+        END AS valid_until
     FROM security_checks WHERE state<>'Disabled'
 ), configurable AS (
     SELECT p.id FROM security_platforms p WHERE (SELECT state FROM coverage)='Disabled' AND (
@@ -101,7 +132,10 @@
               'currentEvidence',r.current,'image',r.image,'service',r.service,
               'findings',CASE WHEN r.code='Policy findings' THEN sc.findings WHEN r.code='Security check unverified' THEN array_remove(ARRAY[sc.attemptissue],NULL) END,
               'truncated',CASE WHEN r.code='Policy findings' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence)
-         FROM preview_reasons r LEFT JOIN workloadsecuritychecks sc ON r.priority=2 AND sc.id=r.id
+         FROM preview_reasons r LEFT JOIN LATERAL (
+             SELECT findings,truncated,attemptissue FROM workloadsecuritychecks
+             WHERE r.priority=2 AND id=r.id LIMIT 1
+         ) sc ON true
          WHERE r.kind=p.kind AND r.id=p.id) AS reasons
     FROM page p JOIN owners o USING(kind,id)
     LEFT JOIN platforms pl ON pl.id=o.platform_id AND o.kind<>'Platform'
@@ -110,6 +144,10 @@
 SELECT jsonb_build_object('states','[]'::jsonb,'alerts',0,
     'security',count(*) FILTER(WHERE security),'securityState',(SELECT state FROM coverage),
     'securityValidUntil',(SELECT valid_until FROM coverage),
+    -- Classify at the transaction snapshot, but subtract time already spent
+    -- reading it. An expiry during the read needs an immediate refresh.
+    'securityValidForMs',(SELECT greatest(0,ceil(extract(epoch FROM valid_until-clock_timestamp())*1000)::bigint)
+                          FROM coverage WHERE valid_until IS NOT NULL),
     'canConfigureSecurity',EXISTS(SELECT FROM configurable),
     'securityPlatformId',(SELECT min(id::text) FROM configurable HAVING count(*)=1),
     'total',count(*),'problems',count(*) FILTER(WHERE problem),'updates',count(*) FILTER(WHERE update),

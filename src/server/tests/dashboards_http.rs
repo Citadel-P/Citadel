@@ -1516,6 +1516,47 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     assert!(
         get("dashboards/fleet?read=Attention&tags=missing").await["securityValidUntil"].is_null()
     );
+    // Incomplete coverage ignores the next clean expiry, but still tracks a
+    // later finding even if the current page does not include that workload.
+    let expired = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status) VALUES($1,$2,'Expired',$3,'{}','Running')")
+        .bind(expired).bind(admin.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,acknowledged=c.generation,
+        observedat=now()-interval '31 min',completedat=now()-interval '31 min',validuntil=now()-interval '1 min'
+        FROM platforms p WHERE p.id=c.platformid AND c.id=$1")
+        .bind(expired).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE workloadsecuritychecks SET findings=ARRAY['Missing limit'] WHERE id=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let incomplete = get("dashboards/fleet?read=Attention&tab=Security&limit=1&offset=1").await;
+    assert_eq!(incomplete["securityState"], "Incomplete");
+    assert_eq!(incomplete["rows"], json!([]));
+    assert_eq!(incomplete["security"], 1);
+    assert_eq!(
+        incomplete["securityValidUntil"],
+        clean["securityValidUntil"]
+    );
+    // Adding pending workloads must preserve the finding and its deadline
+    // when the scope grows from three workloads to 32 and then 33.
+    let finding = get(security).await;
+    for (first, last) in [(1, 29), (30, 30)] {
+        sqlx::query("INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status)
+            SELECT gen_random_uuid(),$1,'Pending check '||n,$2,'{}','Running' FROM generate_series($3::int,$4::int) n")
+            .bind(admin.actor_id.value()).bind(platform).bind(first).bind(last)
+            .execute(&pool).await.unwrap();
+        assert_eq!(get(security).await, finding);
+    }
+    sqlx::query("UPDATE workloadsecuritychecks SET findings='{}' WHERE id=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let incomplete = get(security).await;
+    assert_eq!(incomplete["securityState"], "Incomplete");
+    assert_eq!(incomplete["security"], 0);
+    assert!(incomplete["securityValidUntil"].is_null());
     sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Disabled"}' WHERE id=$1"#)
         .bind(platform)
         .execute(&pool)

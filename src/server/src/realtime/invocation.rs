@@ -95,6 +95,7 @@ impl GroupConnection {
                                     if !groups.contains_key(name) {
                                         updates = initial;
                                         groups.insert(name.into(), joined);
+                                        self.schedule_dashboard_expiry(name);
                                     }
                                     None
                                 }

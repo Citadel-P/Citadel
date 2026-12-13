@@ -287,6 +287,8 @@ pub security: i64,
 #[schema(value_type=Option<crate::api::resources::schema_models::dashboards::DashboardSecurityStateSchema>)]
 pub security_state: Option<domain::SecurityState>,
 pub security_valid_until: Option<String>,
+#[serde(skip)]
+pub security_valid_for_ms: Option<u64>,
 pub can_configure_security: bool,
 pub security_platform_id: Option<Uuid>,
 pub updates: i64,

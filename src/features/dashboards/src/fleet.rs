@@ -59,6 +59,9 @@ pub struct FleetPage {
     pub security_state: Option<SecurityState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_valid_until: Option<String>,
+    /// Delay measured by the same clock that classified the checks. Internal to realtime.
+    #[serde(default, skip_serializing)]
+    pub security_valid_for_ms: Option<u64>,
     #[serde(default)]
     pub can_configure_security: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

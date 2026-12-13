@@ -884,7 +884,47 @@ it('clears a finding on the saved Security tab when the dashboard receives a cle
   expect(screen.queryByText('1 policy finding')).toBeNull();
 });
 
-it('replaces the expiry on a connected snapshot and stops reporting clean while the single refresh is pending', async () => {
+it('keeps previous page navigation when a live snapshot removes the last result on page two', async () => {
+  const live = new FakeRealtimeConnection();
+  vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
+  const onRead = vi.fn();
+  const row = {
+    id: 'api',
+    name: 'API',
+    kind: 'Deployment',
+    state: 'Running',
+    reasons: [{ code: 'Policy findings', occurrences: 1, findings: ['Missing limit.'] }],
+  };
+  const { user } = renderSecurity({ rows: [row], security: 26, total: 26 }, true, onRead);
+  await user.click(await screen.findByRole('button', { name: 'View all 26 resources' }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'Needs attention' }));
+  await user.click(await sheet.findByRole('link', { name: /next/i }));
+  const snapshot = (offset: number) =>
+    collectionEventKey(
+      JSON.stringify({
+        group: 'dashboard',
+        projection: 'getDashboardFleet',
+        tags: [],
+        query: { limit: 25, offset, read: 'Attention', tab: 'Security' },
+      }),
+      'DashboardSnapshot',
+    );
+  await waitFor(() => expect(live.listenerCount(snapshot(25))).toBe(1));
+  await sheet.findByText('API');
+  onRead.mockClear();
+  const remaining = { ...emptyFleet, total: 25, security: 25, securityState: 'Incomplete' };
+  act(() => live.emit(snapshot(25), remaining));
+  await sheet.findByText('25 matching resources');
+  expect(sheet.queryByText('API')).toBeNull();
+  expect(onRead).not.toHaveBeenCalled();
+  await user.click(sheet.getByRole('link', { name: /previous/i }));
+  await waitFor(() => expect(live.listenerCount(snapshot(0))).toBe(1));
+  act(() => live.emit(snapshot(0), { ...remaining, rows: [{ ...row, name: 'Worker' }] }));
+  expect(await sheet.findByText('Worker')).toBeVisible();
+  expect(sheet.queryByRole('link', { name: /next/i })).toBeNull();
+});
+
+it('replaces the display deadline and waits for the server snapshot without fetching at expiry', async () => {
   const live = new FakeRealtimeConnection();
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
   const onRead = vi.fn();
@@ -893,12 +933,6 @@ it('replaces the expiry on a connected snapshot and stops reporting clean while 
   await screen.findByText('No security findings.');
   await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
   onRead.mockClear();
-  let resolve!: () => void;
-  onRead.mockReturnValueOnce(
-    new Promise<void>((done) => {
-      resolve = done;
-    }),
-  );
   vi.useFakeTimers();
   try {
     const publish = async (ms: number) => {
@@ -919,13 +953,11 @@ it('replaces the expiry on a connected snapshot and stops reporting clean while 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(screen.queryByText('No security findings.')).toBeNull();
     expect(screen.getByText('Some security checks are pending or out of date.')).toBeVisible();
-    expect(onRead).toHaveBeenCalledTimes(1);
-    page.securityState = 'Incomplete';
-    resolve();
-    await act(() => vi.advanceTimersByTimeAsync(120_000));
-    expect(onRead).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(32 * 60_000));
+    expect(onRead).not.toHaveBeenCalled();
+    await publish(60_000);
+    expect(screen.getByText('No security findings.')).toBeVisible();
   } finally {
-    resolve();
     unmount();
     vi.useRealTimers();
   }
@@ -944,4 +976,33 @@ it('refreshes the configuration link when a delegated user loses the license ent
   act(() => live.emit('LicenseStateChanged'));
   await waitFor(() => expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull());
   expect(onRead).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the existing minute fallback while the dashboard subscription is disconnected', async () => {
+  const live = new FakeRealtimeConnection();
+  vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
+  const onRead = vi.fn();
+  const page = { securityState: 'Checked' };
+  const { unmount } = renderSecurity(page, true, onRead);
+  await screen.findByText('No security findings.');
+  await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
+  vi.useFakeTimers();
+  try {
+    await act(async () => live.reconnecting());
+    onRead.mockClear();
+    page.securityState = 'Incomplete';
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(onRead).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(onRead).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Some security checks are pending or out of date.')).toBeVisible();
+    await act(async () => live.reconnected());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    onRead.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(onRead).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    vi.useRealTimers();
+  }
 });

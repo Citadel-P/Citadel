@@ -69,22 +69,20 @@ type TileType = DashboardWidget & {
   settings: Extract<DashboardWidget['settings'], { kind: 'NeedsAttention' | 'ResourceState' | 'FleetSummary' }>;
 };
 function useFleetRead(query: Filter, enabled = true) {
-  const { data: response, isError, isLoading, refetch } = useDashboardRead('getDashboardFleet', { query }, { enabled });
+  const { data: response, isError, isLoading } = useDashboardRead('getDashboardFleet', { query }, { enabled });
   const page = isError ? undefined : response?.data;
-  const deadline = page?.securityValidUntil ? Date.parse(page.securityValidUntil) : NaN;
+  const deadline =
+    page?.securityState === DashboardSecurityState.Checked && page.security === 0 && page.securityValidUntil
+      ? Date.parse(page.securityValidUntil)
+      : NaN;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!enabled || !Number.isFinite(deadline)) return;
-    // A snapshot can replace the deadline. Identical widgets share any in-flight read.
-    const timer = window.setTimeout(
-      () => {
-        setNow(Date.now());
-        void refetch({ cancelRefetch: false });
-      },
-      Math.max(0, deadline - Date.now()),
-    );
+    // Hide an expired clean state while the next snapshot is in transit.
+    // Only the dashboard subscription and its disconnected fallback refresh data.
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [enabled, deadline, refetch]);
+  }, [enabled, deadline]);
 
   const expired = deadline <= now;
   const data =
@@ -372,10 +370,14 @@ function Results({ query, title }: { query: Filter; title: string }) {
   const format = useProfileDateTimeFormatter();
   const openAlert = useOpenAlertEventSheet();
   const [page, setPage] = useState(1);
-  const read = useFleetRead({ ...query, offset: (page - 1) * 25, limit: 25 });
-  const result = read.data;
+  const pageSize = 25;
+  const read = useDashboardRead('getDashboardFleet', {
+    query: { ...query, offset: (page - 1) * pageSize, limit: pageSize },
+  });
+  const result = read.isError ? undefined : read.data?.data;
   const alerts = query.read === 'OpenAlerts';
   const total = result && attentionCounts(result)[query.tab ?? DashboardAttentionTab.All];
+  const pages = total === undefined ? 0 : Math.max(page, Math.ceil(total / pageSize));
   const Icon = alerts ? Bell : query.tab === 'Security' ? Shield : TriangleAlert;
   return (
     <>
@@ -398,6 +400,10 @@ function Results({ query, title }: { query: Filter; title: string }) {
           <WidgetNotice>Resource list unavailable.</WidgetNotice>
         ) : !result ? (
           <Loader />
+        ) : !result.rows.length ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            {alerts ? 'No alerts remain on this page.' : 'No resources remain on this page.'}
+          </p>
         ) : alerts ? (
           <ul>
             {result.rows.map((row) => {
@@ -421,9 +427,9 @@ function Results({ query, title }: { query: Filter; title: string }) {
           result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} tab={query.tab} />)
         )}
       </div>
-      {total != null && total > 25 && (
+      {pages > 1 && (
         <SheetFooter className="shrink-0 border-t py-2">
-          <PaginationControls currentPage={page} onPageChange={setPage} totalPages={Math.ceil(total / 25)} />
+          <PaginationControls currentPage={page} onPageChange={setPage} totalPages={pages} />
         </SheetFooter>
       )}
     </>

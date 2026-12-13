@@ -41,7 +41,7 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 
 The widget uses [runtime checks](/resources/platforms/security#check-deployed-workloads). A rejected configuration alone does not add a finding. After applying a fix, wait for the next check or select **Run now** under **Platform → Security** if you have permission.
 
-Disabled platforms are excluded. If all matching platforms have checks disabled, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the earliest current check expires, the widget refreshes the assessment, including workloads outside the preview. While it refreshes, an expired assessment no longer shows **No security findings**.
+Disabled platforms are excluded. If all matching platforms have checks disabled, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the first check expires, the widget stops showing **No security findings**. Citadel sends the updated assessment over the dashboard’s realtime connection. While coverage is incomplete, only expiring findings trigger further timed updates. Both rules include workloads outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.
 
 ### Read a maintenance dashboard
 

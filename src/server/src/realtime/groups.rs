@@ -69,7 +69,7 @@ pub(super) async fn run_group_connection(
                 let update=item.map_err(map_realtime_read_error)?;
                 send_group_message(socket,service,&update).await?;
             },
-            // Only dirty dashboard projections have a deadline. Burst events share one authorized read.
+            // A burst of changes and an expiring assessment share one authorized read.
             name = next_dashboard_read(&state.dashboard_due) => {
                 state.dashboard_due.remove(&name);
                 if let Some(joined) = state.groups.get_mut(&name) {
@@ -78,6 +78,7 @@ pub(super) async fn run_group_connection(
                     for update in joined.apply(snapshot, service.inner.snapshot_limit).map_err(map_realtime_read_error)? {
                         send_group_message(socket,service,&update).await?;
                     }
+                    state.schedule_dashboard_expiry(&name);
                 }
             },
             event=receiver.recv()=>{
@@ -131,7 +132,12 @@ pub(super) async fn run_group_connection(
                         continue;
                     }
                     if joined.group.dashboard.is_some() {
-                        state.dashboard_due.entry(name.clone()).or_insert_with(||Instant::now()+std::time::Duration::from_secs(2));
+                        let due = Instant::now() + std::time::Duration::from_secs(2);
+                        if let Some(pending) = state.dashboard_due.get_mut(name) {
+                            *pending = (*pending).min(due);
+                        } else {
+                            state.dashboard_due.insert(name.clone(), due);
+                        }
                         continue;
                     }
                     // Inventory I/O must not pause this connection's active streams.
@@ -232,6 +238,18 @@ pub(super) struct GroupConnection {
 }
 
 impl GroupConnection {
+    // Called after join or after consuming the previous deadline, even when the
+    // snapshot digest suppressed a duplicate message.
+    pub(super) fn schedule_dashboard_expiry(&mut self, name: &str) {
+        if let Some(crate::realtime_groups::SnapshotScope::DashboardExpiry(at)) = self
+            .groups
+            .get(name)
+            .and_then(|joined| joined.scope.as_ref())
+        {
+            self.dashboard_due.insert(name.to_owned(), *at);
+        }
+    }
+
     pub(super) fn remove_group(&mut self, name: &str) {
         self.groups.remove(name);
         self.dashboard_due.remove(name);

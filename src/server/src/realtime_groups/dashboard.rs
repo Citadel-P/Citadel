@@ -180,16 +180,24 @@ impl Projection {
                 Err(DashboardError::Unavailable | DashboardError::Forbidden) => Value::Null,
                 Err(e) => return Err(failure(e)),
             },
-            Self::Fleet(f) => json!(
-                dashboard_fleet(
+            Self::Fleet(f) => {
+                let page = dashboard_fleet(
                     reader.dashboards.as_ref(),
                     &reader.identity,
                     viewer,
-                    f.clone()
+                    f.clone(),
                 )
                 .await
-                .map_err(failure)?
-            ),
+                .map_err(failure)?;
+                if f.read == FleetRead::Attention
+                    && let Some(ms) = page.security_valid_for_ms
+                {
+                    scope = Some(super::SnapshotScope::DashboardExpiry(
+                        tokio::time::Instant::now() + std::time::Duration::from_millis(ms),
+                    ));
+                }
+                json!(page)
+            }
             Self::Sources(f) => {
                 let sources = reader
                     .dashboards

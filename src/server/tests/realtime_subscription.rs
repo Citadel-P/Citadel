@@ -1570,3 +1570,85 @@ async fn oversized_catalog_is_scoped_for_initial_join_rejoin_and_growth() {
     shutdown.cancel();
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn dashboard_events_advance_a_distant_expiry_and_coalesce_before_the_next_one() {
+    use citadel_server::realtime_groups::{
+        ClientEvent, Group, GroupReadPort, GroupSnapshot, SnapshotScope,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    struct Dashboard(AtomicUsize);
+    impl GroupReadPort for Dashboard {
+        fn read<'a>(
+            &'a self,
+            _: &'a ActorPrincipal,
+            _: &'a Group,
+            _: Option<&'a citadel_server::realtime::PublishedRuntimeEvent>,
+        ) -> BoxFuture<'a, Result<GroupSnapshot, RealtimeReadError>> {
+            Box::pin(async move {
+                let read = self.0.fetch_add(1, Ordering::SeqCst);
+                let delay = match read {
+                    0 => Some(Duration::from_secs(600)),
+                    1 => Some(Duration::from_millis(250)),
+                    _ => None,
+                };
+                Ok(GroupSnapshot {
+                    scope: delay
+                        .map(|d| SnapshotScope::DashboardExpiry(tokio::time::Instant::now() + d)),
+                    // The second read has an unchanged digest but must still rearm the deadline.
+                    events: vec![ClientEvent::new(
+                        "DashboardSnapshot",
+                        vec![json!({"security": if read < 2 { 1 } else { 0 }})],
+                    )],
+                    ..Default::default()
+                })
+            })
+        }
+    }
+
+    let shutdown = CancellationToken::new();
+    let _guard = shutdown.clone().drop_guard();
+    let reader = Arc::new(Dashboard(AtomicUsize::new(0)));
+    let platform_id = Uuid::now_v7();
+    let service = RealtimeService::new(
+        &config(),
+        Arc::new(FakeReader {
+            platform: platform(platform_id),
+            allowed: Arc::new(AtomicBool::new(true)),
+        }),
+        Arc::new(Metrics::default()),
+        shutdown.clone(),
+    )
+    .with_groups(reader.clone());
+    let hub = service.hub();
+    let (address, server) = start_server(service, shutdown.clone()).await;
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(format!("ws://{address}/api/v1/realtime"))
+            .await
+            .unwrap();
+    socket.send(Message::Text(json!({"protocolVersion":1,"kind":"subscribe","clientMode":"groups","accessToken":TOKEN}).to_string().into())).await.unwrap();
+    assert_eq!(receive_json(&mut socket).await["kind"], "subscribed");
+    let group = json!({"group":"dashboard","subscriptionId":Uuid::now_v7(),"projection":"getDashboardFleet","query":{"read":"Attention"}});
+    socket.send(Message::Text(json!({"protocolVersion":1,"kind":"invoke","invocationId":"join","target":"JoinGroup","arguments":[group]}).to_string().into())).await.unwrap();
+    assert!(receive_json(&mut socket).await["error"].is_null());
+    assert_eq!(
+        receive_json(&mut socket).await["arguments"][0]["security"],
+        1
+    );
+    for _ in 0..3 {
+        hub.publish_resource_change("PlatformFindings", platform_id, "assessmentChanged");
+    }
+    // Allow the two-second coalescing window plus the replacement deadline.
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let update: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+    assert_eq!(update["arguments"][0]["security"], 0);
+    assert_eq!(reader.0.load(Ordering::SeqCst), 3);
+    socket.close(None).await.unwrap();
+    shutdown.cancel();
+    server.await.unwrap().unwrap();
+}

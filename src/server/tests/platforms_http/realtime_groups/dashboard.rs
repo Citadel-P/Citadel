@@ -156,3 +156,91 @@ async fn pinned_workloads_only_reread_on_their_platform_and_follow_moves() {
     server.await.unwrap();
     cleanup(f).await;
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
+async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_findings() {
+    use super::scoped_fixture::*;
+    let f = fixture().await;
+    let (hub, reads, address, cancel, server) = serve(&f).await;
+    let _guard = cancel.clone().drop_guard();
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        clients.push((Uuid::now_v7(), connect(&f, &f.administrator, address).await));
+    }
+    let finding = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid)
+        VALUES(gen_random_uuid(),'Clean',$1,'{}','Running',$2),($3,'Finding',$1,'{}','Running',$2)",
+    )
+    .bind(f.platform_id)
+    .bind(SYSTEM_ACTOR_ID)
+    .bind(finding)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,
+        acknowledged=c.generation,observedat=now(),completedat=now(),
+        findings=CASE WHEN c.id=$1 THEN ARRAY['Missing limit'] ELSE '{}' END,
+        validuntil=now()+CASE WHEN c.id=$1 THEN interval '4 seconds' ELSE interval '2 seconds' END
+        FROM platforms p WHERE c.platformid=p.id",
+    )
+    .bind(finding)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    for (index, (id, socket)) in clients.iter_mut().enumerate() {
+        let tags = if index == 3 {
+            vec!["unrelated"]
+        } else {
+            vec![]
+        };
+        let group = json!({"subscriptionId":id,"group":"dashboard","projection":"getDashboardFleet",
+            "tags":tags,"query":{"read":"Attention","tab":"Security","limit":5}});
+        assert!(invoke_args(socket, "JoinGroup", json!([group])).await["error"].is_null());
+        let initial = receive(socket).await;
+        let page = &initial["arguments"][0];
+        assert!(page.get("securityValidForMs").is_none());
+        assert_eq!(page["security"], if index == 3 { 0 } else { 1 });
+        if index != 3 {
+            assert_eq!(page["securityState"], "Checked");
+            assert!(page["securityValidUntil"].is_string());
+        }
+        if index == 2 {
+            assert!(invoke(socket, "LeaveGroup", &id.to_string()).await["error"].is_null());
+        }
+    }
+    assert_eq!(reads.take().len(), 4);
+    // No runtime event occurs. The first deadline changes coverage, the second removes the finding.
+    for count in [1, 0] {
+        for (id, socket) in &mut clients[..2] {
+            let update = receive(socket).await;
+            assert_eq!(update["target"], "DashboardSnapshot");
+            assert_eq!(update["subscriptionId"], json!(id));
+            let page = &update["arguments"][0];
+            assert_eq!(page["securityState"], "Incomplete");
+            assert_eq!(page["security"], count);
+            assert_eq!(page["securityValidUntil"].is_string(), count == 1);
+        }
+    }
+    barrier(&hub);
+    for (_, socket) in &mut clients {
+        assert!(read_until_barrier(socket).await.is_empty());
+        socket.close(None).await.unwrap();
+    }
+    let expired = reads.take();
+    assert_eq!(expired.len(), 4);
+    for (id, _) in &clients[..2] {
+        assert_eq!(
+            expired
+                .iter()
+                .filter(|name| **name == id.to_string())
+                .count(),
+            2
+        );
+    }
+    cancel.cancel();
+    server.await.unwrap();
+    cleanup(f).await;
+}

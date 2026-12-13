@@ -489,6 +489,7 @@ pub enum RowStyle {
 pub enum SnapshotScope {
     Workload(citadel_platforms::MetricMembership),
     PinnedPlatforms(BTreeSet<Uuid>),
+    DashboardExpiry(tokio::time::Instant),
 }
 #[derive(Default)]
 pub struct GroupSnapshot {
