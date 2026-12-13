@@ -1297,6 +1297,80 @@ async fn concurrency_fixture() -> (
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn edited_stack_after_failed_first_apply_stays_pending_until_full_success() {
+    let (_pool, store, actor, stack) = concurrency_fixture().await;
+    let first = store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    store
+        .fail_apply(actor, &first, "Docker rejected the Stack", false)
+        .await
+        .unwrap();
+    let failed = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(failed.status, StackReleaseStatus::Failed);
+    assert!(failed.has_pending_desired_changes);
+
+    let edited = store
+        .update(
+            actor.into(),
+            true,
+            stack.id,
+            failed.row_version,
+            &UpdateStack {
+                name: None,
+                description: None,
+                platform_id: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(failed.row_version),
+            },
+            &spec("nginx:next", None),
+        )
+        .await
+        .unwrap();
+    assert!(edited.has_pending_desired_changes);
+    assert!(!edited.files_pending);
+
+    for services in [vec!["web".to_owned()], vec![]] {
+        let full = services.is_empty();
+        let retry = store
+            .claim_apply_versioned(
+                actor,
+                true,
+                stack.id,
+                None,
+                None,
+                citadel_stacks::StackApplyOptions {
+                    service_names: services,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(retry.spec.compose_file().unwrap().contains("nginx:next"));
+        store
+            .complete_apply(
+                actor,
+                &retry,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let saved = store.get_authorized(actor, true, stack.id).await.unwrap();
+        assert_eq!(saved.has_pending_desired_changes, !full);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn scoped_apply_compares_build_selection_and_preserves_pending_stack_edits() {
     let (pool, store, actor, stack) = concurrency_fixture().await;
     let success = StackRuntimeResult {

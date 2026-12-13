@@ -54,7 +54,9 @@ Saving changes does not update the running application. Select **Deploy** or
 **Redeploy** in the header to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
 to inspect the named volume's contents.
 
-**Redeploy** pulses while saved changes to the Compose definition or attached files are pending. It stops after a successful full deployment or when you revert the changes. If a partial rollout left services using different file revisions, redeploy the whole Stack.
+If the first deployment fails, **Redeploy** keeps pulsing after you save a correction. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding). Deploy the whole Stack successfully to clear the reminder. Updating just one service can leave other services on an earlier configuration.
+
+After the first successful full deployment, **Redeploy** pulses when the saved Compose definition or attached files differ from the applied configuration. Applying or reverting those changes clears the reminder, unless a partial rollout left services using different file revisions.
 
 ## Files
 
@@ -93,8 +95,8 @@ services:
 4. Choose **Add file → Configuration file** and add `Caddyfile` with your server configuration. You can also use **Upload files** for existing files.
 5. Return to `compose.yml` and check **Variable references**. Choose **Save**, then deploy.
 
-![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references.png)
-![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references-dark.png)
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references.png)
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references-dark.png)
 
 The service runs `caddy:2-alpine` with `APP_MODE=production`. Only `env/web.env` is passed to the container through `env_file`.
 

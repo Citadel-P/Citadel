@@ -55,6 +55,19 @@ describe('safe form drafts', () => {
     expect(settings.configuration.password).toBe('password-value');
   });
 
+  it('masks endpoint userinfo and signed URLs without mistaking image digests for credentials', () => {
+    const image = 'registry.test/app:latest@sha256:abc';
+    for (const endpoint of [
+      'user:key@storage.test',
+      'https://key@storage.test',
+      'https://storage.test?X-Amz-Signature=key',
+    ]) {
+      const input = { spec: { image, endpoint } };
+      expect(sanitizeDraft(input)).toEqual({ spec: { image } });
+      expect(maskFormSecrets(input)).toEqual({ spec: { image, endpoint: '******' } });
+    }
+  });
+
   it('excludes explicitly marked opaque data without excluding its siblings', () => {
     expect(sanitizeDraft({ name: 'secret', spec: { data: 'opaque', labels: ['ops'] } }, ['spec.data'])).toEqual({
       name: 'secret',

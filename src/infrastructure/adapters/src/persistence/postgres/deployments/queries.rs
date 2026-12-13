@@ -145,7 +145,8 @@ SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactori
        d.status, d.controlstate, d.rowversion, d.spec,
        workload_binding_status('Deployment',d.id,d.lastappliedbindings) AS binding_status,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
-       (d.lastappliedspec IS NOT NULL AND
+       -- A failed first Start can leave a linked container without an applied definition.
+       (d.lastappliedspec IS NULL OR (c.id IS NOT NULL AND c.name <> d.name) OR
          (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>
          (d.lastappliedspec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}')) AS spec_pending,
        CASE WHEN d.autoupdatestate_lastcheckedat = '-infinity'::timestamptz

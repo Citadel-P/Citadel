@@ -1,4 +1,5 @@
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
+import { canSuggestApply } from '@/lib/workload-apply';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
 import { WorkloadHealthCard } from '@/features/workload-health/card';
@@ -27,8 +28,6 @@ import {
   ManagedSwarmServiceView,
   ResourceBindingScope,
   ResourceControlState,
-  SwarmServiceHealth,
-  SwarmServiceOperationState,
   SchedulingMode,
 } from '@/api/generated/api.types';
 import { RequiredFormComponents } from '@/pages/types';
@@ -58,6 +57,7 @@ import { FieldInput } from '@/components/custom/form-builder';
 import { useTaskSheet } from '@/lib/atoms';
 import { SwarmServiceForm } from './form';
 import { SwarmServiceInfoActions } from '../actions';
+import { serviceReviewState, SwarmServiceFailureAlert } from '../failure-alert';
 import { useSwarmServiceGroup } from '../hooks/useSwarmServiceGroup';
 import { ServiceTerminal } from './service-terminal';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -147,46 +147,12 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
   },
 };
 
-const SwarmServiceFailureAlert = ({ resource }: { resource: ManagedSwarmServiceView }) => {
-  const operationState = resource.currentOperation?.state;
-  const operationFailed =
-    operationState === SwarmServiceOperationState.Canceled ||
-    operationState === SwarmServiceOperationState.Rejected ||
-    operationState === SwarmServiceOperationState.NotAccepted ||
-    operationState === SwarmServiceOperationState.OutcomeUnknown ||
-    operationState === SwarmServiceOperationState.OwnershipConflict;
-  if (resource.health !== SwarmServiceHealth.Failed && !operationFailed) return null;
-
-  const healthy = resource.health === SwarmServiceHealth.Healthy;
-  const message =
-    resource.currentOperation?.resultMessage?.trim() ||
-    resource.updateMessage?.trim() ||
-    (healthy
-      ? 'Review the last operation in Activities for details.'
-      : 'Docker could not complete the Service rollout. Check the Runtime tasks for details.');
-
-  const title = !healthy
-    ? 'Service operation failed'
-    : operationState === SwarmServiceOperationState.OutcomeUnknown
-      ? 'Service operation outcome unknown'
-      : operationState === SwarmServiceOperationState.OwnershipConflict
-        ? 'Service ownership conflict'
-        : operationState === SwarmServiceOperationState.Canceled
-          ? 'Previous service operation canceled'
-          : 'Previous service operation failed';
-
-  return (
-    <AlertMessage type={healthy ? 'warning' : 'error'} title={title}>
-      {healthy && <span>The service is currently healthy. </span>}
-      <span>{message}</span>
-    </AlertMessage>
-  );
-};
-
 const SwarmServicePendingChangesAlert = ({ resource }: { resource: ManagedSwarmServiceView }) => {
   if (!resource.hasPendingDesiredChanges || resource.controlState === ResourceControlState.Processing) return null;
+  if (serviceReviewState(resource) && resource.bindingStatus !== 'Missing') return null;
 
   if (resource.bindingStatus) return <WorkloadBindingNotice resource={resource} action="Apply" />;
+  if (!canSuggestApply(resource)) return null;
 
   const desiredReplicas = Number(resource.spec.replicas ?? 0);
   const isStoppedBelowDesired =
@@ -198,7 +164,7 @@ const SwarmServicePendingChangesAlert = ({ resource }: { resource: ManagedSwarmS
         ? 'This Service has not been deployed. Select Apply to create it in Docker Swarm.'
         : isStoppedBelowDesired
           ? `Docker is currently scaled to 0, while Citadel is configured for ${desiredReplicas}. Select Apply to deploy the reviewed configuration.`
-          : 'The saved configuration differs from the running Docker Service. Select Apply to deploy these changes.'}
+          : 'Select Apply to deploy the saved Service configuration.'}
     </AlertMessage>
   );
 };

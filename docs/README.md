@@ -164,7 +164,14 @@ the Compose source comparison locally and cancels the confirmation dialog.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
 Stack files, network map, security and containers. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.
-For theme-aware zoom, put two Markdown images with the same alt text on
+
+Link screenshots relative to the Markdown file. GitHub and Fumadocs both resolve
+`../../../public/screenshots/stack-tutorial-stage.png` from `content/docs/guides/`.
+Pages one directory deeper, such as `content/docs/resources/stacks/`, need
+`../../../../public/screenshots/`. A leading `/screenshots/` points to the
+repository root on GitHub and breaks the preview.
+
+For theme-aware zoom on the docs site, put two Markdown images with the same alt text on
 consecutive lines in one paragraph, `name.png` first and `name-dark.png` second.
 
 Inspect the resulting `docs/public/screenshots` images and captions at desktop

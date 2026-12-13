@@ -31,8 +31,8 @@ BEGIN
     INSERT INTO backuppolicies(id,backuprepositoryid,createdbyactorid,name,normalizedname,runasactorid,source)
     VALUES(policy_id,repo_id,actor_id,'payments-daily','r4-payments-daily',actor_id,'{}');
     INSERT INTO backupruns(id,backuppolicyid,backuprepositoryid,policynamesnapshot,repositorytypesnapshot,snapshotavailability,
-        sourcesnapshot,status,trigger,triggeredbyactorid,completedat)
-    VALUES(gen_random_uuid(),policy_id,repo_id,'payments-daily','Local','Unavailable','{}','Failed','Scheduled',actor_id,now()-interval '1 day');
+        sourcesnapshot,status,trigger,triggeredbyactorid,completedat,errormessage)
+    VALUES(gen_random_uuid(),policy_id,repo_id,'payments-daily','Local','Unavailable','{}','Failed','Scheduled',actor_id,now()-interval '1 day','Repository unavailable.');
     INSERT INTO alertrules(id,createdbyactorid,limitedto,name,quiethours,severity,type)
     VALUES(rule_id,actor_id,'[]','Fixture alerts','[]','Warning','DeploymentImageUpdateAvailable');
     INSERT INTO alertevents(id,alertruleid,deduplicationkey,info,resourcetype,resourceid,resourcename,severity,type,acknowledgedat)

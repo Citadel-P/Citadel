@@ -4181,7 +4181,7 @@ UPDATE deployments d SET lastappliedspec = COALESCE((
     ORDER BY a.createdat DESC, a.id DESC LIMIT 1
 ), d.spec) WHERE d.status <> 'Created';
 
--- 0028 could copy a rejected release into the baseline after an Apply
+-- The initial backfill can copy a rejected release after an Apply
 -- claim cleared health evidence. Keep independent full-Apply baselines.
 -- Without matching successful history, leave the baseline unknown.
 UPDATE stacks s SET lastappliedspec = (
@@ -4202,7 +4202,7 @@ WHERE current_release.id = s.currentstackreleaseid
   AND s.lastappliedspec = current_release.spec;
 
 -- A rejected retry reuses the successful release row. Restore the baseline
--- displaced by 0029 only when the latest successful operation proves it.
+-- only when the latest successful operation proves it was applied.
 UPDATE stacks s SET lastappliedspec = r.spec
 FROM stackreleases r
 JOIN platforms p ON p.id = r.platformid

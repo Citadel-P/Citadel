@@ -38,7 +38,7 @@ must provide a usable connection to that Node.
 3. Hover over a file or folder to reveal its download action. Files download
    individually; folders download as `.tar` archives.
 
-![Volume browser with expanded image and document folders, file sizes, and a download action](/screenshots/volume-browser.png)
+![Volume browser with expanded image and document folders, file sizes, and a download action](../../../../public/screenshots/volume-browser.png)
 
 Browsing is read-only: it does not upload, edit, rename, or delete files. You can
 download a selected file or subdirectory, but not the volume root. Symbolic links

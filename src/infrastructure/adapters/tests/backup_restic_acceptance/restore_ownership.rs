@@ -43,7 +43,7 @@ pub(super) async fn reject_raced_destinations(
                 ),
                 _ => unreachable!(),
             }.replace("$TARGET", &target).replace("$IMAGE", IMAGE);
-            std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{injection}\nexec docker \"$@\"\n")).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{METADATA_HELPER}\n{injection}\nexec docker \"$@\"\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             let queued = store.enqueue_restore(BackupRestoreRequest {
                 actor: ActorId::new(SYSTEM_ACTOR_ID), backup_run_id: original.source.id,
@@ -135,5 +135,18 @@ citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         }
     }
 }
+
+// Local admission splits even the snapshot metadata probe into create/start.
+// Run that probe normally so each race happens at the destination helper.
+const METADATA_HELPER: &str = r#"
+case "$1" in
+    create)
+        for arg in "$@"; do
+            case "$arg" in citadel-restore-metadata-*) exec docker "$@" ;; esac
+        done ;;
+    start)
+        name=$(docker container inspect --format '{{.Name}}' "$3")
+        case "$name" in /citadel-restore-metadata-*) exec docker "$@" ;; esac ;;
+esac"#;
 
 const FOREIGN_VOLUME: &str = "docker volume create '$TARGET' >/dev/null\ndocker run --rm --volume '$TARGET:/fixture' --entrypoint sh '$IMAGE' -ec 'printf unrelated-data > /fixture/sentinel' >/dev/null";

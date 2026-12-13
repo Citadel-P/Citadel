@@ -132,6 +132,18 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
                         row["name"] == "Archive" && row["reasons"][0]["code"] == "Backup Failed"
                     });
                     assert_eq!(failed_archive, scope == "admin");
+                    let detail_reads = plan_total(root, "backupruns", |node| {
+                        if node["Index Name"] == "pk_backupruns" {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    });
+                    assert_eq!(
+                        detail_reads,
+                        u64::from(failed_archive),
+                        "{scope}: backup detail lookups"
+                    );
                 } else {
                     let count = &result[if *read == FleetRead::Summary {
                         "alerts"
@@ -153,6 +165,55 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
         .find(|(read, _)| *read == FleetRead::Attention)
         .unwrap();
     let explain = format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {sql}");
+    // A widespread outage should not trigger another fleet scan for each displayed row.
+    sqlx::raw_sql(
+        r#"SAVEPOINT outage;
+        UPDATE deployments SET status='Failed';
+        INSERT INTO activityevents(id,platformid,resourceid,resourcename,resourcetype,eventtype,info,createdbyactorid,status)
+        SELECT gen_random_uuid(),platformid,id,name,'Deployment','DeploymentApplied',
+               '{"Result":{"Message":"Port in use"}}',createdbyactorid,'Failure' FROM deployments;
+        ANALYZE deployments;
+        ANALYZE activityevents;"#,
+    ).execute(&mut *tx).await.unwrap();
+    let result = execute(&mut tx, sql, *read, admin, &[]).await;
+    let failed = result["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "Deployment" && row["reasons"][0]["evidence"] == "Port in use")
+        .count();
+    assert_eq!(failed, 4); // The offline Platform takes the first slot.
+    for mode in [
+        "SET LOCAL plan_cache_mode=force_custom_plan",
+        "SET LOCAL plan_cache_mode=force_generic_plan",
+    ] {
+        sqlx::query(mode).execute(&mut *tx).await.unwrap();
+        let plan = execute(&mut tx, &explain, *read, admin, &[]).await;
+        let root = &plan[0]["Plan"];
+        let reads = plan_total(root, "activityevents", |node| {
+            node["Actual Rows"].as_f64().unwrap()
+                + node["Rows Removed by Filter"].as_f64().unwrap_or(0.0)
+        });
+        assert!(
+            reads <= failed as u64,
+            "read {reads} activities for {failed} failures"
+        );
+        for name in ["owners", "reasons", "events"] {
+            let repeated = plan_total(root, name, |node| {
+                if node["Actual Loops"].as_u64().unwrap() > 1 {
+                    1.0
+                } else {
+                    0.0
+                }
+            });
+            assert_eq!(repeated, 0, "{mode}: repeated scan of {name}");
+        }
+    }
+    sqlx::query("ROLLBACK TO SAVEPOINT outage")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
     // Platform grants do not increase the viewer's one-workload scope.
     sqlx::raw_sql(
         "SAVEPOINT extra_platforms;
@@ -273,7 +334,7 @@ fn check_rows(plan: &Value) -> u64 {
 }
 
 fn plan_total(plan: &Value, relation: &str, per_loop: fn(&Value) -> f64) -> u64 {
-    if plan["Relation Name"] == relation {
+    if plan["Relation Name"] == relation || plan["CTE Name"] == relation {
         return (plan["Actual Loops"].as_f64().unwrap() * per_loop(plan)).round() as u64;
     }
     plan["Plans"]

@@ -1,9 +1,11 @@
 import {
   ManagedSwarmServiceView,
+  PlatformStatus,
   ResourceControlState,
   SwarmServiceHealth,
   SwarmServiceOperationState,
   SwarmServiceOperationKind,
+  SwarmServiceSynchronizationState,
   SchedulingMode,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
@@ -64,6 +66,97 @@ describe('SwarmServiceFormComponents', () => {
     );
     expect(button()).toBeDisabled();
     expect(button()).toHaveAttribute('aria-busy', 'true');
+  });
+
+  function serviceHeader(resource: ManagedSwarmServiceView) {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
+    return (
+      <>
+        <Actions resource={resource} />
+        <SubHeader resource={resource} />
+      </>
+    );
+  }
+
+  it('pulses for the first Apply and a corrected draft after Docker rejects creation', async () => {
+    const draft = managedService({
+      health: SwarmServiceHealth.Created,
+      dockerServiceId: null,
+      hasPendingDesiredChanges: true,
+      synchronizationState: SwarmServiceSynchronizationState.NeverApplied,
+    });
+    const { user, rerender } = renderCitadel(serviceHeader(draft));
+    const button = () => screen.getByRole('button', { name: 'Apply' });
+    const pulse = 'motion-safe:animate-pending-action';
+    expect(button()).toHaveClass(pulse);
+
+    const corrected = managedService({
+      ...draft,
+      health: SwarmServiceHealth.Failed,
+      synchronizationState: SwarmServiceSynchronizationState.DesiredChangesPending,
+      spec: { ...draft.spec, environment: ['PORT=8086'] },
+      currentOperation: {
+        kind: SwarmServiceOperationKind.Apply,
+        state: SwarmServiceOperationState.Rejected,
+        resultMessage: 'The published port is in use.',
+      } as ManagedSwarmServiceView['currentOperation'],
+    });
+    rerender(serviceHeader(corrected));
+    expect(screen.getByText('The published port is in use.')).toBeVisible();
+    expect(button()).toHaveClass(pulse);
+    await user.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Apply the saved configuration');
+    await user.unhover(button());
+    rerender(serviceHeader({ ...corrected, controlState: ResourceControlState.Processing }));
+    expect(button()).toBeDisabled();
+    expect(button()).not.toHaveClass(pulse);
+
+    rerender(serviceHeader(managedService({ hasPendingDesiredChanges: false })));
+    expect(button()).not.toHaveClass(pulse);
+    expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [SwarmServiceOperationState.OutcomeUnknown, 'Service operation outcome unknown'],
+    [SwarmServiceOperationState.OwnershipConflict, 'Service ownership conflict'],
+  ])('does not suggest creating a Service while its state is %s', (state, title) => {
+    const resource = managedService({
+      dockerServiceId: null,
+      health: SwarmServiceHealth.Unknown,
+      hasPendingDesiredChanges: true,
+      currentOperation: { state } as ManagedSwarmServiceView['currentOperation'],
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.queryByText(/Select Apply to create/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
+  });
+
+  it('keeps a runtime ownership conflict visible even without a failed operation', () => {
+    const resource = managedService({
+      synchronizationState: SwarmServiceSynchronizationState.OwnershipConflict,
+      updateMessage: 'Update completed',
+      hasPendingDesiredChanges: true,
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText('Service ownership conflict')).toBeVisible();
+    expect(screen.queryByText(/service is currently healthy/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Update completed')).not.toBeInTheDocument();
+    expect(screen.getByText(/review Activities before retrying/)).toBeVisible();
+    expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
+  });
+
+  it('points to Activities when Docker rejected creation without a diagnostic', () => {
+    const resource = managedService({
+      dockerServiceId: null,
+      health: SwarmServiceHealth.Failed,
+      currentOperation: { state: SwarmServiceOperationState.Rejected } as ManagedSwarmServiceView['currentOperation'],
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText(/Review the last operation in Activities/)).toBeVisible();
+    expect(screen.queryByText(/Check the Runtime tasks/)).not.toBeInTheDocument();
   });
 
   it('shows the persisted Docker rollout failure above the Service tabs', () => {
@@ -545,7 +638,11 @@ const managedService = (overrides: Partial<ManagedSwarmServiceView> = {}) =>
 
 it('directs a service with changed bindings to Apply without a duplicate pending banner', () => {
   const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
-  renderCitadel(<SubHeader resource={managedService({ bindingStatus: 'Changed', hasPendingDesiredChanges: true })} />);
+  const resource = managedService({ bindingStatus: 'Changed', hasPendingDesiredChanges: true });
+  const { rerender } = renderCitadel(<SubHeader resource={{ ...resource, platformStatus: PlatformStatus.Offline }} />);
+  expect(screen.getByText(/Wait for the platform to reconnect/)).toBeVisible();
+  expect(screen.queryByText(/Apply to use the new values/)).not.toBeInTheDocument();
+  rerender(<SubHeader resource={{ ...resource, platformStatus: PlatformStatus.Online }} />);
   expect(screen.getByText(/Apply to use the new values/)).toBeVisible();
   expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
 });

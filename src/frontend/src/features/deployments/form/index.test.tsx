@@ -141,6 +141,54 @@ it('highlights the first Deploy even without an applied configuration to compare
   expect(screen.getByRole('button', { name: 'Redeploy' })).not.toHaveClass('motion-safe:animate-pending-action');
 });
 
+it.each([DeploymentStatus.Failed, DeploymentStatus.Degraded])(
+  'shows the failed apply and highlights retry after a rename with no linked container (%s)',
+  async (status) => {
+    const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+    const resource = {
+      ...deployment(status),
+      name: 'nginx-01',
+      dockerContainerId: null,
+      hasPendingDesiredChanges: status === DeploymentStatus.Failed,
+    };
+    const { user, rerender } = renderCitadel(
+      <>
+        <SubHeader resource={resource} />
+        <Actions resource={resource} />
+      </>,
+    );
+    expect(screen.queryByText('Container missing')).not.toBeInTheDocument();
+    expect(screen.getByText(message)).toBeVisible();
+    const button = () => screen.getByRole('button', { name: 'Redeploy' });
+    expect(button()).toHaveClass('motion-safe:animate-pending-action');
+    await user.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('retry with the saved name and configuration');
+    await user.unhover(button());
+    const offline = { ...resource, platformStatus: PlatformStatus.Offline };
+    rerender(
+      <>
+        <SubHeader resource={offline} />
+        <Actions resource={offline} />
+      </>,
+    );
+    expect(screen.getByText('Platform unavailable')).toBeVisible();
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.queryByText('Container missing')).not.toBeInTheDocument();
+    expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
+    rerender(
+      <Actions
+        resource={{
+          ...resource,
+          status: DeploymentStatus.Healthy,
+          dockerContainerId: 'running',
+          hasPendingDesiredChanges: false,
+        }}
+      />,
+    );
+    expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
+  },
+);
+
 it('offers Redeploy for a container left in Created after a failed start', () => {
   const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
   const resource = { ...deployment(DeploymentStatus.Created), name: 'web' };
@@ -149,6 +197,16 @@ it('offers Redeploy for a container left in Created after a failed start', () =>
 
   rerender(<Actions resource={resource} />);
   expect(screen.getByRole('button', { name: 'Redeploy' })).toBeEnabled();
+});
+
+it('highlights a saved correction when Docker created the container but rejected its first start', () => {
+  const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const resource = { ...deployment(DeploymentStatus.Failed), name: 'web', hasPendingDesiredChanges: true };
+  const { rerender } = renderCitadel(<Actions resource={resource} />);
+  const button = () => screen.getByRole('button', { name: 'Redeploy' });
+  expect(button()).toHaveClass('motion-safe:animate-pending-action');
+  rerender(<Actions resource={{ ...resource, status: DeploymentStatus.Healthy, hasPendingDesiredChanges: false }} />);
+  expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
 });
 
 it('emphasizes Redeploy while an image update is available', () => {
@@ -297,6 +355,7 @@ it('shows binding changes across tabs and clears the reminder with the next appl
   expect(screen.getByText(/Referenced variables or secrets have changed/)).toBeVisible();
   rerender(page('Missing'));
   expect(screen.getByText('Review bindings')).toBeVisible();
+  expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
   expect(screen.queryByText('Redeployment required')).not.toBeInTheDocument();
   rerender(page());
   expect(screen.queryByText('Review bindings')).not.toBeInTheDocument();

@@ -1146,6 +1146,9 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     assert_eq!(rows.len(), 5);
     assert_eq!(rows[0]["kind"], "Platform");
     assert_eq!(rows[1]["id"], json!(problem));
+    let backup = rows.iter().find(|r| r["name"] == "payments-daily").unwrap();
+    assert_eq!(backup["reasons"][0]["evidence"], "Repository unavailable.");
+    assert!(backup["reasons"][0]["target"].is_string());
     let summary = get("dashboards/fleet?read=Summary").await;
     let alerts = get("dashboards/fleet?read=OpenAlerts").await;
     assert_eq!(summary["alerts"], 3);
@@ -1370,6 +1373,9 @@ async fn shared_accounts_can_read_dashboards_but_cannot_change_them() {
         StatusCode::OK,
     ).await;
 }
+
+#[path = "dashboards_http/attention.rs"]
+mod attention;
 
 #[tokio::test]
 #[ignore = "requires a disposable CITADEL_DASHBOARD_DATABASE_URL"]

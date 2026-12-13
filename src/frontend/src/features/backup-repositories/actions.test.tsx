@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { canOperateRepository } from './operations';
 import { ResourceControlState, BackupRepositoryStatus, type BackupRepositoryView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
@@ -75,4 +76,43 @@ it('requires Execute and a compatible repository state for each maintenance acti
       }
     }
   }
+});
+
+describe('Repository validation feedback', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it.each([
+    ['Ready', 'success', 'Repository validated'],
+    ['Unavailable', 'error', 'Citadel couldn’t validate this repository. Check the endpoint, region and credentials.'],
+    ['Unknown', 'warning', 'Citadel couldn’t confirm repository readiness.'],
+    [undefined, 'warning', 'Citadel couldn’t confirm repository readiness.'],
+    ['network', 'error', 'Validate failed'],
+  ] as const)('reports %s once', async (status, kind, message) => {
+    const feedback = {
+      success: vi.spyOn(toast, 'success'),
+      error: vi.spyOn(toast, 'error'),
+      warning: vi.spyOn(toast, 'warning'),
+    };
+    server.use(
+      http.post(`*/api/v1/backupRepositories/${repositoryId}/validate`, () =>
+        status === 'network'
+          ? HttpResponse.error()
+          : HttpResponse.json({ status, lastErrorMessage: 'private provider details' }),
+      ),
+    );
+    const Validate = BackupRepositoryInfoActions.validate;
+    const repository = {
+      id: repositoryId,
+      name: 'Test',
+      status: BackupRepositoryStatus.Ready,
+      capabilities: { canExecute: true },
+      spec: { $type: 'S3Compatible' },
+    } as BackupRepositoryView;
+    const { user } = renderCitadel(<Validate resource={repository} />);
+    await user.click(screen.getByRole('button', { name: 'Validate' }));
+    await waitFor(() => expect(feedback[kind]).toHaveBeenCalledOnce());
+    expect(feedback[kind].mock.calls[0][0]).toContain(message);
+    const calls = Object.values(feedback).flatMap((spy) => spy.mock.calls);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain('private provider details');
+  });
 });

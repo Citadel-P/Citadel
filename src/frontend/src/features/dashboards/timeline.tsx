@@ -94,12 +94,16 @@ export function TimelineItem({
                 {label}
               </span>
             )}
-            {statusLabel && (
+            {statusLabel && !status && (
               <span className="sr-only" id={statusId}>
                 {statusLabel}
               </span>
             )}
-            {status && <span className="inline-flex shrink-0 items-center gap-1">{status}</span>}
+            {status && (
+              <span id={statusLabel ? statusId : undefined} className="inline-flex shrink-0 items-center gap-1">
+                {status}
+              </span>
+            )}
           </div>
           <div className="dashboard-timeline-meta ms-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
             {time && <Timestamp className="text-xs text-muted-foreground" formatDateTime={format} value={time} />}
@@ -108,7 +112,9 @@ export function TimelineItem({
         </div>
         {context && (
           <div className="mt-0.5 w-fit max-w-full truncate text-xs text-muted-foreground">
-            <span className="relative">{context}</span>
+            <span className="relative" title={typeof context === 'string' ? context : undefined}>
+              {context}
+            </span>
           </div>
         )}
       </div>

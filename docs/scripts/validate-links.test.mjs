@@ -1,21 +1,45 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-async function validate(text) {
+async function validate(text, page = 'index.mdx') {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'citadel-links-'));
   try {
-    await writeFile(path.join(directory, 'index.mdx'), text);
-    return spawnSync(process.execPath, ['scripts/validate-links.mjs', directory], {
+    const root = path.join(directory, 'content/docs');
+    const file = path.join(root, page);
+    await mkdir(path.dirname(file), { recursive: true });
+    await mkdir(path.join(directory, 'public/screenshots'), { recursive: true });
+    await writeFile(path.join(directory, 'public/screenshots/example.png'), '');
+    await writeFile(file, text);
+    return spawnSync(process.execPath, ['scripts/validate-links.mjs', root], {
       encoding: 'utf8',
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test('screenshots must resolve from the Markdown file on GitHub and in the docs build', async () => {
+  for (const [page, prefix] of [
+    ['guides/example.md', '../../../'],
+    ['resources/stacks/example.mdx', '../../../../'],
+  ]) {
+    const result = await validate(`![Example](${prefix}public/screenshots/example.png)`, page);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  for (const target of [
+    '/screenshots/example.png',
+    '../../public/screenshots/example.png',
+    '../../../public/screenshots/missing.png',
+  ]) {
+    const result = await validate(`![Example](${target})`, 'guides/example.md');
+    assert.equal(result.status, 1, target);
+    assert.match(result.stderr, /screenshot/);
+  }
+});
 
 test('MDX navigation cards cannot point at missing pages', async () => {
   const result = await validate('<Card href="/missing" />');

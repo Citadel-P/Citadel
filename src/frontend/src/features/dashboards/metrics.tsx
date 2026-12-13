@@ -8,12 +8,14 @@ import {
   CHART_ACTIVE_DOT,
   CHART_HOVER_CURSOR,
 } from '@/components/ui/chart';
-import { monitoringLink } from '@/lib/monitoring-link';
 import { useId, useContext, useEffect, useRef, useState, useMemo, type ReactNode } from 'react';
-import { Link } from 'react-router';
-import { ArrowUpRight } from 'lucide-react';
 import { Area, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from 'recharts';
-import type { ContainerStatView, DashboardMetricSource, DashboardSourceView } from '@/api/generated/api.types';
+import type {
+  ContainerStatView,
+  DashboardMetricSource,
+  DashboardSourceView,
+  PlatformView,
+} from '@/api/generated/api.types';
 import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
 import { filterStatsRange, statsBucketSeconds, resolveStatsRange, statsRangeQuery } from '@/lib/stats-range';
 import { requestErrorStatus } from '@/lib/request-error';
@@ -24,9 +26,7 @@ import { useRealtimeContext } from '@/lib/context/realtime-context';
 import { Choice, chartPalette } from './display-controls';
 import { RangeClock } from './range-clock';
 import { useStackSeries } from './stack-series';
-import { useAppContext } from '@/lib/context/app-context';
 import { latestLiveStat, mergeStatsBuckets } from '@/lib/stats-buckets';
-import { sourcePath } from './source-path';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -305,20 +305,23 @@ export function MetricHistory({
   tiles,
   source,
   row,
+  platform,
+  footer,
   minutes,
   interval,
 }: {
   tiles: MetricTile[];
   source: DashboardMetricSource;
   row: DashboardSourceView;
+  platform?: PlatformView;
+  footer: ReactNode;
   minutes: number;
   interval: number | false;
 }) {
-  const app = useAppContext();
-  const canReadPlatform = app.platforms?.some((p) => p.id === row.platformId) === true;
+  const canReadPlatform = !!platform;
   const query = statsRangeQuery({ kind: 'relative', minutes }, resolveStatsRange({ kind: 'relative', minutes }));
   const seconds = statsBucketSeconds(resolveStatsRange({ kind: 'relative', minutes }));
-  const platformSource = source.kind === 'Platform' ? app.platforms?.find((p) => p.id === source.id) : undefined;
+  const platformSource = source.kind === 'Platform' ? platform : undefined;
   const platformLive = usePlatformLiveStats(platformSource, seconds, minutes * 60);
   const workloadGroup =
     source.kind === 'Deployment'
@@ -340,7 +343,7 @@ export function MetricHistory({
     retry: (attempt: number, error: Error) => attempt < 2 && requestErrorStatus(error) === 429,
     retryDelay: (attempt: number) => 500 * 2 ** attempt + Math.random() * 350,
   };
-  const platform = useRead(
+  const platformStats = useRead(
     'getPlatformStats',
     { id: source.id, query },
     { ...opts, enabled: source.kind === 'Platform' },
@@ -357,7 +360,7 @@ export function MetricHistory({
     { ...opts, enabled: source.kind === 'SwarmService' && canReadPlatform && !!row.dockerServiceId },
   );
   const read = {
-    Platform: platform,
+    Platform: platformStats,
     Stack: stack,
     Deployment: deployment,
     SwarmService: service,
@@ -394,7 +397,6 @@ export function MetricHistory({
   const formatDateTime = useProfileDateTimeFormatter();
   const latestMeasurement = Math.max(Number(latest ?? 0), ...(series ?? []).map((s) => s.stats.at(-1)?.created ?? 0));
   const delayed = latestMeasurement > 0 && now - latestMeasurement > Math.max(130, 2 * seconds);
-  const link = sourcePath(source.kind, row);
   return (
     <>
       {tiles.map((tile) => {
@@ -404,7 +406,9 @@ export function MetricHistory({
             <WidgetSkeleton kind="Metrics" />
           ) : (
             <WidgetNotice>
-              {requestErrorStatus(read.error) === 429 ? 'Statistics reads are busy.' : 'Unavailable'}
+              {requestErrorStatus(read.error) === 429
+                ? 'Statistics reads are busy.'
+                : 'Could not load statistics for this range.'}
             </WidgetNotice>
           );
         else if (!series.length) body = <p className="text-muted-foreground">No measurements in this range.</p>;
@@ -440,19 +444,7 @@ export function MetricHistory({
               </p>
             )}
             {body}
-            <div className="dashboard-metric-footer flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <Link
-                className="table-link max-w-full truncate rounded border bg-muted/35 px-2 py-0.5 font-mono text-xs font-medium text-foreground"
-                to={link}>
-                {row.name}
-              </Link>
-              <span>{minutes % 60 === 0 ? minutes / 60 + 'h' : minutes + 'm'} · Auto scale</span>
-              <Link
-                className="table-link ml-auto inline-flex items-center gap-1"
-                to={monitoringLink(link, source.kind, 'stats', minutes)}>
-                Full statistics <ArrowUpRight aria-hidden="true" className="size-3" />
-              </Link>
-            </div>
+            {footer}
           </Tile>
         );
       })}

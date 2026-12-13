@@ -20,6 +20,113 @@ use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn failed_first_apply_survives_inventory_and_rename_until_retry() {
+    use citadel_adapters::persistence::postgres::platforms::status::reconcile_deployments;
+
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let platform = Uuid::now_v7();
+    sqlx::query(
+        r#"INSERT INTO platforms(
+               id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,
+               platformdescriptor,status,volumecount)
+           VALUES($1,$2,'Local',1,0,1048576,$2,0,'{"$type":"Docker"}','Online',0)"#,
+    )
+    .bind(platform)
+    .bind(format!("deployment-rename-{platform}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let deployment = store
+        .create(actor, true, &create_input(platform, "nginx"))
+        .await
+        .unwrap();
+    let id = deployment.id;
+    let claim = store.claim_apply(actor, true, id).await.unwrap();
+    let conflict = "A container already uses this name.";
+    store
+        .fail_apply(actor, &claim, conflict, None, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        reconcile_deployments(&pool, platform, None, false)
+            .await
+            .unwrap(),
+        0
+    );
+    let renamed = format!("nginx-01-{platform}");
+    store.rename(actor, true, id, &renamed).await.unwrap();
+    assert_eq!(
+        reconcile_deployments(&pool, platform, Some(&[id]), true)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Failed".into(), "Idle".into())
+    );
+    assert_activity(&pool, id, "Failure", Some(conflict)).await;
+
+    let retry = store.claim_apply(actor, true, id).await.unwrap();
+    assert_eq!(retry.name, renamed);
+    assert!(retry.existing_docker_container_id.is_none());
+    let runtime = RuntimeDeploymentResult {
+        docker_container_id: format!("runtime-{id}"),
+        docker_image_id: "sha256:test".into(),
+        state: RuntimeContainerState::Running,
+        start_error: None,
+    };
+    store
+        .complete_apply(actor, &retry, &runtime, None, &[])
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+    assert!(
+        store
+            .rename(actor, true, id, &deployment.name)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+    assert!(
+        !store
+            .rename(actor, true, id, &renamed)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
+
+    // Losing an applied container still requires the missing-runtime warning.
+    sqlx::query("DELETE FROM containers WHERE deploymentid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        reconcile_deployments(&pool, platform, None, false)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Degraded".into(), "Idle".into())
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn apply_completion_does_not_block_unrelated_inventory_on_the_same_platform() {
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();
@@ -376,6 +483,15 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         deployment_state(&pool, failed.id).await,
         ("Failed".to_owned(), "Idle".to_owned())
     );
+    let blocked = store.get_authorized(actor, true, failed.id).await.unwrap();
+    assert!(blocked.has_pending_desired_changes);
+    let mut corrected = blocked.spec.clone();
+    corrected.ports = Some(vec!["8086:80".into()]);
+    let saved = store
+        .update_config(actor, true, failed.id, blocked.row_version, &corrected)
+        .await
+        .unwrap();
+    assert!(saved.has_pending_desired_changes);
     let retry = store.claim_apply(actor, true, failed.id).await.unwrap();
     assert_eq!(
         retry.existing_docker_container_id.as_deref(),

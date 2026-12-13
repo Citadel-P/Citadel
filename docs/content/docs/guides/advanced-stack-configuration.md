@@ -56,8 +56,8 @@ Turn on **Compose interpolation** for this file.
 DEMO_STAGE=staging
 ```
 
-![The .env tab with DEMO_STAGE set to staging and Compose interpolation on](/screenshots/stack-tutorial-stage.png)
-![The .env tab with DEMO_STAGE set to staging and Compose interpolation on](/screenshots/stack-tutorial-stage-dark.png)
+![The .env tab with DEMO_STAGE set to staging and Compose interpolation on](../../../public/screenshots/stack-tutorial-stage.png)
+![The .env tab with DEMO_STAGE set to staging and Compose interpolation on](../../../public/screenshots/stack-tutorial-stage-dark.png)
 
 ### `app.env`
 
@@ -100,8 +100,8 @@ comes from `.env`. If you see **Checked on deploy**, open `.env` and return to
 `compose.yml`. Select **Docker Hub** under **Registry**, then **Save**.
 Wait to deploy until you've linked the files.
 
-![Compose editor with all four files and .env as the source for DEMO_STAGE](/screenshots/stack-tutorial-compose.png)
-![Compose editor with all four files and .env as the source for DEMO_STAGE](/screenshots/stack-tutorial-compose-dark.png)
+![Compose editor with all four files and .env as the source for DEMO_STAGE](../../../public/screenshots/stack-tutorial-compose.png)
+![Compose editor with all four files and .env as the source for DEMO_STAGE](../../../public/screenshots/stack-tutorial-compose-dark.png)
 
 ## 4. Create the Stack bindings
 
@@ -118,8 +118,8 @@ This entry lets you verify secret delivery without displaying its value.
 1. Choose **Add Binding → Create stored secret**. Name it `stack-files-password` and supply a dummy value.
 2. Choose **Add Binding → Add secret key**. Enter `DEMO_PASSWORD`, select `stack-files-password`, and choose **Environment variable** delivery.
 
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](/screenshots/stack-tutorial-bindings.png)
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](/screenshots/stack-tutorial-bindings-dark.png)
+![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings.png)
+![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings-dark.png)
 
 ## 5. Link the placeholders
 
@@ -129,14 +129,14 @@ which placeholders in attached files Citadel should replace.
 Open `app.env`. Under **Variable references**, check that `DEMO_LOG_LEVEL` maps
 to `LOG_LEVEL` and `DEMO_PASSWORD` maps to `DB_PASSWORD`. Choose **Link all (2)**.
 
-![The app.env editor with Compose interpolation off and two matches ready to link to LOG_LEVEL and DB_PASSWORD](/screenshots/stack-tutorial-env.png)
-![The app.env editor with Compose interpolation off and two matches ready to link to LOG_LEVEL and DB_PASSWORD](/screenshots/stack-tutorial-env-dark.png)
+![The app.env editor with Compose interpolation off and two matches ready to link to LOG_LEVEL and DB_PASSWORD](../../../public/screenshots/stack-tutorial-env.png)
+![The app.env editor with Compose interpolation off and two matches ready to link to LOG_LEVEL and DB_PASSWORD](../../../public/screenshots/stack-tutorial-env-dark.png)
 
 Open `index.html` and choose **Link all (2)** again. The two occurrences of
 `DEMO_TITLE` share one link. Check for **Linked to Citadel**, then **Save**.
 
-![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](/screenshots/stack-tutorial-html.png)
-![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](/screenshots/stack-tutorial-html-dark.png)
+![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](../../../public/screenshots/stack-tutorial-html.png)
+![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](../../../public/screenshots/stack-tutorial-html-dark.png)
 
 ## 6. Deploy and verify
 
@@ -145,14 +145,14 @@ to be running under **Services**. Open [the test page](http://127.0.0.1:18085)
 on the Docker host. On a remote host, run `curl http://127.0.0.1:18085` in a
 shell on that host.
 
-![The Nginx page showing Citadel Files Test, log level debug and version 1.0.0](/screenshots/stack-tutorial-result.png)
-![The Nginx page showing Citadel Files Test, log level debug and version 1.0.0](/screenshots/stack-tutorial-result-dark.png)
+![The Nginx page showing Citadel Files Test, log level debug and version 1.0.0](../../../public/screenshots/stack-tutorial-result.png)
+![The Nginx page showing Citadel Files Test, log level debug and version 1.0.0](../../../public/screenshots/stack-tutorial-result-dark.png)
 
 In **Services**, change **Logs** to **Terminal**. Choose the `web` container
 and change the shell from `bash` to `sh` for Alpine.
 
-![Services showing the web container on port 18085 and the Terminal ready to connect with sh](/screenshots/stack-tutorial-terminal.png)
-![Services showing the web container on port 18085 and the Terminal ready to connect with sh](/screenshots/stack-tutorial-terminal-dark.png)
+![Services showing the web container on port 18085 and the Terminal ready to connect with sh](../../../public/screenshots/stack-tutorial-terminal.png)
+![Services showing the web container on port 18085 and the Terminal ready to connect with sh](../../../public/screenshots/stack-tutorial-terminal-dark.png)
 
 Select **Connect** and run these commands inside the container.
 
@@ -177,8 +177,8 @@ In **Bindings**, edit `DEMO_LOG_LEVEL` and save `info` in place of `debug`.
 Refresh the page served by Nginx. It still shows **debug** because the running
 container is using the previous configuration.
 
-![The Stack header with Redeployment required and the Redeploy button highlighted after a binding change](/screenshots/stack-tutorial-redeploy.png)
-![The Stack header with Redeployment required and the Redeploy button highlighted after a binding change](/screenshots/stack-tutorial-redeploy-dark.png)
+![The Stack header with Redeployment required and the Redeploy button highlighted after a binding change](../../../public/screenshots/stack-tutorial-redeploy.png)
+![The Stack header with Redeployment required and the Redeploy button highlighted after a binding change](../../../public/screenshots/stack-tutorial-redeploy-dark.png)
 
 Select **Redeploy** in the Stack header and confirm. When the operation
 finishes, refresh the page and reconnect the terminal. The page should show

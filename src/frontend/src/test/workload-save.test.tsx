@@ -5,6 +5,7 @@ import {
   DeploymentStatus,
   DeploymentView,
   ManagedSwarmServiceView,
+  PlatformStatus,
   StackReleaseStatus,
   StackView,
 } from '@/api/generated/api.types';
@@ -45,6 +46,35 @@ function Editor({ children, saved }: { children: React.ReactNode; saved: object 
     </SaveNoticeContext.Provider>
   );
 }
+
+it.each(['Deploy', 'Redeploy', 'Apply'])('resumes the %s reminder once prerequisites are met', async (title) => {
+  const page = (platformStatus: PlatformStatus, bindingStatus: string | null = null) => {
+    const saved = { name: 'web', platformStatus, bindingStatus, hasPendingDesiredChanges: true };
+    return (
+      <Editor saved={saved}>
+        {title === 'Deploy' && (
+          <DeploymentActions.deployToggle resource={{ ...deployment, ...saved, status: DeploymentStatus.Created }} />
+        )}
+        {title === 'Redeploy' && (
+          <StackHeader resource={{ ...saved, status: StackReleaseStatus.Failed } as StackView} />
+        )}
+        {title === 'Apply' && (
+          <SwarmServiceInfoActions.apply resource={{ ...saved, dockerServiceId: null } as ManagedSwarmServiceView} />
+        )}
+      </Editor>
+    );
+  };
+  const { user, rerender } = renderCitadel(page(PlatformStatus.Offline));
+  const button = () => screen.getByRole('button', { name: title });
+  const pulse = 'motion-safe:animate-pending-action';
+  expect(button()).not.toHaveClass(pulse);
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Workload "web" saved successfully')).toBeVisible();
+  rerender(page(PlatformStatus.Online, 'Missing'));
+  expect(button()).not.toHaveClass(pulse);
+  rerender(page(PlatformStatus.Online));
+  expect(button()).toHaveClass(pulse);
+});
 
 it.each([
   ['Redeploy', <DeploymentActions.deployToggle key="deployed" resource={deployment} />],

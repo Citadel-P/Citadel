@@ -107,7 +107,7 @@ chart marker for its state, time, and available exit or OOM information. Older o
 closely spaced observations may be grouped; choose a shorter range for more detail.
 Gaps and grouped results do not establish continuous health or uptime.
 
-![Container health details showing a healthy current result and a recent failure followed by recovery](/screenshots/container-health-details.png)
+![Container health details showing a healthy current result and a recent failure followed by recovery](../../../../public/screenshots/container-health-details.png)
 
 This example shows a recovered container: the current check is healthy, while
 the history preserves the earlier unhealthy observations.

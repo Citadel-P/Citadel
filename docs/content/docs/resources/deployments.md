@@ -124,7 +124,7 @@ and the second is the container port.
 If a host port is already in use, open **Config → Networks → Ports** and change
 the first number to a free port, for example from `8085:80` to `8086:80`.
 Save and select **Redeploy**. The container still listens on port `80`.
-Docker can leave the failed container in `Created` with its name reserved.
+Docker can leave the failed container in `Created` with its name reserved. If the first start failed, **Redeploy** keeps pulsing after you save the corrected port mapping.
 Redeploy replaces the container linked to this Deployment using the saved port mapping.
 
 A container port alone, such as `80/tcp`, does not publish a host port.
@@ -162,8 +162,8 @@ Choose **Load .env** to [load assignments into the editor](/guides/variables-and
 
 In this example, `API_URL` uses the global variable `API_HOST`. You can save now and add the missing `LOG_LEVEL` binding before deploying.
 
-![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import.png)
-![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import-dark.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](../../../public/screenshots/deployment-env-import.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](../../../public/screenshots/deployment-env-import-dark.png)
 
 Use the same name on both sides or map a binding to a different container variable.
 
@@ -185,8 +185,8 @@ When adopting a container, finish adoption before adding files or loading a new 
 
 To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Link variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
 
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](../../../public/screenshots/deployment-config-file.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](../../../public/screenshots/deployment-config-file-dark.png)
 
 Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
 
@@ -287,9 +287,11 @@ Do not use labels reserved by Citadel.
 
 Use **Deploy** for the first apply of a created deployment.
 
+Docker uses the Deployment name for the container. If Docker reports that another container already uses the name, choose an unused name and select **Redeploy**. Renaming saves the new name without changing any running container. The previous failure stays visible until another operation replaces it.
+
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
 
-When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. An available image update also highlights **Redeploy**.
+When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding). An available image update also highlights **Redeploy**.
 
 Runtime actions:
 
@@ -398,7 +400,7 @@ these do not appear as log entries. Closing the sheet or losing the browser
 connection does not cancel an accepted deployment. If the connection fails,
 check the Deployment's status and **Activities** before retrying.
 
-![Deployment Applied activity details showing the configured image and a manifest unknown failure for a missing image tag](/screenshots/deployment-failure-details.png)
+![Deployment Applied activity details showing the configured image and a manifest unknown failure for a missing image tag](../../../public/screenshots/deployment-failure-details.png)
 
 This demo failure refers to `nginx:demo-missing`. Compare the image reference in
 **Applied configuration** with the failure message, correct the image tag under

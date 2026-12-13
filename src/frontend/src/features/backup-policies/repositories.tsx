@@ -1,15 +1,18 @@
+import { statusTextClass } from '@/components/custom/status-tone';
+import { useBackupRepositoryDraft } from '../backup-repositories/hooks/useBackupRepositoryDraft';
+import { useS3Preset } from '../backup-repositories/form/provider';
 import { useReconcileBackupRepository } from '../backup-repositories/cache';
 import {
   BackupRepositoryFormInput,
   createDefaultInput,
   createFileSystemSpec,
   createS3Spec,
+  mergeSpec,
   toCreateInput,
   toUpdateInput,
 } from '../backup-repositories/input';
 import {
   BackupRepositorySpec,
-  BackupRepositoryStatus,
   BackupRepositoryType,
   BackupRepositoryView,
   S3BucketLookup,
@@ -43,7 +46,7 @@ import {
   Plus,
   Scissors,
 } from 'lucide-react';
-import { type Dispatch, type ReactNode, type SetStateAction, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { RepositoryCredentials } from '../backup-repositories/credentials';
 import { BackupRepositoryDropdownActions } from '../backup-repositories/actions';
@@ -66,20 +69,15 @@ export function BackupRepositoriesSection() {
   const repositories = loadedRepositories ?? EMPTY_REPOSITORIES;
   const canWrite = capabilities?.canWrite ?? false;
 
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<BackupRepositoryView | null>(null);
-  const [input, setInput] = useState<BackupRepositoryFormInput>(createDefaultInput);
-  const openAdd = () => {
-    setEditing(null);
-    setInput(createDefaultInput());
-    setOpen(true);
-  };
-
-  const openEdit = (repository: BackupRepositoryView) => {
-    setEditing(repository);
-    setInput(getInitialInput(repository));
-    setOpen(true);
-  };
+  const [editor, setEditor] = useState<'add' | { id: string; created?: BackupRepositoryView } | null>(null);
+  const target = editor === 'add' ? null : editor;
+  const listed = target && repositories.find((repository) => repository.id === target.id);
+  // Only bridge the gap between a successful create and its first collection update.
+  // Once listed, the authorized collection owns the lifetime of the editor.
+  if (target?.created && listed) setEditor({ id: target.id });
+  if (target && !target.created && loadedRepositories && !listed) setEditor(null);
+  const editing = listed ?? target?.created ?? null;
+  const openAdd = () => setEditor('add');
 
   return (
     <div className="flex flex-col gap-6">
@@ -107,7 +105,7 @@ export function BackupRepositoriesSection() {
               key={repository.id}
               repository={repository}
               actions={BackupRepositoryDropdownActions}
-              onEdit={() => openEdit(repository)}
+              onEdit={() => setEditor({ id: repository.id })}
             />
           ))}
 
@@ -117,32 +115,28 @@ export function BackupRepositoriesSection() {
         </div>
       )}
 
-      <RepositoryDialog
-        open={open}
-        onOpenChange={setOpen}
-        editing={editing && (repositories.find((repository) => repository.id === editing.id) ?? editing)}
-        setEditing={setEditing}
-        input={input}
-        setInput={setInput}
-      />
+      {(editor === 'add' || editing) && (
+        <RepositoryDialog
+          onClose={() => setEditor(null)}
+          editing={editing}
+          onCreated={(created) => setEditor({ id: created.id, created })}
+          canCreate={canWrite}
+        />
+      )}
     </div>
   );
 }
 
 function RepositoryDialog({
-  open,
-  onOpenChange,
+  onClose,
   editing,
-  setEditing,
-  input,
-  setInput,
+  onCreated,
+  canCreate,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   editing: BackupRepositoryView | null;
-  setEditing: Dispatch<SetStateAction<BackupRepositoryView | null>>;
-  input: BackupRepositoryFormInput;
-  setInput: Dispatch<SetStateAction<BackupRepositoryFormInput>>;
+  onCreated: (repository: BackupRepositoryView) => void;
+  canCreate: boolean;
 }) {
   const reconcile = useReconcileBackupRepository();
   const create = useMutate('createBackupRepository', { onSuccess: () => reconcile() });
@@ -152,16 +146,22 @@ function RepositoryDialog({
   const saving = create.isPending || update.isPending;
   const operating =
     updatingCredentials || !!pendingOperation || editing?.controlState === ResourceControlState.Processing;
-  const selectedType = (input.spec?.$type ?? BackupRepositoryType.FileSystem) as BackupRepositoryType;
-  const formDisabled = !!editing && editing.capabilities?.canWrite !== true;
-  const ready = editing?.status === BackupRepositoryStatus.Ready;
-  const specDisabled = formDisabled || ready;
-  const patch = editing
-    ? toUpdateInput(ready ? { ...input, spec: editing.spec } : input, getInitialInput(editing))
-    : undefined;
+  // Keep only local edits so a repository refresh can supply untouched fields.
+  const { draft, setDraft, ready } = useBackupRepositoryDraft(editing);
+  const original = editing ?? createDefaultInput();
+  const input = {
+    ...original,
+    ...draft,
+    spec: mergeSpec(original.spec, draft.spec),
+  };
+  const selectedType = input.spec.$type as BackupRepositoryType;
+  const formDisabled = editing ? editing.capabilities?.canWrite !== true : !canCreate;
+  const specDisabled = formDisabled || ready || saving;
+  const patch = editing ? toUpdateInput(input, editing) : undefined;
   const hasChanges = !editing || Object.keys(patch ?? {}).length > 0;
   const isS3 = selectedType === BackupRepositoryType.S3Compatible;
   const s3Spec = input.spec as Extract<BackupRepositorySpec, { $type: 'S3Compatible' }>;
+  const setup = useS3Preset(s3Spec, !editing && isS3);
   const fileSystemSpec = input.spec as Extract<BackupRepositorySpec, { $type: 'FileSystem' }>;
   const fileSystemLocation = fileSystemSpec.location ?? BackupExecutionLocation.Core;
 
@@ -171,14 +171,14 @@ function RepositoryDialog({
         Omit<Extract<BackupRepositorySpec, { $type: 'S3Compatible' }>, '$type'>
     >,
   ) =>
-    setInput((current) => ({
+    setDraft((current) => ({
       ...current,
       spec: { ...current.spec, ...patch } as BackupRepositorySpec,
     }));
 
   const save = async () => {
     if (saving || operating || formDisabled || !hasChanges) return;
-    const error = validateRepositoryInput(input, editing);
+    const error = validateRepositoryInput(input, editing) ?? setup.endpointError ?? setup.regionError;
     if (error) {
       toast.error(error);
       return;
@@ -188,13 +188,13 @@ function RepositoryDialog({
       if (editing) {
         await update.mutateAsync({ id: editing.id, data: patch! } as any);
         toast.success('Repository updated successfully');
-        onOpenChange(false);
+        onClose();
       } else {
         const response = await create.mutateAsync({ data: toCreateInput(input) });
-        const repository = (response as any)?.data as BackupRepositoryView | undefined;
+        const repository = response.data;
         if (repository) {
-          setEditing(repository);
-          setInput(getInitialInput(repository));
+          onCreated(repository);
+          setDraft({});
         }
         toast.success('Repository created. Initialize or validate it before assigning it to critical policies.');
       }
@@ -208,12 +208,13 @@ function RepositoryDialog({
 
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={(next) => {
-        if (!updatingCredentials) onOpenChange(next);
+        if (!next && !saving && !updatingCredentials) onClose();
       }}>
       <DialogContent
         className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-175"
+        showCloseButton={!saving && !updatingCredentials}
         onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader className="border-b px-6 py-5 pr-12 text-left">
           <DialogTitle>{title}</DialogTitle>
@@ -240,11 +241,13 @@ function RepositoryDialog({
                 value={input.name ?? ''}
                 disabled={formDisabled || saving || updatingCredentials}
                 placeholder="daily-core-backups"
-                onChange={(name) => setInput((current) => ({ ...current, name }))}
+                onChange={(name) => setDraft((current) => ({ ...current, name }))}
               />
             </div>
           </section>
-          {ready && editing ? (
+          {!editing && !canCreate ? (
+            <p role="alert">You no longer have permission to create backup repositories.</p>
+          ) : ready && editing ? (
             <ReadyRepositoryDetails repository={editing} />
           ) : (
             <section aria-label="Repository storage" className="space-y-5 border-t pt-5">
@@ -253,23 +256,24 @@ function RepositoryDialog({
                 <Label>Type</Label>
                 <RepositoryTypeSelector
                   value={selectedType}
-                  disabled={specDisabled || saving}
-                  onChange={(type) =>
-                    setInput((current) => ({
+                  disabled={specDisabled}
+                  onChange={(type) => {
+                    setup.reset();
+                    setDraft((current) => ({
                       ...current,
                       spec: type === BackupRepositoryType.S3Compatible ? createS3Spec() : createFileSystemSpec(),
-                    }))
-                  }
+                    }));
+                  }}
                 />
               </div>
               <div className="space-y-2">
                 <Label>Password Secret</Label>
                 <SecretSelector
                   value={input.passwordSecretId}
-                  disabled={!!editing || formDisabled}
+                  disabled={!!editing || specDisabled}
                   repository={editing}
                   onChange={(passwordSecretId) =>
-                    setInput((current) => ({
+                    setDraft((current) => ({
                       ...current,
                       passwordSecretId: passwordSecretId ?? '',
                     }))
@@ -339,20 +343,34 @@ function RepositoryDialog({
                 </div>
               ) : (
                 <div className="space-y-5">
+                  {!editing && (
+                    <div className="space-y-2">
+                      <Label>Storage provider</Label>
+                      {setup.selector(setSpec, specDisabled)}
+                      <p className="text-xs text-muted-foreground">{setup.preset.guidance}</p>
+                    </div>
+                  )}
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>Endpoint</Label>
+                      <Label htmlFor="repository-endpoint">Endpoint</Label>
                       <FieldInput
                         className="max-w-full"
                         value={s3Spec.endpoint ?? ''}
                         disabled={specDisabled}
-                        placeholder="https://s3.example.com"
-                        onChange={(endpoint) => setSpec({ endpoint })}
+                        id="repository-endpoint"
+                        placeholder={setup.preset.example}
+                        onChange={(endpoint) => setSpec(setup.changeEndpoint(endpoint))}
                       />
+                      {s3Spec.endpoint && setup.endpointError && (
+                        <p role="alert" className="text-xs text-destructive">
+                          {setup.endpointError}
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-2">
-                      <Label>Bucket</Label>
+                      <Label htmlFor="repository-bucket">Bucket</Label>
                       <FieldInput
+                        id="repository-bucket"
                         className="max-w-full"
                         value={s3Spec.bucket ?? ''}
                         disabled={specDisabled}
@@ -364,8 +382,9 @@ function RepositoryDialog({
 
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>Prefix</Label>
+                      <Label htmlFor="repository-prefix">Prefix</Label>
                       <FieldInput
+                        id="repository-prefix"
                         className="max-w-full"
                         value={s3Spec.prefix ?? ''}
                         disabled={specDisabled}
@@ -374,43 +393,56 @@ function RepositoryDialog({
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Region</Label>
+                      <Label htmlFor="repository-region">Region</Label>
                       <FieldInput
+                        id="repository-region"
                         className="max-w-full"
                         value={s3Spec.region ?? ''}
                         disabled={specDisabled}
-                        placeholder="us-east-1"
-                        onChange={(region) => setSpec({ region: region || null })}
+                        placeholder={setup.preset.region ?? 'us-east-1'}
+                        onChange={(region) => setSpec(setup.changeRegion(region))}
                       />
+                      {setup.warning && (
+                        <p role="alert" className={cn('text-xs', statusTextClass.warning)}>
+                          {setup.warning}
+                        </p>
+                      )}
+                      {!setup.endpointError && setup.regionError && (
+                        <p className="text-xs text-muted-foreground">{setup.regionError}</p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label>Bucket Lookup</Label>
-                      <ItemSelector
-                        className="max-w-full"
-                        collection={bucketLookupOptions}
-                        value={s3Spec.bucketLookup ?? S3BucketLookup.Auto}
-                        disabled={specDisabled}
-                        onChange={(bucketLookup: S3BucketLookup) => setSpec({ bucketLookup })}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
-                      <div className="space-y-0.5">
-                        <Label htmlFor="allow-insecure-http">Allow Insecure HTTP</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Allow plain HTTP endpoints for local object stores.
-                        </p>
+                  {setup.showHttp && (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {setup.showLookup && (
+                        <div className="space-y-2">
+                          <Label>Bucket Lookup</Label>
+                          <ItemSelector
+                            className="max-w-full"
+                            collection={bucketLookupOptions}
+                            value={s3Spec.bucketLookup ?? S3BucketLookup.Auto}
+                            disabled={specDisabled}
+                            onChange={(bucketLookup: S3BucketLookup) => setSpec({ bucketLookup })}
+                          />
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="allow-insecure-http">Allow Insecure HTTP</Label>
+                          <p className="text-xs text-muted-foreground">
+                            Allow plain HTTP endpoints for local object stores.
+                          </p>
+                        </div>
+                        <FieldSwitch
+                          id="allow-insecure-http"
+                          checked={s3Spec.allowInsecureHttp ?? false}
+                          disabled={specDisabled}
+                          onChange={(allowInsecureHttp) => setSpec({ allowInsecureHttp })}
+                        />
                       </div>
-                      <FieldSwitch
-                        id="allow-insecure-http"
-                        checked={s3Spec.allowInsecureHttp ?? false}
-                        disabled={specDisabled}
-                        onChange={(allowInsecureHttp) => setSpec({ allowInsecureHttp })}
-                      />
                     </div>
-                  </div>
+                  )}
 
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
@@ -454,10 +486,7 @@ function RepositoryDialog({
               repository={editing}
               disabled={hasChanges || saving || (operating && !updatingCredentials)}
               onPendingChange={setUpdatingCredentials}
-              onUpdated={(repository) => {
-                setEditing(repository);
-                setInput(getInitialInput(repository));
-              }}
+              onUpdated={() => setDraft({})}
             />
           )}
 
@@ -524,7 +553,7 @@ function RepositoryDialog({
         </div>
 
         <DialogFooter className="border-t bg-muted/20 px-6 py-4">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving || updatingCredentials}>
+          <Button variant="outline" onClick={onClose} disabled={saving || updatingCredentials}>
             {formDisabled ? 'Close' : 'Cancel'}
           </Button>
           {!formDisabled && (
@@ -623,15 +652,6 @@ function RepositoryOperationButton({
       <span className="text-xs leading-snug text-muted-foreground">{description}</span>
     </button>
   );
-}
-
-function getInitialInput(repository: BackupRepositoryView): BackupRepositoryFormInput {
-  return {
-    ...repository,
-    name: repository.name,
-    passwordSecretId: repository.passwordSecretId,
-    spec: repository.spec,
-  };
 }
 
 function validateRepositoryInput(input: BackupRepositoryFormInput, editing: BackupRepositoryView | null) {

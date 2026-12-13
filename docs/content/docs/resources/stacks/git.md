@@ -44,8 +44,8 @@ policy is enabled. Start with manual deployment while you check the configuratio
 Storefront loads its base Compose file before the production override.
 Both Compose paths and the environment file path start at the repository root.
 
-![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source.png)
-![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source-dark.png)
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](../../../../public/screenshots/git-stack-source.png)
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](../../../../public/screenshots/git-stack-source-dark.png)
 
 ## Review and deploy an update
 
@@ -222,8 +222,8 @@ stacks/demo-app/compose.yml
 stacks/demo-app/compose.override.yml
 ```
 
-![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths.png)
-![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths-dark.png)
+![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](../../../../public/screenshots/git-stack-watch-paths.png)
+![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](../../../../public/screenshots/git-stack-watch-paths-dark.png)
 
 This demo Stack explicitly watches its application folder and `shared/**`.
 Add shared paths only when changes there should mark the Stack outdated; leave
@@ -341,15 +341,15 @@ Open **Releases** to compare previous healthy configurations. Each Git release
 shows its branch and a shortened commit SHA. Use the eye icon (**Preview Config**)
 beside a release to check its source files before choosing **Rollback**.
 
-![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases.png)
-![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases-dark.png)
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases.png)
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases-dark.png)
 
 **Rollback** restores the saved configuration. If **Pin Commit SHA** was empty,
 the branch may now point to a newer commit. To recover the exact code from v3,
 check its commit in the preview and pin that revision explicitly.
 
-![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source.png)
-![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source-dark.png)
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source.png)
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source-dark.png)
 
 1. Hover over the short commit in the release details to see the full SHA.
    Match it to the commit in your repository and copy the full SHA.

@@ -2,6 +2,8 @@ import type { DashboardMetricSource } from '@/api/generated/api.types';
 import { useNavigate } from 'react-router';
 import { ChartNoAxesCombined, ExternalLink, FileText, Link as LinkIcon } from 'lucide-react';
 import { DropdownActions } from '@/components/custom/dropdown-with-dialog';
+import { ActivityAlertZone } from '@/components/custom/task-sheet';
+import { SwarmServiceFailureAlert } from '@/features/swarm-services/failure-alert';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import Loader from '@/components/ui/loader';
 import { useRead } from '@/lib/hooks';
@@ -62,5 +64,15 @@ export function WorkloadDetail({ kind, id }: { kind: Exclude<DashboardMetricSour
   if (query.isError) return <p role="status">Resource details unavailable.</p>;
   if (!query.data) return <Loader />;
   const resource = query.data.data;
-  return <WorkloadHealthSummary resource={resource} unavailable={workloadHealthStatus(resource) === 'Unknown'} />;
+  const activity =
+    'latestActivityView' in resource && ['Failed', 'Degraded'].includes(resource.status)
+      ? resource.latestActivityView
+      : null;
+  return (
+    <div className="space-y-3 [overflow-wrap:anywhere]">
+      {activity && <ActivityAlertZone info={activity.info} activity={activity} date={activity.createdAt} expanded />}
+      {'synchronizationState' in resource && <SwarmServiceFailureAlert resource={resource} expanded />}
+      <WorkloadHealthSummary resource={resource} unavailable={workloadHealthStatus(resource) === 'Unknown'} />
+    </div>
+  );
 }

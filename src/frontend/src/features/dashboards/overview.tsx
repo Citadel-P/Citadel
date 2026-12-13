@@ -54,14 +54,19 @@ function recentRows(
         }
         time={row.createdAt}
         statusLabel={backups ? undefined : row.status}
-        status={backups && <StateBadge kind="activity" value={row.status} />}
+        status={
+          (backups || row.status === 'Failure' || row.status === 'Warning') && (
+            <StateBadge kind="activity" value={row.status} />
+          )
+        }
         actions={backups && <ActivityActions id={row.id} />}
       />
     ));
 }
 
-function list(rows: ReactNode[] | undefined, empty: string, loading: boolean, error: unknown) {
-  if (error || !rows) return loading && !error ? <WidgetSkeleton /> : <WidgetNotice>Unavailable</WidgetNotice>;
+function list(rows: ReactNode[] | undefined, empty: string, loading: boolean, error: unknown, subject: string) {
+  if (error || !rows)
+    return loading && !error ? <WidgetSkeleton /> : <WidgetNotice>Could not load {subject}.</WidgetNotice>;
   return rows.length ? <ul className="text-sm">{rows}</ul> : <p className="text-muted-foreground">{empty}</p>;
 }
 
@@ -76,6 +81,7 @@ function ScopedActivity({ tags }: { tags: string[] }) {
         'No recent activity.',
         recent.isLoading,
         recent.error,
+        'recent activity',
       )}
     </div>
   );
@@ -152,6 +158,7 @@ export function OverviewTiles({
           'No open alerts in this scope.',
           !ready || alerts.isLoading,
           alerts.error,
+          'open alerts',
         );
       case 'Backups':
       case 'RecentActivity': {
@@ -173,6 +180,7 @@ export function OverviewTiles({
           isBackup ? 'No completed backups.' : 'No recent activity.',
           !ready || query.isLoading,
           query.error,
+          isBackup ? 'backup activity' : 'recent activity',
         );
       }
       default:

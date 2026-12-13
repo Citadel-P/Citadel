@@ -47,8 +47,8 @@ In this Web Editor Stack, the `web` service still uses `nginx:stable-alpine`.
 The digest on the left identifies the applied image. The digest on the right
 identifies the newer image published under the same tag.
 
-![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](/screenshots/stack-image-update.png)
-![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](/screenshots/stack-image-update-dark.png)
+![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](../../../public/screenshots/stack-image-update.png)
+![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](../../../public/screenshots/stack-image-update-dark.png)
 
 Pulling an image downloads it to the host. Workload checks still compare against
 what each workload has applied, so its update remains available until it is deployed
@@ -70,8 +70,8 @@ In a Standalone Web Editor Stack, **Auto Deploy Services** redeploys only the
 services with newer images. **Auto Deploy Stack** redeploys the whole Stack.
 Swarm Stacks always apply the full Stack using Swarm’s rollout settings.
 
-![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](/screenshots/stack-update-policy.png)
-![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](/screenshots/stack-update-policy-dark.png)
+![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](../../../public/screenshots/stack-update-policy.png)
+![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](../../../public/screenshots/stack-update-policy-dark.png)
 
 See [Stack update behavior](/resources/stacks/web-editor#update-behavior).
 

@@ -56,9 +56,12 @@ function isSafeCredentialValue(key: string, value: unknown): boolean {
 
 // Editors remain draftable. Detect common embedded credentials without attempting
 // to parse or rewrite arbitrary scripts/Compose files; use stored secret references there.
-export function containsCredential(value: string): boolean {
+export function containsCredential(value: string, path = ''): boolean {
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return true;
   if (/[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)) return true;
+  // Endpoint fields can also receive a bare host with userinfo or a signed URL.
+  if (/(?:^|\.)endpoint$/i.test(path) && /^(?:https?:\/\/)?[^/?#]*@/i.test(value.trim())) return true;
+  if (/[?&]X-Amz-Signature=/i.test(value)) return true;
   // Scan required references as plain references so spaces and colons in their
   // error messages are not mistaken for credential assignments. This does not
   // change the saved content, literal defaults, or text appended to a reference.
@@ -75,7 +78,7 @@ export function containsCredential(value: string): boolean {
 export function sanitizeDraft<T>(update: Partial<T>, excludedPaths: readonly string[] = []): Partial<T> {
   function visit(value: unknown, path: string): unknown {
     if (excludedPaths.includes(path)) return undefined;
-    if (typeof value === 'string') return containsCredential(value) ? undefined : value;
+    if (typeof value === 'string') return containsCredential(value, path) ? undefined : value;
     if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
     if (Array.isArray(value)) {
       return value.map((entry, index) => visit(entry, `${path}.${index}`)).filter((entry) => entry !== undefined);
@@ -105,7 +108,7 @@ export function maskFormSecrets(value: unknown, excludedPaths: readonly string[]
   function visit(entry: unknown, path: string, sensitive = false): unknown {
     if (entry === null || entry === undefined || typeof entry === 'boolean') return entry;
     if (sensitive || excludedPaths.includes(path)) return entry === '' ? '' : '******';
-    if (typeof entry === 'string') return containsCredential(entry) ? '******' : entry;
+    if (typeof entry === 'string') return containsCredential(entry, path) ? '******' : entry;
     if (Array.isArray(entry)) return entry.map((item, index) => visit(item, `${path}.${index}`));
     if (typeof entry !== 'object') return entry;
     const record = entry as Record<string, unknown>;

@@ -23,7 +23,9 @@ If another session changes a different binding, the list refreshes and your draf
 
 Saving a binding leaves running containers unchanged. When a referenced variable or secret changes, **Redeployment required** appears above the workload tabs. Select **Redeploy** on a Deployment or Stack, or **Apply** on a managed Swarm Service. The action pulses until you apply the new values or restore the original binding. A failed operation or a service-only Stack update leaves the reminder in place.
 
-Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`. If you see **Review bindings**, check the key in **Bindings** and confirm any changed file sources in **Config**.
+The button stops pulsing while the Platform is offline or **Review bindings** is visible. Your changes stay pending. Check the key in **Bindings** and confirm any changed file sources in **Config**. Once the Platform is online and the bindings are available, the button pulses again if you still have changes to apply.
+
+Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`.
 
 For Vault secrets, Citadel tracks the provider, address, mount, path, key and version. Renaming a secret or provider or replacing the access token alone leaves the reminder unchanged. If you rotate a secret directly in Vault, redeploy the workload manually.
 
@@ -38,11 +40,6 @@ they are separate from native Docker Secrets mounted into containers. The Stack
 ### After an upgrade
 
 If you are upgrading from a build without binding reminders, tracking starts with the first successful full deployment of each workload.
-
-If your previous build already tracked bindings with database migration `0031`, you may see a one-time reminder after upgrading to `0032` or later.
-
-- Workloads using Vault secrets need one full deployment to record which Vault settings they used.
-- A managed Swarm Service may still report changes to a binding you removed if it was the last binding reference and Swarm inventory confirmed the Apply before the upgrade. The next successful full **Apply** clears the obsolete reminder.
 
 ## Variables
 
@@ -78,8 +75,8 @@ Examples:
 
 In **Bindings**, the secret key `POSTGRES_PASSWORD` points to the stored secret `prod-db-password`. The table shows variable values and masks the password.
 
-![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](/screenshots/stack-bindings.png)
-![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](/screenshots/stack-bindings-dark.png)
+![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](../../../public/screenshots/stack-bindings.png)
+![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](../../../public/screenshots/stack-bindings-dark.png)
 
 Your compose file references the secret key:
 
@@ -153,8 +150,8 @@ DB_PASSWORD=${POSTGRES_PASSWORD}
 
 Under **Variable references**, check that `DB_HOST` uses the global variable and that the Stack secret `POSTGRES_PASSWORD` maps to `DB_PASSWORD`. Choose **Link all (2)** to link both names.
 
-![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env.png)
-![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](/screenshots/private-env-dark.png)
+![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](../../../public/screenshots/private-env.png)
+![Private env/api.env with Compose interpolation off, DB_HOST linked to a global variable and POSTGRES_PASSWORD mapped to DB_PASSWORD](../../../public/screenshots/private-env-dark.png)
 
 Reference the file only on the API service. The editor shows **Used by api** once you add the `env_file` entry.
 

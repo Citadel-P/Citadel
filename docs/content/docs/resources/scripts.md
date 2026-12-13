@@ -251,7 +251,7 @@ Example cron values:
 0 2 * * 1        Mondays at 02:00
 ```
 
-![Script runtime and schedule with an Operations runner identity, a 120 second timeout, failure alerts, and a weekday UTC schedule](/screenshots/scripts-runtime-schedule.png)
+![Script runtime and schedule with an Operations runner identity, a 120 second timeout, failure alerts, and a weekday UTC schedule](../../../public/screenshots/scripts-runtime-schedule.png)
 
 This demo Script uses the `Operations runner` identity, a 120-second timeout,
 and `0 8 * * 1-5` to run at 08:00 UTC on weekdays. Review **Run as** and its

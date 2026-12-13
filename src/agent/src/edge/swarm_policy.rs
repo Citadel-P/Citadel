@@ -546,6 +546,10 @@ mod tests {
             "s3:http://fixture/bucket".into(),
         );
         assert!(backup_exec(&request));
+        request
+            .env
+            .insert("AWS_DEFAULT_REGION".into(), "auto".into());
+        assert!(backup_exec(&request));
         let mut prune = request.clone();
         prune.cmd = vec!["restic".into(), "prune".into()];
         assert!(backup_exec(&prune));
@@ -726,6 +730,7 @@ mod bind_tests {
                     ("RESTIC_PASSWORD".into(), "fixture".into()),
                     ("AWS_ACCESS_KEY_ID".into(), "fixture".into()),
                     ("AWS_SECRET_ACCESS_KEY".into(), "fixture".into()),
+                    ("AWS_DEFAULT_REGION".into(), "us-west-002".into()),
                 ])
             } else {
                 HashMap::new()

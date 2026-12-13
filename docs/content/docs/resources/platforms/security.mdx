@@ -39,8 +39,8 @@ Coverage includes only workloads you can view. Workloads with clean results coun
 
 Expand a workload to see which check failed. Here Citadel checked three workloads and found one issue. The Storefront API Service template lacks **no-new-privileges**. After you update and apply the Service, select **Run now** to check it again.
 
-![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](/screenshots/runtime-findings.png)
-![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](/screenshots/runtime-findings-dark.png)
+![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](../../../../public/screenshots/runtime-findings.png)
+![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](../../../../public/screenshots/runtime-findings-dark.png)
 
 A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks and workload operations use the same effective policy. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
 
@@ -52,8 +52,8 @@ Expand **Host access** or **Container privileges** to review individual rules. E
 
 **Standard** selects the default rules for a new Platform. **Strict** also requires a verifiable non-root user and a read-only root filesystem. On Swarm, both presets leave **Require no-new-privileges** off so Stack applies can proceed. A preset changes the draft rules. Select **Save protections** to apply them.
 
-![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](/screenshots/platform-protections.png)
-![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](/screenshots/platform-protections-dark.png)
+![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](../../../../public/screenshots/platform-protections.png)
+![Swarm Platform in Evaluate mode with the Standard baseline and Require no-new-privileges off](../../../../public/screenshots/platform-protections-dark.png)
 
 On Docker Standalone, **Require no-new-privileges** is on by default in Citadel. This tells Citadel to check each Compose service for the setting. Docker leaves the protection off by default, although a host administrator can enable it for new containers. Citadel checks the service declaration even on those hosts. See [how to resolve the Stack warning](/resources/stacks#no-new-privileges).
 
@@ -102,8 +102,8 @@ With Team custom access control, open **Workload overrides → Add override**, t
 
 For example, the Swarm Platform above leaves **Require no-new-privileges** off. Select **On** for the Storefront API Service to check that rule for this Service alone. Compare **Platform** and **Effective** to see what the override changes.
 
-![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](/screenshots/workload-override.png)
-![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](/screenshots/workload-override-dark.png)
+![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](../../../../public/screenshots/workload-override.png)
+![Require no-new-privileges shows Platform Off and Effective On for Storefront API. The other container privileges inherit the Platform settings.](../../../../public/screenshots/workload-override-dark.png)
 
 A Stack override covers every service in that Stack, including future Git updates and rollbacks. Engine-control mounts and Citadel storage stay protected. Execution still requires the usual permissions.
 

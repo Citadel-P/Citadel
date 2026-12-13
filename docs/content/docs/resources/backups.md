@@ -270,8 +270,8 @@ Keep the test instance separate from production ports, networks, and external
 integrations. File presence alone does not verify database or application
 recovery. Record the snapshot tested, application version, and result.
 
-![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](/screenshots/backup-restore-selection.png)
-![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](/screenshots/backup-restore-selection-dark.png)
+![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](../../../public/screenshots/backup-restore-selection.png)
+![Restore Volume dialog selecting an application data snapshot, the target Docker Platform, and a new recovery volume with overwrite disabled](../../../public/screenshots/backup-restore-selection-dark.png)
 
 This demo backup contains two volume snapshots. **Snapshot Volume** selects the
 one to restore; **Target Platform** and **Target Volume** specify where it goes.
@@ -325,29 +325,56 @@ Docker Swarm backups and cross-platform restores require **S3-compatible storage
 
 ### S3-Compatible Repository Settings
 
-S3-compatible repositories use restic over an S3-compatible API. The bucket stores restic's encrypted repository layout, not plain backup files.
+Create a bucket first. In **Add Repository**, choose **S3-compatible**, then
+choose a **Storage provider**. Presets help fill in the standard S3 fields during
+creation. When you reopen the repository, you’ll see the saved settings.
 
-When creating an S3-compatible repository, configure:
+Enter the S3 API origin in **Endpoint**. Keep credentials, bucket names, paths,
+query strings and fragments out of that field. For example, enter
+`https://s3.us-west-002.backblazeb2.com`, **Bucket** `team-backups` and **Prefix**
+`prod` for a repository under `team-backups/prod`. Leave **Prefix** empty to use
+the bucket root. Use a separate prefix for each repository.
 
-- Endpoint: the S3 API URL, such as `https://s3.example.com` or `http://192.168.1.50:9000`
-- Bucket: the bucket name, such as `citadel-backups`
-- Prefix: optional path inside the bucket for this repository
-- Region: required by some providers; `us-east-1` is usually fine for local MinIO or RustFS-style stores
-- Bucket Lookup: use `Path` for local S3-compatible stores unless DNS-style bucket hosts are configured
-- Allow Insecure HTTP: enable only for local or private HTTP endpoints
-- Password secret: the restic repository password used to encrypt and unlock backups
-- Access Key Secret: the S3 access key
-- Secret Key Secret: the S3 secret key
-- Session Token Secret: optional, only for temporary S3 credentials
+| Setup preset | Example endpoint | Region and stored credentials |
+| --- | --- | --- |
+| [Backblaze B2](https://www.backblaze.com/docs/cloud-storage-integrate-restic-with-backblaze-b2) | `s3.us-west-002.backblazeb2.com` | Citadel adds HTTPS and suggests `us-west-002`. Use a standard application key. Select **Application Key ID** for **Access Key Secret** and **Application Key** for **Secret Key Secret**. The master key is unsupported. |
+| [Cloudflare R2](https://developers.cloudflare.com/r2/api/tokens/) | `https://<account-id>.eu.r2.cloudflarestorage.com` | Paste the account S3 URL with the bucket’s jurisdiction, if any. Use region `auto` and the generated S3 access key ID and secret access key. A bearer token won’t work. |
+| [Wasabi](https://docs.wasabi.com/docs/service-urls-for-wasabis-storage-regions) | `s3.eu-west-2.wasabisys.com` | Citadel adds HTTPS and suggests `eu-west-2`. The default host `s3.wasabisys.com` uses `us-east-1`. For aliases such as `s3.fr-1.wasabisys.com`, enter the bucket’s region. Select the Wasabi access key pair. |
+| [MinIO](https://docs.min.io/aistor/reference/aistor-server/http-endpoints/) | `https://minio.internal:9000` | Use the S3 API URL instead of the Console URL. Replace `us-east-1` if your deployment uses a different region. Select a scoped access key pair. |
 
-The restic password is separate from the S3 credentials. Losing the password secret means existing snapshots in that repository cannot be restored.
+Choose **Custom S3-compatible** for Amazon S3, RustFS, private endpoints or
+other service URLs. **Region** is optional in Custom. The four named presets
+use **Auto** bucket lookup. Custom also stores **Path** and **DNS** preferences,
+but Citadel currently runs Restic with its default bucket lookup in all cases.
+R2’s `auto` region is a separate setting.
 
-For Docker volume, bind mount, stack, deployment, and Swarm Service backups, the S3 endpoint must be reachable from every helper container that executes the policy. For Citadel backups, the S3 endpoint must be reachable from Citadel Core.
+Use **Bindings** to store S3 credentials scoped to the bucket and prefix.
+Select **Session Token Secret** only for temporary S3 credentials. Choose a
+separate **Password Secret** for Restic encryption and keep a recoverable copy
+outside Citadel. Losing that password prevents recovery even with working S3 keys.
 
-Examples:
+Check that Core and every participating backup and restore helper can reach
+the same endpoint, including helpers on remote Agent hosts and Swarm nodes.
+A hostname such as `host.docker.internal` may resolve differently on each host.
+Use HTTPS. For local testing with MinIO or Custom, plain HTTP requires
+explicitly enabling **Allow Insecure HTTP**.
 
-- If Citadel Core and the local Docker platform run on Docker Desktop, `http://host.docker.internal:9000` can be useful for a local RustFS or MinIO test service exposed on the host.
-- If a regular agent or edge agent runs on another machine, do not use `host.docker.internal` unless that name is valid on that machine. Use a LAN-reachable IP address or DNS name, such as `http://192.168.1.50:9000` or `https://s3.internal.example.com`.
+Use **Initialize** only once on an empty destination. For an existing Restic
+repository, select **Validate** and confirm the status becomes **Ready**.
+Test a restore to an empty target before relying on the backup.
+
+**Upgrade note** — Citadel now passes saved S3 regions to Restic. An incorrect
+region that previously went unused can interrupt backups and restores. Review
+saved regions and run **Validate**. If the status becomes **Unavailable**, edit
+the same repository, correct **Region**, save, and validate again. Keep the
+endpoint, bucket, prefix, secrets and policy unchanged. Do not initialize the
+repository again.
+
+Avoid age-based expiration of live Restic objects. New snapshots can still
+reference old data. Use policy retention and **Prune** instead. On B2,
+[previous object versions](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api-bucket-versions)
+can remain stored and billable after pruning. Review the bucket’s handling of
+noncurrent versions separately.
 
 ### Filesystem Repository Paths
 
@@ -411,8 +438,8 @@ Supported sources:
 - **Deployment storage**: backs up declared named volumes and supported bind mounts discovered from the synchronized container on standalone Docker. Runtime-only anonymous volumes still need a direct Docker volume policy.
 - **Swarm service storage**: backs up supported local Docker volumes and bind mounts on the Nodes running the managed Service’s current Tasks.
 
-![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](/screenshots/backup-policy-source-destination.png)
-![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](/screenshots/backup-policy-source-destination-dark.png)
+![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](../../../public/screenshots/backup-policy-source-destination.png)
+![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](../../../public/screenshots/backup-policy-source-destination-dark.png)
 
 Example policy using demo resources. Review the resolved volume and Node under
 **Source**, then choose the repository and retention under **Destination**.
@@ -653,8 +680,8 @@ To run a backup every day at 02:00 UTC, open the policy’s **Config → Schedul
 turn on **Enabled**, enter `0 2 * * *` in **Cron**, and choose **Coordinated
 Universal Time** under **Time Zone**. Save the policy.
 
-![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](/screenshots/backup-schedule.png)
-![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](/screenshots/backup-schedule-dark.png)
+![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](../../../public/screenshots/backup-schedule.png)
+![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](../../../public/screenshots/backup-schedule-dark.png)
 
 If the capability becomes unavailable, Citadel preserves
 the schedule but does not queue new scheduled runs. Manual backup and restore

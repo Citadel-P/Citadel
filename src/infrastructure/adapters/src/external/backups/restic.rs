@@ -61,6 +61,16 @@ pub struct DockerResticBackupExecutor {
     edge: EdgeRegistry,
 }
 
+fn s3_region(spec: &BackupRepositorySpec) -> Option<&str> {
+    match spec {
+        BackupRepositorySpec::S3Compatible { region, .. } => region
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+        BackupRepositorySpec::FileSystem { .. } => None,
+    }
+}
+
 enum BackupExecutionTarget {
     Local,
     Agent(AgentExecutionClient),
@@ -2333,6 +2343,9 @@ impl ResticOperation<'_> {
             ),
             ("RESTIC_REPOSITORY".to_owned(), location),
         ]);
+        if let Some(region) = s3_region(&repository.spec) {
+            environment.insert("AWS_DEFAULT_REGION".into(), region.into());
+        }
         let BackupRepositorySpec::S3Compatible {
             access_key_secret_id,
             secret_key_secret_id,
@@ -2395,6 +2408,10 @@ impl ResticOperation<'_> {
             "RESTIC_REPOSITORY".into(),
         ];
         let mut env = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
+        if let Some(region) = s3_region(&repo.spec) {
+            args.extend(["--env".into(), "AWS_DEFAULT_REGION".into()]);
+            env.push(("AWS_DEFAULT_REGION".into(), region.into()));
+        }
         match &repo.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 let path = if *location == BackupExecutionLocation::Core {
@@ -2464,6 +2481,9 @@ impl ResticOperation<'_> {
             .await
             .map_err(|error| error.to_string())?;
         let mut environment = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
+        if let Some(region) = s3_region(&repository.spec) {
+            environment.push(("AWS_DEFAULT_REGION".into(), region.into()));
+        }
         let location = match &repository.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 if *location != BackupExecutionLocation::Core {
@@ -3237,6 +3257,149 @@ mod tests {
         );
     }
 
+    fn test_repository() -> BackupRepository {
+        let now = chrono::Utc::now();
+        BackupRepository {
+            id: Uuid::now_v7(),
+            name: "test".into(),
+            normalized_name: "test".into(),
+            repository_type: "FileSystem".into(),
+            spec: serde_json::from_value(
+                serde_json::json!({"$type":"FileSystem","location":"Core","path":"../outside"}),
+            )
+            .unwrap(),
+            password_secret_id: Uuid::now_v7(),
+            status: citadel_backups::BackupRepositoryStatus::Unknown,
+            control_state: citadel_primitives::ResourceControlState::Idle,
+            current_run_id: None,
+            control_started_at: None,
+            last_pruned_at: None,
+            last_checked_at: None,
+
+            updated_at: now,
+            archived_at: None,
+            row_version: 1,
+
+            audit: citadel_primitives::AuditMetadata {
+                created_at: now,
+                created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
+            },
+        }
+    }
+
+    struct FixtureSecrets;
+    impl BackupSecretResolver for FixtureSecrets {
+        fn resolve(
+            &self,
+            id: Uuid,
+            _: Uuid,
+        ) -> BoxFuture<'_, Result<zeroize::Zeroizing<String>, BackupError>> {
+            Box::pin(async move { Ok(zeroize::Zeroizing::new(format!("fixture-{id}"))) })
+        }
+    }
+
+    #[tokio::test]
+    async fn repository_environments_scope_region_and_credentials_to_each_invocation() {
+        let executor = DockerResticBackupExecutor::new(
+            citadel_runtime::DynamicTasks::new(CancellationToken::new()),
+            "must-not-run",
+            "unused",
+            Arc::new(FixtureSecrets),
+            4096,
+            sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://unused@127.0.0.1/unused")
+                .unwrap(),
+        );
+        let mut repo = test_repository();
+        let operation = ResticOperation::new(
+            &executor,
+            OperationOwner {
+                repository: repo.id,
+                run: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+            },
+            false,
+            None,
+        );
+        let access = Uuid::now_v7();
+        let secret = Uuid::now_v7();
+        let token = Uuid::now_v7();
+        for region in [Some("us-west-002"), Some("auto"), Some("  "), None] {
+            repo.spec = serde_json::from_value(serde_json::json!({
+                "$type": "S3Compatible", "endpoint": "https://s3.us-west-002.backblazeb2.com/",
+                "bucket": "team-backups", "prefix": "prod", "region": region,
+                "accessKeySecretId": access, "secretKeySecretId": secret, "sessionTokenSecretId": token,
+            })).unwrap();
+            let location = "s3:https://s3.us-west-002.backblazeb2.com/team-backups/prod";
+            let mut expected = std::collections::HashMap::from([
+                (
+                    "RESTIC_PASSWORD".to_owned(),
+                    format!("fixture-{}", repo.password_secret_id),
+                ),
+                ("AWS_ACCESS_KEY_ID".into(), format!("fixture-{access}")),
+                ("AWS_SECRET_ACCESS_KEY".into(), format!("fixture-{secret}")),
+                ("AWS_SESSION_TOKEN".into(), format!("fixture-{token}")),
+            ]);
+            if let Some(value) = region.filter(|r| !r.trim().is_empty()) {
+                expected.insert("AWS_DEFAULT_REGION".into(), value.into());
+            }
+            let (path, direct) = operation
+                .direct_repository_environment(&repo)
+                .await
+                .unwrap();
+            assert_eq!(path, location);
+            assert_eq!(environment_map(direct), expected);
+            expected.insert("RESTIC_REPOSITORY".into(), location.into());
+            assert_eq!(
+                operation.agent_repository_environment(&repo).await.unwrap(),
+                expected
+            );
+            let (args, docker) = operation.base_args("helper", &repo).await.unwrap();
+            assert_eq!(environment_map(docker), expected);
+            let forwarded: std::collections::HashSet<_> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--env")
+                .map(|pair| pair[1].to_str().unwrap())
+                .collect();
+            assert_eq!(forwarded, expected.keys().map(String::as_str).collect());
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.to_string_lossy().contains("fixture-"))
+            );
+        }
+        repo.spec = BackupRepositorySpec::FileSystem {
+            location: BackupExecutionLocation::Core,
+            path: "backups".into(),
+            platform_id: None,
+        };
+        let (_, direct) = operation
+            .direct_repository_environment(&repo)
+            .await
+            .unwrap();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].0, "RESTIC_PASSWORD");
+        repo.spec = BackupRepositorySpec::FileSystem {
+            location: BackupExecutionLocation::Platform,
+            path: "backups".into(),
+            platform_id: Some(Uuid::now_v7()),
+        };
+        let (args, docker) = operation.base_args("helper", &repo).await.unwrap();
+        assert!(!args.iter().any(|arg| arg == "AWS_DEFAULT_REGION"));
+        let agent = operation.agent_repository_environment(&repo).await.unwrap();
+        assert_eq!(environment_map(docker), agent);
+        assert!(!agent.contains_key("AWS_DEFAULT_REGION"));
+    }
+
+    fn environment_map(
+        values: Vec<(OsString, OsString)>,
+    ) -> std::collections::HashMap<String, String> {
+        values
+            .into_iter()
+            .map(|(key, value)| (key.into_string().unwrap(), value.into_string().unwrap()))
+            .collect()
+    }
+
     struct NoSecrets;
     impl BackupSecretResolver for NoSecrets {
         fn resolve(
@@ -3348,33 +3511,7 @@ mod tests {
             default_timeout: Duration::from_secs(120),
             maximum_log_line_bytes: 8192,
         });
-        let now = chrono::Utc::now();
-        let repository = BackupRepository {
-            id: Uuid::now_v7(),
-            name: "test".into(),
-            normalized_name: "test".into(),
-            repository_type: "FileSystem".into(),
-            spec: serde_json::from_value(
-                serde_json::json!({"$type":"FileSystem","location":"Core","path":"../outside"}),
-            )
-            .unwrap(),
-            password_secret_id: Uuid::now_v7(),
-            status: citadel_backups::BackupRepositoryStatus::Unknown,
-            control_state: citadel_primitives::ResourceControlState::Idle,
-            current_run_id: None,
-            control_started_at: None,
-            last_pruned_at: None,
-            last_checked_at: None,
-
-            updated_at: now,
-            archived_at: None,
-            row_version: 1,
-
-            audit: citadel_primitives::AuditMetadata {
-                created_at: now,
-                created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
-            },
-        };
+        let repository = test_repository();
         let error = executor
             .repository(
                 &repository,
