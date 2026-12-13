@@ -116,3 +116,26 @@ it('shows the reason when a manual check is rejected', async () => {
   await user.click(await screen.findByRole('button', { name: 'Check again' }));
   expect(await screen.findByText('Citadel has no active PackageKit connection.')).toBeVisible();
 });
+
+it.each([
+  [true, false, 'Node inventory is out of date.'],
+  [true, true, 'Node inventory is out of date.'],
+  [false, true, 'The node Agent is incompatible.'],
+] as const)('explains reachable worker coverage (compatible=%s, saved=%s)', async (compatible, saved, message) => {
+  const queriedAt = new Date().toISOString();
+  const hostUpdates = saved
+    ? { queriedAt, refreshedAt: queriedAt, total: 0, checking: false, unavailable: false, packages: [] }
+    : null;
+  const node = { dockerNodeId: 'worker', dockerReachable: true, projectionStale: compatible, compatible, hostUpdates };
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/node-agent-coverage', () => HttpResponse.json({ nodes: [node] })),
+    http.get(endpoint, () => HttpResponse.json(hostUpdates)),
+  );
+  const target = { ...platform, platformDescriptor: { $type: 'DockerSwarm' } } as PlatformView;
+  const { user } = renderCitadel(<HostUpdates target={target} />);
+  expect(await screen.findByText('Update status incomplete · 0/1 nodes checked')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /worker/ }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/unreachable|Reconnect the host|Up to date/i)).toBeNull();
+  if (saved) expect(screen.getByText('Last successful check')).toBeVisible();
+});

@@ -7674,6 +7674,12 @@
               }
             ]
           },
+          "securityValidUntil": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "states": {
             "items": {
               "$ref": "#/components/schemas/DashboardStateCount"

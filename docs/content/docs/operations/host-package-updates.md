@@ -107,4 +107,6 @@ Look for **Last successful check** and a current timestamp. **Up to date** means
 | **No package check recorded** | Verify that PackageKit is installed on the Docker host. Check that Core or the Agent has the configured socket address and can reach the proxy. |
 | **PackageKit check failed** | Run `pkcon get-updates` on the host. If that works, check the proxy service and socket permissions. Citadel cannot tell from a failed check alone whether PackageKit is missing. |
 | **Host unreachable** | Restore the platform or node connection before retrying. |
+| **Node inventory is out of date** | Check the node’s last successful reconciliation. A reachable worker can still have stale inventory. |
+| **The node Agent is incompatible** | Update the node Agent to the version that matches Core. |
 | **Last known** | The previous result may be stale. Check connectivity, repository access and the logs for `packagekit.service` and `citadel-packagekit-proxy.service`. Citadel keeps the previous package list until a new check succeeds. |

@@ -118,16 +118,23 @@ export function HostUpdatesSection({
   );
 }
 
-function HostDetail({ platform, node, online }: { platform: PlatformView; node?: string; online: boolean }) {
+function HostDetail({ platform, node, online }: { platform: PlatformView; node: NodeAgentCoverage; online: boolean }) {
   const result = useRead(
     'getHostUpdates',
-    node ? { id: platform.id, query: { dockerNodeId: node } } : { id: platform.id },
+    node.dataSource === 'ManagerConnector'
+      ? { id: platform.id }
+      : { id: platform.id, query: { dockerNodeId: node.dockerNodeId } },
   );
+  let nodeIssue: string | undefined;
+  if (!online && platform.status === 'Online' && node.dockerReachable) {
+    nodeIssue = node.compatible ? 'Node inventory is out of date.' : 'The node Agent is incompatible.';
+  }
   const current = result.data?.data;
   useExpiryClock([expiry(current)]);
   return (
     <HostUpdateDetails
       online={online}
+      nodeIssue={nodeIssue}
       current={current}
       status={hostUpdateStatus(current, online)}
       loading={result.isLoading}
@@ -152,12 +159,14 @@ function HostUpdateDetails({
   current,
   status,
   online,
+  nodeIssue,
   loading,
   error,
 }: {
   current?: HostUpdatesView | null;
   status: string;
   online: boolean;
+  nodeIssue?: string;
   loading: boolean;
   error?: string;
 }) {
@@ -170,6 +179,7 @@ function HostUpdateDetails({
       </AlertMessage>
     );
   if (!current || status === 'Unavailable') {
+    if (nodeIssue) return <p className="text-sm text-muted-foreground">{nodeIssue}</p>;
     const failed = online && !!current;
     const Icon = failed ? TriangleAlert : CircleHelp;
     return (
@@ -226,11 +236,12 @@ function HostUpdateDetails({
         )}
         {stale && (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {!online
-              ? 'The host is unreachable. These results may be out of date.'
-              : current.unavailable
-                ? 'The latest PackageKit check failed. Check the host’s package repositories and D-Bus connection.'
-                : 'These results may be out of date.'}
+            {nodeIssue ??
+              (!online
+                ? 'The host is unreachable. These results may be out of date.'
+                : current.unavailable
+                  ? 'The latest PackageKit check failed. Check the host’s package repositories and D-Bus connection.'
+                  : 'These results may be out of date.')}
           </p>
         )}
         {stale && online && current.unavailable && <SetupGuide />}
@@ -327,11 +338,7 @@ function ClusterUpdates({
                 </button>
                 {expanded === node.dockerNodeId && (
                   <div className="mb-2 rounded-md bg-muted/40 p-3">
-                    <HostDetail
-                      platform={platform}
-                      node={node.dataSource === 'ManagerConnector' ? undefined : node.dockerNodeId}
-                      online={online}
-                    />
+                    <HostDetail platform={platform} node={node} online={online} />
                   </div>
                 )}
               </li>

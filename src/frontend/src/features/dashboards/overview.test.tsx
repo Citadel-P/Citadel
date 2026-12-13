@@ -756,7 +756,16 @@ it.each([false, true])(
   },
 );
 
-function renderSecurity(page: Record<string, unknown>, live = false) {
+const emptyFleet = { states: [], rows: [], total: 0, security: 0, alerts: 0, updates: 0, problems: 0 };
+const securityScope = JSON.stringify({
+  group: 'dashboard',
+  projection: 'getDashboardFleet',
+  tags: [],
+  query: { limit: 5, read: 'Attention', tab: 'Security' },
+});
+const securitySnapshot = collectionEventKey(securityScope, 'DashboardSnapshot');
+
+function renderSecurity(page: Record<string, unknown>, live = false, onRead = vi.fn()) {
   const board = fromTemplate('Overview');
   board.widgets = board.widgets.filter((w) => w.settings.kind === 'NeedsAttention');
   if (live) {
@@ -765,18 +774,10 @@ function renderSecurity(page: Record<string, unknown>, live = false) {
     }
   }
   server.use(
-    http.get('*/api/v1/dashboards/fleet', () =>
-      HttpResponse.json({
-        states: [],
-        rows: [],
-        total: 0,
-        problems: 0,
-        updates: 0,
-        security: 0,
-        alerts: 0,
-        ...page,
-      }),
-    ),
+    http.get('*/api/v1/dashboards/fleet', async () => {
+      await onRead();
+      return HttpResponse.json({ ...emptyFleet, ...page });
+    }),
     http.get('*/api/v1/application/info', () => HttpResponse.json(live ? { realtimeTransport: 'WebSocketV1' } : {})),
     http.get('*/api/v1/profile', () => HttpResponse.json({ authorization: { writableResourceTypes: [] } })),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
@@ -877,26 +878,70 @@ it('clears a finding on the saved Security tab when the dashboard receives a cle
   );
   expect(await screen.findByText('1 policy finding')).toBeVisible();
   expect(screen.getByRole('radio', { name: 'Security 1' })).toBeChecked();
-  const scope = JSON.stringify({
-    group: 'dashboard',
-    projection: 'getDashboardFleet',
-    tags: [],
-    query: { limit: 5, read: 'Attention', tab: 'Security' },
-  });
-  const snapshot = collectionEventKey(scope, 'DashboardSnapshot');
-  await waitFor(() => expect(live.listenerCount(snapshot)).toBe(1));
-  act(() =>
-    live.emit(snapshot, {
-      states: [],
-      rows: [],
-      total: 0,
-      security: 0,
-      securityState: 'Checked',
-      alerts: 0,
-      updates: 0,
-      problems: 0,
-    }),
-  );
+  await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
+  act(() => live.emit(securitySnapshot, { ...emptyFleet, securityState: 'Checked' }));
   expect(await screen.findByText('No security findings.')).toBeVisible();
   expect(screen.queryByText('1 policy finding')).toBeNull();
+});
+
+it('replaces the expiry on a connected snapshot and stops reporting clean while the single refresh is pending', async () => {
+  const live = new FakeRealtimeConnection();
+  vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
+  const onRead = vi.fn();
+  const page = { securityState: 'Checked' };
+  const { unmount } = renderSecurity(page, true, onRead);
+  await screen.findByText('No security findings.');
+  await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
+  onRead.mockClear();
+  let resolve!: () => void;
+  onRead.mockReturnValueOnce(
+    new Promise<void>((done) => {
+      resolve = done;
+    }),
+  );
+  vi.useFakeTimers();
+  try {
+    const publish = async (ms: number) => {
+      await act(async () => {
+        live.emit(securitySnapshot, {
+          ...emptyFleet,
+          ...page,
+          securityValidUntil: new Date(Date.now() + ms).toISOString(),
+        });
+        await vi.advanceTimersByTimeAsync(1);
+      });
+    };
+    await publish(60_000);
+    await publish(120_000);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText('No security findings.')).toBeVisible();
+    expect(onRead).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByText('No security findings.')).toBeNull();
+    expect(screen.getByText('Some security checks are pending or out of date.')).toBeVisible();
+    expect(onRead).toHaveBeenCalledTimes(1);
+    page.securityState = 'Incomplete';
+    resolve();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(onRead).toHaveBeenCalledTimes(1);
+  } finally {
+    resolve();
+    unmount();
+    vi.useRealTimers();
+  }
+});
+
+it('refreshes the configuration link when a delegated user loses the license entitlement', async () => {
+  const live = new FakeRealtimeConnection();
+  vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
+  const page = { securityState: 'Disabled', canConfigureSecurity: true };
+  const onRead = vi.fn();
+  renderSecurity(page, true, onRead);
+  await screen.findByRole('link', { name: 'Configure security' });
+  await waitFor(() => expect(live.listenerCount('LicenseStateChanged')).toBeGreaterThan(0));
+  onRead.mockClear();
+  page.canConfigureSecurity = false;
+  act(() => live.emit('LicenseStateChanged'));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull());
+  expect(onRead).toHaveBeenCalledTimes(1);
 });

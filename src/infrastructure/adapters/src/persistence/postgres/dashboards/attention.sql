@@ -6,11 +6,24 @@
                   AND c.generation=c.acknowledged AND c.validuntil>now() THEN 'Current'
              WHEN c.outcome='Unverified' THEN 'Unverified'
              WHEN c.completedat IS NOT NULL THEN 'Stale' ELSE 'Pending' END AS state,
-        c.findings,c.truncated,c.observedat,c.lastattemptat,c.attemptissue
-    FROM owners o JOIN security_workloads w ON w.kind=o.permission AND w.id=o.id
+        c.validuntil,c.observedat,c.lastattemptat,cardinality(c.findings)>0 AS has_findings
+    FROM owners o
+    -- Look up only the authorized owner. Keep the Stack reservation lookup inside
+    -- this single-row branch so it cannot expand every Stack for each owner.
+    JOIN LATERAL (
+        SELECT platformid,busy FROM security_workloads
+        WHERE kind=o.permission AND id=o.id AND NOT coalesce(draft,false)
+        LIMIT 1
+    ) w ON true
     JOIN platforms p ON p.id=w.platformid
-    LEFT JOIN workloadsecuritychecks c ON c.platformid=w.platformid AND c.id=w.id
-    WHERE o.kind IN ('Deployment','Stack','SwarmService') AND NOT coalesce(w.draft,false)
+    LEFT JOIN workloadsecuritychecks c ON c.platformid=w.platformid AND c.id=o.id
+    WHERE o.kind IN ('Deployment','Stack','SwarmService')
+      -- When every platform is already in scope and disabled, the platform
+      -- owners alone give the full coverage and configuration result.
+      AND (NOT $2 OR cardinality($3::text[])>0 OR EXISTS (
+          SELECT FROM platforms p WHERE p.workloadpolicy->>'mode' IS DISTINCT FROM 'Disabled'
+             OR p.id NOT IN (SELECT id FROM owners WHERE kind='Platform')
+      ))
 ), security_platforms AS (
     SELECT p.id,p.workloadpolicy->>'mode'='Disabled' AS disabled
     FROM platforms p WHERE p.id IN (
@@ -22,7 +35,8 @@
         WHEN count(*)=0 THEN 'NoWorkloads'
         WHEN bool_and(state='Pending') THEN 'Pending'
         WHEN bool_and(state='Current') THEN 'Checked'
-        ELSE 'Incomplete' END AS state
+        ELSE 'Incomplete' END AS state,
+        min(validuntil) FILTER (WHERE state='Current') AS valid_until
     FROM security_checks WHERE state<>'Disabled'
 ), configurable AS (
     SELECT p.id FROM security_platforms p WHERE (SELECT state FROM coverage)='Disabled' AND (
@@ -49,7 +63,7 @@
     SELECT kind,id,2,CASE WHEN state='Current' THEN 0 ELSE 1 END,
            CASE WHEN state='Current' THEN 'Policy findings' ELSE 'Security check unverified' END,NULL,
            CASE WHEN state='Current' THEN observedat ELSE lastattemptat END,NULL,NULL,NULL,NULL
-    FROM security_checks WHERE (state='Current' AND cardinality(findings)>0) OR state='Unverified'
+    FROM security_checks WHERE (state='Current' AND has_findings) OR state='Unverified'
     UNION ALL
     SELECT o.kind,o.id,3,5,'Image update',NULL,o.checked,o.digest,coalesce(d.autoupdatestate_currentdigest,sv.autoupdatestate_currentdigest),
            coalesce(d.spec->'Image'->>'ImageTag',d.spec->'Image'->>'ImageId',sv.spec->'Image'->>'ImageTag'),NULL
@@ -85,9 +99,9 @@
         (SELECT jsonb_agg(jsonb_build_object('code',r.code,'target',coalesce(r.target,(SELECT target FROM events e WHERE e.kind=r.kind AND e.id=r.id AND
               e.type=CASE WHEN r.code='New Git commit' THEN 'StackGitUpdateAvailable' WHEN r.code='Image update' AND r.kind='Deployment' THEN 'DeploymentImageUpdateAvailable' WHEN r.code='Image update' AND r.kind='Stack' THEN 'StackImageUpdateAvailable' END ORDER BY createdat,target LIMIT 1)),'occurrences',r.occurrences,'observedAt',r.at,'evidence',r.evidence,
               'currentEvidence',r.current,'image',r.image,'service',r.service,
-              'findings',CASE WHEN sc.state='Current' THEN sc.findings WHEN sc.state='Unverified' THEN array_remove(ARRAY[sc.attemptissue],NULL) END,
-              'truncated',CASE WHEN sc.state='Current' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence)
-         FROM preview_reasons r LEFT JOIN security_checks sc ON r.priority=2 AND sc.kind=r.kind AND sc.id=r.id
+              'findings',CASE WHEN r.code='Policy findings' THEN sc.findings WHEN r.code='Security check unverified' THEN array_remove(ARRAY[sc.attemptissue],NULL) END,
+              'truncated',CASE WHEN r.code='Policy findings' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence)
+         FROM preview_reasons r LEFT JOIN workloadsecuritychecks sc ON r.priority=2 AND sc.id=r.id
          WHERE r.kind=p.kind AND r.id=p.id) AS reasons
     FROM page p JOIN owners o USING(kind,id)
     LEFT JOIN platforms pl ON pl.id=o.platform_id AND o.kind<>'Platform'
@@ -95,6 +109,7 @@
 )
 SELECT jsonb_build_object('states','[]'::jsonb,'alerts',0,
     'security',count(*) FILTER(WHERE security),'securityState',(SELECT state FROM coverage),
+    'securityValidUntil',(SELECT valid_until FROM coverage),
     'canConfigureSecurity',EXISTS(SELECT FROM configurable),
     'securityPlatformId',(SELECT min(id::text) FROM configurable HAVING count(*)=1),
     'total',count(*),'problems',count(*) FILTER(WHERE problem),'updates',count(*) FILTER(WHERE update),

@@ -57,6 +57,8 @@ pub struct FleetPage {
     pub security: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_state: Option<SecurityState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_valid_until: Option<String>,
     #[serde(default)]
     pub can_configure_security: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

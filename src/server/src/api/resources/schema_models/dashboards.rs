@@ -286,6 +286,7 @@ pub problems: i64,
 pub security: i64,
 #[schema(value_type=Option<crate::api::resources::schema_models::dashboards::DashboardSecurityStateSchema>)]
 pub security_state: Option<domain::SecurityState>,
+pub security_valid_until: Option<String>,
 pub can_configure_security: bool,
 pub security_platform_id: Option<Uuid>,
 pub updates: i64,

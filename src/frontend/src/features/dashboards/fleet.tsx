@@ -1,5 +1,5 @@
 import { useDashboardRead } from './use-dashboard-read';
-import { useState, useContext, type ComponentProps, type ReactNode } from 'react';
+import { useState, useContext, useEffect, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowRight,
@@ -17,6 +17,7 @@ import {
 import {
   DashboardFleetMeasure,
   DashboardAttentionTab,
+  DashboardSecurityState,
   ResourceType,
   DashboardStateKind,
   type DashboardFleetReason,
@@ -67,6 +68,32 @@ type Filter = {
 type TileType = DashboardWidget & {
   settings: Extract<DashboardWidget['settings'], { kind: 'NeedsAttention' | 'ResourceState' | 'FleetSummary' }>;
 };
+function useFleetRead(query: Filter, enabled = true) {
+  const { data: response, isError, isLoading, refetch } = useDashboardRead('getDashboardFleet', { query }, { enabled });
+  const page = isError ? undefined : response?.data;
+  const deadline = page?.securityValidUntil ? Date.parse(page.securityValidUntil) : NaN;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!enabled || !Number.isFinite(deadline)) return;
+    // A snapshot can replace the deadline. Identical widgets share any in-flight read.
+    const timer = window.setTimeout(
+      () => {
+        setNow(Date.now());
+        void refetch({ cancelRefetch: false });
+      },
+      Math.max(0, deadline - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [enabled, deadline, refetch]);
+
+  const expired = deadline <= now;
+  const data =
+    expired && page?.securityState === DashboardSecurityState.Checked
+      ? { ...page, securityState: DashboardSecurityState.Incomplete }
+      : page;
+  return { data, isError, isLoading };
+}
+
 function attentionCounts(data: DashboardFleetPage) {
   return { All: data.total, Problems: data.problems, Security: data.security, Updates: data.updates };
 }
@@ -345,12 +372,8 @@ function Results({ query, title }: { query: Filter; title: string }) {
   const format = useProfileDateTimeFormatter();
   const openAlert = useOpenAlertEventSheet();
   const [page, setPage] = useState(1);
-  const read = useDashboardRead(
-    'getDashboardFleet',
-    { query: { ...query, offset: (page - 1) * 25, limit: 25 } },
-    { retry: false },
-  );
-  const result = read.isError ? undefined : read.data?.data;
+  const read = useFleetRead({ ...query, offset: (page - 1) * 25, limit: 25 });
+  const result = read.data;
   const alerts = query.read === 'OpenAlerts';
   const total = result && attentionCounts(result)[query.tab ?? DashboardAttentionTab.All];
   const Icon = alerts ? Bell : query.tab === 'Security' ? Shield : TriangleAlert;
@@ -647,8 +670,8 @@ export function FleetTile({
             limit: previewLimit ?? s.limit,
           };
   const unavailable = s.kind === 'ResourceState' && kind === 'Container' && tags.length > 0;
-  const read = useDashboardRead('getDashboardFleet', { query }, { enabled: enabled && !unavailable, retry: false });
-  const data = read.isError ? undefined : read.data?.data;
+  const read = useFleetRead(query, enabled && !unavailable);
+  const data = read.data;
   const statusKind = kind === 'Platform' ? 'platform' : kind === 'Container' ? 'container' : undefined;
   const total = data?.states.reduce((n, g) => n + g.count, 0) ?? 0;
   let body: ReactNode;

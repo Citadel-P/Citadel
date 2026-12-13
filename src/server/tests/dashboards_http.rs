@@ -1423,8 +1423,12 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     };
     let disabled = get(security).await;
     assert_eq!(disabled["securityState"], "Disabled");
+    assert!(disabled["securityValidUntil"].is_null());
     assert_eq!(disabled["securityPlatformId"], json!(platform));
     assert_eq!(disabled["canConfigureSecurity"], true);
+    let stacks_only = get("dashboards/fleet?read=Attention&kinds=Stack").await;
+    assert_eq!(stacks_only["securityState"], "Disabled");
+    assert_eq!(stacks_only["securityPlatformId"], json!(platform));
     let read_only = limited().await;
     assert_eq!(read_only["canConfigureSecurity"], false);
     assert!(read_only.get("securityPlatformId").is_none());
@@ -1485,12 +1489,33 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .unwrap();
     let stale = limited().await;
     assert_eq!(stale["securityState"], "Incomplete");
+    assert!(stale["securityValidUntil"].is_null());
     assert_eq!(stale["rows"], json!([]));
     sqlx::query("UPDATE workloadsecuritychecks SET findings='{}',validuntil=now()+interval '30 min' WHERE id=$1")
         .bind(deployment).execute(&pool).await.unwrap();
     let clean = limited().await;
     assert_eq!(clean["securityState"], "Checked");
     assert_eq!(clean["security"], 0);
+    // A clean Stack outside the preview still determines the deadline, but only
+    // for readers with access to it and only when it matches the filter.
+    assert!(clean["securityValidUntil"].is_string());
+    let earlier: Value = sqlx::query_scalar("UPDATE workloadsecuritychecks SET outcome='Complete',findings='{}',validuntil=now()+interval '5 min' WHERE id=$1 RETURNING to_jsonb(validuntil)")
+        .bind(stack).fetch_one(&pool).await.unwrap();
+    let empty = get(security).await;
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["securityValidUntil"], earlier);
+    assert_ne!(earlier, clean["securityValidUntil"]);
+    assert_eq!(
+        limited().await["securityValidUntil"],
+        clean["securityValidUntil"]
+    );
+    assert_eq!(
+        get("dashboards/fleet?read=Attention&kinds=Deployment").await["securityValidUntil"],
+        clean["securityValidUntil"]
+    );
+    assert!(
+        get("dashboards/fleet?read=Attention&tags=missing").await["securityValidUntil"].is_null()
+    );
     sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Disabled"}' WHERE id=$1"#)
         .bind(platform)
         .execute(&pool)

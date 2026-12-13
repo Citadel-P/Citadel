@@ -71,7 +71,7 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
             ] {
                 let plan = execute(
                     &mut tx,
-                    &format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}"),
+                    &format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {sql}"),
                     *read,
                     actor,
                     &tags,
@@ -101,6 +101,17 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
                     baseline.push(result.clone());
                 }
                 if *read == FleetRead::Attention {
+                    // Bound actual work instead of depending on timings or a specific join type.
+                    let probes = reservation_probes(root);
+                    let visible_stacks = match scope {
+                        "admin" => 300,
+                        "tag" => 2,
+                        _ => 0,
+                    };
+                    assert!(
+                        probes <= visible_stacks,
+                        "{scope}: {probes} reservation probes"
+                    );
                     assert!(
                         !result["rows"]
                             .as_array()
@@ -128,7 +139,37 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
             }
         }
     }
+    // Disabled policies on an unrestricted board need only the Platform rows.
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Disabled"}'"#)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (read, sql) = queries
+        .iter()
+        .find(|(read, _)| *read == FleetRead::Attention)
+        .unwrap();
+    let disabled = execute(
+        &mut tx,
+        &format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {sql}"),
+        *read,
+        admin,
+        &[],
+    )
+    .await;
+    assert_eq!(reservation_probes(&disabled[0]["Plan"]), 0);
     tx.rollback().await.unwrap();
+}
+
+fn reservation_probes(plan: &Value) -> u64 {
+    if plan["Relation Name"] == "stackswarmnamespacereservations" {
+        return plan["Actual Loops"].as_f64().unwrap() as u64;
+    }
+    plan["Plans"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(reservation_probes)
+        .sum()
 }
 
 async fn execute(
@@ -146,7 +187,13 @@ async fn execute(
         q = q.bind("All");
     }
     if read != FleetRead::Summary {
-        q = q.bind(25_i64).bind(0_i64);
+        q = q
+            .bind(if read == FleetRead::Attention {
+                5_i64
+            } else {
+                25
+            })
+            .bind(0_i64);
     }
     if read == FleetRead::Attention {
         q = q

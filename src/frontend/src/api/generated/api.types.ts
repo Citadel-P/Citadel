@@ -3260,6 +3260,7 @@ export interface DashboardFleetPage {
   /** @format uuid */
   securityPlatformId?: string | null;
   securityState?: DashboardSecurityState | null;
+  securityValidUntil?: string | null;
   states: DashboardStateCount[];
   /** @format int64 */
   total: number;

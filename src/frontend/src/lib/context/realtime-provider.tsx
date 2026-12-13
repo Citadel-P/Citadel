@@ -311,6 +311,10 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       });
 
       conn.on('LicenseStateChanged', () => {
+        void queryClient.invalidateQueries({
+          queryKey: ['getDashboardFleet', { query: { read: 'Attention' } }],
+          type: 'active',
+        });
         void queryClient.invalidateQueries({ queryKey: ['getWorkloadOverrides'] });
         void queryClient.invalidateQueries({ queryKey: ['listPlatformWorkloadOverrides'] });
         void queryClient.invalidateQueries({ queryKey: ['getPlatformSecurity'] });
