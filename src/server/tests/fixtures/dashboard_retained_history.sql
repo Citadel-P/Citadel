@@ -18,3 +18,21 @@ FROM alertevents e CROSS JOIN generate_series(1,5000) n WHERE e.deduplicationkey
 ANALYZE backupruns;
 ANALYZE backuppolicies;
 ANALYZE alertevents;
+
+-- Mix 300 Stacks with the existing 10,000 Deployments. Only two new Stacks
+-- match each fixture tag, and the limited viewer only has a Deployment grant.
+INSERT INTO stacks(id,name,createdbyactorid,driftpolicy,stacksource,stackupdatestate)
+SELECT gen_random_uuid(),'plan-stack-'||i,createdbyactorid,'{}','Inline','{}'
+FROM stacks CROSS JOIN generate_series(1,299) i WHERE name='web-stack';
+INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version)
+SELECT gen_random_uuid(),s.id,p.id,s.createdbyactorid,'{}','Running','1'
+FROM stacks s CROSS JOIN platforms p WHERE s.name LIKE 'plan-stack-%' AND p.name='Scale fixture';
+UPDATE stacks s SET currentstackreleaseid=r.id FROM stackreleases r
+WHERE r.stackid=s.id AND s.name LIKE 'plan-stack-%';
+INSERT INTO resourcetags(resourcetype,resourceid,tagid,createdbyactorid)
+SELECT 'Stack',s.id,t.id,s.createdbyactorid FROM stacks s CROSS JOIN tags t
+WHERE s.name IN ('plan-stack-1','plan-stack-2') AND t.name LIKE 'fixture-%';
+ANALYZE stacks;
+ANALYZE stackreleases;
+ANALYZE deployments;
+ANALYZE workloadsecuritychecks;

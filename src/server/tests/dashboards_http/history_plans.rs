@@ -71,7 +71,7 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
             ] {
                 let plan = execute(
                     &mut tx,
-                    &format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}"),
+                    &format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {sql}"),
                     *read,
                     actor,
                     &tags,
@@ -101,6 +101,26 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
                     baseline.push(result.clone());
                 }
                 if *read == FleetRead::Attention {
+                    // Bound actual work instead of depending on timings or a specific join type.
+                    let probes = reservation_probes(root);
+                    let visible_stacks = match scope {
+                        "admin" => 300,
+                        "tag" => 2,
+                        _ => 0,
+                    };
+                    assert!(
+                        probes <= visible_stacks,
+                        "{scope}: {probes} reservation probes"
+                    );
+                    // The viewer sees one Deployment. Each tag adds two Stacks.
+                    // Neither case should read the whole table of security checks.
+                    if scope != "admin" {
+                        let checks = check_rows(root);
+                        assert!(
+                            checks <= visible_stacks + 1,
+                            "{scope}: read {checks} security checks"
+                        );
+                    }
                     assert!(
                         !result["rows"]
                             .as_array()
@@ -128,7 +148,140 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
             }
         }
     }
+    let (read, sql) = queries
+        .iter()
+        .find(|(read, _)| *read == FleetRead::Attention)
+        .unwrap();
+    let explain = format!("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) {sql}");
+    // Platform grants do not increase the viewer's one-workload scope.
+    sqlx::raw_sql(
+        "SAVEPOINT extra_platforms;
+         UPDATE platforms SET status='Online';
+         INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount)
+         SELECT gen_random_uuid(),'Other '||n,n::text,'Local',1,0,1024,0,'{}','Online',0 FROM generate_series(1,40) n;",
+    ).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions)
+        SELECT gen_random_uuid(),$1,id,$2,1,0 FROM platforms WHERE name LIKE 'Other %'")
+        .bind(viewer.actor_id.value()).bind(ResourceType::Platform as i32)
+        .execute(&mut *tx).await.unwrap();
+    // The transaction's now() is fixed. A deadline halfway through the elapsed
+    // read is current for this snapshot but already due on the database clock.
+    sqlx::query("UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,
+        acknowledged=c.generation,completedat=now(),observedat=now(),validuntil=now()+(clock_timestamp()-now())/2
+        FROM platforms p WHERE c.platformid=p.id AND c.id=(SELECT id FROM deployments WHERE name='zz-last')")
+        .execute(&mut *tx).await.unwrap();
+    let plan = execute(&mut tx, &explain, *read, viewer, &[]).await;
+    assert_eq!(check_rows(&plan[0]["Plan"]), 1);
+    let result = execute(&mut tx, sql, *read, viewer, &[]).await;
+    assert_eq!(result["securityState"], "Checked");
+    assert_eq!(result["securityValidForMs"], 0);
+    sqlx::query("ROLLBACK TO SAVEPOINT extra_platforms")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    // With all policies disabled, workloads are needed only to find missing Platforms.
+    sqlx::query(r#"UPDATE platforms SET workloadpolicy='{"mode":"Disabled"}'"#)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Viewer'",
+    )
+    .bind(viewer.actor_id.value())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // Both tags select the same workloads. Only one includes the Platform.
+    let platform_tag: String = sqlx::query_scalar(
+        "SELECT t.name FROM tags t JOIN resourcetags r ON r.tagid=t.id WHERE r.resourcetype='Platform' AND t.name LIKE 'fixture-%'",
+    ).fetch_one(&mut *tx).await.unwrap();
+    let workload_tag: String =
+        sqlx::query_scalar("SELECT name FROM tags WHERE name LIKE 'fixture-%' AND name<>$1")
+            .bind(&platform_tag)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    for (scope, actor, tags) in [
+        ("admin", admin, vec![]),
+        ("global reader", viewer, vec![]),
+        ("all platforms tagged", admin, vec![platform_tag.as_str()]),
+    ] {
+        let plan = execute(&mut tx, &explain, *read, actor, &tags).await;
+        assert_eq!(reservation_probes(&plan[0]["Plan"]), 0, "{scope}");
+        assert_eq!(check_rows(&plan[0]["Plan"]), 0, "{scope}");
+        let result = execute(&mut tx, sql, *read, actor, &tags).await;
+        assert_eq!(result["securityState"], "Disabled", "{scope}");
+        assert!(result["securityValidForMs"].is_null());
+        assert_eq!(
+            result["canConfigureSecurity"],
+            actor.is_administrator(),
+            "{scope}"
+        );
+    }
+    let from_platform = execute(&mut tx, sql, *read, admin, &[&platform_tag]).await;
+    assert!(from_platform["securityPlatformId"].is_string());
+    // The workload-only tag starts with one Deployment and two Stacks.
+    // Cross the bulk join threshold without tagging their Platform.
+    for (first, last, owners) in [(12, 40, 32), (41, 41, 33)] {
+        let added = sqlx::query("INSERT INTO resourcetags(resourcetype,resourceid,tagid,createdbyactorid)
+            SELECT 'Deployment',d.id,t.id,d.createdbyactorid FROM deployments d CROSS JOIN tags t
+            WHERE t.name=$1 AND d.name IN (SELECT 'app-'||n FROM generate_series($2::int,$3::int) n)")
+            .bind(&workload_tag).bind(first).bind(last)
+            .execute(&mut *tx).await.unwrap();
+        assert_eq!(added.rows_affected(), (last - first + 1) as u64);
+        let plan = execute(&mut tx, &explain, *read, admin, &[&workload_tag]).await;
+        assert_eq!(check_rows(&plan[0]["Plan"]), 0, "{owners} tagged workloads");
+        let result = execute(&mut tx, sql, *read, admin, &[&workload_tag]).await;
+        assert_eq!(result["securityState"], "Disabled");
+        assert_eq!(result["canConfigureSecurity"], true);
+        assert_eq!(
+            result["securityPlatformId"],
+            from_platform["securityPlatformId"]
+        );
+    }
+
+    // The same 33 owners must still surface findings when checks are enabled.
+    sqlx::raw_sql(r#"UPDATE platforms SET status='Online',workloadpolicy='{"mode":"Evaluate"}';
+        UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,
+            acknowledged=c.generation,completedat=now(),observedat=now(),validuntil=now()+interval '30 min',
+            findings=ARRAY['Missing limit']
+        FROM platforms p WHERE c.platformid=p.id AND c.id=(SELECT id FROM deployments WHERE name='zz-last')"#)
+        .execute(&mut *tx).await.unwrap();
+    let enabled = execute(&mut tx, sql, *read, admin, &[&workload_tag]).await;
+    assert_eq!(enabled["security"], 1);
+    assert!(
+        enabled["rows"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason["code"] == "Policy findings"
+                && reason["findings"] == json!(["Missing limit"]))
+    );
     tx.rollback().await.unwrap();
+}
+
+fn reservation_probes(plan: &Value) -> u64 {
+    plan_total(plan, "stackswarmnamespacereservations", |_| 1.0)
+}
+
+fn check_rows(plan: &Value) -> u64 {
+    plan_total(plan, "workloadsecuritychecks", |node| {
+        node["Actual Rows"].as_f64().unwrap()
+            + node["Rows Removed by Filter"].as_f64().unwrap_or(0.0)
+    })
+}
+
+fn plan_total(plan: &Value, relation: &str, per_loop: fn(&Value) -> f64) -> u64 {
+    if plan["Relation Name"] == relation {
+        return (plan["Actual Loops"].as_f64().unwrap() * per_loop(plan)).round() as u64;
+    }
+    plan["Plans"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|child| plan_total(child, relation, per_loop))
+        .sum()
 }
 
 async fn execute(
@@ -146,10 +299,18 @@ async fn execute(
         q = q.bind("All");
     }
     if read != FleetRead::Summary {
-        q = q.bind(25_i64).bind(0_i64);
+        q = q
+            .bind(if read == FleetRead::Attention {
+                5_i64
+            } else {
+                25
+            })
+            .bind(0_i64);
     }
     if read == FleetRead::Attention {
-        q = q.bind(citadel_primitives::ResourceType::Platform as i32);
+        q = q
+            .bind(citadel_primitives::ResourceType::Platform as i32)
+            .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32);
     }
     q.fetch_one(conn).await.unwrap()
 }

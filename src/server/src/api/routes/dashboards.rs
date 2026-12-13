@@ -364,6 +364,9 @@ async fn fleet(
         q.filter(tags).map_err(|e| ApiError::Validation(e.into())),
         &headers,
     )?;
-    let page = api_result(state.dashboards.fleet(actor, filter).await, &headers)?;
+    let page = api_result(
+        dashboard_fleet(state.dashboards.as_ref(), &state.identity, actor, filter).await,
+        &headers,
+    )?;
     Ok(no_store(Json(page).into_response()))
 }

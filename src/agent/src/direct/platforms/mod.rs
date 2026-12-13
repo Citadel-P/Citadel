@@ -43,7 +43,7 @@ impl platform_service_server::PlatformService for Runtime {
             Ok(Response::new(()))
         } else {
             Err(Status::failed_precondition(
-                "Host update monitoring is unavailable on this host.",
+                citadel_platforms::host_updates::HOST_MONITOR_UNAVAILABLE,
             ))
         }
     }

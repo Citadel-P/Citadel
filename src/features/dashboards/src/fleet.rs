@@ -14,6 +14,10 @@ pub struct FleetReason {
     pub image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,8 +53,29 @@ pub struct FleetPage {
     pub alerts: i64,
     pub total: i64,
     pub problems: i64,
+    #[serde(default)]
+    pub security: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_state: Option<SecurityState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_valid_until: Option<String>,
+    /// Delay measured by the same clock that classified the checks. Internal to realtime.
+    #[serde(default, skip_serializing)]
+    pub security_valid_for_ms: Option<u64>,
+    #[serde(default)]
+    pub can_configure_security: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_platform_id: Option<Uuid>,
     pub updates: i64,
     pub rows: Vec<FleetRow>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SecurityState {
+    Disabled,
+    NoWorkloads,
+    Pending,
+    Incomplete,
+    Checked,
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub enum FleetRead {

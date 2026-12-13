@@ -77,6 +77,9 @@ impl Group {
     }
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
+        if let Some(dashboard) = &self.dashboard {
+            return dashboard.affected_by(event);
+        }
         if event.resource_type == "PlatformFindings" {
             return matches!(self.topic(), Topic::Platforms);
         }
@@ -97,9 +100,6 @@ impl Group {
                     None => matches!(event.event_kind, "connectionChanged" | "resourceChanged"),
                     _ => false,
                 };
-        }
-        if let Some(dashboard) = &self.dashboard {
-            return dashboard.affected_by(event);
         }
         if event.resource_type == "Binding" {
             return matches!(
@@ -491,6 +491,7 @@ pub enum RowStyle {
 pub enum SnapshotScope {
     Workload(citadel_platforms::MetricMembership),
     PinnedPlatforms(BTreeSet<Uuid>),
+    DashboardExpiry(tokio::time::Instant),
 }
 #[derive(Default)]
 pub struct GroupSnapshot {

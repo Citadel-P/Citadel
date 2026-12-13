@@ -174,11 +174,13 @@ pub(super) async fn read(
                 .bind(match f.tab {
                     AttentionTab::All => "All",
                     AttentionTab::Problems => "Problems",
+                    AttentionTab::Security => "Security",
                     AttentionTab::Updates => "Updates",
                 })
                 .bind(f.limit)
                 .bind(f.offset)
                 .bind(ResourceType::Platform as i32)
+                .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
         }
         _ => {}
     }

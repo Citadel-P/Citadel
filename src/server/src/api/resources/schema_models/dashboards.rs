@@ -211,7 +211,13 @@ enum_schema!(
     DashboardAttentionTabSchema,
     "DashboardAttentionTab",
     domain::AttentionTab,
-    [All, Problems, Updates]
+    [All, Problems, Security, Updates]
+);
+enum_schema!(
+    DashboardSecurityStateSchema,
+    "DashboardSecurityState",
+    domain::SecurityState,
+    [Disabled, NoWorkloads, Pending, Incomplete, Checked]
 );
 enum_schema!(
     DashboardFleetKindSchema,
@@ -249,6 +255,8 @@ pub current_evidence: Option<String>,
 pub image: Option<String>,
 /// The Stack service that uses the image.
 pub service: Option<String>,
+pub findings: Option<Vec<String>>,
+pub truncated: Option<bool>,
 }}
 schema_model! { domain::FleetRow => #[derive(serde::Serialize,utoipa::ToSchema)] #[serde(rename_all="camelCase")] #[schema(as=DashboardFleetRow)] pub struct DashboardFleetRowSchema {
 pub kind: String,
@@ -275,6 +283,14 @@ pub states: Vec<domain::StateCount>,
 pub alerts: i64,
 pub total: i64,
 pub problems: i64,
+pub security: i64,
+#[schema(value_type=Option<crate::api::resources::schema_models::dashboards::DashboardSecurityStateSchema>)]
+pub security_state: Option<domain::SecurityState>,
+pub security_valid_until: Option<String>,
+#[serde(skip)]
+pub security_valid_for_ms: Option<u64>,
+pub can_configure_security: bool,
+pub security_platform_id: Option<Uuid>,
 pub updates: i64,
 #[schema(value_type=Vec<crate::api::resources::schema_models::dashboards::DashboardFleetRowSchema>)]
 pub rows: Vec<domain::FleetRow>,

@@ -1,5 +1,5 @@
 import { useDashboardRead } from './use-dashboard-read';
-import { useState, useContext, type ComponentProps, type ReactNode } from 'react';
+import { useState, useContext, useEffect, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowRight,
@@ -10,11 +10,14 @@ import {
   Clock3,
   GitCommitHorizontal,
   Package,
+  Shield,
+  ShieldOff,
   TriangleAlert,
 } from 'lucide-react';
 import {
   DashboardFleetMeasure,
   DashboardAttentionTab,
+  DashboardSecurityState,
   ResourceType,
   DashboardStateKind,
   type DashboardFleetReason,
@@ -38,7 +41,9 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { PaginationPrevious } from '@/components/ui/pagination';
 import { PaginationControls, targetPath } from '@/components/custom/common';
+import { FindingList } from '@/components/custom/finding-list';
 import { StateBadge } from '@/components/custom/state-badge';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
@@ -64,7 +69,72 @@ type Filter = {
 type TileType = DashboardWidget & {
   settings: Extract<DashboardWidget['settings'], { kind: 'NeedsAttention' | 'ResourceState' | 'FleetSummary' }>;
 };
-function Reason({ code }: { code: string }) {
+function useFleetRead(query: Filter, enabled = true) {
+  const { data: response, isError, isLoading } = useDashboardRead('getDashboardFleet', { query }, { enabled });
+  const page = isError ? undefined : response?.data;
+  const deadline =
+    page?.securityState === DashboardSecurityState.Checked && page.security === 0 && page.securityValidUntil
+      ? Date.parse(page.securityValidUntil)
+      : NaN;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!enabled || !Number.isFinite(deadline)) return;
+    // Hide an expired clean state while the next snapshot is in transit.
+    // Only the dashboard subscription and its disconnected fallback refresh data.
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [enabled, deadline]);
+
+  const expired = deadline <= now;
+  const data =
+    expired && page?.securityState === DashboardSecurityState.Checked
+      ? { ...page, securityState: DashboardSecurityState.Incomplete }
+      : page;
+  return { data, isError, isLoading };
+}
+
+function attentionCounts(data: DashboardFleetPage) {
+  return { All: data.total, Problems: data.problems, Security: data.security, Updates: data.updates };
+}
+
+function SecurityEmpty({ data }: { data: DashboardFleetPage }) {
+  const state = data.securityState;
+  const Icon = state === 'Disabled' ? ShieldOff : state === 'Checked' ? CircleCheck : Shield;
+  const messages = {
+    Disabled: 'Security checks are disabled on all matching platforms.',
+    NoWorkloads: 'No deployed workloads to check.',
+    Pending: 'Waiting for the first security check.',
+    Incomplete: 'Some security checks are pending or out of date.',
+    Checked: 'No security findings.',
+  };
+  return (
+    <div className="dashboard-attention-empty">
+      <span aria-hidden="true" className="dashboard-radar">
+        <Icon className={state === 'Checked' ? 'text-status-success' : 'text-muted-foreground'} />
+      </span>
+      <div>
+        <p className="font-medium text-foreground">{state ? messages[state] : 'Security checks unavailable.'}</p>
+        {state === 'Disabled' && data.canConfigureSecurity && (
+          <Link
+            className="table-link text-primary"
+            to={data.securityPlatformId ? '/platforms/edit/' + data.securityPlatformId + '#security' : '/platforms'}>
+            Configure security
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Reason({ reason }: { reason: DashboardFleetReason }) {
+  const { code, findings, truncated } = reason;
+  if (findings) {
+    const label =
+      code === 'Policy findings'
+        ? `${findings.length}${truncated ? '+' : ''} policy ${findings.length === 1 && !truncated ? 'finding' : 'findings'}`
+        : code;
+    return <StateBadge kind="activity" value="Warning" label={label} />;
+  }
   if (code.startsWith('Backup '))
     return (
       <StateBadge
@@ -164,7 +234,7 @@ function UpdateReasons({ reasons }: { reasons: DashboardFleetReason[] }) {
   );
 }
 
-function AttentionRow({ row }: { row: DashboardFleetRow }) {
+function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAttentionTab }) {
   const openAlert = useOpenAlertEventSheet();
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
   const kind = formatActivityEvent(row.kind);
@@ -172,8 +242,10 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
     row.kind === 'Container'
       ? sourcePath('Container', row)
       : targetPath({ resourceType: row.kind as ActivityResourceType, resourceId: row.id, resourceName: row.name });
-  const first = row.reasons[0];
-  const second = row.reasons.find((r) => r.code !== first.code && updateCodes.includes(r.code));
+  const first = tab === 'Security' ? row.reasons.find((r) => r.findings) : row.reasons[0];
+  const second =
+    tab !== 'Security' &&
+    row.reasons.find((r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && r.findings)));
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -190,7 +262,7 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
             </span>
           </span>
           <span className="col-start-2 row-start-2 flex flex-wrap gap-1 @min-[24rem]:justify-end">
-            {first && <Reason code={first.code} />} {second && <Reason code={second.code} />}
+            {first && <Reason reason={first} />} {second && <Reason reason={second} />}
           </span>
           <ChevronRight className="col-start-3 row-start-1 size-3.5" />
         </Button>
@@ -217,6 +289,19 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {groupReasons(row.reasons).map((reasons) => {
             const reason = reasons[0];
+            if (reason.findings) {
+              return (
+                <DetailSection key={reason.code} title={reason.code} icon={Shield}>
+                  {reason.findings.length ? (
+                    <FindingList reasons={reason.findings} />
+                  ) : (
+                    <p>Citadel could not verify the runtime settings.</p>
+                  )}
+                  {reason.truncated && <p>Additional findings were omitted.</p>}
+                  <Observed reason={reason} checked />
+                </DetailSection>
+              );
+            }
             const image = reason.code === 'Image update';
             const commit = reason.code === 'New Git commit';
             const alert = reason.code.endsWith(' alert');
@@ -235,7 +320,7 @@ function AttentionRow({ row }: { row: DashboardFleetRow }) {
                 icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
                 actions={
                   alert && reason.evidence ? (
-                    <Reason code={reason.code} />
+                    <Reason reason={reason} />
                   ) : image && reasons.length > 1 ? (
                     <span className="text-xs text-muted-foreground tabular-nums">{reasons.length} images</span>
                   ) : undefined
@@ -286,15 +371,15 @@ function Results({ query, title }: { query: Filter; title: string }) {
   const format = useProfileDateTimeFormatter();
   const openAlert = useOpenAlertEventSheet();
   const [page, setPage] = useState(1);
-  const read = useDashboardRead(
-    'getDashboardFleet',
-    { query: { ...query, offset: (page - 1) * 25, limit: 25 } },
-    { retry: false },
-  );
+  const pageSize = 25;
+  const read = useDashboardRead('getDashboardFleet', {
+    query: { ...query, offset: (page - 1) * pageSize, limit: pageSize },
+  });
   const result = read.isError ? undefined : read.data?.data;
   const alerts = query.read === 'OpenAlerts';
-  const total = query.tab === 'Updates' ? result?.updates : query.tab === 'Problems' ? result?.problems : result?.total;
-  const Icon = alerts ? Bell : TriangleAlert;
+  const total = result && attentionCounts(result)[query.tab ?? DashboardAttentionTab.All];
+  const pages = total === undefined ? 0 : Math.ceil(total / pageSize);
+  const Icon = alerts ? Bell : query.tab === 'Security' ? Shield : TriangleAlert;
   return (
     <>
       <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
@@ -316,6 +401,10 @@ function Results({ query, title }: { query: Filter; title: string }) {
           <WidgetNotice>Resource list unavailable.</WidgetNotice>
         ) : !result ? (
           <Loader />
+        ) : !result.rows.length ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            {alerts ? 'No alerts remain on this page.' : 'No resources remain on this page.'}
+          </p>
         ) : alerts ? (
           <ul>
             {result.rows.map((row) => {
@@ -336,12 +425,24 @@ function Results({ query, title }: { query: Filter; title: string }) {
             })}
           </ul>
         ) : (
-          result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} />)
+          result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} tab={query.tab} />)
         )}
       </div>
-      {total != null && total > 25 && (
+      {pages > 0 && (page > pages || pages > 1) && (
         <SheetFooter className="shrink-0 border-t py-2">
-          <PaginationControls currentPage={page} onPageChange={setPage} totalPages={Math.ceil(total / 25)} />
+          {page > pages ? (
+            <PaginationPrevious
+              size="sm"
+              aria-label={`Go to previous results on page ${pages}`}
+              href="#"
+              onClick={(event) => {
+                event.preventDefault();
+                setPage(pages);
+              }}
+            />
+          ) : (
+            <PaginationControls currentPage={page} onPageChange={setPage} totalPages={pages} />
+          )}
         </SheetFooter>
       )}
     </>
@@ -588,8 +689,8 @@ export function FleetTile({
             limit: previewLimit ?? s.limit,
           };
   const unavailable = s.kind === 'ResourceState' && kind === 'Container' && tags.length > 0;
-  const read = useDashboardRead('getDashboardFleet', { query }, { enabled: enabled && !unavailable, retry: false });
-  const data = read.isError ? undefined : read.data?.data;
+  const read = useFleetRead(query, enabled && !unavailable);
+  const data = read.data;
   const statusKind = kind === 'Platform' ? 'platform' : kind === 'Container' ? 'container' : undefined;
   const total = data?.states.reduce((n, g) => n + g.count, 0) ?? 0;
   let body: ReactNode;
@@ -636,7 +737,7 @@ export function FleetTile({
       </div>
     );
   else {
-    const counts = { All: data.total, Problems: data.problems, Updates: data.updates };
+    const counts = attentionCounts(data);
     attentionFilter = (
       <SegmentedControl
         className="dashboard-attention-filter"
@@ -647,7 +748,10 @@ export function FleetTile({
           value: v,
           label: (
             <>
-              {v} <span className="dashboard-tab-count">{counts[v]}</span>
+              {v}{' '}
+              {(v !== 'Security' || counts.Security > 0 || data.securityState === 'Checked') && (
+                <span className="dashboard-tab-count">{counts[v]}</span>
+              )}
             </>
           ),
         }))}
@@ -659,12 +763,13 @@ export function FleetTile({
           key={tab}
           className={cn(
             'dashboard-queue @container flex min-h-0 flex-1 flex-col overflow-auto',
-            counts[tab] > 0 && 'px-4 py-0.5',
+            counts[tab] > 1 && 'px-4 py-0.5',
           )}>
           {data.rows.slice(0, s.limit).map((row) => (
-            <AttentionRow key={row.kind + row.id} row={row} />
+            <AttentionRow key={row.kind + row.id} row={row} tab={tab} />
           ))}
-          {!data.rows.length && (
+          {!data.rows.length && tab === 'Security' && <SecurityEmpty data={data} />}
+          {!data.rows.length && tab !== 'Security' && (
             <div className="dashboard-attention-empty">
               <span aria-hidden="true" className="dashboard-radar">
                 <CircleCheck />
@@ -682,7 +787,7 @@ export function FleetTile({
             </div>
           )}
         </div>
-        {counts[tab] > 0 && (
+        {counts[tab] > 1 && (
           <Drill
             title={tile.title}
             query={query}
