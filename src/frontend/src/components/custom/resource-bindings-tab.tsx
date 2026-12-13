@@ -126,11 +126,10 @@ export const ResourceBindingsTab = ({
   const canCreateSecret = !disabled;
   const canManageGlobalSecrets = Boolean(secretsData?.data.capabilities.canWrite);
   const originalInputs = useMemo(() => serverEntries.map(toInputFromView), [serverEntries]);
-  const resetKey = useMemo(() => JSON.stringify(originalInputs), [originalInputs]);
 
   return (
     <ResourceBindingsTabEditor
-      key={resetKey}
+      key={scope + ':' + resourceId}
       scope={scope}
       resourceId={resourceId}
       queryArgs={args}
@@ -145,6 +144,22 @@ export const ResourceBindingsTab = ({
     />
   );
 };
+
+function bindingEditConflict(original: ResourceBindingView, entries: ResourceBindingView[]) {
+  const current = entries.find((entry) => entry.id === original.id);
+  if (!current) return 'This binding was deleted while you were editing. Copy your changes before closing.';
+  if (
+    current.name !== original.name ||
+    current.kind !== original.kind ||
+    current.value !== original.value ||
+    current.secretId !== original.secretId ||
+    current.secretDeliveryMode !== original.secretDeliveryMode ||
+    current.targetPath !== original.targetPath
+  ) {
+    return 'This binding changed while you were editing. Copy your changes and reopen the binding to review it.';
+  }
+  return null;
+}
 
 const ResourceBindingsTabEditor = ({
   scope,
@@ -183,6 +198,7 @@ const ResourceBindingsTabEditor = ({
   const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ResourceBindingView | null>(null);
+  const conflict = editingEntry ? bindingEditConflict(editingEntry, serverEntries) : null;
   const [entryInput, setEntryInput] = useState<NewResourceBinding>(newVariableInput());
   const [editingStoredSecret, setEditingStoredSecret] = useState<SecretDefinitionView | null>(null);
   const [storedSecretInput, setStoredSecretInput] = useState<ExternalSecretInput>(EXTERNAL_SECRET_INPUT);
@@ -196,6 +212,8 @@ const ResourceBindingsTabEditor = ({
         resourceId,
         data: toUpdateInput(entryId, entry),
       } as any);
+      setDialogOpen(false);
+      setEditingEntry(null);
       reconcile();
       await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
       await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
@@ -275,6 +293,7 @@ const ResourceBindingsTabEditor = ({
   });
 
   const saveDialogEntry = async () => {
+    if (conflict) return;
     const normalized = normalizeEntryInput(entryInput);
     const next =
       editingEntry == null
@@ -287,12 +306,10 @@ const ResourceBindingsTabEditor = ({
     }
 
     if (editingEntry == null) {
-      if (!(await createEntry(normalized, 'Resource binding added'))) return;
+      if (await createEntry(normalized, 'Resource binding added')) setDialogOpen(false);
     } else {
       await updateEntry(editingEntry.id, normalized, 'Resource binding updated');
     }
-    setDialogOpen(false);
-    setEditingEntry(null);
   };
 
   const saveStoredSecret = async () => {
@@ -399,6 +416,7 @@ const ResourceBindingsTabEditor = ({
         secrets={secrets}
         isPending={update.isPending || create.isPending}
         editing={editingEntry != null}
+        conflict={conflict}
         allowMountedFile={allowMountedFile}
         onOpenChange={setDialogOpen}
         onInputChange={setEntryInput}
@@ -501,6 +519,7 @@ const ResourceBindingDialog = ({
   secrets,
   isPending,
   editing,
+  conflict,
   allowMountedFile,
   onOpenChange,
   onInputChange,
@@ -512,6 +531,7 @@ const ResourceBindingDialog = ({
   secrets: SecretDefinitionView[];
   isPending: boolean;
   editing: boolean;
+  conflict: string | null;
   allowMountedFile?: boolean;
   onOpenChange: (open: boolean) => void;
   onInputChange: (input: NewResourceBinding | ((prev: NewResourceBinding) => NewResourceBinding)) => void;
@@ -523,6 +543,7 @@ const ResourceBindingDialog = ({
   const selectedSecret = isSecret ? secrets.find((secret) => secret.id === input.secretId) : undefined;
   const mountedFileTargetPathError = isMountedFile ? getMountedFileTargetPathError(input.targetPath) : null;
   const canSave =
+    !conflict &&
     input.name.trim().length > 0 &&
     (!isSecret || (Boolean(input.secretId) && (!isMountedFile || mountedFileTargetPathError == null)));
 
@@ -633,6 +654,11 @@ const ResourceBindingDialog = ({
             </div>
           )}
         </div>
+        {conflict && (
+          <p role="alert" className="text-sm text-status-warning-foreground">
+            {conflict}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
             Cancel
