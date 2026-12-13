@@ -884,7 +884,12 @@ it('clears a finding on the saved Security tab when the dashboard receives a cle
   expect(screen.queryByText('1 policy finding')).toBeNull();
 });
 
-it('keeps previous page navigation when a live snapshot removes the last result on page two', async () => {
+it.each([
+  { initial: 26, page: 2, total: 25, target: 1 },
+  { initial: 76, page: 4, total: 10, target: 1 },
+  { initial: 76, page: 4, total: 26, target: 2 },
+  { initial: 76, page: 4, total: 0, target: 0 },
+])('recovers when $initial live results shrink to $total', async ({ initial, page, total, target }) => {
   const live = new FakeRealtimeConnection();
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
   const onRead = vi.fn();
@@ -895,10 +900,10 @@ it('keeps previous page navigation when a live snapshot removes the last result 
     state: 'Running',
     reasons: [{ code: 'Policy findings', occurrences: 1, findings: ['Missing limit.'] }],
   };
-  const { user } = renderSecurity({ rows: [row], security: 26, total: 26 }, true, onRead);
-  await user.click(await screen.findByRole('button', { name: 'View all 26 resources' }));
+  const { user } = renderSecurity({ rows: [row], security: initial, total: initial }, true, onRead);
+  await user.click(await screen.findByRole('button', { name: `View all ${initial} resources` }));
   const sheet = within(await screen.findByRole('dialog', { name: 'Needs attention' }));
-  await user.click(await sheet.findByRole('link', { name: /next/i }));
+  await user.click(await sheet.findByRole('link', { name: String(page) }));
   const snapshot = (offset: number) =>
     collectionEventKey(
       JSON.stringify({
@@ -909,19 +914,29 @@ it('keeps previous page navigation when a live snapshot removes the last result 
       }),
       'DashboardSnapshot',
     );
-  await waitFor(() => expect(live.listenerCount(snapshot(25))).toBe(1));
+  const current = snapshot((page - 1) * 25);
+  await waitFor(() => expect(live.listenerCount(current)).toBe(1));
   await sheet.findByText('API');
   onRead.mockClear();
-  const remaining = { ...emptyFleet, total: 25, security: 25, securityState: 'Incomplete' };
-  act(() => live.emit(snapshot(25), remaining));
-  await sheet.findByText('25 matching resources');
-  expect(sheet.queryByText('API')).toBeNull();
-  expect(onRead).not.toHaveBeenCalled();
-  await user.click(sheet.getByRole('link', { name: /previous/i }));
-  await waitFor(() => expect(live.listenerCount(snapshot(0))).toBe(1));
-  act(() => live.emit(snapshot(0), { ...remaining, rows: [{ ...row, name: 'Worker' }] }));
-  expect(await sheet.findByText('Worker')).toBeVisible();
+  live.invoke.mockClear();
+  const remaining = { ...emptyFleet, total, security: total, securityState: 'Incomplete' };
+  act(() => live.emit(current, remaining));
+  await sheet.findByText(`${total} matching resources`);
+  expect(sheet.getByText('No resources remain on this page.')).toBeVisible();
   expect(sheet.queryByRole('link', { name: /next/i })).toBeNull();
+  expect(onRead).not.toHaveBeenCalled();
+  if (!target) {
+    expect(sheet.queryByRole('link', { name: /previous/i })).toBeNull();
+    return;
+  }
+  await user.click(sheet.getByRole('link', { name: /previous/i }));
+  const last = snapshot((target - 1) * 25);
+  await waitFor(() => expect(live.listenerCount(last)).toBe(1));
+  expect(live.invoke.mock.calls.filter(([op]) => op === 'JoinGroup')).toHaveLength(1);
+  if (target === 1) expect(onRead).not.toHaveBeenCalled();
+  act(() => live.emit(last, { ...remaining, rows: [{ ...row, name: 'Worker' }] }));
+  expect(await sheet.findByText('Worker')).toBeVisible();
+  if (target === 1) expect(sheet.queryByRole('link', { name: /next/i })).toBeNull();
 });
 
 it('replaces the display deadline and waits for the server snapshot without fetching at expiry', async () => {

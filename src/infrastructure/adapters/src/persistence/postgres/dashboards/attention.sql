@@ -20,8 +20,10 @@
         SELECT FROM policies p WHERE p.mode IS DISTINCT FROM 'Disabled'
            OR p.id NOT IN (SELECT id FROM owners WHERE kind='Platform')
     ) AS needed,
-    -- Only workloads incur check lookups. Stop after the 33rd matching owner.
-    NOT EXISTS (SELECT FROM workload_owners OFFSET 32) AS small
+    -- A workload-only filter still needs the owning Platforms when all policies
+    -- are disabled. Keep the per-owner path so it skips assessment reads.
+    EXISTS (SELECT FROM workload_owners OFFSET 32)
+        AND EXISTS (SELECT FROM policies WHERE mode IS DISTINCT FROM 'Disabled') AS bulk
 ), observations AS NOT MATERIALIZED (
     SELECT id,platformid,outcome,revision,generation,acknowledged,validuntil,
            completedat,observedat,lastattemptat,cardinality(findings)>0 AS has_findings
@@ -40,9 +42,9 @@
         SELECT w.*,c.*
         FROM eligible w
         LEFT JOIN observations c ON c.platformid=w.owner_platform AND c.id=w.owner_id
-        WHERE (SELECT needed AND NOT small FROM security_scope)
+        WHERE (SELECT needed AND bulk FROM security_scope)
         UNION ALL
-        -- A narrow scope should never build a hash table of the entire fleet.
+        -- Avoid hashing the entire fleet for narrow scopes or disabled policies.
         SELECT w.*,c.*
         FROM eligible w
         LEFT JOIN LATERAL (
@@ -50,7 +52,7 @@
             WHERE id=w.owner_id AND platformid=w.owner_platform AND w.mode IS DISTINCT FROM 'Disabled'
             LIMIT 1
         ) c ON true
-        WHERE (SELECT needed AND small FROM security_scope)
+        WHERE (SELECT needed AND NOT bulk FROM security_scope)
     ) w
 ), security_platforms AS (
     SELECT p.id,p.mode='Disabled' AS disabled

@@ -41,6 +41,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { PaginationPrevious } from '@/components/ui/pagination';
 import { PaginationControls, targetPath } from '@/components/custom/common';
 import { FindingList } from '@/components/custom/finding-list';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -377,7 +378,7 @@ function Results({ query, title }: { query: Filter; title: string }) {
   const result = read.isError ? undefined : read.data?.data;
   const alerts = query.read === 'OpenAlerts';
   const total = result && attentionCounts(result)[query.tab ?? DashboardAttentionTab.All];
-  const pages = total === undefined ? 0 : Math.max(page, Math.ceil(total / pageSize));
+  const pages = total === undefined ? 0 : Math.ceil(total / pageSize);
   const Icon = alerts ? Bell : query.tab === 'Security' ? Shield : TriangleAlert;
   return (
     <>
@@ -427,9 +428,21 @@ function Results({ query, title }: { query: Filter; title: string }) {
           result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} tab={query.tab} />)
         )}
       </div>
-      {pages > 1 && (
+      {pages > 0 && (page > pages || pages > 1) && (
         <SheetFooter className="shrink-0 border-t py-2">
-          <PaginationControls currentPage={page} onPageChange={setPage} totalPages={pages} />
+          {page > pages ? (
+            <PaginationPrevious
+              size="sm"
+              aria-label={`Go to previous results on page ${pages}`}
+              href="#"
+              onClick={(event) => {
+                event.preventDefault();
+                setPage(pages);
+              }}
+            />
+          ) : (
+            <PaginationControls currentPage={page} onPageChange={setPage} totalPages={pages} />
+          )}
         </SheetFooter>
       )}
     </>

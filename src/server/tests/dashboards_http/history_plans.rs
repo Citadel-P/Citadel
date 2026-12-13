@@ -220,15 +220,43 @@ pub(super) async fn compare(admin: &ActorPrincipal, viewer: &ActorPrincipal, tag
         );
     }
     let from_platform = execute(&mut tx, sql, *read, admin, &[&platform_tag]).await;
-    let plan = execute(&mut tx, &explain, *read, admin, &[&workload_tag]).await;
-    assert_eq!(check_rows(&plan[0]["Plan"]), 0);
-    let from_workload = execute(&mut tx, sql, *read, admin, &[&workload_tag]).await;
-    assert_eq!(from_workload["securityState"], "Disabled");
-    assert_eq!(from_workload["canConfigureSecurity"], true);
     assert!(from_platform["securityPlatformId"].is_string());
-    assert_eq!(
-        from_workload["securityPlatformId"],
-        from_platform["securityPlatformId"]
+    // The workload-only tag starts with one Deployment and two Stacks.
+    // Cross the bulk join threshold without tagging their Platform.
+    for (first, last, owners) in [(12, 40, 32), (41, 41, 33)] {
+        let added = sqlx::query("INSERT INTO resourcetags(resourcetype,resourceid,tagid,createdbyactorid)
+            SELECT 'Deployment',d.id,t.id,d.createdbyactorid FROM deployments d CROSS JOIN tags t
+            WHERE t.name=$1 AND d.name IN (SELECT 'app-'||n FROM generate_series($2::int,$3::int) n)")
+            .bind(&workload_tag).bind(first).bind(last)
+            .execute(&mut *tx).await.unwrap();
+        assert_eq!(added.rows_affected(), (last - first + 1) as u64);
+        let plan = execute(&mut tx, &explain, *read, admin, &[&workload_tag]).await;
+        assert_eq!(check_rows(&plan[0]["Plan"]), 0, "{owners} tagged workloads");
+        let result = execute(&mut tx, sql, *read, admin, &[&workload_tag]).await;
+        assert_eq!(result["securityState"], "Disabled");
+        assert_eq!(result["canConfigureSecurity"], true);
+        assert_eq!(
+            result["securityPlatformId"],
+            from_platform["securityPlatformId"]
+        );
+    }
+
+    // The same 33 owners must still surface findings when checks are enabled.
+    sqlx::raw_sql(r#"UPDATE platforms SET status='Online',workloadpolicy='{"mode":"Evaluate"}';
+        UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,
+            acknowledged=c.generation,completedat=now(),observedat=now(),validuntil=now()+interval '30 min',
+            findings=ARRAY['Missing limit']
+        FROM platforms p WHERE c.platformid=p.id AND c.id=(SELECT id FROM deployments WHERE name='zz-last')"#)
+        .execute(&mut *tx).await.unwrap();
+    let enabled = execute(&mut tx, sql, *read, admin, &[&workload_tag]).await;
+    assert_eq!(enabled["security"], 1);
+    assert!(
+        enabled["rows"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason["code"] == "Policy findings"
+                && reason["findings"] == json!(["Missing limit"]))
     );
     tx.rollback().await.unwrap();
 }
