@@ -3649,6 +3649,7 @@ export interface DeploymentStreamItem {
 export interface DeploymentView {
   autoUpdateState?: AutoUpdateState | null;
   backupCoverage?: ResourceBackupSummaryView | null;
+  bindingStatus?: string | null;
   capabilities?: DeploymentCapabilities | null;
   /** @format uuid */
   containerId?: string | null;
@@ -5267,6 +5268,7 @@ export interface ManagedSwarmServiceView {
   appliedImageDigest: string | null;
   autoUpdateState: AutoUpdateState;
   backupCoverage?: ResourceBackupSummaryView | null;
+  bindingStatus?: string | null;
   capabilities: SwarmServiceCapabilities | null;
   controlState: ResourceControlState;
   copyEligibility?: ResourceCopyEligibility | null;
@@ -8722,6 +8724,7 @@ export type StackUpdateState =
 
 export interface StackView {
   backupCoverage?: ResourceBackupSummaryView | null;
+  bindingStatus?: string | null;
   capabilities: StackCapabilities | null;
   catalogGit?: StackCatalogGit | null;
   controlState: ResourceControlState;

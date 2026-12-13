@@ -383,7 +383,9 @@ async fn create_resource_binding(
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
+    if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Binding", id, "resourceBindingChanged");
+    }
     Ok(no_store(
         Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
             .into_response(),
@@ -426,7 +428,9 @@ async fn update_resource_binding(
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
+    if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Binding", id, "resourceBindingChanged");
+    }
     Ok(no_store(
         Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
             .into_response(),
@@ -476,7 +480,9 @@ async fn delete_resource_binding(
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
+    if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Binding", resource_id, "resourceBindingChanged");
+    }
     Ok(no_store(
         Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
             .into_response(),

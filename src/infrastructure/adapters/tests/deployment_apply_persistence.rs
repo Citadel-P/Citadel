@@ -503,6 +503,7 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
             deployment_id,
             &[variable_name.clone(), secret_name.clone()],
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -533,6 +534,7 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
             deployment_id,
             std::slice::from_ref(&variable_name),
             std::slice::from_ref(&link),
+            None,
         )
         .await
         .unwrap();
@@ -542,7 +544,7 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
     link.scope = "Global".into();
     assert!(
         resolver
-            .resolve(deployment_id, &[], std::slice::from_ref(&link))
+            .resolve(deployment_id, &[], std::slice::from_ref(&link), None)
             .await
             .is_err()
     );
@@ -553,12 +555,17 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
         .unwrap();
     assert!(
         resolver
-            .resolve(deployment_id, &[], std::slice::from_ref(&link))
+            .resolve(deployment_id, &[], std::slice::from_ref(&link), None)
             .await
             .is_ok()
     );
     link.binding_id = Uuid::now_v7();
-    assert!(resolver.resolve(deployment_id, &[], &[link]).await.is_err());
+    assert!(
+        resolver
+            .resolve(deployment_id, &[], &[link], None)
+            .await
+            .is_err()
+    );
 
     sqlx::query("DELETE FROM resourcebindings WHERE id=ANY($1::uuid[])")
         .bind([global_binding_id, resource_binding_id, secret_binding_id])
@@ -570,6 +577,138 @@ async fn binding_resolution_uses_resource_precedence_and_keeps_secrets_masked() 
         .execute(&pool)
         .await
         .unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn applied_bindings_track_effective_sources_and_survive_failed_redeploys() {
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let platform = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',1,0,1048576,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
+        .bind(platform).bind(format!("binding-{platform}")).execute(&pool).await.unwrap();
+    let mut input = external_input(platform, "rotation");
+    let key = format!("HOST_{}", platform.simple());
+    input.spec.environment_variables = Some(vec![
+        format!("URL=https://${{{key}}}"),
+        "DB=${TOKEN}".into(),
+    ]);
+    let id = store.create(actor, true, &input).await.unwrap().id;
+    let secret = Uuid::now_v7();
+    let protector = Arc::new(AesGcmSecretProtector::new(&[37; 32]).unwrap());
+    let resolver = PostgresDeploymentBindingResolver::new(pool.clone(), protector.clone()).unwrap();
+    sqlx::query(
+        "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
+    )
+    .bind(secret)
+    .bind(format!("token-{id}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Deployment',$2)",
+    )
+    .bind(secret)
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue) VALUES($1,$2)")
+        .bind(secret)
+        .bind(protector.protect(b"original-token").unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourcebindings(id,name,scope,resourceid,kind,secretid,secretdeliverymode) VALUES($1,'TOKEN','Deployment',$2,'Secret',$3,'EnvironmentVariable')")
+        .bind(Uuid::now_v7()).bind(id).bind(secret).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO resourcebindings(id,name,scope,resourceid,kind,value) VALUES($1,$2,'Global',NULL,'Variable','global'),($3,$2,'Deployment',$4,'Variable','scoped'),($5,'UNUSED','Deployment',$4,'Variable','unused')")
+        .bind(Uuid::now_v7()).bind(&key).bind(Uuid::now_v7()).bind(id).bind(Uuid::now_v7()).execute(&pool).await.unwrap();
+    let names = [key.clone(), "TOKEN".to_owned()];
+    let runtime = RuntimeDeploymentResult {
+        docker_container_id: format!("runtime-{id}"),
+        docker_image_id: "sha256:test".into(),
+        state: RuntimeContainerState::Running,
+        start_error: None,
+    };
+    let apply = async || {
+        let claim = store.claim_apply(actor, true, id).await.unwrap();
+        resolver
+            .resolve(id, &names, &[], Some(claim.row_version))
+            .await
+            .unwrap();
+        claim
+    };
+    let check = async |expected: Option<&str>| {
+        let saved = store.get_authorized(actor, true, id).await.unwrap();
+        assert_eq!(saved.binding_status.as_deref(), expected);
+        assert_eq!(saved.has_pending_desired_changes, expected.is_some());
+    };
+    let claim = apply().await;
+    store
+        .complete_apply(actor, &claim, &runtime, None, &[])
+        .await
+        .unwrap();
+    check(None).await;
+    let baseline: String =
+        sqlx::query_scalar("SELECT lastappliedbindings::text FROM deployments WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!baseline.contains("original-token") && !baseline.contains("scoped"));
+    sqlx::query("UPDATE resourcebindings SET value='ignored' WHERE (scope='Global' AND name=$1) OR (resourceid=$2 AND name='UNUSED')")
+        .bind(&key).bind(id).execute(&pool).await.unwrap();
+    check(None).await;
+    sqlx::query("UPDATE resourcebindings SET value='next' WHERE resourceid=$1 AND name=$2")
+        .bind(id)
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    check(Some("Changed")).await;
+    let claim = apply().await;
+    store
+        .fail_apply(actor, &claim, "rejected", None, &[])
+        .await
+        .unwrap();
+    check(Some("Changed")).await;
+    let claim = apply().await;
+    sqlx::query(
+        "UPDATE internalsecretvalues SET encryptedvalue=$2,updatedat=now() WHERE secretid=$1",
+    )
+    .bind(secret)
+    .bind(protector.protect(b"rotated-token").unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    store
+        .complete_apply(actor, &claim, &runtime, None, &[])
+        .await
+        .unwrap();
+    check(Some("Changed")).await;
+    let claim = apply().await;
+    store
+        .complete_apply(actor, &claim, &runtime, None, &[])
+        .await
+        .unwrap();
+    check(None).await;
+    sqlx::query("DELETE FROM resourcebindings WHERE resourceid=$1 AND name=$2")
+        .bind(id)
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    check(Some("Changed")).await;
+    sqlx::query("DELETE FROM secretusegrants WHERE secretid=$1")
+        .bind(secret)
+        .execute(&pool)
+        .await
+        .unwrap();
+    check(Some("Missing")).await;
     pool.close().await;
 }
 

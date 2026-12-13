@@ -1,3 +1,4 @@
+import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
 import { WorkloadHealthCard } from '@/features/workload-health/card';
@@ -184,6 +185,8 @@ const SwarmServiceFailureAlert = ({ resource }: { resource: ManagedSwarmServiceV
 
 const SwarmServicePendingChangesAlert = ({ resource }: { resource: ManagedSwarmServiceView }) => {
   if (!resource.hasPendingDesiredChanges || resource.controlState === ResourceControlState.Processing) return null;
+
+  if (resource.bindingStatus) return <WorkloadBindingNotice resource={resource} action="Apply" />;
 
   const desiredReplicas = Number(resource.spec.replicas ?? 0);
   const isStoppedBelowDesired =

@@ -1,3 +1,4 @@
+import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
 import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/workload-health/card';
@@ -203,7 +204,14 @@ export const StackFormComponents: RequiredFormComponents = {
 };
 
 const StackConfigTab = ({ stack, metadataChanged }: { stack: StackView; metadataChanged?: boolean }) => {
-  return <StackForm mode="edit" metadataChanged={metadataChanged} disabled={!hasCapability(stack, 'canWrite')} />;
+  return (
+    <StackForm
+      mode="edit"
+      bindingNotice={!!stack.bindingStatus}
+      metadataChanged={metadataChanged}
+      disabled={!hasCapability(stack, 'canWrite')}
+    />
+  );
 };
 
 const DuplicateStackConfigButton = ({ stack }: { stack: StackView }) => {
@@ -223,6 +231,7 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
   return (
     <>
       <StackLatestActivity latestActivity={latestActivity} stack={stack} />
+      <WorkloadBindingNotice resource={stack} />
       <StackUpdateNotice stack={stack} />
       <StackDriftPanel stack={stack} />
     </>

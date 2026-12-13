@@ -54,17 +54,9 @@ pub(crate) async fn winning_rows<'e>(
     read_values: bool,
 ) -> Result<Vec<PgRow>, sqlx::Error> {
     sqlx::query(
-        r#"SELECT DISTINCT ON (lower(b.name)) b.id,b.name,b.kind,b.scope,
-              CASE WHEN $4 THEN b.value END AS value,b.secretid,b.secretdeliverymode,b.targetpath,
-              b.secretid IS NULL OR EXISTS (
-                  SELECT 1 FROM secretusegrants g WHERE g.secretid=b.secretid
-                    AND ((g.scope='Global' AND g.resourceid='00000000-0000-0000-0000-000000000000')
-                         OR (g.scope=$1 AND g.resourceid=$2))
-              ) AS allowed
-           FROM resourcebindings b
-           WHERE ((b.scope='Global' AND b.resourceid IS NULL) OR (b.scope=$1 AND b.resourceid=$2))
-             AND ($3::text[] IS NULL OR lower(b.name)=ANY($3))
-           ORDER BY lower(b.name), (b.scope='Global'), b.createdat DESC, b.id DESC"#,
+        r#"SELECT id,name,kind,scope,CASE WHEN $4 THEN value END AS value,
+                  secretid,secretdeliverymode,targetpath,allowed,revision
+           FROM workload_binding_sources($1,$2,$3)"#,
     )
     .bind(scope)
     .bind(id)
@@ -120,6 +112,62 @@ pub(crate) async fn effective<'e>(
         }
     }
     Ok(Some(rows))
+}
+
+pub(crate) async fn stage_sources(
+    pool: &sqlx::PgPool,
+    scope: &str,
+    id: Uuid,
+    version: i64,
+    names: &[String],
+    links: &[FileBinding],
+    rows: &[PgRow],
+) -> Result<(), sqlx::Error> {
+    if names.is_empty() && links.is_empty() {
+        return Ok(());
+    }
+    // Keep absent Compose references so adding a binding can replace a default.
+    let mut sources = names
+        .iter()
+        .map(|name| (name.to_ascii_lowercase(), serde_json::json!({})))
+        .collect::<serde_json::Map<_, _>>();
+    for row in rows {
+        let name = row.try_get::<&str, _>("name")?.to_ascii_lowercase();
+        let revision: serde_json::Value = row.try_get("revision")?;
+        let linked = links
+            .iter()
+            .any(|link| link.name.eq_ignore_ascii_case(&name));
+        sources.insert(
+            name,
+            serde_json::json!({"source": revision, "linked": linked}),
+        );
+    }
+    let sql = match scope {
+        "Deployment" => {
+            "UPDATE deployments SET applyingbindings=$3 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing'"
+        }
+        "Stack" => {
+            "UPDATE stacks SET applyingbindings=$3 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing'"
+        }
+        "SwarmService" => {
+            "UPDATE swarmservices SET applyingbindings=$3 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing'"
+        }
+        _ => {
+            return Err(sqlx::Error::Protocol(
+                "Unknown workload binding scope".into(),
+            ));
+        }
+    };
+    let result = sqlx::query(sql)
+        .bind(id)
+        .bind(version)
+        .bind(serde_json::Value::Object(sources))
+        .execute(pool)
+        .await?;
+    if result.rows_affected() != 1 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(())
 }
 
 pub(crate) async fn validate(

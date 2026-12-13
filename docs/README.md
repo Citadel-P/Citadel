@@ -147,7 +147,7 @@ node docs/scripts/capture-guide-screenshots.mjs
 node docs/scripts/capture-guide-screenshots.mjs readme
 node docs/scripts/capture-guide-screenshots.mjs restore access failure
 node docs/scripts/capture-guide-screenshots.mjs network health volume
-node docs/scripts/capture-guide-screenshots.mjs files security deployment
+node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security deployment
 node docs/scripts/capture-guide-screenshots.mjs git backup restore
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
 ```
@@ -157,7 +157,9 @@ a fresh browser context, fixed clock, Blue accent and intercepted API/realtime
 fixtures; no backend or login is needed. Writes and unknown API requests are
 blocked. Refresh the public capability fixture when permissions change.
 
-The last three commands capture both themes. The `adoption` group intercepts
+The last three commands capture both themes. The `stack-tutorial` group reads
+the four file examples from the advanced Stack guide and renders the sample
+HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
 Stack files, network map, security and containers. The gallery also uses the

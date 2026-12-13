@@ -101,6 +101,15 @@ impl Group {
         if let Some(dashboard) = &self.dashboard {
             return dashboard.affected_by(event);
         }
+        if event.resource_type == "Binding" {
+            return matches!(
+                event.event_kind,
+                "resourceBindingChanged" | "secretDefinitionChanged"
+            ) && matches!(
+                self.topic(),
+                Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_)
+            ) && event.affects_resource(self.id());
+        }
         if event.resource_type == "Tag" {
             let kind = match self.topic() {
                 Topic::Platforms => "Platform",
@@ -905,6 +914,36 @@ fn docker_tombstone(row: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn binding_changes_refresh_workload_details_in_scope() {
+        let id = Uuid::now_v7();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type: "Binding",
+            resource_id: id,
+            event_kind: "resourceBindingChanged",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        for kind in ["deployment", "stack", "swarm-service"] {
+            let group = Group::parse(&format!("{kind}:{id}")).unwrap();
+            event.resource_id = id;
+            assert!(group.affected_by(&event));
+            event.resource_id = Uuid::now_v7();
+            assert!(!group.affected_by(&event));
+            event.resource_id = Uuid::nil();
+            assert!(group.affected_by(&event));
+        }
+        event.event_kind = "secretDefinitionChanged";
+        assert!(
+            Group::parse(&format!("stack:{id}"))
+                .unwrap()
+                .affected_by(&event)
+        );
+    }
+
     #[test]
     fn container_search_follows_owner_changes_on_the_affected_platform() {
         let platform = Uuid::now_v7();

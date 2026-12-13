@@ -8,6 +8,7 @@ macro_rules! stack_projection {
     r#"
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
+       workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
        (s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
        r.spec->>'ProjectName' desired_project,
        CASE WHEN s.lastappliedspec IS NOT NULL THEN COALESCE(s.lastappliedspec->>'ProjectName', (

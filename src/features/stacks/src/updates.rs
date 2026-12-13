@@ -536,6 +536,7 @@ mod tests {
             last_applied_git_commit: None,
             files_pending: false,
             has_pending_desired_changes: false,
+            binding_status: None,
             catalog_git: None,
             probe_health: Default::default(),
             id,

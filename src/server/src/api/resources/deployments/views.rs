@@ -33,6 +33,8 @@ pub struct DeploymentCapabilities {
 pub struct DeploymentView {
     pub row_version: i64,
     pub has_pending_desired_changes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding_status: Option<String>,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -172,6 +174,7 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
         Ok(Self {
             row_version: value.row_version,
             has_pending_desired_changes: value.has_pending_desired_changes,
+            binding_status: value.binding_status,
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,
@@ -345,6 +348,7 @@ mod tests {
         let view = DeploymentView {
             row_version: 1,
             has_pending_desired_changes: false,
+            binding_status: None,
             probe_health: Default::default(),
             copy_eligibility: None,
             backup_coverage: None,

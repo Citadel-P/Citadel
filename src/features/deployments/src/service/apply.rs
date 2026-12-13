@@ -236,7 +236,7 @@ impl ApplyOperation {
         let resolved = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
-            resolved = self.bindings.resolve(self.claim.id, &referenced,&links) => match resolved {
+            resolved = self.bindings.resolve(self.claim.id, &referenced,&links, Some(self.claim.row_version)) => match resolved {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     self.report_configuration_failure(&error.to_string()).await;

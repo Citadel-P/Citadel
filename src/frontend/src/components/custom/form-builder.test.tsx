@@ -218,17 +218,20 @@ function FormHarness({
   onSave,
   draftKey,
   formSchema = schema,
+  showValidationLink,
   confirmSave,
 }: {
   onSave: (payload: TestConfiguration) => Promise<void>;
   draftKey?: string;
   formSchema?: FormSchema<TestConfiguration>;
+  showValidationLink?: boolean;
   confirmSave?: (payload: TestConfiguration) => Promise<boolean>;
 }) {
   const [update, setUpdate] = useState<Partial<TestConfiguration>>({});
 
   return (
     <FormShell
+      showValidationLink={showValidationLink}
       title="Configuration"
       schema={formSchema}
       original={original}
@@ -278,6 +281,20 @@ describe('FormShell', () => {
 
     expect(screen.getByText('Required')).toBeVisible();
     expect(enabledSaveButton()).toBeUndefined();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('returns to the first invalid field without submitting when requested', async () => {
+    const onSave = vi.fn();
+    const { user } = renderCitadel(<FormHarness onSave={onSave} showValidationLink />);
+    const input = screen.getByRole('textbox', { name: 'Name input' });
+    await user.clear(input);
+    const field = input.closest<HTMLElement>('[data-field-error]')!;
+    field.scrollIntoView = vi.fn();
+    expect(enabledSaveButton()).toBeUndefined();
+    await user.click(screen.getAllByRole('button', { name: 'Review errors' })[0]);
+    expect(field.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    expect(input).toHaveFocus();
     expect(onSave).not.toHaveBeenCalled();
   });
 

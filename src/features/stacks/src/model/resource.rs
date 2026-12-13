@@ -29,6 +29,7 @@ pub struct Stack {
     pub last_applied_git_commit: Option<String>,
     pub files_pending: bool,
     pub has_pending_desired_changes: bool,
+    pub binding_status: Option<String>,
     pub catalog_git: Option<StackCatalogGit>,
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     pub id: Uuid,

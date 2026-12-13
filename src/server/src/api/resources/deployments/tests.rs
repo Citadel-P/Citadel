@@ -19,6 +19,7 @@ fn details() -> AuthorizedResource<citadel_deployments::Deployment> {
             control_state: citadel_primitives::ResourceControlState::Idle,
             files_pending: false,
             has_pending_desired_changes: false,
+            binding_status: None,
             row_version: 1,
             auto_update_state: None,
             spec: serde_json::from_value::<DeploymentSpec>(json!({

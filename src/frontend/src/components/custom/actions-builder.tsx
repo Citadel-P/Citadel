@@ -3,6 +3,7 @@ import { actionTargetName, runFollowUp } from '@/lib/action-feedback';
 import { useActionMutation } from '@/lib/hooks';
 import { LucideIcon } from 'lucide-react';
 import { ReactNode } from 'react';
+import { useSaveNotice } from '@/lib/context/save-notice';
 import { useQueryClient } from '@tanstack/react-query';
 import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
 import { ActionButton, ActionWithDialog, GroupActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -198,6 +199,7 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   const Info: ButtonActionComponent<R> = ({ resource }) => {
     const { run, isPending, canExecute, disabledReason } = useExecutor(resource);
     const pendingHint = act.pendingHint?.(resource);
+    useSaveNotice(title, act.confirm && canExecute && !isPending ? act.pendingHint : undefined, !!pendingHint);
     const emphasized =
       !!pendingHint || (typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized);
     const variant = act.variant || (act.destructive ? 'destructive' : emphasized && canExecute ? 'default' : 'outline');

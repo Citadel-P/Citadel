@@ -15,11 +15,14 @@ pub(super) fn map_stack(
         project != desired.unwrap_or_else(|| normalize_project_name(&name, id))
     });
     let files_pending: bool = row.try_get("files_pending").map_err(storage)?;
+    let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
             files_pending,
-            has_pending_desired_changes: files_pending
+            binding_status: binding_status.clone(),
+            has_pending_desired_changes: binding_status.is_some()
+                || files_pending
                 || project_changed
                 || row.try_get("spec_pending").map_err(storage)?,
             catalog_git: row

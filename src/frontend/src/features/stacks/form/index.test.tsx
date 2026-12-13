@@ -582,3 +582,17 @@ describe('Stack tabs', () => {
     expect(screen.queryByText('Awaiting first Swarm Apply')).not.toBeInTheDocument();
   });
 });
+
+it('shows the binding notice for a deployed Stack until the full Apply completes', () => {
+  const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+  const resource = {
+    ...stack(PlatformType.Docker),
+    status: StackReleaseStatus.Healthy,
+    hasPendingDesiredChanges: true,
+    bindingStatus: 'Changed',
+  };
+  const { rerender } = renderCitadel(<SubHeader resource={resource} />);
+  expect(screen.getByText('Redeployment required')).toBeVisible();
+  rerender(<SubHeader resource={{ ...resource, bindingStatus: undefined, hasPendingDesiredChanges: false }} />);
+  expect(screen.queryByText('Redeployment required')).not.toBeInTheDocument();
+});

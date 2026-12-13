@@ -7,6 +7,7 @@ pub(super) const AUTHORIZED_CTES: &str =
 pub(super) const PROJECTION: &str = concat!(
     r#"
 SELECT s.*,
+       workload_binding_status('SwarmService',s.id,s.lastappliedbindings) AS binding_status,
        COALESCE(("#,
     include_str!("../swarm_health_members.sql"),
     include_str!("../swarm_health_tasks.sql"),

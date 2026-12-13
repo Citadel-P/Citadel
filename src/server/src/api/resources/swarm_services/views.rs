@@ -98,6 +98,8 @@ pub struct ManagedSwarmServiceView {
     #[schema(required = true)]
     pub applied_image_digest: Option<String>,
     pub has_pending_desired_changes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding_status: Option<String>,
     pub has_runtime_drift: bool,
     pub row_version: i64,
     pub created_at: DateTime<Utc>,
@@ -148,6 +150,7 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
             auto_update_state: value.auto_update_state,
             applied_image_digest: value.applied_image_digest,
             has_pending_desired_changes: value.has_pending_desired_changes,
+            binding_status: value.binding_status,
             has_runtime_drift: value.has_runtime_drift,
             row_version: value.row_version,
             created_at: value.audit.created_at,

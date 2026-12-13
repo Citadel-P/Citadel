@@ -698,10 +698,12 @@ const GitDiscoveredPathsField = ({
 export const StackForm = ({
   mode,
   metadataChanged,
+  bindingNotice,
   disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
+  bindingNotice?: boolean;
   disabled?: boolean;
 }) => {
   const id = useParams().id;
@@ -2337,7 +2339,7 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
-      {original.filesPending && (
+      {original.filesPending && !bindingNotice && (
         <AlertMessage type="info" title="File changes pending">
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
@@ -2365,6 +2367,7 @@ export const StackForm = ({
         </AlertMessage>
       )}
       <FormShell
+        showValidationLink={mode === 'edit'}
         pendingChanges={!!update.files}
         mode={mode}
         schema={schema}

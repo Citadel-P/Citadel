@@ -542,3 +542,10 @@ const managedService = (overrides: Partial<ManagedSwarmServiceView> = {}) =>
     },
     ...overrides,
   }) as unknown as ManagedSwarmServiceView;
+
+it('directs a service with changed bindings to Apply without a duplicate pending banner', () => {
+  const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
+  renderCitadel(<SubHeader resource={managedService({ bindingStatus: 'Changed', hasPendingDesiredChanges: true })} />);
+  expect(screen.getByText(/Apply to use the new values/)).toBeVisible();
+  expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
+});

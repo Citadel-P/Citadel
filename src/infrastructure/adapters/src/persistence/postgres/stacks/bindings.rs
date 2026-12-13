@@ -38,6 +38,7 @@ impl StackBindingResolverPort for PostgresStackBindingResolver {
         stack_id: Uuid,
         referenced_names: &'a [String],
         links: &'a [citadel_primitives::file_binding::FileBinding],
+        apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedStackBindings, StackError>> {
         Box::pin(async move {
             let effective = super::super::bindings::files::effective(
@@ -51,6 +52,19 @@ impl StackBindingResolverPort for PostgresStackBindingResolver {
             .await
             .map_err(storage)?
             .ok_or_else(|| StackError::Validation(super::super::bindings::files::REVIEW.into()))?;
+            if let Some(version) = apply_version {
+                super::super::bindings::files::stage_sources(
+                    &self.pool,
+                    "Stack",
+                    stack_id,
+                    version,
+                    referenced_names,
+                    links,
+                    &effective,
+                )
+                .await
+                .map_err(storage)?;
+            }
             let mut entries = Vec::with_capacity(effective.len());
             for row in effective {
                 let name: String = row.try_get("name").map_err(storage)?;

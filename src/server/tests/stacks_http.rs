@@ -399,6 +399,7 @@ impl StackBindingResolverPort for FixtureBindings {
         _stack_id: Uuid,
         names: &'a [String],
         _: &'a [citadel_primitives::file_binding::FileBinding],
+        _: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedStackBindings, StackError>> {
         Box::pin(async move {
             Ok(ResolvedStackBindings {

@@ -667,6 +667,10 @@ try {
     const { captureWorkloadFiles } = await import("./workload-file-screenshots.mjs");
     await captureWorkloadFiles({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
   }
+  if (process.argv.length === 2 || process.argv.includes("stack-tutorial")) {
+    const { captureStackTutorial } = await import("./workload-file-screenshots.mjs");
+    await captureStackTutorial({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
+  }
   const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard"];
   for (const name of workflows) {
     if (process.argv.length > 2 && !process.argv.includes(name)) continue;

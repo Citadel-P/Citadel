@@ -45,6 +45,7 @@ pub(super) fn map_service(
         Ok(Some(value)) => value,
         _ => dotnet_min_datetime(),
     };
+    let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_swarm_services::SwarmService {
             probe_health: citadel_swarm_services::health::assess(
@@ -129,7 +130,9 @@ pub(super) fn map_service(
                 last_error: row.try_get("autoupdatestate_lasterror").map_err(storage)?,
             },
             applied_image_digest: row.try_get("appliedimagedigest").map_err(storage)?,
-            has_pending_desired_changes: applied.as_deref() != Some(desired.as_str()),
+            binding_status: binding_status.clone(),
+            has_pending_desired_changes: binding_status.is_some()
+                || applied.as_deref() != Some(desired.as_str()),
             has_runtime_drift: matches!((&applied_runtime,&live),(Some(a),Some(b)) if a!=b),
             row_version: row.try_get("rowversion").map_err(storage)?,
             audit: citadel_primitives::AuditMetadata {

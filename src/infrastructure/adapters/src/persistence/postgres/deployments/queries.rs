@@ -143,6 +143,7 @@ pub(super) const AUTHORIZED_CTES: &str =
 pub(super) const PROJECTION: &str = r#"
 SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
        d.status, d.controlstate, d.rowversion, d.spec,
+       workload_binding_status('Deployment',d.id,d.lastappliedbindings) AS binding_status,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
        (d.lastappliedspec IS NOT NULL AND
          (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>

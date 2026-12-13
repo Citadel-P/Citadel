@@ -1400,6 +1400,7 @@ export const SwarmServiceForm = ({
         </AlertMessage>
       )}
       <FormShell
+        showValidationLink={mode === 'edit'}
         schema={schema}
         original={original}
         update={update}
