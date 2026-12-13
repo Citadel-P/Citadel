@@ -52,7 +52,7 @@ as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
-For a deployed Service, **Apply** pulses while the saved configuration differs from the last applied configuration. An available image update also highlights **Apply**.
+When you save changes to a deployed Service, the save notification reminds you to select **Apply**. The header button pulses while the saved configuration differs from the last applied configuration. An available image update also highlights **Apply**.
 
 Under **Environment**, enter one assignment per line. Use a literal like
 `LOG_LEVEL=info` for non-sensitive values. **Variable references** lists the

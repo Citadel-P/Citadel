@@ -38,6 +38,7 @@ impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
         deployment_id: Uuid,
         referenced_names: &'a [String],
         links: &'a [citadel_primitives::file_binding::FileBinding],
+        apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
         Box::pin(async move {
             let effective = super::super::bindings::files::effective(
@@ -53,6 +54,19 @@ impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
             .ok_or_else(|| {
                 DeploymentError::Validation(super::super::bindings::files::REVIEW.into())
             })?;
+            if let Some(version) = apply_version {
+                super::super::bindings::files::stage_sources(
+                    &self.pool,
+                    "Deployment",
+                    deployment_id,
+                    version,
+                    referenced_names,
+                    links,
+                    &effective,
+                )
+                .await
+                .map_err(storage)?;
+            }
             let mut entries = Vec::with_capacity(effective.len());
             for row in effective {
                 let name: String = row.try_get("name").map_err(storage)?;

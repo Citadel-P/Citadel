@@ -1,9 +1,26 @@
+import { readFile } from "node:fs/promises";
+
 export function registerFiles(routes, stackId, files) {
   routes[`/stacks/${stackId}/files`] = url => {
     const revision = url.searchParams.get("revision");
     if (revision) return files.filter(file => file.revision === revision);
     return files.map(({ path, kind, revision, project }) => ({ path, kind, revision, project }));
   };
+}
+
+function project({ routes, stack, platform }, stackId, composeFile, files) {
+  const path = `/stacks/${stackId}`;
+  routes[path] = routes[path + "/_cfg"] = {
+    ...stack, id: stackId, stackSource: "WebEditor", status: "Healthy", controlState: "Idle",
+    platformId: platform.id, platformName: platform.name, platformType: platform.type,
+    capabilities: { ...stack.capabilities, canViewResourceBindings: true, canWriteFiles: true, canRevealPrivateEnvFiles: true },
+    spec: { $type: "WebEditor", composeFile, fileSetId: stackId, updateBehavior: "Notify", buildImageBindings: [] },
+  };
+  routes[path + "/drift"] = routes[`/stacks/${stack.id}/drift`];
+  routes[`/platforms/${platform.id}/security/workloads/Stack/${stackId}`] =
+    routes[`/platforms/${stack.platformId}/security/workloads/Stack/${stack.id}`];
+  registerFiles(routes, stackId, files);
+  return routes[path];
 }
 
 // The examples in the Web Editor and Variables and secrets guides.
@@ -26,20 +43,7 @@ export async function captureWorkloadFiles({ page, expect, captureThemes, routes
     secrets: [{ id: secretId, name: "prod-db-password" }], capabilities: { canWrite: true },
   };
 
-  function project(stackId, composeFile, files) {
-    const path = `/stacks/${stackId}`;
-    routes[path] = routes[path + "/_cfg"] = {
-      ...stack, id: stackId, stackSource: "WebEditor", status: "Healthy", controlState: "Idle",
-      platformId: platform.id, platformName: platform.name, platformType: platform.type,
-      capabilities: { ...stack.capabilities, canViewResourceBindings: true, canWriteFiles: true, canRevealPrivateEnvFiles: true },
-      spec: { $type: "WebEditor", composeFile, fileSetId: stackId, updateBehavior: "Notify", buildImageBindings: [] },
-    };
-    routes[path + "/drift"] = routes[`/stacks/${stack.id}/drift`];
-    routes[`/platforms/${platform.id}/security/workloads/Stack/${stackId}`] =
-      routes[`/platforms/${stack.platformId}/security/workloads/Stack/${stack.id}`];
-    registerFiles(routes, stackId, files);
-  }
-  project(webId, [
+  project({ routes, stack, platform }, webId, [
     'services:',
     '  web:',
     '    image: caddy:${TAG}',
@@ -53,7 +57,7 @@ export async function captureWorkloadFiles({ page, expect, captureThemes, routes
     { path: "env/web.env", kind: "Environment", revision: id(102), project: false, content: "APP_MODE=development" },
     { path: "Caddyfile", kind: "Config", revision: id(103), project: false, content: ":80 {\n  file_server\n}" },
   ]);
-  project(apiId, [
+  project({ routes, stack, platform }, apiId, [
     'services:',
     '  api:',
     '    image: example/api:1.0',
@@ -92,5 +96,109 @@ export async function captureWorkloadFiles({ page, expect, captureThemes, routes
     await expect(panel.getByText("prod-db-password")).toBeVisible();
     await expect(panel.getByText("********")).toBeVisible();
     await capture("stack-bindings", panel);
+  });
+}
+
+export async function captureStackTutorial(context) {
+  const { page, expect, captureThemes, routes, lookups, id } = context;
+  const guide = await readFile(new URL("../content/docs/guides/advanced-stack-configuration.md", import.meta.url), "utf8");
+  const [compose, stage, env, html] = Array.from(guide.matchAll(/^```(?:yaml|dotenv|html)\n([\s\S]*?)\n```$/gm), match => match[1]);
+  const stackId = id(190);
+  const title = { name: "DEMO_TITLE", scope: "Stack", kind: "Variable", bindingId: id(191) };
+  const level = { name: "DEMO_LOG_LEVEL", scope: "Stack", kind: "Variable", bindingId: id(192) };
+  const password = {
+    name: "DEMO_PASSWORD", scope: "Stack", kind: "Secret", bindingId: id(193), secretRef: id(194),
+  };
+  const entries = [
+    { id: title.bindingId, name: title.name, kind: title.kind, value: "Citadel Files Test" },
+    { id: level.bindingId, name: level.name, kind: level.kind, value: "debug" },
+    { id: password.bindingId, name: password.name, kind: password.kind, secretDeliveryMode: "EnvironmentVariable", secretId: password.secretRef },
+  ].map(entry => ({ ...entry, scope: "Stack", resourceId: stackId, isInherited: false }));
+  lookups.ResourceBinding = [title, level, password].map(binding => ({ id: binding.bindingId, name: binding.name, binding }));
+  routes[`/resourceBindings/Stack/${stackId}`] = { entries, effectiveEntries: entries };
+  routes["/resourceBindings/secrets"] = {
+    secrets: [{ id: password.secretRef, name: "stack-files-password" }], capabilities: { canWrite: true },
+  };
+  const tutorial = project(context, stackId, compose, [
+    { path: ".env", kind: "Environment", revision: id(195), project: true, content: stage },
+    { path: "app.env", kind: "Environment", revision: id(196), project: false, content: env },
+    { path: "index.html", kind: "Config", revision: id(197), project: false, content: html, bindings: [title, level] },
+  ]);
+  tutorial.name = "stack-files-test";
+  tutorial.capabilities.canApply = true;
+  tutorial.capabilities.canOpenTerminal = true;
+  tutorial.capabilities.canViewLogs = true;
+  routes[`/stacks/${stackId}/data`] = {
+    containers: [{
+      id: "815a45ce1b27", name: "stack-files-test-web-1", stackId, state: "Running", image: "nginx:alpine",
+      capabilities: { canOpenTerminal: true },
+      ports: { "80/tcp": [{ hostIp: "127.0.0.1", hostPort: "18085" }] },
+      containerStat: { cpuUsage: 0.1, memoryActive: 8 * 1024 ** 2, memoryLimit: 16 * 1024 ** 3 },
+    }],
+  };
+  tutorial.spec.updateBehavior = "Disabled";
+  tutorial.spec.registryId = id(4);
+
+  const editor = page.locator("#manual_stack_source");
+  const tab = name => editor.getByRole("button", { name, exact: true });
+  const interpolation = editor.getByRole("switch", { name: "Compose interpolation" });
+  const path = `stacks/edit/${stackId}#config`;
+  await captureThemes(path, async (capture) => {
+    await tab(".env").click();
+    await expect(interpolation).toBeChecked();
+    await expect(editor.locator(".view-lines")).toContainText("staging");
+    await capture("stack-tutorial-stage", editor);
+    await tab("compose.yml").click();
+    await expect(editor.locator(".file-env").first()).toBeVisible();
+    await capture("stack-tutorial-compose", editor);
+    await tab("app.env").click();
+    await expect(interpolation).not.toBeChecked();
+    await expect(editor.getByRole("button", { name: "Link all (2)" })).toBeVisible();
+    await expect(editor.getByText("Used by web")).toBeVisible();
+    await capture("stack-tutorial-env", editor);
+    await tab("index.html").click();
+    await expect(editor.getByText("Linked to Citadel")).toBeVisible();
+    await expect(editor.locator(".file-variable").first()).toBeVisible();
+    await capture("stack-tutorial-html", editor);
+
+    await page.getByRole("tab", { name: "Bindings" }).click();
+    const panel = page.getByRole("tabpanel", { name: "Bindings" });
+    await expect(panel.getByText("stack-files-password")).toBeVisible();
+    await expect(panel.getByText("********")).toBeVisible();
+    await capture("stack-tutorial-bindings", panel);
+
+    await page.getByRole("tab", { name: "Services", exact: true }).click();
+    const services = page.getByRole("tabpanel", { name: "Services" });
+    await expect(services.getByText("18085", { exact: true })).toBeVisible();
+    await services.getByRole("combobox", { name: "Stack view" }).click();
+    await page.getByRole("option", { name: "Terminal" }).click();
+    await services.getByRole("combobox", { name: "Shell" }).click();
+    await page.getByRole("option", { name: "sh", exact: true }).click();
+    await expect(services.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
+    await page.mouse.move(0, 0);
+    await capture("stack-tutorial-terminal", services);
+
+    const dark = await page.locator("html").evaluate(el => el.classList.contains("dark"));
+    await page.goto("about:blank");
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 720, height: 400 });
+    await page.setContent(html.replaceAll("${DEMO_TITLE}", entries[0].value).replaceAll("${DEMO_LOG_LEVEL}", entries[1].value));
+    await expect(page.getByRole("heading")).toHaveText("Citadel Files Test");
+    await expect(page.getByText("Log level: debug")).toBeVisible();
+    await capture("stack-tutorial-result", page.locator("html"));
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: "light" });
+  });
+
+  tutorial.bindingStatus = "Changed";
+  tutorial.hasPendingDesiredChanges = true;
+  entries[1].value = "info";
+  await captureThemes(path, async (capture) => {
+    const redeploy = page.getByRole("button", { name: "Redeploy", exact: true });
+    const notice = page.getByText("Redeployment required", { exact: true });
+    await expect(redeploy).toBeEnabled();
+    await expect(notice).toBeVisible();
+    await capture("stack-tutorial-redeploy", page.locator("header").filter({ has: redeploy }), notice.locator("../../.."));
   });
 }

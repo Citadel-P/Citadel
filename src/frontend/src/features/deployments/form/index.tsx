@@ -1,3 +1,4 @@
+import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { cn } from '@/lib/utils';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -125,6 +126,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           return (
             <DeploymentForm
               mode="edit"
+              bindingNotice={!!resource.bindingStatus}
               metadataChanged={metadataChanged}
               disabled={!hasCapability(resource, 'canWrite')}
             />
@@ -196,6 +198,7 @@ const DeploymentSubHeader = ({
     <>
       <DeploymentHealthNotice deployment={deployment} latestActivity={latestActivity} />
       <DeploymentLatestActivity latestActivity={latestActivity} deployment={deployment} />
+      <WorkloadBindingNotice resource={deployment} />
       <DeploymentUpdateNotice deployment={deployment} />
     </>
   );

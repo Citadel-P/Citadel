@@ -138,7 +138,10 @@ impl SwarmServiceService {
         let referenced = referenced_binding_names(&claim.spec.environment)?;
         let links = citadel_primitives::config_file::links(&claim.spec.config_files)
             .map_err(SwarmServiceError::Validation)?;
-        let resolved = self.bindings.resolve(claim.id, &referenced, &links).await?;
+        let resolved = self
+            .bindings
+            .resolve(claim.id, &referenced, &links, Some(claim.row_version))
+            .await?;
         if !links.is_empty() {
             let variables = resolved
                 .entries

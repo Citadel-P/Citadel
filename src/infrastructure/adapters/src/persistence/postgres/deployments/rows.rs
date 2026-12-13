@@ -29,10 +29,13 @@ pub(super) fn map_deployment(
     let auto_last_error: Option<String> =
         row.try_get("autoupdatestate_lasterror").map_err(storage)?;
     let files_pending: bool = row.try_get("files_pending").map_err(storage)?;
+    let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: Deployment {
             files_pending,
-            has_pending_desired_changes: files_pending
+            binding_status: binding_status.clone(),
+            has_pending_desired_changes: binding_status.is_some()
+                || files_pending
                 || row.try_get("spec_pending").map_err(storage)?,
             probe_health: citadel_deployments::health::assess(
                 serde_json::from_value(row.try_get("health_members").map_err(storage)?)

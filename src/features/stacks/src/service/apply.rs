@@ -599,7 +599,10 @@ pub(super) async fn execute_apply(
         .filter(|file| file.project || consumed.contains(&file.path))
         .flat_map(|file| file.bindings.iter().flatten().cloned())
         .collect::<Vec<_>>();
-    let resolved = match bindings.resolve(claim.stack_id, &names, &links).await {
+    let resolved = match bindings
+        .resolve(claim.stack_id, &names, &links, Some(claim.row_version))
+        .await
+    {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();

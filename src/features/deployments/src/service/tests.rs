@@ -987,6 +987,7 @@ async fn rejected_start_reports_the_reason_once_and_masks_secrets() {
             _: Uuid,
             _: &'a [String],
             _: &'a [citadel_primitives::file_binding::FileBinding],
+            _: Option<i64>,
         ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
             Box::pin(async {
                 Ok(ResolvedDeploymentBindings {

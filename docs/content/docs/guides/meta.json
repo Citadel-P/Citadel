@@ -9,6 +9,7 @@
     "access-control",
     "service-accounts",
     "variables-and-secrets",
+    "advanced-stack-configuration",
     "resource-tags",
     "adopting-existing-workloads",
     "webhooks",

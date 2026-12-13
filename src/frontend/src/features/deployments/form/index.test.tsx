@@ -272,3 +272,33 @@ describe('deployment activity header', () => {
     expect(screen.queryByText('Container stopped')).not.toBeInTheDocument();
   });
 });
+
+it('shows binding changes across tabs and clears the reminder with the next applied snapshot', () => {
+  const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const page = (bindingStatus?: string) => {
+    const resource = {
+      ...deployment(DeploymentStatus.Healthy),
+      name: 'web',
+      latestActivityView: null,
+      bindingStatus,
+      hasPendingDesiredChanges: !!bindingStatus,
+    };
+    return (
+      <>
+        <SubHeader resource={resource} />
+        <Actions resource={resource} />
+      </>
+    );
+  };
+  const { rerender } = renderCitadel(page('Changed'));
+  const button = () => screen.getByRole('button', { name: 'Redeploy' });
+  expect(button()).toHaveClass('motion-safe:animate-pending-action');
+  expect(screen.getByText('Redeployment required')).toBeVisible();
+  expect(screen.getByText(/Referenced variables or secrets have changed/)).toBeVisible();
+  rerender(page('Missing'));
+  expect(screen.getByText('Review bindings')).toBeVisible();
+  expect(screen.queryByText('Redeployment required')).not.toBeInTheDocument();
+  rerender(page());
+  expect(screen.queryByText('Review bindings')).not.toBeInTheDocument();
+  expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
+});

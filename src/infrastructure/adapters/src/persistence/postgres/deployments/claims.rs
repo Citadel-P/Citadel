@@ -281,7 +281,7 @@ impl PostgresDeploymentRepository {
             }
             let row_version = row.try_get::<i64, _>("rowversion").map_err(storage)? + 1;
             let affected = sqlx::query(
-                "UPDATE deployments SET applyfindings='[]',status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
+                "UPDATE deployments SET applyingbindings=NULL,applyfindings='[]',status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
             )
             .bind(id)
             .bind(actor_id.value())
@@ -373,7 +373,7 @@ impl PostgresDeploymentRepository {
             }
             let container_id = upsert_apply_container(&mut tx, claim, result).await?;
             let affected = sqlx::query(
-                "UPDATE deployments SET status='Healthy',spec=$4,lastappliedspec=$4,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
+                "UPDATE deployments SET status='Healthy',spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
             )
             .bind(claim.id)
             .bind(claim.row_version)

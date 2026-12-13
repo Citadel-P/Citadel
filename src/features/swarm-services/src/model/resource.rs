@@ -33,6 +33,7 @@ pub struct SwarmService {
     pub auto_update_state: AutoUpdateState,
     pub applied_image_digest: Option<String>,
     pub has_pending_desired_changes: bool,
+    pub binding_status: Option<String>,
     pub has_runtime_drift: bool,
     pub row_version: i64,
     pub audit: citadel_primitives::AuditMetadata,

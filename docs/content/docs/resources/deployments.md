@@ -289,7 +289,7 @@ Use **Deploy** for the first apply of a created deployment.
 
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
 
-After you save a change that needs a new container, **Redeploy** pulses until you apply or revert the change. An available image update also highlights **Redeploy**.
+When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. An available image update also highlights **Redeploy**.
 
 Runtime actions:
 

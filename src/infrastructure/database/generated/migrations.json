@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 30,
+  "schemaVersion": 31,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "c85d4b054587a035a8c44816a0ebc9afc2872195e5adef196779b434eafb9b82"
+    "sha256": "5dd83496b41a47867cf7c8e7db5fffd383c6360e9c2ef07572bb05bf60ba3f1e"
   },
   "migrations": [
     {
@@ -242,6 +242,14 @@
       "name": "stack_repeated_apply_baselines",
       "file": "0030_stack_repeated_apply_baselines.sql",
       "sha256": "0a57ba08983e7b423dbfe6f2fa49a173de70417bf70e614b26b5b77dfe6bcb48",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0031",
+      "name": "workload_binding_baselines",
+      "file": "0031_workload_binding_baselines.sql",
+      "sha256": "82ed29f8c696c3a1badc0b8a52a3ac9e4d07e442961ef2a0af594dc9b6bf8f8e",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

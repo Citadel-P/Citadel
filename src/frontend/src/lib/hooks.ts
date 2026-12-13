@@ -13,6 +13,7 @@ import {
   UseQueryResult,
 } from '@tanstack/react-query';
 import { useApiClientContext } from '@/api/api-client-context';
+import { SaveNoticeContext } from './context/save-notice';
 import { ReadAdmissionContext } from './read-admission';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -1034,6 +1035,8 @@ export function useSaveResource<TInput = any, TResponse = unknown>({
   const [isPending, setIsPending] = useState(false);
   const navigate = useNavigate();
 
+  const saveNotice = useContext(SaveNoticeContext);
+
   const save = async (payload: TInput) => {
     setIsPending(true);
     try {
@@ -1046,8 +1049,10 @@ export function useSaveResource<TInput = any, TResponse = unknown>({
       let savedName = getName();
 
       if (mode === 'edit') {
-        await onUpdate(payload);
+        const response = await onUpdate(payload);
         onRefresh?.();
+        if (response && typeof response === 'object' && 'data' in response && saveNotice?.current?.(response.data))
+          return;
       } else {
         const response = await onCreate(payload);
         const resourceId = (response as any)?.id ?? (response as any)?.data?.id;

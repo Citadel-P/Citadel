@@ -41,6 +41,7 @@ impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
         service_id: Uuid,
         referenced_names: &'a [String],
         links: &'a [citadel_primitives::file_binding::FileBinding],
+        apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedSwarmServiceBindings, SwarmServiceError>> {
         Box::pin(async move {
             let effective = super::super::bindings::files::effective(
@@ -56,6 +57,19 @@ impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
             .ok_or_else(|| {
                 SwarmServiceError::Validation(super::super::bindings::files::REVIEW.into())
             })?;
+            if let Some(version) = apply_version {
+                super::super::bindings::files::stage_sources(
+                    &self.pool,
+                    "SwarmService",
+                    service_id,
+                    version,
+                    referenced_names,
+                    links,
+                    &effective,
+                )
+                .await
+                .map_err(storage)?;
+            }
             let mut entries = Vec::with_capacity(effective.len());
             for row in effective {
                 let name: String = row.try_get("name").map_err(storage)?;

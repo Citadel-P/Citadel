@@ -1,3 +1,4 @@
+import { SaveNoticeContext, type SaveNotice } from '@/lib/context/save-notice';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { InlineTitleLabel } from '@/components/custom/inline-title-label';
 import type { KnownResourceName } from '@/api/types';
@@ -172,6 +173,7 @@ const EditFormContent = ({
   type: ResourceType;
 }) => {
   const queryClient = useQueryClient();
+  const saveNotice = useRef<SaveNotice | null>(null);
   const [metadatChanged, setMetaDataChanged] = useState(false);
 
   const tabs = Components?.Tabs ?? [];
@@ -196,7 +198,7 @@ const EditFormContent = ({
   };
 
   return (
-    <>
+    <SaveNoticeContext.Provider value={saveNotice}>
       {Components.Navigation && <Components.Navigation />}
       <EditHeader
         type={type}
@@ -221,7 +223,7 @@ const EditFormContent = ({
         actions={Components.TabActions && <Components.TabActions resource={item} />}
       />
       <TaskSheet type={type} />
-    </>
+    </SaveNoticeContext.Provider>
   );
 };
 

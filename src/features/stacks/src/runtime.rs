@@ -131,6 +131,7 @@ pub trait StackBindingResolverPort: Send + Sync {
         stack_id: Uuid,
         names: &'a [String],
         links: &'a [citadel_primitives::file_binding::FileBinding],
+        apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedStackBindings, StackError>>;
 }
 

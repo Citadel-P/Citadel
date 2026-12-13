@@ -347,6 +347,25 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
                 .as_deref(),
             full.then_some("new revision")
         );
+        if full {
+            use citadel_adapters::persistence::postgres::swarm_services::bindings::PostgresSwarmServiceBindingResolver;
+            use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+            use citadel_swarm_services::SwarmServiceBindingResolverPort;
+            let resolver = PostgresSwarmServiceBindingResolver::new(
+                pool.clone(),
+                std::sync::Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap()),
+            )
+            .unwrap();
+            resolver
+                .resolve(
+                    created.id,
+                    &["FILE_HOST".to_owned()],
+                    &[],
+                    Some(claim.row_version),
+                )
+                .await
+                .unwrap();
+        }
         store.mark_attempted(&claim).await.unwrap();
         store
             .complete_operation(actor, &claim, &completed)
@@ -405,6 +424,45 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
             Some("new revision")
         );
     }
+
+    sqlx::query("UPDATE resourcebindings SET value='changed' WHERE id=$1")
+        .bind(binding)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let claim = store
+        .claim_operation(
+            actor,
+            true,
+            citadel_swarm_services::ServiceOperationRequest {
+                id: created.id,
+                kind: ServiceOperationKind::ForceUpdate,
+                replicas: None,
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    store.mark_attempted(&claim).await.unwrap();
+    store
+        .complete_operation(actor, &claim, &completed)
+        .await
+        .unwrap();
+    let pending = store.get_authorized(actor, true, created.id).await.unwrap();
+    assert_eq!(pending.binding_status.as_deref(), Some("Changed"));
+    assert!(pending.has_pending_desired_changes);
+    sqlx::query("UPDATE resourcebindings SET value='example' WHERE id=$1")
+        .bind(binding)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .get_authorized(actor, true, created.id)
+            .await
+            .unwrap()
+            .has_pending_desired_changes
+    );
 
     // Invalid persisted values fail at the repository boundary, before an API view exists.
     sqlx::query("UPDATE swarmservices SET operationstate='InvalidState' WHERE id=$1")

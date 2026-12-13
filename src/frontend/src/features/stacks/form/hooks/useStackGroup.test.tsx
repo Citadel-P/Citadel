@@ -233,3 +233,24 @@ it('applies a new release snapshot without a second stack read', async () => {
   expect(queryClient.getQueryData(['getStack', { stackId: initial.id }])).toMatchObject({ data: next });
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it('accepts binding-only snapshots at the same Stack version and clears omitted status', async () => {
+  const fake = new FakeRealtimeConnection();
+  server.use(http.get('http://localhost/api/v1/stacks/:id', () => HttpResponse.json(initial)));
+  function BindingStatus() {
+    const { stack } = useStackGroup(initial.id);
+    return <output>{stack ? (stack.bindingStatus ?? 'Current') : 'Loading'}</output>;
+  }
+  renderCitadel(<BindingStatus />, {
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
+    },
+  });
+  await screen.findByText('Current');
+  await waitFor(() => expect(fake.listenerCount('StackInfoUpdated')).toBe(1));
+  act(() => fake.emit('StackInfoUpdated', { ...initial, bindingStatus: 'Changed', hasPendingDesiredChanges: true }));
+  expect(await screen.findByText('Changed')).toBeVisible();
+  act(() => fake.emit('StackInfoUpdated', initial));
+  expect(await screen.findByText('Current')).toBeVisible();
+});

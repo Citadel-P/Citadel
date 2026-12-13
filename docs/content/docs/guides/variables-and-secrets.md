@@ -17,9 +17,13 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 4. Save and deploy. Verify the application's authenticated operation without
    printing the secret in logs or a terminal.
 
-Saving a binding does not change an existing container's environment. Reapply
-the consuming workload when you intend to use the new value. Use global bindings
-only when the value should be inherited by multiple resources.
+## After changing a binding
+
+Saving a binding leaves running containers unchanged. When a referenced variable or secret changes, **Redeployment required** appears above the workload tabs. Select **Redeploy** on a Deployment or Stack, or **Apply** on a managed Swarm Service. The action pulses until you apply the new values or restore the original binding. A failed operation or a service-only Stack update leaves the reminder in place.
+
+Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`. If you see **Review bindings**, check the key in **Bindings** and confirm any changed file sources in **Config**.
+
+Tracking starts with the first successful full deployment after upgrading. Citadel can detect changes saved in Citadel. If you rotate a secret directly in an external provider, redeploy the workload manually.
 
 Managed [Swarm Services](/resources/swarm-services) support variable and
 secret bindings delivered through environment variables. Reapply the Service to
@@ -80,6 +84,8 @@ from its operation output. The application still receives plaintext; Docker
 inspection, application logs, or commands inside the container can expose it.
 
 ## Bindings in workload files
+
+For a complete example, [configure an Nginx Stack with environment files and a secret](/guides/advanced-stack-configuration).
 
 Open **Config → Files** on a Stack or **Config → Configuration Files** on a Deployment or Swarm Service. Select a file. **Variable references** appears below the editor when it detects placeholders. Select a line number to jump to it. If the same name appears on several lines, use the arrows to move between them.
 

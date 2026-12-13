@@ -9112,6 +9112,12 @@
               }
             ]
           },
+          "bindingStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {
@@ -14639,6 +14645,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "bindingStatus": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "capabilities": {
@@ -28609,6 +28621,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "bindingStatus": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "capabilities": {

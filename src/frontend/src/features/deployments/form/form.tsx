@@ -138,10 +138,12 @@ const EMPTY_ADOPTION_ISSUES: AdoptionIssue[] = [];
 export const DeploymentForm = ({
   mode,
   metadataChanged,
+  bindingNotice,
   disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
+  bindingNotice?: boolean;
   disabled?: boolean;
 }) => {
   const id = useParams().id;
@@ -1238,7 +1240,7 @@ export const DeploymentForm = ({
           {issue.message}
         </AlertMessage>
       ))}
-      {resource?.filesPending && (
+      {resource?.filesPending && !bindingNotice && (
         <AlertMessage type="info" title="Redeployment required">
           Redeploy to apply the saved configuration file changes.
         </AlertMessage>
@@ -1249,6 +1251,7 @@ export const DeploymentForm = ({
         </AlertMessage>
       )}
       <FormShell
+        showValidationLink={mode === 'edit'}
         mode={mode}
         schema={schema}
         original={original}

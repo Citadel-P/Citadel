@@ -51,7 +51,7 @@ volumes:
 ```
 
 Saving changes does not update the running application. Select **Deploy** or
-**Redeploy** to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
+**Redeploy** in the header to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
 to inspect the named volume's contents.
 
 **Redeploy** pulses while saved changes to the Compose definition or attached files are pending. It stops after a successful full deployment or when you revert the changes. If a partial rollout left services using different file revisions, redeploy the whole Stack.
@@ -71,6 +71,8 @@ supported Compose v3 fields; Citadel checks compatibility before deployment.
 Citadel injects ownership labels during apply. Do not manually define labels reserved by Citadel.
 
 ## Attach project files
+
+Follow [Advanced Stack configuration](/guides/advanced-stack-configuration) to build a working Nginx example and verify changes after redeployment.
 
 In **Config → Files**, paste the example below into `compose.yml`. It sets the Caddy image tag from a private file and the application mode from a Stack binding.
 

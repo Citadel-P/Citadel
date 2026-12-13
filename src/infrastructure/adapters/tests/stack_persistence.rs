@@ -3518,6 +3518,7 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
             stack,
             &[],
             std::slice::from_ref(host.binding.as_ref().unwrap()),
+            None,
         )
         .await
         .unwrap();
@@ -3536,6 +3537,7 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
                 stack,
                 &[password.to_ascii_lowercase()],
                 std::slice::from_ref(&link),
+                None,
             )
             .await
             .unwrap();
@@ -3545,13 +3547,13 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
     }
     let mut other = link.clone();
     other.secret_ref = Some(Uuid::now_v7());
-    assert!(resolver.resolve(stack, &[], &[other]).await.is_err());
+    assert!(resolver.resolve(stack, &[], &[other], None).await.is_err());
     sqlx::query("DELETE FROM secretusegrants WHERE secretid=$1")
         .bind(id)
         .execute(pool)
         .await
         .unwrap();
-    assert!(resolver.resolve(stack, &[], &[link]).await.is_err());
+    assert!(resolver.resolve(stack, &[], &[link], None).await.is_err());
     // A denied winner must not expose a link or reveal a shadowed global as eligible.
     sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable',$2,'Global','fallback')")
         .bind(Uuid::now_v7()).bind(password.to_ascii_lowercase()).execute(pool).await.unwrap();
@@ -3564,4 +3566,90 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
         .unwrap();
     assert_eq!(denied.name, password);
     assert!(denied.binding.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stack_applied_file_sources_survive_service_only_apply_and_detect_replacement() {
+    use citadel_adapters::persistence::postgres::stacks::bindings::PostgresStackBindingResolver;
+    use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+    use citadel_stacks::StackBindingResolverPort;
+    let (pool, store, actor, stack) = concurrency_fixture().await;
+    let resolver = PostgresStackBindingResolver::new(
+        pool.clone(),
+        std::sync::Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap()),
+    )
+    .unwrap();
+    let link = citadel_primitives::file_binding::FileBinding {
+        name: format!("HOST_{}", stack.id.simple()),
+        binding_id: Uuid::now_v7(),
+        scope: "Global".into(),
+        kind: "Variable".into(),
+        secret_ref: None,
+        destinations: vec![],
+    };
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable',$2,'Global','first')")
+        .bind(link.binding_id).bind(&link.name).execute(&pool).await.unwrap();
+    let apply = async |service_names: Vec<String>| {
+        let claim = store
+            .claim_apply_versioned(
+                actor,
+                true,
+                stack.id,
+                None,
+                None,
+                citadel_stacks::StackApplyOptions {
+                    service_names,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        resolver
+            .resolve(
+                stack.id,
+                &[],
+                std::slice::from_ref(&link),
+                Some(claim.row_version),
+            )
+            .await
+            .unwrap();
+        store
+            .complete_apply(
+                actor,
+                &claim,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        store.get_authorized(actor, true, stack.id).await.unwrap()
+    };
+    assert!(!apply(vec![]).await.has_pending_desired_changes);
+    sqlx::query("UPDATE resourcebindings SET value='second' WHERE id=$1")
+        .bind(link.binding_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let partial = apply(vec!["web".into()]).await;
+    assert_eq!(partial.binding_status.as_deref(), Some("Changed"));
+    assert!(partial.has_pending_desired_changes);
+    assert!(!apply(vec![]).await.has_pending_desired_changes);
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,value) VALUES($1,'Variable',$2,'Stack',$3,'second')")
+        .bind(Uuid::now_v7()).bind(&link.name).bind(stack.id).execute(&pool).await.unwrap();
+    assert_eq!(
+        store
+            .get_authorized(actor, true, stack.id)
+            .await
+            .unwrap()
+            .binding_status
+            .as_deref(),
+        Some("Missing")
+    );
+    pool.close().await;
 }

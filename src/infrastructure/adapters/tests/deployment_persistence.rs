@@ -1106,7 +1106,7 @@ async fn deployment_file_import_is_atomic() {
     assert_ne!(replacement, site.binding_id);
     assert!(matches!(
         resolver
-            .resolve(created.id, &[], std::slice::from_ref(&site))
+            .resolve(created.id, &[], std::slice::from_ref(&site), None)
             .await,
         Err(DeploymentError::Validation(_))
     ));
@@ -1125,7 +1125,7 @@ async fn deployment_file_import_is_atomic() {
         linked.spec.config_files.as_ref().unwrap()[0].revision
     );
     resolver
-        .resolve(created.id, &[], file.bindings.as_ref().unwrap())
+        .resolve(created.id, &[], file.bindings.as_ref().unwrap(), None)
         .await
         .unwrap();
 }

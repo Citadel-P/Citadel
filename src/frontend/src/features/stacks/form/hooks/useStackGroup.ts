@@ -30,6 +30,7 @@ export const useStackGroup = (stackId: string) => {
         data: {
           ...current?.data,
           ...stack,
+          bindingStatus: stack.bindingStatus,
           backupCoverage: stack.backupCoverage ?? current?.data.backupCoverage,
           copyEligibility: stack.copyEligibility ?? current?.data.copyEligibility,
           capabilities: stack.capabilities ?? current?.data.capabilities ?? null,

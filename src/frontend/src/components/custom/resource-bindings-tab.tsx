@@ -1,3 +1,4 @@
+import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { EmptyValue } from '@/features/tags/components';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ResourceSelectorField } from '@/components/custom/common';
@@ -174,6 +175,7 @@ const ResourceBindingsTabEditor = ({
   allowMountedFile?: boolean;
 }) => {
   const queryClient = useQueryClient();
+  const reconcile = useWorkloadReconciliation(scope, resourceId);
   const create = useMutate('createResourceBinding');
   const update = useMutate('updateResourceBinding');
   const updateExternalSecret = useMutate('updateExternalSecret');
@@ -194,6 +196,7 @@ const ResourceBindingsTabEditor = ({
         resourceId,
         data: toUpdateInput(entryId, entry),
       } as any);
+      reconcile();
       await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
       await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
       toast.success(message);
@@ -211,6 +214,7 @@ const ResourceBindingsTabEditor = ({
           resourceId,
           data: entry,
         } as any);
+        reconcile();
         await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
         await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
         toast.success(message);
@@ -220,7 +224,7 @@ const ResourceBindingsTabEditor = ({
         return false;
       }
     },
-    [create, queryClient, queryArgs, resourceId, scope],
+    [create, queryClient, queryArgs, resourceId, scope, reconcile],
   );
 
   const openAddVariable = () => {
@@ -302,6 +306,7 @@ const ResourceBindingsTabEditor = ({
       } as any);
       setEditingStoredSecret(null);
       await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
+      reconcile();
       await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
       toast.success('Stored secret updated');
 
@@ -462,12 +467,14 @@ const createResourceBindingActions = ({
       useHandler: ({ resources, title }) => {
         const selected = Array.isArray(resources) ? resources : [resources];
         const queryClient = useQueryClient();
+        const reconcile = useWorkloadReconciliation(scope, resourceId);
         return useRemoveResourceAction(disabled ? [] : selected, {
           type: 'Binding',
           title,
           mutateKey: 'deleteResourceBinding',
           variables: (entry) => ({ scope, resourceId, id: entry.id }),
           onRemoved: async () => {
+            reconcile();
             await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
             await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
           },

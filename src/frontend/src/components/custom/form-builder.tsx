@@ -201,7 +201,7 @@ function FieldShell({
     );
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2.5" data-field-error={error ? true : undefined}>
       <div
         className={cn(
           'flex items-start justify-between gap-3',
@@ -985,6 +985,7 @@ export function FormShell<T>({
   preparePreview,
   saveLabel = 'Save',
   saveDisabled = false,
+  showValidationLink = false,
   confirmSave,
   groupHeaderDivider = false,
 }: {
@@ -1008,6 +1009,7 @@ export function FormShell<T>({
   preparePreview?: (value: T) => T;
   saveLabel?: string;
   saveDisabled?: boolean;
+  showValidationLink?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
   groupHeaderDivider?: boolean;
 }) {
@@ -1128,7 +1130,7 @@ export function FormShell<T>({
 
   const hasChanges = pendingChanges || !areValuesEqual(effectiveOriginal, merged);
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
-  const canSave = hasChanges;
+  const canSave = hasChanges && !disabled && !saveDisabled && isValid;
 
   const lastSavedAtLabel = draft?.savedAt ? fromNow(draft.savedAt as any) : undefined;
 
@@ -1313,6 +1315,22 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
+  const reviewErrors = showValidationLink && hasChanges && !disabled && !isValid && (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 self-center text-xs text-destructive hover:underline"
+      onClick={() => {
+        validateAll(merged);
+        const field = formRef.current?.querySelector<HTMLElement>('[data-field-error]');
+        field?.scrollIntoView?.({ block: 'center' });
+        field
+          ?.querySelector<HTMLElement>('input:enabled, textarea:enabled, [role="combobox"]:enabled')
+          ?.focus({ preventScroll: true });
+      }}>
+      <CircleAlert className="size-3.5" /> Review errors
+    </button>
+  );
+
   const groupedSections = mode === 'edit';
   const sectionItemClass = cn(
     'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20',
@@ -1439,10 +1457,8 @@ export function FormShell<T>({
                     </Button>
                   </>
                 )}
-                <Button
-                  className="w-full text-xs"
-                  disabled={disabled || saveDisabled || !isValid || !canSave || pending}
-                  onClick={confirm}>
+                {reviewErrors}
+                <Button className="w-full text-xs" disabled={!canSave} onClick={confirm}>
                   {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-3 h-3" />} {saveLabel}
                 </Button>
               </div>
@@ -1708,7 +1724,8 @@ export function FormShell<T>({
               </Button>
             </>
           )}
-          <Button size="sm" onClick={confirm} disabled={disabled || saveDisabled || !isValid || !canSave || pending}>
+          {reviewErrors}
+          <Button size="sm" onClick={confirm} disabled={!canSave}>
             {pending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Save className="w-3 h-3 mr-1" />}{' '}
             {saveLabel}
           </Button>
