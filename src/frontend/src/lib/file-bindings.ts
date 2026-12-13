@@ -115,6 +115,15 @@ export function bindingLabel(binding: Pick<FileBinding, 'kind' | 'scope'>) {
   return binding.scope === 'Global' ? `Global ${binding.kind.toLowerCase()}` : binding.kind;
 }
 
+function sameBindingSource(saved: FileBinding, source?: FileBinding) {
+  return (
+    saved.bindingId === source?.bindingId &&
+    saved.scope === source.scope &&
+    saved.kind === source.kind &&
+    (saved.secretRef ?? null) === (source.secretRef ?? null)
+  );
+}
+
 export function bindingReview(
   references: ReturnType<typeof fileReferences>,
   lookup: LookupResourceInfo[],
@@ -141,10 +150,7 @@ export function bindingReview(
     const linked = !!(
       saved &&
       proposed &&
-      saved.bindingId === proposed.bindingId &&
-      saved.scope === proposed.scope &&
-      saved.kind === proposed.kind &&
-      (saved.secretRef ?? null) === (proposed.secretRef ?? null) &&
+      sameBindingSource(saved, proposed) &&
       (saved.destinations ?? []).length === (proposed.destinations ?? []).length &&
       (saved.destinations ?? []).every((key) => proposed.destinations?.includes(key))
     );
@@ -172,6 +178,7 @@ export function bindingReview(
   return {
     rows,
     diagnostics,
+    sourceChanged: (link: FileBinding) => !sameBindingSource(link, sources.get(link.name.toLowerCase())),
     items: [...items],
     detail(name: string, line: number, hover = false) {
       if (hover) {

@@ -13,15 +13,15 @@ If the Platform requires non-root tasks, enter a numeric non-root UID in **User*
 Enable **Read-only root filesystem** when the application can run with only its
 explicit writable mounts. Both settings apply to every replica.
 
-## Files and environment
-
-In **Config → Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
+## Environment and configuration files
 
 When adopting a Service, finish adoption before adding files or importing an environment file.
 
-In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Use Citadel variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
+Choose **Import .env** under **Config → Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
 
-Choose **Import .env** under **Environment** to [stage scoped Bindings](/guides/variables-and-secrets#import-environment-assignments). For services belonging to a Stack, edit the Stack instead.
+In **Config → Configuration Files**, select existing Docker Configs or choose **Add configuration file** to enter a filename and an absolute task destination. For uploaded files, use **Edit file location** to review the destination. Save first. Full Apply creates a versioned Docker Config and requires Platform Write. Scaling and Force Update do not publish pending file edits. Keep earlier versions while old tasks or rollback specifications refer to them. Use a Secret for sensitive material.
+
+In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Use Citadel variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
 
 ## Health
 
@@ -47,7 +47,7 @@ Open Citadel's **Swarm Services** page, create a Service, and choose a Docker
 Swarm Platform. Configure the image, task command and environment, replicated
 or global mode, networks,
 published ports, storage, Swarm Secrets and Configs, placement, resources,
-health, restart, rolling-update policy, and Docker Service labels. Enter labels
+health, restart, rolling-update policy, and Docker Service labels. Under **Advanced → Labels**, enter labels
 as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.

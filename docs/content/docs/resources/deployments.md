@@ -150,21 +150,6 @@ See [Volumes](/resources/docker/volumes) to create storage or browse its content
 
 Deployment storage policies include explicitly named volume sources and supported bind mounts discovered from the synchronized container, such as `/srv/app/config:/etc/app`. Host-path backups require Platform write access.
 
-## Files
-
-Under **Config → Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
-
-When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
-
-To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Use Citadel variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
-
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
-
-Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
-
-Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.
-
 ## Environment
 
 Enter one variable per line. Use a literal like `LOG_LEVEL=info` for non-sensitive values. Store passwords and tokens in **Bindings** and reference them by name.
@@ -178,7 +163,7 @@ In **Review import**, keep `LOG_LEVEL` as a **Variable** and mark `DB_PASSWORD` 
 ![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import.png)
 ![Import preview with LOG_LEVEL as a variable, DB_PASSWORD as a secret and the existing API_HOST binding skipped](/screenshots/deployment-env-import-dark.png)
 
-Select **Stage 2 keys**. The editor shows the names and keeps the imported values hidden. Save the Deployment to create the bindings, then redeploy to use them.
+Select **Stage 2 keys**. The editor shows references such as `LOG_LEVEL=${LOG_LEVEL}` and `DB_PASSWORD=${DB_PASSWORD}`. Imported values stay hidden. Save the Deployment to create the bindings, then redeploy to use them.
 
 You can either expose a matching binding by name:
 
@@ -197,6 +182,21 @@ PUBLIC_URL=${APP_PUBLIC_URL}
 Define referenced values on the deployment `Bindings` tab or as global bindings. At deploy time, Citadel resolves only the referenced keys, injects them into the container environment, and redacts secret values from logs and activity output.
 
 For more detail, see [Variables and secrets](/guides/variables-and-secrets).
+
+## Configuration Files
+
+Under **Config → Configuration Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.
+
+When adopting a container, finish adoption before adding files or importing a new environment file. A configuration file needs its own destination. For example, a file at `/app/config` conflicts with a volume at `/app/config/cache`, including an anonymous volume. A sibling such as `/app/config-cache` is fine.
+
+To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Use Citadel variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
+
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
+
+Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
+
+Save the desired version, then redeploy. **Redeployment required** stays visible when the saved files differ from the last successful deployment, including when you remove a file. If another user changes the Deployment while you edit, copy your edits before discarding the draft and reviewing the new version. Docker mounts the file read-only from a revision-specific volume. The daemon needs API 1.45 or newer and permission to use the volume. Keep previous volumes while any container still uses them.
 
 ## Auto Update
 

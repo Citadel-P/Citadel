@@ -15,6 +15,7 @@ type Source = { binding?: BindingHighlight['binding']; staged?: boolean };
 
 type Props = {
   value?: string[];
+  saved?: string[] | null;
   names: string[];
   lookup?: LookupResourceInfo[];
   resource: 'deployment' | 'Service';
@@ -27,11 +28,12 @@ type Props = {
 
 const editorOptions = {
   ariaLabel: 'Environment variables',
-  placeholder: 'APP_ENV=production\nAPP_PORT\nDB_PASSWORD=${POSTGRES_PASSWORD}',
+  placeholder: 'APP_ENV=production\nAPP_NAME=${APP_NAME}\nDB_PASSWORD=${POSTGRES_PASSWORD}',
 };
 
 export function WorkloadEnvironment({
   value = [],
+  saved,
   names,
   lookup,
   resource,
@@ -45,14 +47,31 @@ export function WorkloadEnvironment({
   const sources = useMemo(() => {
     const known = new Map<string, Source>(names.map((name) => [name, {}]));
     for (const { name, binding } of lookup ?? []) if (binding) known.set(name, { binding });
-    for (const { name, secret } of pending?.entries ?? []) {
+    if (!pending) return known;
+    // Binding precedence ignores case, but interpolation uses the winner's exact spelling.
+    const staged = new Set(pending.entries.map(({ name }) => name.toLowerCase()));
+    for (const name of known.keys()) if (staged.has(name.toLowerCase())) known.delete(name);
+    for (const { name, secret } of pending.entries) {
       known.set(name, { binding: { kind: secret ? 'Secret' : 'Variable', scope: 'Resource' }, staged: true });
     }
     return known;
-  }, [names, lookup, pending?.entries]);
+  }, [names, lookup, pending]);
   const items = useMemo(() => [...sources.keys()].sort(), [sources]);
   const lookupReady = lookup != null;
   const parse = useMemo(() => createEnvironmentParser(items, resource, lookupReady), [items, resource, lookupReady]);
+  // Show saved shorthand and staged imports as references. Keep their original
+  // mappings for Save and leave new lines alone while the user types a key.
+  const mappings = pending?.mappings ?? value;
+  const savedLines = new Set(saved);
+  const originals = new Map<string, string>();
+  const displayed = mappings.map((line) => {
+    if (line.includes('=') || !(savedLines.has(line) || sources.get(line)?.staged)) return line;
+    const [reference] = parse(line).references;
+    if (!reference) return line;
+    const assignment = line + '=${' + reference.name + '}';
+    originals.set(assignment, line);
+    return assignment;
+  });
   const expandLabel = expanded ? 'Collapse editor' : 'Expand editor';
   return (
     <div className="min-w-0 overflow-hidden rounded-md border">
@@ -70,7 +89,10 @@ export function WorkloadEnvironment({
                 <code>APP_ENV=production</code> sets a literal value.
               </p>
               <p>
-                <code>APP_PORT</code> uses the matching Citadel binding.
+                <code>{'APP_NAME=${APP_NAME}'}</code> uses the exact binding name.
+              </p>
+              <p>
+                <code>APP_NAME</code> is shorthand that ignores case when matching the binding.
               </p>
               <p>
                 <code>{'DB_PASSWORD=${POSTGRES_PASSWORD}'}</code> uses a binding under a different name.
@@ -107,7 +129,7 @@ export function WorkloadEnvironment({
       )}
       <div className="border-t">
         <MonacoToArrayEditor
-          value={pending?.mappings ?? value}
+          value={displayed}
           language="key_value"
           className={bindingEditorClass}
           options={editorOptions}
@@ -117,8 +139,9 @@ export function WorkloadEnvironment({
           completionItems={items}
           completionItemDetail="Citadel variable or secret"
           validateItem={(line) => parse(line).error}
-          onChange={(lines = []) => {
+          onChange={(edited = []) => {
             if (disabled) return;
+            const lines = edited.map((line) => originals.get(line) ?? line);
             if (!pending) return onChange(lines);
             const next = editImport(value, pending, lines);
             onImport(next.pending);
@@ -186,7 +209,7 @@ function EnvironmentReferences({
   return (
     <VariableReferences
       rows={rows}
-      missingHint="Define missing variables or secrets in Bindings before deploying."
+      missingHint="Check the spelling and capitalization of each reference or define the missing binding before deploying."
       goTo={(line) => {
         editor?.setPosition({ lineNumber: line, column: 1 });
         editor?.revealLineInCenter(line);

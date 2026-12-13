@@ -117,31 +117,39 @@ it('rejects multiple or invalid dropped files and allows retry without revealing
   ]);
 });
 
+const saved = ['LOG_LEVEL=info', 'APP_PORT', 'DB_PASS=${PASSWORD}', 'UNKNOWN'];
+const displayed = 'LOG_LEVEL=info\nAPP_PORT=${APP_PORT}\nDB_PASS=${PASSWORD}\nUNKNOWN=${UNKNOWN}';
+
 function EnvironmentForm({ disabled = false }: { disabled?: boolean }) {
-  const [value, setValue] = useState(['LOG_LEVEL=info', 'APP_PORT', 'DB_PASS=${PASSWORD}', 'UNKNOWN']);
+  const [value, setValue] = useState(saved);
   const [pending, onImport] = usePendingImport('form');
   return (
-    <WorkloadEnvironment
-      value={value}
-      names={['APP_PORT', 'PASSWORD']}
-      lookup={['APP_PORT', 'PASSWORD'].map((name, i) => ({
-        name,
-        id: name,
-        binding: { name, bindingId: name, scope: 'Resource', kind: i ? 'Secret' : 'Variable' },
-      }))}
-      resource="deployment"
-      disabled={disabled}
-      canImport
-      pending={pending}
-      onImport={onImport}
-      onChange={setValue}
-    />
+    <>
+      <output aria-label="Mappings to save">{(pending?.mappings ?? value).join('\n')}</output>
+      <WorkloadEnvironment
+        saved={saved}
+        value={value}
+        names={['APP_PORT', 'PASSWORD']}
+        lookup={['APP_PORT', 'PASSWORD'].map((name, i) => ({
+          name,
+          id: name,
+          binding: { name, bindingId: name, scope: 'Resource', kind: i ? 'Secret' : 'Variable' },
+        }))}
+        resource="deployment"
+        disabled={disabled}
+        canImport
+        pending={pending}
+        onImport={onImport}
+        onChange={setValue}
+      />
+    </>
   );
 }
 
 it('shows binding sources and missing keys, omitting literals and redundant destinations', () => {
   renderCitadel(<EnvironmentForm disabled />);
   expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  expect(screen.getByRole('textbox')).toHaveValue(displayed);
   expect(screen.queryByRole('button', { name: 'Import .env' })).not.toBeInTheDocument();
   expect(screen.queryByText('LOG_LEVEL')).not.toBeInTheDocument();
   expect(screen.getByText('APP_PORT')).toBeInTheDocument();
@@ -154,7 +162,51 @@ it('shows binding sources and missing keys, omitting literals and redundant dest
   expect(screen.getByText('Line 4')).toBeInTheDocument();
 });
 
-it('stages only key names in the editor and preserves unrelated changes on clear', async () => {
+it.each(['deployment', 'Service'] as const)(
+  'previews only the winning binding spelling during a %s import and restores the global secret on clear',
+  async (resource) => {
+    function Form() {
+      const [pending, onImport] = usePendingImport('form');
+      return (
+        <WorkloadEnvironment
+          value={['URL=https://${host}']}
+          names={['host']}
+          lookup={[
+            {
+              id: 'global',
+              name: 'host',
+              binding: { name: 'host', bindingId: 'global', scope: 'Global', kind: 'Secret' },
+            },
+          ]}
+          resource={resource}
+          canImport
+          pending={pending}
+          onImport={onImport}
+          onChange={vi.fn()}
+        />
+      );
+    }
+    const { user } = renderCitadel(<Form />);
+    expect(screen.getByText('Secret')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Import .env' }));
+    await user.upload(screen.getByLabelText('Upload environment file'), fileWith('HOST=canary'));
+    await user.click(await screen.findByRole('radio', { name: 'Variable' }));
+    await user.click(screen.getByRole('button', { name: 'Stage 1 key' }));
+    expect(screen.getByRole('textbox')).toHaveValue('URL=https://${host}\nHOST=${HOST}');
+    expect(screen.getByText('Variable')).toBeVisible();
+    expect(screen.getByText('Staged')).toBeVisible();
+    expect(screen.getByText('Missing')).toBeVisible();
+    expect(screen.queryByText('Secret')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Clear import' }));
+    expect(screen.getByRole('textbox')).toHaveValue('URL=https://${host}');
+    expect(screen.getByText('Secret')).toBeVisible();
+    expect(screen.queryByText('Missing')).toBeNull();
+    expect(screen.queryByText('Staged')).toBeNull();
+  },
+);
+
+it('displays staged references while keeping import mappings bare and preserving manual edits on clear', async () => {
   const { user } = renderCitadel(<EnvironmentForm />);
   const editor = screen.getByRole('textbox');
   await user.click(screen.getByRole('button', { name: 'Import .env' }));
@@ -163,12 +215,15 @@ it('stages only key names in the editor and preserves unrelated changes on clear
     fileWith('APP_MODE=dev\nAPI_TOKEN=test-sensitive'),
   );
   await user.click(await screen.findByRole('button', { name: 'Stage 2 keys' }));
-  const previous = 'LOG_LEVEL=info\nAPP_PORT\nDB_PASS=${PASSWORD}\nUNKNOWN';
-  expect(editor).toHaveValue(previous + '\nAPP_MODE\nAPI_TOKEN');
+  const payload = screen.getByLabelText('Mappings to save');
+  expect(editor).toHaveValue(displayed + '\nAPP_MODE=${APP_MODE}\nAPI_TOKEN=${API_TOKEN}');
+  expect(payload.textContent).toBe([...saved, 'APP_MODE', 'API_TOKEN'].join('\n'));
   expect(screen.getAllByText('Staged')).toHaveLength(2);
   expect(document.body).not.toHaveTextContent('test-sensitive');
-  fireEvent.change(editor, { target: { value: previous + '\nAPI_TOKEN\nEXTRA=true' } });
+  fireEvent.change(editor, { target: { value: displayed + '\nAPI_TOKEN=${API_TOKEN}\nEXTRA=true' } });
   expect(screen.getByText('1 staged')).toBeInTheDocument();
+  expect(payload.textContent).toBe([...saved, 'API_TOKEN', 'EXTRA=true'].join('\n'));
   await user.click(screen.getByRole('button', { name: 'Clear import' }));
-  expect(editor).toHaveValue(previous + '\nEXTRA=true');
+  expect(editor).toHaveValue(displayed + '\nEXTRA=true');
+  expect(payload.textContent).toBe([...saved, 'EXTRA=true'].join('\n'));
 });

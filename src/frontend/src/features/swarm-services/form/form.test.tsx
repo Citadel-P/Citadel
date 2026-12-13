@@ -238,7 +238,6 @@ describe('SwarmServiceForm', () => {
     expect(screen.getAllByText('Image').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Networks').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Storage').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Configuration').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Advanced').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Resources and Placement').length).toBeGreaterThan(0);
     const resourceProfile = screen.getByRole('combobox', { name: 'Resources' });
@@ -252,10 +251,21 @@ describe('SwarmServiceForm', () => {
     const webhookHeading = within(form).getByRole('heading', { name: 'Webhook' });
     expect(advancedHeading.compareDocumentPosition(webhookHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const navigation = screen.getByRole('navigation', { name: 'Form sections' });
-    expect(within(navigation).getAllByRole('link')).toHaveLength(13);
-    expect(within(navigation).getByRole('link', { name: 'Files' })).toBeVisible();
+    const sections = within(navigation)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    expect(sections.slice(0, 8)).toEqual([
+      'Details',
+      'Platform and Scheduling',
+      'Image',
+      'Networks',
+      'Storage',
+      'Environment',
+      'Configuration Files',
+      'Auto Update',
+    ]);
+    expect(sections.at(-1)).toBe('Labels');
     expect(within(navigation).queryByRole('link', { name: 'Mounts' })).not.toBeInTheDocument();
-    expect(within(navigation).queryByRole('link', { name: 'Auto Update' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Placement Constraints' })).not.toBeInTheDocument();
     expect(screen.getByTestId('environment-diagnostic')).toHaveTextContent(
       'LOG_LEVELs is not defined in Service or global variables.',

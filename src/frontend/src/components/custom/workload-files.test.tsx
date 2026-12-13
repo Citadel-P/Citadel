@@ -251,6 +251,28 @@ it('requires an absolute container destination for managed files and allows edit
   expect(screen.getByLabelText('Container destination')).toHaveValue('/app/config.json');
 });
 
+it('flags a re-imported variable even on an inactive config file until the new source is confirmed', async () => {
+  const binding = { bindingId: 'original', name: 'SITE', kind: 'Variable', scope: 'Deployment' };
+  const replacement = { ...binding, bindingId: 'replacement' };
+  const lookup = [{ id: replacement.bindingId, name: binding.name, binding: replacement }];
+  function Managed() {
+    const [files, setFiles] = useState<ConfigFile[]>([
+      { path: 'first.json', target: '/etc/first.json', content: '{}' },
+      { ...config, target: '/etc/app.json', content: '{"site":"${SITE}"}', bindings: [binding] },
+    ]);
+    return <ManagedFiles files={files} lookup={lookup} disabled={false} onChange={setFiles} />;
+  }
+  const { user } = renderCitadel(<Managed />);
+  expect(within(button('app.json')).getByLabelText('Review variable references')).toBeVisible();
+  await user.click(button('app.json'));
+  expect(screen.getByText(/A linked variable is missing or changed/)).toBeVisible();
+  await user.click(button('Confirm source'));
+  expect(screen.queryByLabelText('Review variable references')).toBeNull();
+  expect(screen.queryByText(/A linked variable is missing or changed/)).toBeNull();
+  expect(screen.getByText('Linked to Citadel')).toBeVisible();
+  expect(screen.getByLabelText('json')).toHaveValue('{"site":"${SITE}"}');
+});
+
 it('requires explicit linking, reviews new secret destinations and blocks project use', async () => {
   const lookup = [
     {

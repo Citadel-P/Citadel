@@ -333,7 +333,7 @@ export const MonacoEditor = ({
           suggestions: completionItems.map((item) => ({
             label: item,
             kind: monaco.languages.CompletionItemKind.File,
-            insertText: item,
+            insertText: environment && !lineContent.includes('=') ? item + '=${' + item + '}' : item,
             range,
             detail: completionItemDetail,
           })),

@@ -1,6 +1,6 @@
 import { PlatformType, StackSource, StackUpdateBehavior } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { StackForm } from './form';
 
@@ -78,6 +78,24 @@ describe('Stack Registry requirements', () => {
         destroyBeforeDeploy: false,
       },
     };
+  });
+
+  it.each([StackSource.Git, StackSource.WebEditor])('puts Files before image settings for %s', (source) => {
+    if (source === StackSource.WebEditor) {
+      fixture.config.stackSource = source;
+      fixture.config.spec = {
+        $type: source,
+        composeFile: 'services: {}',
+        updateBehavior: StackUpdateBehavior.Disabled,
+      };
+    }
+    renderForm();
+    const navigation = screen.getByRole('navigation', { name: 'Form sections' });
+    const sections = within(navigation)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    const files = sections.indexOf('Files');
+    expect(sections.slice(files, files + 4)).toEqual(['Files', 'Registry', 'Build Images', 'Auto Update']);
   });
 
   it('saves Git update behavior without a Registry', async () => {

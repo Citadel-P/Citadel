@@ -1,6 +1,6 @@
 vi.mock('@/lib/use-profile-date-time', () => ({ useProfileDateTimeFormatter: () => String }));
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   ActivityEventType,
@@ -14,6 +14,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
+import { DeploymentForm } from './form';
 import { DeploymentFormComponents } from './index';
 
 const SubHeader = DeploymentFormComponents.EditForm!.SubHeader!;
@@ -40,6 +41,23 @@ function deployment(status: DeploymentStatus, activity = failedApply) {
     spec: { updateBehavior: UpdateBehavior.Disabled },
   } as DeploymentView;
 }
+
+it('puts Environment before Configuration Files and Auto Update', () => {
+  renderCitadel(<DeploymentForm mode="add" />, { route: '/deployments/add' });
+  const navigation = screen.getByRole('navigation', { name: 'Form sections' });
+  const sections = within(navigation)
+    .getAllByRole('link')
+    .map((link) => link.textContent);
+  expect(sections.slice(1, 8)).toEqual([
+    'Platform',
+    'Image',
+    'Networks',
+    'Volumes',
+    'Environment',
+    'Configuration Files',
+    'Auto Update',
+  ]);
+});
 
 it('emphasizes Redeploy while an image update is available', () => {
   const ActionButtons = DeploymentFormComponents.EditForm!.Header.ActionButtons;

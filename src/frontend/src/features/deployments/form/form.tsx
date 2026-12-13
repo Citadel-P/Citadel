@@ -836,25 +836,13 @@ export const DeploymentForm = ({
             ),
           }),
           defineField({
-            key: 'spec.configFiles',
-            ignoreFormDisabled: true,
-            label: 'Files',
-            render: (value, set) => (
-              <ManagedFiles
-                lookup={resourceBindingLookupData?.data}
-                saved={original.spec?.configFiles}
-                files={value}
-                disabled={disabled || !!duplicateFrom || !!adoptFrom}
-                onChange={(configFiles) => set((prev) => ({ spec: { ...prev.spec!, configFiles } }))}
-              />
-            ),
-          }),
-          defineField({
             key: 'spec.environmentVariables',
             label: 'Environment',
+            description: 'Set the environment variables passed to the container when it starts.',
             render: (value, set) => (
               <WorkloadEnvironment
                 value={value ?? []}
+                saved={original.spec?.environmentVariables}
                 resource="deployment"
                 names={effectiveConfigurationNames}
                 lookup={resourceBindingLookupData?.data}
@@ -865,6 +853,20 @@ export const DeploymentForm = ({
                 onChange={(environmentVariables) =>
                   set((previous) => ({ spec: { ...previous.spec!, environmentVariables } }))
                 }
+              />
+            ),
+          }),
+          defineField({
+            key: 'spec.configFiles',
+            ignoreFormDisabled: true,
+            label: 'Configuration Files',
+            render: (value, set) => (
+              <ManagedFiles
+                lookup={resourceBindingLookupData?.data}
+                saved={original.spec?.configFiles}
+                files={value}
+                disabled={disabled || !!duplicateFrom || !!adoptFrom}
+                onChange={(configFiles) => set((prev) => ({ spec: { ...prev.spec!, configFiles } }))}
               />
             ),
           }),
@@ -1187,6 +1189,7 @@ export const DeploymentForm = ({
       id,
       effectiveConfigurationNames,
       original.spec?.configFiles,
+      original.spec?.environmentVariables,
       resourceBindingLookupData?.data,
       pendingImport,
       setPendingImport,

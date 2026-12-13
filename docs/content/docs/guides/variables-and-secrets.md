@@ -81,7 +81,7 @@ inspection, application logs, or commands inside the container can expose it.
 
 ## Bindings in workload files
 
-Under **Config → Files**, select a file. **Variable references** appears below the editor when it detects placeholders. Select a line number to jump to it. If the same name appears on several lines, use the arrows to move between them.
+Open **Config → Files** on a Stack or **Config → Configuration Files** on a Deployment or Swarm Service. Select a file. **Variable references** appears below the editor when it detects placeholders. Select a line number to jump to it. If the same name appears on several lines, use the arrows to move between them.
 
 The **Variable** and **Secret** badges match the **Bindings** tab. **Global** identifies an inherited binding. Green highlights mark variables and amber highlights mark secrets. Hover over a highlight to see the source type without revealing the value.
 
@@ -445,11 +445,17 @@ or knowing a secret's identifier does not grant access to use it elsewhere.
 
 Open **Environment** on a Deployment or an independent Swarm Service. Choose **Import .env**. Drop a UTF-8 file into the dialog or browse for one to preview it. You can also paste assignments and select **Preview import**. Each import supports up to 100 assignments and 256 KiB. For each key, choose **Variable**, **Secret** or **Skip**. Variables are visible. Check the suggested destinations before saving.
 
-If an imported key would override a global source linked to a configuration file, Citadel rejects the save. Skip the conflicting key or review the file link first. In unquoted assignments, a space before `#` starts a comment. For example, `EMPTY= # comment` sets an empty value and `VALUE=#literal` keeps the hash.
+If you delete a workload variable and import the same name again, **Save** creates a new binding. Existing configuration files keep their original links. Before deploying, open each flagged file under **Config → Configuration Files**. Under **Variable references**, choose **Confirm source** to use the replacement variable or **Unlink** to leave the placeholder literal. Save the changes.
+
+If an imported key would override a global variable linked to a configuration file, Citadel rejects the save. Skip that key or unlink the global variable first.
+
+In unquoted assignments, a space before `#` starts a comment. For example, `EMPTY= # comment` sets an empty value and `VALUE=#literal` keeps the hash.
 
 Duplicate names and conflicts default to Skip. Fix duplicate keys in the source first. Choosing a conflicting mapping replaces it with the key itself. A new scoped binding can shadow an inherited value. Change existing scoped bindings separately. Expressions remain literal and no shell runs.
 
-Staging adds the selected key names to the editor. **Variable references** marks them as **Staged**. Editing or removing a staged key cancels its import. **Clear import** restores any mappings the remaining staged keys replaced.
+Staging adds references such as `APP_NAME=${APP_NAME}` to the editor and keeps the imported values hidden. **Variable references** marks them as **Staged**. Editing or removing a staged key cancels its import. **Clear import** restores any mappings the remaining staged keys replaced.
+
+An override takes precedence regardless of case, but references inside `${…}` must match the new name exactly. If you stage `HOST` over a global `host`, the editor marks `${host}` as **Missing**. Use `${HOST}` to reference the staged variable or clear the import to keep using the global binding.
 
 Imported values stay in memory until you save. Reloading the page discards the import. Saving writes the selected values and environment mappings together and discards the original file. Redeploy the Deployment or apply the Service to use the new environment.
 
