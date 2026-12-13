@@ -14,6 +14,10 @@ use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[path = "fixtures/container_exec.rs"]
+mod container_exec;
+#[path = "stack_runtime_local/lifecycle.rs"]
+mod lifecycle;
 #[path = "stack_runtime_local/upgrade.rs"]
 mod upgrade;
 
@@ -981,17 +985,8 @@ async fn check_partial_swarm_apply(private_environment: bool) {
         fixture.image
     );
     let collision = format!("services:\n  web: {service}\n  other: {service}\n");
-    let mut partial = fixture.source();
+    let mut partial = fixture.source_for(collision);
     partial.private_environment = private_environment;
-    partial.files[1].content = create_ownership_labels_override(
-        std::slice::from_ref(&collision),
-        fixture.stack_id,
-        fixture.release_id,
-        true,
-    )
-    .unwrap()
-    .into_bytes();
-    partial.files[0].content = collision.into_bytes();
     let failed = fixture
         .runtime
         .apply(&fixture.claim(), &partial, &[], &fixture.cancellation, None)
@@ -1463,7 +1458,10 @@ impl Fixture {
     }
 
     fn source(&self) -> StackApplySource {
-        let compose = self.spec().compose_file().unwrap().to_owned();
+        self.source_for(self.spec().compose_file().unwrap().to_owned())
+    }
+
+    fn source_for(&self, compose: String) -> StackApplySource {
         let labels = create_ownership_labels_override(
             std::slice::from_ref(&compose),
             self.stack_id,

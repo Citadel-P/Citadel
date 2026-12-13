@@ -60,7 +60,7 @@ export const deployAction: ToggleAction<StackView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    emphasized: true,
+    pendingHint: () => 'Deploy to apply the saved configuration.',
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],

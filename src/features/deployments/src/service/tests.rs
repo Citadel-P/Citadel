@@ -82,7 +82,7 @@ fn preserving_provenance_only_applies_to_same_build_project() {
         applied_build_run_id: None,
         applied_at: None,
     }
-    .preserving_build_provenance_from(&current);
+    .preserving_provenance_from(&current);
     assert!(matches!(
         next,
         DeploymentImageInfo::Build {
@@ -106,6 +106,39 @@ fn build_spec(project: Uuid, redeploy_on_build: bool) -> DeploymentSpec {
             applied_at: None,
         },
         ..spec()
+    }
+}
+
+#[test]
+fn external_image_updates_only_keep_the_stored_digest_for_the_same_registry_and_tag() {
+    let current = DeploymentSpec {
+        image: DeploymentImageInfo::External {
+            registry_id: Uuid::from_u128(0x100),
+            image_tag: "nginx:alpine".into(),
+            resolved_digest: Some("nginx@sha256:applied".into()),
+        },
+        ports: Some(vec!["8086:8080/tcp".into()]),
+        ..spec()
+    };
+    let update = |patch| merge_spec(&current, patch).unwrap().for_update(&current);
+    let edited = update(json!({"ports":["8087:8080/tcp"]}));
+    assert_eq!(edited.image, current.image);
+    assert_eq!(edited.ports.unwrap(), ["8087:8080/tcp"]);
+    for digest in [json!(null), json!("sha256:client")] {
+        let edited = update(json!({"image":{"resolvedDigest":digest}}));
+        assert_eq!(edited.image, current.image);
+    }
+    for patch in [
+        json!({"image":{"imageTag":"nginx:latest"}}),
+        json!({"image":{"registryId":Uuid::from_u128(0x200)}}),
+    ] {
+        assert!(matches!(
+            update(patch).image,
+            DeploymentImageInfo::External {
+                resolved_digest: None,
+                ..
+            }
+        ));
     }
 }
 

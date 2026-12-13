@@ -1,3 +1,7 @@
+#[path = "fixtures/swarm_service.rs"]
+mod swarm_service;
+use swarm_service::spec;
+
 #[path = "fixtures/workload_image_peer.rs"]
 mod image_peer;
 
@@ -8,9 +12,8 @@ use citadel_database::MigrationRunner;
 use citadel_identity::SYSTEM_ACTOR_ID;
 use citadel_primitives::ActorId;
 use citadel_swarm_services::{
-    CreateSwarmService, RuntimeServiceResult, SchedulingMode, ServiceOperationFailure,
-    ServiceOperationKind, SwarmServiceFilter, SwarmServiceImageInfo, SwarmServiceRepository,
-    SwarmServiceSpec, UpdateBehavior, UpdateSwarmService,
+    CreateSwarmService, RuntimeServiceResult, ServiceOperationFailure, ServiceOperationKind,
+    SwarmServiceFilter, SwarmServiceRepository, UpdateBehavior, UpdateSwarmService,
 };
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
@@ -29,31 +32,7 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
     let store = PostgresSwarmServiceRepository::new(pool.clone());
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let suffix = Uuid::now_v7().simple().to_string();
-    let platform_id = Uuid::now_v7();
-    let registry_id = Uuid::now_v7();
-
-    sqlx::query(
-        r#"INSERT INTO platforms(
-               id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,
-               platformdescriptor,status,volumecount)
-           VALUES($1,'unix:///var/run/docker.sock','Local',1,0,1048576,$2,0,
-                  '{"$type":"DockerSwarm","clusterId":"fixture","controlAvailable":true}'::json,
-                  'Online',0)"#,
-    )
-    .bind(platform_id)
-    .bind(format!("swarm-{suffix}"))
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}'::json,$2,$3,'docker.io','Enabled')",
-    )
-    .bind(registry_id)
-    .bind(SYSTEM_ACTOR_ID)
-    .bind(format!("registry-{suffix}"))
-    .execute(&pool)
-    .await
-    .unwrap();
+    let (platform_id, registry_id) = swarm_service::platform_and_registry(&pool, &suffix).await;
 
     let tag_id = Uuid::now_v7();
     let tag_name = Uuid::now_v7().to_string();
@@ -128,19 +107,21 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         .unwrap();
     assert_eq!(updated.spec.replicas, Some(2));
 
-    let claim = store
-        .claim_operation(
-            actor,
-            true,
-            citadel_swarm_services::ServiceOperationRequest {
-                id: created.id,
-                kind: ServiceOperationKind::Apply,
-                replicas: None,
-                expected_version: None,
-            },
-        )
-        .await
-        .unwrap();
+    let request = citadel_swarm_services::ServiceOperationRequest {
+        id: created.id,
+        kind: ServiceOperationKind::Apply,
+        replicas: None,
+        expected_version: None,
+    };
+    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    assert!(matches!(
+        store.claim_operation(actor, true, request).await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
+    assert!(matches!(
+        store.delete(actor, true, &[created.id]).await,
+        Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
+    ));
     assert!(
         store
             .active_operation_claims(None, 25)
@@ -461,40 +442,6 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         .execute(&pool)
         .await
         .unwrap();
-}
-
-fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
-    SwarmServiceSpec {
-        image: SwarmServiceImageInfo::External {
-            registry_id,
-            image_tag: "redis:7-alpine".to_owned(),
-            resolved_digest: None,
-        },
-        update_behavior: UpdateBehavior::Disabled,
-        scheduling_mode: SchedulingMode::Replicated,
-        replicas: Some(replicas),
-        command: Vec::new(),
-        arguments: Vec::new(),
-        config_files: None,
-        environment_import: Vec::new(),
-        environment: Vec::new(),
-        labels: BTreeMap::new(),
-        user: None,
-        read_only_root: false,
-        working_directory: None,
-        health_check: None,
-        stop_grace_period_nanoseconds: None,
-        ports: Vec::new(),
-        network_ids: Vec::new(),
-        mounts: Vec::new(),
-        secrets: Vec::new(),
-        configs: Vec::new(),
-        resources: None,
-        placement_constraints: Vec::new(),
-        restart_policy: None,
-        update_policy: None,
-        webhook: None,
-    }
 }
 
 #[tokio::test]

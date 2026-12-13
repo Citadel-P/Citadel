@@ -139,6 +139,10 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         store.claim_apply(actor, true, completed.id).await,
         Err(DeploymentError::Conflict(_))
     ));
+    assert!(matches!(
+        store.claim_delete(actor, true, &[completed.id]).await,
+        Err(DeploymentError::Conflict(_))
+    ));
     let running = RuntimeDeploymentResult {
         docker_container_id: "docker-running".to_owned(),
         docker_image_id: "sha256:running".to_owned(),

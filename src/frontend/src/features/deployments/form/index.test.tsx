@@ -13,6 +13,7 @@ import {
   DeploymentView,
   LatestActivityView,
   PlatformStatus,
+  ResourceControlState,
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
@@ -120,6 +121,24 @@ it('restores a port edit and handles a live save notification before the PATCH r
   queryClient.setQueryData(configKey, { data: { ...config, rowVersion: 13 } });
   expect(await screen.findByText('Configuration changed')).toBeVisible();
   expect(screen.getByPlaceholderText('Host port')).toHaveValue(8087);
+});
+
+it('highlights the first Deploy even without an applied configuration to compare against', () => {
+  const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
+  const resource = {
+    ...deployment(DeploymentStatus.Created),
+    name: 'web',
+    dockerContainerId: null,
+    hasPendingDesiredChanges: false,
+  };
+  const { rerender } = renderCitadel(<Actions resource={resource} />);
+  const deploy = () => screen.getByRole('button', { name: 'Deploy' });
+  expect(deploy()).toHaveClass('motion-safe:animate-pending-action');
+  rerender(<Actions resource={{ ...resource, controlState: ResourceControlState.Processing }} />);
+  expect(deploy()).toBeDisabled();
+  expect(deploy()).not.toHaveClass('motion-safe:animate-pending-action');
+  rerender(<Actions resource={{ ...resource, status: DeploymentStatus.Healthy, dockerContainerId: 'running' }} />);
+  expect(screen.getByRole('button', { name: 'Redeploy' })).not.toHaveClass('motion-safe:animate-pending-action');
 });
 
 it('offers Redeploy for a container left in Created after a failed start', () => {

@@ -168,6 +168,10 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         store.claim_apply(actor, true, created.id, None, None).await,
         Err(citadel_stacks::StackError::Conflict(_))
     ));
+    assert!(matches!(
+        store.claim_delete(actor, true, &[created.id]).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
     store
         .complete_apply(
             actor,
@@ -468,6 +472,36 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .await
         .unwrap(),
         1
+    );
+
+    let edited = store
+        .update(
+            actor.into(),
+            true,
+            created.id,
+            stopped.row_version,
+            &UpdateStack {
+                name: None,
+                platform_id: None,
+                description: None,
+                stack_source: None,
+                spec: None,
+                drift_policy: None,
+                row_version: Some(stopped.row_version),
+            },
+            &spec("nginx:stopped-edit", Some(&first_claim.project_name)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.status, StackReleaseStatus::Stopped);
+    assert!(edited.has_pending_desired_changes);
+    assert!(
+        store
+            .drift_monitor_candidates(None, 25)
+            .await
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate.id != created.id)
     );
 
     let failed_import_name = format!("failed-import-{suffix}");
@@ -1648,6 +1682,14 @@ async fn expired_swarm_apply_unlocks_policy_and_fences_late_completion() {
         claim.platform_type,
         citadel_platforms::PlatformKind::DockerSwarm
     );
+    assert!(matches!(
+        store.claim_apply(actor, true, stack.id, None, None).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert!(matches!(
+        store.claim_delete(actor, true, &[stack.id]).await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
     store
         .record_apply_finding(
             stack.id,

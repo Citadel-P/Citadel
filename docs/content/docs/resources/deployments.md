@@ -215,6 +215,10 @@ immediately. This manual check records whether an image update is available but
 does not pull, redeploy, or alert. It remains available when periodic update
 behavior is disabled.
 
+Citadel compares the registry image with the digest recorded at deployment.
+Saving a port or environment change keeps that digest. If you change the
+registry, image name, or tag, deploy the new image before checking for updates.
+
 On the Deployments page, use **Updates available** to show only deployments
 with a detected image update. This filter works with search, tags, and the
 Platform filter. Deployments that have not been checked or whose last check

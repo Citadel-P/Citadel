@@ -21,7 +21,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    emphasized: true,
+    pendingHint: () => 'Deploy to apply the saved configuration.',
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],
