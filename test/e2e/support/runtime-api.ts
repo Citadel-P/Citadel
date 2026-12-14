@@ -1,6 +1,7 @@
-import { APIRequestContext, APIResponse } from '@playwright/test';
+import { APIRequestContext, APIResponse, expect } from '@playwright/test';
 
 import { getAdminAccessToken } from './admin-api';
+import { runInDockerDaemon } from './docker';
 
 const runtimePrefix = 'e2e-runtime-';
 
@@ -177,6 +178,56 @@ export const createRuntimeFixture = async (
     await deletePlatforms(request, [platform.id]);
     throw error;
   }
+};
+
+export const createRuntimeDeployment = async (
+  request: APIRequestContext,
+  fixture: RuntimeFixture,
+  name: string,
+): Promise<string> => {
+  const headers = await authorizationHeaders(request);
+  await runInDockerDaemon('pull', 'busybox:1.36.1');
+  const dockerImageId = await runInDockerDaemon(
+    'image',
+    'inspect',
+    '--format',
+    '{{.Id}}',
+    'busybox:1.36.1',
+  );
+  let localImageId: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(
+          `/api/v1/images/${fixture.platformId}`,
+          { headers },
+        );
+        await expectOk('Reading the runtime platform image inventory', response);
+        const inventory = await response.json();
+        localImageId = inventory.images.find(
+          (image: { dockerImageId: string }) =>
+            image.dockerImageId === dockerImageId,
+        )?.id;
+        return localImageId;
+      },
+      { timeout: 90_000 },
+    )
+    .toBeTruthy();
+  const created = await request.post('/api/v1/deployments', {
+    headers,
+    data: {
+      name,
+      platformId: fixture.platformId,
+      spec: {
+        image: { $type: 'Local', imageId: localImageId },
+        command: ['sleep', '1200'],
+        networks: ['bridge'],
+        updateBehavior: 'Disabled',
+      },
+    },
+  });
+  await expectOk('Creating the E2E runtime deployment', created);
+  return ((await created.json()) as { id: string }).id;
 };
 
 export const cleanupRuntimeFixture = async (

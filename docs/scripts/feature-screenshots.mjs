@@ -183,9 +183,10 @@ export async function captureFeatures({
   expect,
   data,
   modes,
+  captureThemes,
 }) {
   await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height: 900 });
-  async function save(name, panel) {
+  async function waitForReady() {
     await expect(page.locator("html")).toHaveAttribute("data-theme-color", "blue");
     await page.evaluate(() => document.fonts.ready);
     await expect(
@@ -196,6 +197,9 @@ export async function captureFeatures({
         .locator('div[style*="position: fixed"][style*="height: 2px"] > div')
         .first(),
     ).toHaveCSS("width", "0px");
+  }
+  async function save(name, panel) {
+    await waitForReady();
     await saveScreenshot(panel, {
       path: `${root}/docs/public/screenshots/${name}.png`,
       animations: "disabled",
@@ -203,11 +207,11 @@ export async function captureFeatures({
     console.log(`Captured ${name}`);
   }
   if (modes.includes("network")) {
-    await page.goto(`${origin}/stacks/edit/${data.stack.id}/`, {
-      waitUntil: "networkidle",
+    await captureThemes(`stacks/edit/${data.stack.id}/`, async (capture) => {
+      const sheet = await openNetworkMap(page, expect);
+      await waitForReady();
+      await capture("network-map", sheet);
     });
-    const sheet = await openNetworkMap(page, expect);
-    await save("network-map", sheet);
   }
   if (modes.includes("health")) {
     await page.goto(`${origin}/platforms/${data.platformId}/containers`, {

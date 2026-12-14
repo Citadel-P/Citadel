@@ -2830,12 +2830,15 @@ fn inspected_volume_exists(
         if output.succeeded() && output.stdout.trim_ascii() == name.as_bytes() {
             return Ok(true);
         }
-        if output.exit_code == Some(1)
-            && output.stdout.trim_ascii().is_empty()
-            && output.stderr.trim_ascii()
-                == format!("Error response from daemon: get {name}: no such volume").as_bytes()
-        {
-            return Ok(false);
+        if output.exit_code == Some(1) && output.stdout.trim_ascii().is_empty() {
+            // Swarm managers use a different diagnostic for an absent volume.
+            let error = output.stderr.trim_ascii();
+            if error == format!("Error response from daemon: get {name}: no such volume").as_bytes()
+                || error
+                    == format!("Error response from daemon: volume {name} not found").as_bytes()
+            {
+                return Ok(false);
+            }
         }
         if !output.succeeded() && !output.stderr.trim_ascii().is_empty() {
             return Err(redact(&String::from_utf8_lossy(output.stderr.trim_ascii())));
@@ -3606,12 +3609,22 @@ mod tests {
         output.stdout.clear();
         assert!(inspected_volume_exists(&output, "target").is_err());
         output.exit_code = Some(1);
-        output.stderr = b"Error response from daemon: get target: no such volume\n".to_vec();
-        assert_eq!(inspected_volume_exists(&output, "target"), Ok(false));
-        assert!(inspected_volume_exists(&output, "other").is_err());
-        output.stderr_truncated = true;
-        assert!(inspected_volume_exists(&output, "target").is_err());
-        output.stderr_truncated = false;
+        for diagnostic in [
+            "Error response from daemon: get target: no such volume\n",
+            "Error response from daemon: volume target not found\n",
+        ] {
+            output.stderr = diagnostic.as_bytes().to_vec();
+            assert_eq!(inspected_volume_exists(&output, "target"), Ok(false));
+            assert!(inspected_volume_exists(&output, "other").is_err());
+            output.stderr_truncated = true;
+            assert!(inspected_volume_exists(&output, "target").is_err());
+            output.stderr_truncated = false;
+            output.stdout = b"unexpected output".to_vec();
+            assert!(inspected_volume_exists(&output, "target").is_err());
+            output.stdout.clear();
+            output.stderr.extend_from_slice(b"driver unavailable\n");
+            assert!(inspected_volume_exists(&output, "target").is_err());
+        }
         output.stderr = b"driver unavailable".to_vec();
         assert_eq!(
             inspected_volume_exists(&output, "target"),

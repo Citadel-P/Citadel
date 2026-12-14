@@ -2,6 +2,7 @@ import { getAdminAccessToken } from '../../support/admin-api';
 import {
   applyRuntimeStack,
   cleanupRuntimeFixture,
+  createRuntimeDeployment,
   createRuntimeFixture,
   type RuntimeFixture,
 } from '../../support/runtime-api';
@@ -20,48 +21,7 @@ test('a deployment without a probe opens disabled health details from its contai
   };
   try {
     fixture = await createRuntimeFixture(request);
-    await runInDockerDaemon('pull', 'busybox:1.36.1');
-    const dockerImageId = await runInDockerDaemon(
-      'image',
-      'inspect',
-      '--format',
-      '{{.Id}}',
-      'busybox:1.36.1',
-    );
-    let localImageId: string | undefined;
-    await expect
-      .poll(
-        async () => {
-          const response = await request.get(
-            `/api/v1/images/${fixture!.platformId}`,
-            { headers },
-          );
-          expect(response.ok()).toBeTruthy();
-          const inventory = await response.json();
-          localImageId = inventory.images.find(
-            (image: { dockerImageId: string }) =>
-              image.dockerImageId === dockerImageId,
-          )?.id;
-          return localImageId;
-        },
-        { timeout: 90_000 },
-      )
-      .toBeTruthy();
-    const created = await request.post('/api/v1/deployments', {
-      headers,
-      data: {
-        name: `${fixture.name}-deployment`,
-        platformId: fixture.platformId,
-        spec: {
-          image: { $type: 'Local', imageId: localImageId },
-          command: ['sleep', '1200'],
-          networks: ['bridge'],
-          updateBehavior: 'Disabled',
-        },
-      },
-    });
-    expect(created.ok()).toBeTruthy();
-    deploymentId = (await created.json()).id;
+    deploymentId = await createRuntimeDeployment(request, fixture, `${fixture.name}-deployment`);
     const applied = await request.post('/api/v1/deployments/apply', {
       headers,
       data: { id: deploymentId, recreate: false },

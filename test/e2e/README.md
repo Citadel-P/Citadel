@@ -41,7 +41,7 @@ test administrator with `CITADEL_E2E_ADMIN_NAME`,
 
 ```powershell
 npm run test:smoke            # Fast authentication, authorization, licensing, navigation, and tag checks
-npm run test:core-runtime     # Deploy, rollback, snapshot copies, and Core crash recovery
+npm run test:core-runtime     # Deploy, retry after edits, rollback, snapshot copies, and Core crash recovery
 npm run test:nightly-runtime  # Logs, Inspect, Terminal, and real WebSocket reconnect coverage
 npm run test:visual           # Chromium desktop and mobile visual regression coverage
 npm run test:accessibility    # Focused WCAG A/AA checks for login and representative application surfaces
@@ -56,6 +56,12 @@ and accessibility checks when reviewing browser behavior. The runtime lifecycle
 suite deliberately exercises a real network interruption. Both runtime suites
 create disposable resources whose names start with `e2e-runtime-` and remove them
 after each test.
+
+Run smoke and accessibility as separate batches. Each fresh browser context
+loads the app assets again, and Core counts those requests toward the same
+per-client limit as API calls. If a page fails to load, check the trace for
+HTTP 429 responses on `/assets/` and `/api/`. Wait for the indicated
+`Retry-After` interval before rerunning the affected suite.
 
 Runtime tests deliberately interrupt the fixture daemon/Core and exercise restores.
 They require control of their disposable Compose project; never target a shared or

@@ -684,7 +684,7 @@ try {
     const { prepareFeatures, captureFeatures } = await import("./feature-screenshots.mjs");
     const data = prepareReadme({ routes, lookups, fixture, id, caps, version, capturedAt });
     const features = prepareFeatures({ routes, fixture, id, caps, capturedAt, snapshots, data });
-    await captureFeatures({ page, origin, root, expect, data: features, modes: featureModes });
+    await captureFeatures({ page, origin, root, expect, data: features, modes: featureModes, captureThemes });
   }
   expect([...unknown]).toEqual([]);
   expect(errors).toEqual([]);
