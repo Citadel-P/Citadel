@@ -14,9 +14,9 @@ Search by network, driver, subnet, Node, or known workload name. Use **Driver**,
 visible details. Turn off **Show system networks** to hide Docker's built-in networks.
 
 Select a network to see its addresses, connected containers, and configured
-workloads. **Configured workloads** are saved references, not proof of an active
-connection. Unresolved references, including some Git-backed external networks,
-may be missing.
+workloads. **Configured workloads** shows saved references even when a workload
+is stopped. The open sheet refreshes when those references change in the list.
+Unresolved references, including some Git-backed external networks, may be missing.
 
 **In use** includes Docker-reported usage even when attachment details are
 unavailable. **Has visible attachments** requires visible attachment evidence;
@@ -102,14 +102,47 @@ visible explicit network references or service memberships, and Node-specific ne
 Remove explicit references and redeploy affected workloads before deleting an unused
 network. For Swarm, also check Service attachments.
 
-**Compose project only** means the network matches a Stack's project label,
-but Citadel found no explicit reference in the saved Compose file or connected
-containers. If Citadel cannot read or parse that file, the project match alone
-is insufficient to enable **Delete**.
+**Owning stack** identifies a visible Stack whose ID matches the network’s
+ownership label. This includes the default network that Compose creates
+implicitly. Manage that network through its Stack.
+
+**Matching Compose projects** lists Stacks that share the project name.
+A name match alone does not establish ownership or use. **Compose project only**
+means Citadel checked the saved configurations and found no other dependency.
+
+**Orphaned Compose network** means the original Stack is gone and Citadel
+found no remaining owner or blocking reference. This can happen when you
+recreate a Stack with the same name on Docker Standalone. Check the network
+ID and labels, then select **Delete** and retry **Apply** on the new Stack.
+Citadel rechecks ownership and usage before deletion.
+
+**Protected stack network** and **Protected Compose network** mean Citadel
+cannot confirm that removal is safe. On Docker Standalone, Citadel checks
+local Compose networks even when they have no Citadel owner label. Another
+project can use the network as an external network, so the check covers all
+saved workloads on the Platform, including those you cannot see.
+
+Citadel resolves YAML merges and checks both named networks and service
+settings such as `network_mode: counter_default`. For service network modes
+and Deployment networks, an exact local network name takes priority over
+a short Docker ID. For example, if a network is named `db`, a reference to
+`db` protects that network. Without an exact name match, Citadel protects
+every local network whose ID starts with the supplied short ID.
+Compose external network names use exact matching. Citadel recognizes
+`external: yes` and `external: on`. Use `external: true` in new Compose files
+to avoid Docker Compose warnings.
+
+Cleanup stays disabled when Citadel cannot check all network references.
+This includes Git-backed Stacks, Compose files that use `include` or
+`extends.file` to load another file, and unresolved variables in network
+names or modes. The scan is limited to 2,000 workloads and 4 MiB of Compose
+content.
 
 Stopped containers can still use a local Compose network even when Docker
-reports no active connections. Check the network ID and labels before removing
-it. You can delete the Stack first and review any remaining network separately.
+reports no active connections. If Docker omits the network ID, Citadel
+protects every network with the configured name. Check the network ID and
+labels before removing it. You can delete the Stack first and review any
+remaining network separately.
 
 Citadel's network form creates networks; it does not edit an existing network's
 configuration. Create a replacement when its settings need to change.

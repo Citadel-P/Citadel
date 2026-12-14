@@ -7,6 +7,9 @@ Citadel backs up its control plane, Docker volumes (named or anonymous), and
 supported host files and directories. Snapshots are stored in encrypted
 restic-compatible repositories.
 
+For a walkthrough with screenshots, [back up a Docker volume to Backblaze B2](/guides/backblaze-b2)
+and verify a restore to a new volume.
+
 ## Make your first backup
 
 A backup needs a **repository** (where it is stored) and a **policy** (what it saves).
@@ -32,8 +35,10 @@ existing repository allows editing that repository, not creating another one.
 3. Select a **Password Secret** for restic's repository encryption. For S3, also
    supply the endpoint, bucket, and credential secrets. See
    [repository settings](#s3-compatible-repository-settings).
-4. Save, select **Initialize** for a new repository, then **Validate**. For an
-   existing repository, use its original password and validate it.
+4. Save the repository. The **Maintenance** section opens automatically in the
+   dialog. For an empty destination, select **Initialize**, then **Validate**.
+   For an existing Restic repository, use its original password and select
+   **Validate**.
 
 | Backup execution | Supported repository |
 | --- | --- |
@@ -77,12 +82,12 @@ not yet ready.
 
 ### 2. Create and run the policy
 
-**Add Policy** requires global **Write** permission for **Backup Policies**, granted
+**Add Backup Policy** requires global **Write** permission for **Backup Policies**, granted
 through a role assigned directly or through a team. An override on an existing
 policy or repository only grants access to that resource; it does not allow creating
 new policies. You also need access to the selected repository and backup source.
 
-If **Add Policy** is disabled while an existing policy is editable, check the
+If **Add Backup Policy** is disabled while an existing policy is editable, check the
 user's Role permissions under **Access → Roles** and their Role and Team
 assignments. Repository permissions do not grant Backup Policy permissions.
 See [Roles and resource overrides](/guides/access-control#roles-and-resource-overrides-have-different-scopes)
@@ -210,7 +215,8 @@ referenced Swarm resources are also revalidated; changes block completion. A com
 
 Once started, the operation continues if you close the dialog or disconnect.
 Progress updates arrive through the realtime connection, including per-volume
-status. Queued and active stages show a spinner. Reconnecting reloads the
+status. **Review → Copy data → Create** shows when the destination workload
+can be created after all volume transfers succeed. Reconnecting reloads the
 persisted operation state without restarting the copy.
 Keep its page URL to reopen progress after a refresh. Opening the finished
 destination clears the progress link from the source page, so its next
@@ -327,7 +333,14 @@ Docker Swarm backups and cross-platform restores require **S3-compatible storage
 
 Create a bucket first. In **Add Repository**, choose **S3-compatible**, then
 choose a **Storage provider**. Presets help fill in the standard S3 fields during
-creation. When you reopen the repository, you’ll see the saved settings.
+creation. After saving, Citadel recognizes Backblaze B2, Cloudflare R2 and Wasabi
+by their endpoints and shows the provider name on the repository card and in the
+form. Private endpoints, including MinIO, appear as **S3-compatible** on the
+card and **Custom S3-compatible** in the form.
+
+You can switch presets without confirming if the only connection setting is
+a suggested region. Citadel asks before clearing your own settings or selected
+credentials. The repository name, bucket, prefix, and Restic password stay in place.
 
 Enter the S3 API origin in **Endpoint**. Keep credentials, bucket names, paths,
 query strings and fragments out of that field. For example, enter
@@ -359,8 +372,11 @@ A hostname such as `host.docker.internal` may resolve differently on each host.
 Use HTTPS. For local testing with MinIO or Custom, plain HTTP requires
 explicitly enabling **Allow Insecure HTTP**.
 
-Use **Initialize** only once on an empty destination. For an existing Restic
-repository, select **Validate** and confirm the status becomes **Ready**.
+Saving the settings does not create a Restic repository in the bucket. For a
+new, empty destination, select **Initialize** once, then **Validate**. If you
+expect existing backups and validation cannot find a Restic repository, check
+the bucket and prefix before trying **Validate** again. Do not initialize that
+destination. Confirm the status becomes **Ready**.
 Test a restore to an empty target before relying on the backup.
 
 **Upgrade note** — Citadel now passes saved S3 regions to Restic. An incorrect
@@ -607,7 +623,7 @@ secrets, and recovery assets; it does not replace an application-data backup.
 
 ## Bind-mount backups and restores
 
-Use **Backups → Add policy → Source → Back up → Host file or directory**, or **Configure backup** beside
+Use **Backups → Add Backup Policy → Source → Back up → Host file or directory**, or **Configure backup** beside
 a discovered bind mount in a workload's backup card or **Container overview**.
 
 1. Select the Platform and an existing absolute Linux host path, such as
@@ -655,14 +671,33 @@ path during failure cleanup and does not reattach or restart workloads.
 
 ## Running A Backup
 
-Open **Backups**, select a policy, and use **Run**. Citadel shows a progress sheet with the run status and restic summary.
+Open **Backups**, select a policy, and use **Run**. The sheet tracks preparation,
+snapshot creation and retention. A percentage bar appears when Restic reports
+intermediate progress for the current source. Small backups can finish reading
+files in a single update. In that case the sheet shows file and byte counts
+as they arrive. These counts describe the source data processed. They do not
+measure bytes uploaded to the repository.
 
-Successful runs show:
+A transfer can reach 100% while other sources or retention are still pending.
+Wait for the final run status before starting a restore.
 
-- Snapshot count or snapshot ID
-- Files processed
-- Bytes scanned and added
-- Any warnings
+For restores, **Prepare → Restore → Save** separates permission and target checks
+from data transfer and saving the result. Small transfers may finish before Restic
+reports an intermediate percentage.
+
+With permission to execute the policy, you can select **Cancel** in the live
+backup or restore sheet while cancellation is available. Wait for the final run status. Cancelling a restore
+can leave files on the target, so check the destination before retrying.
+
+Open **Runs → View logs** to review the duration, files processed, data processed
+and added, and snapshot availability. The summary includes the snapshot ID and
+the number of snapshots kept and removed when available. Restore runs show the
+target and whether overwrite was enabled.
+
+Warnings and failures appear above the summary. Expand **Technical logs** to
+inspect the execution output. This section opens automatically on failure when
+there is additional output. Citadel consolidates repeated Restic progress
+updates for new runs.
 
 If a policy contains multiple volumes or bind mounts, Citadel creates one backup
 item per storage target, each with its own status and snapshot metadata.

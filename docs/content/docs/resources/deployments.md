@@ -389,8 +389,11 @@ protection is active.
 
 ## Diagnose a Failed Deployment
 
-During **Deploy** or **Redeploy**, read the progress sheet for the operation's
-output and error. If you have closed it, open the Deployment's **Activities** tab
+During **Deploy** or **Redeploy**, the sheet follows **Image → Configure → Deploy → Save**.
+Citadel prepares the image, resolves configuration, applies the container changes
+and saves the result. Policy warnings remain visible throughout the operation.
+Expand **Technical logs** for the full output. The logs
+open automatically on failure. If you have closed the sheet, open the Deployment's **Activities** tab
 or the main **Activities** page and select the failed **Deployment Applied** event.
 The event details show the recorded configuration and failure message.
 

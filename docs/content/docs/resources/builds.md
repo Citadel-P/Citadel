@@ -409,6 +409,11 @@ Run statuses:
 - `Cancelled`: a user cancelled the run.
 - `Interrupted`: Citadel stopped or lost the active execution session.
 
+The sheet follows **Queue → Prepare → Build → Publish**. Local builds skip
+**Publish**. For registry builds, the sheet highlights **Publish** when Docker
+reports a push. A BuildKit step counter applies to one Dockerfile stage.
+Several stages can run in parallel. Use the final run status to confirm success.
+
 ## Cancellation
 
 Use the cancel action on an active run.

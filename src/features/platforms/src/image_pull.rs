@@ -124,6 +124,12 @@ pub async fn pull_and_observe(
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
+    // This is a progress hint. Only the persisted image receipt confirms success.
+    let _ = sender.try_send(PullImageStreamItem {
+        status: Some("Registering".into()),
+        progress_message: Some("Checking the image in Docker inventory...".into()),
+        ..Default::default()
+    });
     runtime
         .list_images(cancel)
         .await?
@@ -288,7 +294,7 @@ mod tests {
                 observed_tag: tag,
                 ..runtime()
             };
-            let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+            let (sender, mut receiver) = tokio::sync::mpsc::channel(2);
             let result = pull_and_observe(
                 &runtime,
                 "nginx:ReleaseA",
@@ -309,6 +315,12 @@ mod tests {
                 usize::from(!failure)
             );
             assert_eq!(receiver.try_recv().is_ok(), !failure);
+            if !failure {
+                // Inventory checks can still fail after Docker finishes the download.
+                let hint = receiver.try_recv().unwrap();
+                assert_eq!(hint.status.as_deref(), Some("Registering"));
+                assert!(hint.docker_image_id.is_none());
+            }
         }
     }
 

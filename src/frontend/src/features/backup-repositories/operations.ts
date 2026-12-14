@@ -78,7 +78,16 @@ export function useRepositoryOperations(repository: BackupRepositoryView | null 
         const status = response?.data?.status;
         if (status === BackupRepositoryValidationStatus.Ready) toast.success(messages.validate);
         else if (status === BackupRepositoryValidationStatus.Unavailable) {
-          toast.error('Citadel couldn’t validate this repository. Check the endpoint, region and credentials.');
+          // The API uses the same error code for missing repositories and connection failures.
+          const missingConfig = response.data.lastErrorMessage?.includes(
+            'Fatal: repository does not exist: unable to open config file',
+          );
+          const destination = repository.spec.$type === 'S3Compatible' ? 'bucket and prefix' : 'repository path';
+          toast.error(
+            missingConfig
+              ? `No Restic repository found. Check the ${destination}. Use Initialize only for a new, empty destination.`
+              : 'Citadel couldn’t validate this repository. Check the endpoint, region and credentials.',
+          );
         } else toast.warning('Citadel couldn’t confirm repository readiness.');
         return;
       }

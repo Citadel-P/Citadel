@@ -8,6 +8,7 @@ pub(crate) fn map_network(
     let is_system = runtime_mapping::system_network(&network.name, network.ingress);
     Ok(NetworkView {
         usage: None,
+        can_remove_orphan: None,
         name: network.name,
         id: network.id,
         created: network.created,

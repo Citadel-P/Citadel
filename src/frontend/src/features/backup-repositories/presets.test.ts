@@ -1,6 +1,24 @@
 import { S3BucketLookup } from '@/api/generated/api.types';
 import { createS3Spec, toCreateInput } from './input';
-import { changeEndpoint, changeProvider, connectionFeedback, hasConnection, type Provider } from './presets';
+import {
+  changeEndpoint,
+  changeProvider,
+  connectionFeedback,
+  hasConnection,
+  storageProviderLabel,
+  type Provider,
+} from './presets';
+
+it.each([
+  ['https://s3.us-east-005.backblazeb2.com', 'Backblaze B2'],
+  ['https://account.eu.r2.cloudflarestorage.com/', 'Cloudflare R2'],
+  ['https://s3.eu-west-2.wasabisys.com', 'Wasabi'],
+  ['https://minio.internal:9000', 'Custom S3-compatible'],
+  ['https://s3.us-east-005.backblazeb2.com.example.org', 'Custom S3-compatible'],
+  ['https://user@s3.us-east-005.backblazeb2.com', 'Custom S3-compatible'],
+])('identifies the storage provider from %s for display', (endpoint, label) => {
+  expect(storageProviderLabel(endpoint)).toBe(label);
+});
 
 it.each([
   ['b2', 's3.us-west-002.backblazeb2.com', 'us-west-002'],
@@ -57,6 +75,14 @@ it('allows opted-in MinIO HTTP, never hosted HTTP, and leaves Custom alone', () 
     ...spec,
     endpoint: 'http://private:9000/s3',
   });
+});
+
+it('ignores only the current region suggestion when checking for connection settings', () => {
+  const spec = changeProvider(createS3Spec(), 'r2');
+  expect(hasConnection(spec, 'auto')).toBe(false);
+  expect(hasConnection(spec)).toBe(true);
+  expect(hasConnection({ ...spec, region: 'private' }, 'auto')).toBe(true);
+  expect(hasConnection({ ...spec, accessKeySecretId: 'key' }, 'auto')).toBe(true);
 });
 
 it('clears only connection fields, even when starting with custom overrides', () => {

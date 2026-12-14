@@ -47,7 +47,7 @@ export function useS3Preset(spec: S3Spec, creating: boolean) {
       <ProviderSelector
         value={provider}
         disabled={disabled}
-        populated={hasConnection(spec)}
+        populated={hasConnection(spec, regionEdited ? null : preset.region)}
         onChange={(next) => {
           reset(next);
           onChange(changeProvider(spec, next));

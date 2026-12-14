@@ -62,15 +62,12 @@ impl citadel_platforms::NetworkInventoryPort for DockerClient {
                 () = cancellation.cancelled() => return Err(cancelled_error()),
                 result = async {tokio::try_join!(DockerClient::list_networks(self),self.list_container_models(Some(true),None,None,None))} => result.map_err(normalize_docker_error)?,
             };
-            super::populate_network_attachments(&mut values, &containers);
-            let mut usage=std::collections::HashMap::<String,usize>::new();
-            for container in containers {
-                for (name,endpoint) in container.network_settings.into_iter().flat_map(|n|n.networks.unwrap_or_default()) {
-                    let id=endpoint.network_id.filter(|id|!id.is_empty()).unwrap_or(name);
-                    *usage.entry(id).or_default()+=1;
-                }
-            }
-            Ok(values.into_iter().map(|v| {let mut network=map_network(v);network.container_count=network.container_count.max(usage.get(&network.id).or_else(||usage.get(&network.name)).copied().unwrap_or_default());network}).collect())
+            let counts = super::populate_network_attachments(&mut values, &containers);
+            Ok(values.into_iter().zip(counts).map(|(value, count)| {
+                let mut network = map_network(value);
+                network.container_count = network.container_count.max(count);
+                network
+            }).collect())
         }
         .boxed()
     }

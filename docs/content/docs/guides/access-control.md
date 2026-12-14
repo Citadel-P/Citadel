@@ -58,7 +58,7 @@ a Role. A Write override lets the user edit that existing resource; it does not
 grant permission to create another one.
 
 For example, a user with Write overrides on the `Forgejo daily` policy and the
-`daily` repository can edit those resources while **Add Policy** remains disabled.
+`daily` repository can edit those resources while **Add Backup Policy** remains disabled.
 To let the user create policies, assign a Role with **Backup Policy → Write**.
 Creating repositories separately requires **Backup Repository → Write**.
 These Role permissions apply across the resource type, so review the intended

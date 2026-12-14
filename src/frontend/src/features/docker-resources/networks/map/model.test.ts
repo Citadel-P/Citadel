@@ -61,6 +61,21 @@ it('scopes a workload graph by owner identity and merges members attached to mul
   expect(expanded.edges).toHaveLength(4);
 });
 
+it('labels an implicit network as owned when its stack ID matches', () => {
+  const saved: NetworkUsageEntry = {
+    ...stack,
+    relationship: NetworkRelationship.SavedReference,
+    reference: null,
+    isStale: false,
+    workloadProcessing: false,
+  };
+  const owned = network([saved], { labels: { 'com.citadel.stack-id': stack.workloadId } });
+  const graph = networkGraph('p', owned, true, new Set());
+  expect(graph.nodes.find((node) => node.kind === 'reference')?.subtitle).toBe('Owning stack');
+  expect(graph.edges[0].label).toBe('Stack ownership');
+  expect(saved.reference).toBeNull();
+});
+
 it('keeps separate Compose network names when a Stack matches by project label alone', () => {
   const saved: NetworkUsageEntry = {
     ...stack,
@@ -73,6 +88,9 @@ it('keeps separate Compose network names when a Stack matches by project label a
   const graph = ownerGraph('p', { kind: 'Stack', id: stack.workloadId }, networks, true, new Set());
   const references = graph.nodes.find((node) => node.kind === 'reference')!.entries;
   expect(references.map((entry) => entry.reference).sort()).toEqual(['app_backend', 'app_default']);
+  expect(references.every((entry) => entry.projectMatch)).toBe(true);
+  expect(graph.edges.map((edge) => edge.label)).toEqual(['Matching project', 'Matching project']);
+  expect(graph.nodes.find((node) => node.kind === 'reference')?.subtitle).toBe('Stack · Matching project');
   expect(saved.reference).toBeNull();
 });
 

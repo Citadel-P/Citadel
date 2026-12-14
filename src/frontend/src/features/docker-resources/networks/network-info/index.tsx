@@ -21,7 +21,7 @@ export const NetworkInfoComponents: RequiredDockerInfoComponents<NetworkView> = 
     Icon: Network,
     Status: ({ resource }) => (
       <StateBadge
-        indicator={<StateIndicator value={resource.inUse} className="mr-0" />}
+        indicator={<StateIndicator value={resource.inUse} tooltip={networkUsageLabel(resource)} className="mr-0" />}
         value={resource.inUse}
         label={networkUsageLabel(resource)}
       />

@@ -26,11 +26,13 @@ pub async fn delete_networks(
 ) -> Result<(), NetworkDeletionError> {
     // Finish every preflight before sending the first irreversible operation.
     let mut inventory = None;
+    let mut candidates = Vec::new();
     let mut targets = Vec::with_capacity(ids.len());
     for id in ids {
         let network =
             crate::network_usage::inspect_with_usage(runtime, id, cancel, &mut inventory).await?;
-        if network.labels.contains_key("com.citadel.system")
+        if crate::network_usage::system_network(&network.name, network.ingress)
+            || network.labels.contains_key("com.citadel.system")
             || network.labels.contains_key("com.citadel.system-role")
         {
             return Err(conflict(format!(
@@ -47,13 +49,22 @@ pub async fn delete_networks(
             .into());
         }
         if network.labels.contains_key("com.docker.stack.namespace")
-            || network.labels.contains_key("com.citadel.stack-id")
+            || crate::network_usage::ComposeNetwork::requires_check(&network.scope, &network.labels)
         {
-            return Err(conflict(format!(
-                "Stack-owned network '{}' cannot be deleted independently.",
-                network.name
-            ))
-            .into());
+            let candidate = crate::network_usage::ComposeNetwork::from_labels(
+                &network.id,
+                &network.name,
+                &network.scope,
+                &network.labels,
+            )
+            .filter(|_| !is_swarm)
+            .ok_or_else(|| {
+                conflict(format!(
+                    "Network '{}' has protected or incomplete ownership labels.",
+                    network.name
+                ))
+            })?;
+            candidates.push(candidate);
         }
         if network.id.is_empty() {
             return Err(
@@ -69,6 +80,19 @@ pub async fn delete_networks(
                 .await?;
         }
         targets.push(network.id);
+    }
+    let scope = crate::network_usage::NetworkUsageScope {
+        candidates: &candidates,
+        local_names: crate::network_usage::local_network_names(
+            inventory.as_deref().unwrap_or_default(),
+        ),
+    };
+    let removable = reads.removable_orphan_networks(platform, scope).await?;
+    if let Some(blocked) = candidates.iter().find(|n| !removable.contains(&n.id)) {
+        return Err(conflict(format!(
+            "Network '{}' is protected. Citadel could not confirm that its Stack owner and workload references are gone.",
+            blocked.name
+        )).into());
     }
     for (deleted, id) in targets.iter().enumerate() {
         match runtime.delete_network(id, cancel).await {

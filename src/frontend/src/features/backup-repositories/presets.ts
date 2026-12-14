@@ -45,10 +45,10 @@ export const providers = {
 
 export type Provider = keyof typeof providers;
 
-export function hasConnection(spec: S3Spec) {
+export function hasConnection(spec: S3Spec, suggestedRegion: string | null = null) {
   return Boolean(
     spec.endpoint ||
-    spec.region ||
+    (spec.region && spec.region !== suggestedRegion) ||
     spec.allowInsecureHttp ||
     (spec.bucketLookup && spec.bucketLookup !== S3BucketLookup.Auto) ||
     spec.accessKeySecretId ||
@@ -100,6 +100,14 @@ function parseEndpoint(provider: Provider, input: string, allowHttp: boolean) {
   const match = /^s3\.([a-z]{2}-(?:[a-z]+-)?\d+)\.wasabisys\.com$/.exec(host);
   if (!match) return nonstandard();
   return { endpoint, region: match[1].split('-').length === 3 ? match[1] : null, error: null };
+}
+
+// Saved repositories contain only S3 settings. A private endpoint can't identify MinIO.
+export function storageProviderLabel(endpoint: string, fallback: string = providers.custom.label) {
+  for (const provider of ['b2', 'r2', 'wasabi'] as const) {
+    if (!parseEndpoint(provider, endpoint, false).error) return providers[provider].label;
+  }
+  return fallback;
 }
 
 export function changeEndpoint(spec: S3Spec, provider: Provider, value: string, regionEdited: boolean): S3Spec {

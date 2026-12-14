@@ -753,6 +753,29 @@ async fn docker_fixture_for_cluster(
                 ("GET", "/v1.49/services/service-1/logs") => {
                     "2026-09-06T12:00:00Z task.name=web.1 héllo\n"
                 }
+                ("GET", "/v1.49/networks") if cluster == "network-name-collision" => {
+                    r#"[
+                        {"Name":"counter_default","Id":"dbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"counter","com.docker.compose.network":"default"}},
+                        {"Name":"db","Id":"named","Scope":"local","Driver":"bridge","Labels":{}},
+                        {"Name":"standalone","Id":"dbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","Scope":"local","Driver":"bridge","Labels":{}},
+                        {"Name":"busy_default","Id":"dbdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"busy","com.docker.compose.network":"default"},"Containers":{"unknown":{}}}
+                    ]"#
+                }
+                ("GET", "/v1.49/networks/standalone") if cluster == "network-name-collision" => {
+                    r#"{"Name":"standalone","Id":"dbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","Scope":"local","Driver":"bridge","Labels":{}}"#
+                }
+                ("GET", "/v1.49/networks/busy_default") if cluster == "network-name-collision" => {
+                    r#"{"Name":"busy_default","Id":"dbdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"busy","com.docker.compose.network":"default"},"Containers":{"unknown":{}}}"#
+                }
+                ("GET", "/v1.49/networks/counter_default") => {
+                    r#"{"Name":"counter_default","Id":"dbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"counter","com.docker.compose.network":"default"}}"#
+                }
+                ("GET", "/v1.49/networks") if cluster == "orphan-cleanup" => {
+                    r#"[{"Name":"counter_default","Id":"original","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"counter","com.docker.compose.network":"default","com.citadel.stack-id":"01a00000-0000-7000-8000-000000000001"}},{"Name":"counter_aux","Id":"plain","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"counter","com.docker.compose.network":"aux"}}]"#
+                }
+                ("GET", "/v1.49/networks/original") => {
+                    r#"{"Name":"counter_default","Id":"original","Scope":"local","Driver":"bridge","Labels":{"com.docker.compose.project":"counter","com.docker.compose.network":"default","com.citadel.stack-id":"01a00000-0000-7000-8000-000000000001"}}"#
+                }
                 ("GET", "/v1.49/networks") => {
                     r#"[{"Name":"frontend","Id":"network-1","Created":"2026-01-01T00:00:00Z","Scope":"swarm","Driver":"overlay","EnableIPv4":true,"Containers":{"container-1":{}},"Labels":{},"Options":{}}]"#
                 }

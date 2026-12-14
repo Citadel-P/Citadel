@@ -1,11 +1,13 @@
 mod admission;
 mod local_helpers;
 mod process;
+mod progress;
 use super::restore_storage::RestoreVolumeOwner;
 use crate::persistence::postgres::backups::data_admission::PostgresBackupDataAdmission;
 use citadel_backups::spec::{BackupExecutionLocation, BackupRepositorySpec};
 use citadel_docker::bind_mount::{BIND_BACKUP_SCRIPT, BIND_PATH_PROBE, BIND_RESTORE_SCRIPT};
 use citadel_platforms::PlatformInfoPort;
+use progress::ProgressFilter;
 use std::ffi::OsString;
 
 use std::sync::Arc;
@@ -409,6 +411,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
         plan: &'a BackupSourcePlan,
         cancellation: &'a CancellationToken,
         progress: Arc<dyn Fn(BackupLog) + Send + Sync>,
+        on_retention: &'a (dyn Fn() + Sync),
     ) -> BoxFuture<'a, BackupExecutionResult> {
         Box::pin(async move {
             ResticOperation::new(
@@ -417,7 +420,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
                 plan.local_directory.is_none(),
                 Some(progress),
             )
-            .backup(claim, plan, cancellation)
+            .backup(claim, plan, cancellation, on_retention)
             .await
         })
     }
@@ -485,7 +488,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
                 plan.local_directory.is_none(),
                 None,
             )
-            .backup(claim, plan, cancellation)
+            .backup(claim, plan, cancellation, &|| {})
             .await
         })
     }
@@ -508,9 +511,11 @@ impl ResticOperation<'_> {
         claim: &BackupClaim,
         plan: &BackupSourcePlan,
         cancellation: &CancellationToken,
+        on_retention: &(dyn Fn() + Sync),
     ) -> BackupExecutionResult {
         let mut result = match self.run_backup(claim, plan, cancellation).await {
             Ok((snapshot, mut logs, items, summary, mut warnings)) => {
+                on_retention();
                 let retention = self.run_retention(claim, plan, cancellation).await;
                 let status = match retention {
                     Ok(retention_logs) => {
@@ -2774,7 +2779,11 @@ async fn observe_output(
     maximum_log_bytes: usize,
 ) {
     let mut budget = maximum_log_bytes;
+    let mut filter = ProgressFilter::default();
     let mut emit = |log: BackupLog| {
+        if !filter.keep(&log.stream, &log.message) {
+            return;
+        }
         let cost = log.message.len() + log.stream.len();
         if let Some(remaining) = budget.checked_sub(cost) {
             budget = remaining;
@@ -2980,12 +2989,19 @@ fn agent_output_logs(
 ) -> Vec<BackupLog> {
     let mut logs = Vec::new();
     for (stream, data) in [("stdout", stdout), ("stderr", stderr)] {
-        for line in String::from_utf8_lossy(data).lines().take(10_000) {
-            let message = if line.len() > line_limit {
-                "[oversized output line omitted]".into()
-            } else {
-                redact(line)
-            };
+        let mut filter = ProgressFilter::default();
+        let text = String::from_utf8_lossy(data);
+        let messages = text
+            .lines()
+            .map(|line| {
+                if line.len() > line_limit {
+                    "[oversized output line omitted]".into()
+                } else {
+                    redact(line)
+                }
+            })
+            .filter(|message| filter.keep(stream, message));
+        for message in messages.take(10_000) {
             let cost = message.len() + stream.len();
             if cost > budget {
                 return logs;

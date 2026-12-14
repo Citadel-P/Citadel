@@ -18,12 +18,13 @@ async fn fixture(
     Arc<Mutex<Vec<String>>>,
     tokio::task::JoinHandle<()>,
 ) {
-    fixture_with_metadata_delay(fail, Duration::ZERO).await
+    fixture_with_options(fail, Duration::ZERO, false).await
 }
 
-async fn fixture_with_metadata_delay(
+async fn fixture_with_options(
     fail: Arc<std::sync::atomic::AtomicBool>,
     metadata_delay: Duration,
+    include_stopped: bool,
 ) -> (
     Runtime,
     Arc<Mutex<Vec<String>>>,
@@ -49,6 +50,12 @@ async fn fixture_with_metadata_delay(
         let body=match req.uri().path() {
             "/version"=>serde_json::json!({"Version":"27","ApiVersion":"1.49","MinAPIVersion":"1.41"}),
             "/v1.49/info"=>serde_json::json!({"ID":"daemon","NCPU":2,"MemTotal":1024,"Driver":"overlay2","OperatingSystem":"fixture"}),
+            "/v1.49/containers/json" if include_stopped && req.uri().query().is_some_and(|q| q.contains("all=true")) => serde_json::json!([
+                {"Id":"stopped","State":"exited","NetworkSettings":{"Networks":{"backend":{},"frontend":{"NetworkID":""},"other":{"NetworkID":"different"}}}}
+            ]),
+            "/v1.49/networks" if include_stopped => serde_json::json!([
+                {"Id":"one","Name":"backend"},{"Id":"two","Name":"frontend"},{"Id":"three","Name":"other"}
+            ]),
             "/v1.49/containers/json"=>serde_json::Value::Array((0..6).map(|i|serde_json::json!({"Id":format!("c{i}"),"State":"running","ImageID":"sha256:image"})).collect()),
             "/v1.49/volumes" if req.uri().query().is_some() => serde_json::json!({"Volumes":[{"Name":"backup","Driver":"local"}]}),
             "/v1.49/volumes"=>serde_json::json!({"Volumes":[]}),
@@ -409,9 +416,10 @@ async fn requested_freshness_expires_shared_sample_before_six_seconds() {
 
 #[tokio::test]
 async fn slow_metadata_never_blocks_fast_container_cycles() {
-    let (runtime, calls, server) = fixture_with_metadata_delay(
+    let (runtime, calls, server) = fixture_with_options(
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
         Duration::from_secs(5),
+        false,
     )
     .await;
     let first = tokio::time::timeout(
@@ -642,6 +650,45 @@ fn docker_failures_retain_their_semantics_on_the_agent_wire() {
     assert_eq!(
         docker_error(DockerError::ResponseTooLarge { limit: 1 }).code(),
         Code::ResourceExhausted
+    );
+}
+
+#[tokio::test]
+async fn local_and_agent_inventory_protect_stopped_networks_without_creating_attachments() {
+    use citadel_contracts::citadel::networks::v1::{
+        ListNetworksRequest, network_service_server::NetworkService,
+    };
+    let (runtime, calls, server) =
+        fixture_with_options(Default::default(), Duration::ZERO, true).await;
+    let local = citadel_platforms::NetworkInventoryPort::list_networks(
+        &runtime.docker,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let remote = NetworkService::list(&runtime, Request::new(ListNetworksRequest::default()))
+        .await
+        .unwrap()
+        .into_inner()
+        .networks;
+    server.abort();
+    assert_eq!(local.len(), 3);
+    assert_eq!(remote.len(), 3);
+    for (local, remote) in local.iter().zip(remote) {
+        assert_eq!(remote.id, local.id);
+        let used = local.name != "other";
+        assert_eq!(local.container_count, usize::from(used));
+        assert_eq!(remote.in_use, used);
+        assert!(local.containers.is_empty() && remote.containers.is_empty());
+    }
+    assert_eq!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|url| url.contains("/containers/"))
+            .count(),
+        2
     );
 }
 

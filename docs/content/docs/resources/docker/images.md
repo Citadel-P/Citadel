@@ -21,6 +21,12 @@ selected Registry.
 3. Select **Pull image** and follow the operation's progress.
 4. When it finishes, find the image in the Platform's image list.
 
+The sheet follows **Prepare → Pull → Register**. During **Pull**, Docker can
+download and extract different layers at the same time. The sheet shows up to
+four active layers, with a percentage for each transfer that has a known size.
+During **Register**, Citadel checks Docker's inventory and saves the image record.
+Wait for confirmation before using the image. Expand **Technical logs** for details.
+
 Closing the pull sheet or losing its connection cancels the manual pull request. Docker may already have downloaded
 some or all of the image, so refresh inventory before retrying.
 

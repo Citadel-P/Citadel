@@ -15377,6 +15377,13 @@
           "attachable": {
             "type": "boolean"
           },
+          "canRemoveOrphan": {
+            "description": "True only after checking an empty local Compose network for ownership and saved use.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {

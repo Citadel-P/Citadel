@@ -83,6 +83,11 @@ describe('Repository validation feedback', () => {
   it.each([
     ['Ready', 'success', 'Repository validated'],
     ['Unavailable', 'error', 'Citadel couldn’t validate this repository. Check the endpoint, region and credentials.'],
+    [
+      'missing',
+      'error',
+      'No Restic repository found. Check the bucket and prefix. Use Initialize only for a new, empty destination.',
+    ],
     ['Unknown', 'warning', 'Citadel couldn’t confirm repository readiness.'],
     [undefined, 'warning', 'Citadel couldn’t confirm repository readiness.'],
     ['network', 'error', 'Validate failed'],
@@ -96,7 +101,14 @@ describe('Repository validation feedback', () => {
       http.post(`*/api/v1/backupRepositories/${repositoryId}/validate`, () =>
         status === 'network'
           ? HttpResponse.error()
-          : HttpResponse.json({ status, lastErrorMessage: 'private provider details' }),
+          : HttpResponse.json({
+              status: status === 'missing' ? 'Unavailable' : status,
+              lastErrorCode: 'backup.repository_unavailable',
+              lastErrorMessage:
+                status === 'missing'
+                  ? 'backup storage failed: Fatal: repository does not exist: unable to open config file: Stat: The specified key does not exist.\nprivate provider details'
+                  : 'private provider details',
+            }),
       ),
     );
     const Validate = BackupRepositoryInfoActions.validate;

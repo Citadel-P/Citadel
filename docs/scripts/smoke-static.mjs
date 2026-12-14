@@ -15,6 +15,7 @@ const requiredFiles = [
   'out/resources/build-pools/index.html',
   'out/guides/access-control/index.html',
   'out/guides/advanced-stack-configuration/index.html',
+  'out/guides/backblaze-b2/index.html',
   'out/overview/licensing/index.html',
   'out/overview/community-commitment/index.html',
   'out/operations/control-plane-recovery/index.html',
@@ -76,6 +77,14 @@ for (const route of canonicalRoutes) {
   if (route === '/guides/advanced-stack-configuration') {
     assert(images.some((src) => src.includes('/stack-tutorial-stage.')), 'Missing light Stack screenshot.');
     assert(images.some((src) => src.includes('/stack-tutorial-stage-dark.')), 'Missing dark Stack screenshot.');
+  }
+  if (route === '/guides/backblaze-b2') {
+    for (const step of ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']) {
+      for (const suffix of ['', '-dark']) {
+        const name = `backblaze-${step}${suffix}`;
+        assert(images.some((src) => src.includes(`/${name}.`)), `Missing ${name} screenshot.`);
+      }
+    }
   }
 }
 const redirects = legacyDocRedirects(canonicalRoutes, JSON.parse(await readFile('redirects.json', 'utf8')));

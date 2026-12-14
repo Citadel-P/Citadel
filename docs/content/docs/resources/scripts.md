@@ -224,9 +224,11 @@ Manual runs require the script to be enabled.
 
 If the same script is already running, Citadel rejects the new run instead of running the same script twice.
 
-Manual and test runs wait in the queue when execution slots are full. They show
-live output in the progress sheet, but continue if that sheet or connection closes.
-Use Cancel to stop a queued or running script. Cancellation does not undo operations
+For manual and test runs, **Queue** means the script is waiting for an execution
+slot. **Execute** shows when it starts running. The sheet streams live output.
+Runs continue if the sheet or connection closes.
+Use **Cancel** in the progress sheet or **Runs** to stop a queued or running script.
+Wait for the final status after requesting cancellation. Cancellation does not undo operations
 the script has already completed. Check the Runs tab before retrying.
 
 ## Schedule

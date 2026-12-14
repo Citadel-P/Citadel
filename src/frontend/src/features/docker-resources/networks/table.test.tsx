@@ -274,11 +274,14 @@ describe('network list', () => {
   });
 
   it('hides cached inspection data after access is revoked', async () => {
+    inspection.data = { data: network({ inUse: true }) };
     inspection.error = { status: 403 };
     renderTable();
     await userEvent.click(screen.getByRole('button', { name: 'Show network details for application' }));
     const panel = screen.getByRole('dialog');
     expect(within(panel).getByRole('alert')).toHaveTextContent('You do not have permission');
+    expect(within(panel).queryByRole('img', { name: 'In use' })).not.toBeInTheDocument();
+    expect(within(panel).queryByTitle('In use')).not.toBeInTheDocument();
     expect(within(panel).queryByRole('heading', { name: 'Connected to network' })).not.toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: 'View on map' })).not.toBeInTheDocument();
   });
@@ -291,11 +294,12 @@ describe('network list', () => {
     expect(filterNetworks([value], 'other-network')).toEqual([]);
   });
 
-  it('allows cleanup of an empty Compose network matched only by project', () => {
+  it('requires server confirmation for a local Compose network without a Citadel owner', async () => {
     const entry = {
       relationship: NetworkRelationship.SavedReference,
       workloadKind: NetworkWorkloadKind.Stack,
       workloadId: 'stack-id',
+      workloadName: 'counter',
       workloadProcessing: false,
       isStale: false,
       reference: null,
@@ -305,7 +309,19 @@ describe('network list', () => {
       name: 'counter_default',
       labels: { 'com.docker.compose.project': 'counter', 'com.docker.compose.network': 'default' },
       usage,
+      canRemoveOrphan: true,
     });
+    for (const canRemoveOrphan of [false, undefined]) {
+      const blocked = { ...value, canRemoveOrphan };
+      expect(canDeleteNetwork(blocked)).toBe(false);
+      expect(canDeleteNetwork({ ...blocked, usage: { ...usage, entries: [] } })).toBe(false);
+      expect(networkUsageLabel(blocked)).toBe('Protected Compose network');
+    }
+    renderTable([{ ...value, canRemoveOrphan: false }]);
+    await userEvent.click(screen.getByRole('button', { name: 'Show network details for counter_default' }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByText(/could not verify that this network is safe to remove/)).toBeVisible();
+    expect(panel.getByRole('heading', { name: 'Matching Compose projects' })).toBeVisible();
     expect(canDeleteNetwork(value)).toBe(true);
     expect(networkUsageLabel(value)).toBe('Compose project only');
     for (const overrides of [
@@ -323,6 +339,83 @@ describe('network list', () => {
     expect(canDeleteNetwork({ ...value, scope: 'swarm' })).toBe(false);
     expect(canDeleteNetwork({ ...value, labels: {} })).toBe(false);
     expect(canDeleteNetwork({ ...value, inUse: true })).toBe(false);
+  });
+
+  it('identifies the owning stack even when the default network is implicit', async () => {
+    const value = network({
+      name: 'counter_default',
+      labels: {
+        'com.citadel.stack-id': 'stack-id',
+        'com.docker.compose.project': 'counter',
+        'com.docker.compose.network': 'default',
+      },
+      canRemoveOrphan: false,
+      usage: {
+        isPartial: true,
+        truncated: false,
+        entries: [
+          {
+            relationship: NetworkRelationship.SavedReference,
+            workloadKind: NetworkWorkloadKind.Stack,
+            workloadId: 'stack-id',
+            workloadName: 'counter',
+            workloadProcessing: false,
+            isStale: false,
+            reference: null,
+          },
+        ],
+      },
+    });
+    expect(canDeleteNetwork(value)).toBe(false);
+    expect(networkUsageLabel(value)).toBe('Stack-owned network');
+    renderTable([value]);
+    await userEvent.click(screen.getByRole('button', { name: 'Show network details for counter_default' }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByRole('heading', { name: 'Owning stack' })).toBeVisible();
+    expect(panel.getByRole('link', { name: 'counter' })).toHaveAttribute('href', '/stacks/edit/stack-id/#config');
+    expect(panel.queryByRole('heading', { name: 'Matching Compose projects' })).not.toBeInTheDocument();
+  });
+
+  it('requires server confirmation before cleaning up a previous stack’s network', async () => {
+    const labels = {
+      'com.citadel.stack-id': 'previous-stack',
+      'com.docker.compose.project': 'counter',
+      'com.docker.compose.network': 'default',
+    };
+    const entry = {
+      relationship: NetworkRelationship.SavedReference,
+      workloadKind: NetworkWorkloadKind.Stack,
+      workloadId: 'replacement',
+      workloadName: 'counter',
+      workloadProcessing: false,
+      isStale: false,
+      reference: null,
+    };
+    const usage = { isPartial: true, truncated: false, entries: [entry] };
+    const protectedNetwork = network({ name: 'counter_default', labels, usage });
+    expect(canDeleteNetwork(protectedNetwork)).toBe(false);
+    expect(networkUsageLabel(protectedNetwork)).toBe('Protected stack network');
+    expect(canDeleteNetwork({ ...protectedNetwork, canRemoveOrphan: false })).toBe(false);
+
+    const orphan = { ...protectedNetwork, canRemoveOrphan: true };
+    expect(canDeleteNetwork(orphan)).toBe(true);
+    expect(canDeleteNetwork({ ...orphan, usage: { ...usage, entries: [] } })).toBe(true);
+    expect(canDeleteNetwork({ ...orphan, scope: 'swarm' })).toBe(false);
+    expect(canDeleteNetwork({ ...orphan, inUse: true })).toBe(false);
+    expect(canDeleteNetwork({ ...orphan, usage: { ...usage, truncated: true } })).toBe(false);
+    expect(canDeleteNetwork({ ...orphan, usage: { ...usage, entries: [{ ...entry, reference: orphan.name }] } })).toBe(
+      false,
+    );
+    expect(
+      canDeleteNetwork({ ...orphan, usage: { ...usage, entries: [{ ...entry, workloadProcessing: true }] } }),
+    ).toBe(false);
+    renderTable([orphan]);
+    expect(screen.getByRole('img', { name: 'Orphaned Compose network' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Show network details for counter_default' }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByRole('heading', { name: 'Matching Compose projects' })).toBeVisible();
+    expect(panel.getByRole('link', { name: 'counter' })).toHaveAttribute('href', '/stacks/edit/replacement/#config');
+    expect(panel.queryByRole('heading', { name: 'Configured workloads' })).not.toBeInTheDocument();
   });
 
   it('keeps deletion blocked when attachment details are hidden, stale or node-scoped', () => {

@@ -663,12 +663,27 @@ function destinationHref(progress: ResourceCopyProgress) {
   return `/swarm-services/edit/${progress.destinationId}/`;
 }
 function CopyProgressCard({ progress }: { progress: ResourceCopyProgress }) {
+  const dataReady =
+    progress.restores.length > 0 && progress.restores.every((restore) => restore.status === 'Succeeded');
+  const complete = progress.status === 'Succeeded';
   return (
     <div className="space-y-4" aria-live="polite">
       <div className="flex items-center justify-between gap-4">
         <h3 className="break-all font-medium">{progress.name}</h3>
         <CopyStatusBadge status={progress.status} />
       </div>
+      {(progress.status === 'Restoring' || complete) && (
+        <StepIndicator
+          label="Copy stages"
+          progress={complete ? 'complete' : 'active'}
+          currentStep={dataReady ? 'create' : 'copy'}
+          steps={[
+            { id: 'review', title: 'Review' },
+            { id: 'copy', title: 'Copy data' },
+            { id: 'create', title: 'Create' },
+          ]}
+        />
+      )}
       {progress.message && <p className="text-muted-foreground">{progress.message}</p>}
       {progress.restores.map((restore) => (
         <div key={restore.id} className="space-y-2 rounded-md border p-4">

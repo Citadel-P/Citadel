@@ -189,6 +189,8 @@ pub(crate) async fn realtime_resource_snapshot(
                 principal,
                 id,
                 &mut networks,
+                Default::default(),
+                None,
             )
             .await
             .map_err(super::failure)?;
@@ -500,6 +502,8 @@ pub(crate) async fn realtime_daemon_snapshot(
             principal,
             id,
             &mut node_networks,
+            Default::default(),
+            None,
         )
         .await
         .map_err(super::failure)?;
@@ -627,6 +631,7 @@ async fn network_rows(
     networks: Vec<citadel_platforms::RuntimeNetworkSummary>,
     capabilities: crate::api::resources::platforms::views::NetworkCapabilitiesView,
 ) -> Result<Vec<Value>, RealtimeReadError> {
+    let local_names = citadel_platforms::network_usage::local_network_names(&networks);
     let mut networks = networks
         .into_iter()
         .map(|n| map_network(n, capabilities))
@@ -637,6 +642,8 @@ async fn network_rows(
         principal,
         platform,
         &mut networks,
+        local_names,
+        None,
     )
     .await
     .map_err(super::failure)?;
@@ -694,6 +701,8 @@ pub(super) async fn network_reference_snapshot(
         principal,
         platform,
         &mut nodes,
+        Default::default(),
+        None,
     )
     .await
     .map_err(super::failure)?;

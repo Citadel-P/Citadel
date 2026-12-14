@@ -45,6 +45,10 @@ pub struct ComposeModel {
     pub services: Vec<ComposeService>,
     /// Explicit Docker names only; project-generated and interpolated names stay unresolved.
     pub network_names: BTreeMap<String, String>,
+    /// Named networks selected via network_mode, keyed by service rather than network.
+    pub service_network_names: BTreeMap<String, String>,
+    /// At least one network identity cannot be determined from saved YAML.
+    pub unresolved_network_names: bool,
     pub named_volumes: BTreeSet<String>,
     pub volume_names: BTreeMap<String, String>,
     pub external_volumes: BTreeSet<String>,
@@ -236,6 +240,8 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
     let mut model = ComposeModel {
         services: Vec::new(),
         network_names: BTreeMap::new(),
+        service_network_names: BTreeMap::new(),
+        unresolved_network_names: false,
         named_volumes: BTreeSet::new(),
         volume_names: BTreeMap::new(),
         external_volumes: BTreeSet::new(),
@@ -248,7 +254,10 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
     let mut merged_services = BTreeMap::<String, Option<String>>::new();
     for content in files {
         collect_variables(content, &mut model.variables, &mut model.optional_variables);
-        let document = parse_document(content)?;
+        let document = parse_merged_document(content)?;
+        // Inventory has only the saved Compose document. Other files can
+        // supply network definitions or an inherited service network_mode.
+        model.unresolved_network_names |= document.get("include").is_some();
         if let Some(services) = mapping_at(&document, "services") {
             for (name, definition) in services {
                 let Some(name) = name.as_str() else { continue };
@@ -257,6 +266,22 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
                     .and_then(|map| scalar_at(map, "image"))
                     .map(str::to_owned);
                 if let Some(definition) = definition.as_mapping() {
+                    model.unresolved_network_names |= definition
+                        .get("extends")
+                        .and_then(|extends| extends.get("file"))
+                        .is_some();
+                    if let Some(mode) = definition.get("network_mode") {
+                        match mode.as_str() {
+                            Some(mode) if is_named_network_mode(mode) => {
+                                model
+                                    .service_network_names
+                                    .insert(name.to_owned(), mode.to_owned());
+                            }
+                            _ => {
+                                model.service_network_names.remove(name);
+                            }
+                        }
+                    }
                     collect_service_volumes(
                         definition,
                         model.service_volumes.entry(name.to_owned()).or_default(),
@@ -278,14 +303,19 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
                 let Some(definition) = definition.as_mapping() else {
                     continue;
                 };
-                let external = definition.get(Value::String("external".into()));
+                let external = definition.get("external");
+                let is_external = external.map_or(Some(false), network_external);
+                // Inventory cannot resolve runtime bindings. Keep all known names
+                // for display, but never treat an unknown name as proof of absence.
+                model.unresolved_network_names |= is_external.is_none();
                 let name = scalar_at(definition, "name")
                     .or_else(|| {
                         external
                             .and_then(Value::as_mapping)
                             .and_then(|v| scalar_at(v, "name"))
                     })
-                    .or_else(|| matches!(external, Some(Value::Bool(true))).then_some(key));
+                    .or_else(|| (is_external == Some(true)).then_some(key));
+                model.unresolved_network_names |= name.is_some_and(|name| name.contains('$'));
                 if let Some(name) = name.filter(|name| !name.is_empty() && !name.contains('$')) {
                     model.network_names.insert(key.to_owned(), name.to_owned());
                 } else {
@@ -302,6 +332,12 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
         collect_external_resources(&document, "secrets", &mut model.external_secrets);
         collect_external_resources(&document, "configs", &mut model.external_configs);
     }
+    // A later Compose file can override an interpolated service mode.
+    model.service_network_names.retain(|_, mode| {
+        let unresolved = mode.contains('$');
+        model.unresolved_network_names |= unresolved;
+        !unresolved
+    });
     model.services = merged_services
         .into_iter()
         .map(|(name, image)| ComposeService { name, image })
@@ -310,6 +346,28 @@ pub fn parse_compose(files: &[String]) -> Result<ComposeModel, StackError> {
         return Err(validation("A Stack must define at least one Service."));
     }
     Ok(model)
+}
+
+fn is_named_network_mode(mode: &str) -> bool {
+    !matches!(mode, "" | "default" | "bridge" | "host" | "none")
+        && !mode.starts_with("service:")
+        && !mode.starts_with("container:")
+}
+
+// Compose accepts legacy boolean spellings even when YAML 1.2 reads them
+// as strings. Unknown flags need the rendered Compose configuration.
+fn network_external(value: &Value) -> Option<bool> {
+    if value.is_mapping() {
+        return Some(true);
+    }
+    if let Some(flag) = value.as_bool() {
+        return Some(flag);
+    }
+    match value.as_str()?.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "y" | "on" => Some(true),
+        "false" | "no" | "n" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 fn collect_service_volumes(service: &Mapping, target: &mut BTreeSet<String>) {
@@ -432,10 +490,7 @@ pub fn create_ownership_labels_override(
     let mut compose_version = None;
     let mut definitions = BTreeMap::<String, Vec<String>>::new();
     for content in compose_files {
-        let mut document = parse_document(content)?;
-        document
-            .apply_merge()
-            .map_err(|_| validation("Invalid Compose YAML merge."))?;
+        let document = parse_merged_document(content)?;
         for (name, network) in mapping_at(&document, "networks").into_iter().flatten() {
             let name = name
                 .as_str()
@@ -448,12 +503,7 @@ pub fn create_ownership_labels_override(
                 .entry(name.to_owned())
                 .or_insert(Some(true));
             if let Some(external) = network.get("external") {
-                *owned = match external {
-                    Value::String(flag) if flag.eq_ignore_ascii_case("false") => Some(true),
-                    Value::String(flag) if flag.eq_ignore_ascii_case("true") => Some(false),
-                    Value::String(_) => None,
-                    value => Some(value.as_bool() == Some(false)),
-                };
+                *owned = network_external(external).map(|external| !external);
             }
         }
         if include_swarm_service_labels && compose_version.is_none() {
@@ -593,6 +643,38 @@ fn validate_input_limits(files: &[String]) -> Result<(), StackError> {
         .ok_or_else(|| validation("Compose input exceeds the supported size."))?;
     if bytes > MAX_COMPOSE_BYTES {
         return Err(validation("Compose input must not exceed 4 MiB."));
+    }
+    Ok(())
+}
+
+fn parse_merged_document(content: &str) -> Result<Value, StackError> {
+    let mut document = parse_document(content)?;
+    resolve_compose_merges(&mut document)?;
+    Ok(document)
+}
+
+// Expand aliases from the inside out. A single top-down apply_merge can
+// copy a nested << into a mapping it has already visited, losing inherited
+// networks or giving a later entry in a merge sequence precedence.
+fn resolve_compose_merges(value: &mut Value) -> Result<(), StackError> {
+    match value {
+        Value::Mapping(mapping) => {
+            for child in mapping.values_mut() {
+                resolve_compose_merges(child)?;
+            }
+            if mapping.contains_key("<<") {
+                value
+                    .apply_merge()
+                    .map_err(|_| validation("Invalid Compose YAML merge."))?;
+            }
+        }
+        Value::Sequence(items) => {
+            for child in items {
+                resolve_compose_merges(child)?;
+            }
+        }
+        Value::Tagged(tagged) => resolve_compose_merges(&mut tagged.value)?,
+        _ => {}
     }
     Ok(())
 }
@@ -1367,8 +1449,152 @@ mod tests {
     }
 
     #[test]
+    fn service_network_modes_follow_merges_and_overrides_without_shadowing_network_keys() {
+        let base = r#"
+x-mode: &mode
+  network_mode: counter_default
+services:
+  app: {image: nginx, <<: *mode}
+  worker: {image: nginx, network_mode: "${NET:-shared}"}
+  other: {image: nginx, networks: [app]}
+networks:
+  app: {external: true, name: proxy}
+"#;
+        let model = parse_compose(&[base.into()]).unwrap();
+        assert_eq!(
+            model.service_network_names,
+            BTreeMap::from([("app".into(), "counter_default".into())])
+        );
+        assert_eq!(model.network_names["app"], "proxy");
+        assert!(model.unresolved_network_names);
+
+        let model = parse_compose(&[
+            base.into(),
+            "services: {app: {network_mode: none}, worker: {network_mode: backend}}".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            model.service_network_names,
+            BTreeMap::from([("worker".into(), "backend".into())])
+        );
+        assert!(!model.unresolved_network_names);
+    }
+
+    #[test]
+    fn external_compose_files_leave_network_usage_unresolved_but_keep_known_references() {
+        for compose in [
+            "include: [base.yml]\nservices: {app: {image: nginx}}",
+            "x-base: &base {extends: {file: base.yml, service: shared}}\nservices: {app: {<<: *base, image: nginx}}",
+        ] {
+            let model = parse_compose(&[format!(
+                "{compose}\nnetworks: {{proxy: {{external: true}}}}"
+            )])
+            .unwrap();
+            assert!(model.unresolved_network_names, "{compose}");
+            assert_eq!(model.network_names["proxy"], "proxy");
+        }
+        let local = parse_compose(&[
+            "services: {base: {image: nginx, network_mode: shared}, app: {extends: base}}".into(),
+        ])
+        .unwrap();
+        assert!(!local.unresolved_network_names);
+        assert_eq!(local.service_network_names["base"], "shared");
+    }
+
+    #[test]
+    fn built_in_and_shared_namespace_modes_are_not_named_networks() {
+        for mode in [
+            "default",
+            "bridge",
+            "host",
+            "none",
+            "service:db",
+            "container:db",
+        ] {
+            let model = parse_compose(&[format!(
+                "services:\n  app: {{image: nginx, network_mode: {mode}}}"
+            )])
+            .unwrap();
+            assert!(model.service_network_names.is_empty(), "{mode}");
+            assert!(!model.unresolved_network_names, "{mode}");
+        }
+    }
+
+    #[test]
+    fn compose_external_spellings_agree_for_inventory_and_ownership() {
+        for (flag, external) in [
+            ("true", true),
+            ("'TRUE'", true),
+            ("yes", true),
+            ("'YeS'", true),
+            ("ON", true),
+            ("y", true),
+            ("false", false),
+            ("'false'", false),
+            ("no", false),
+            ("'Off'", false),
+            ("N", false),
+        ] {
+            let files = [format!(
+                "services: {{app: {{image: nginx, networks: [shared]}}}}\nnetworks: {{shared: {{external: {flag}}}}}"
+            )];
+            let model = parse_compose(&files).unwrap();
+            assert_eq!(
+                model.network_names.contains_key("shared"),
+                external,
+                "{flag}"
+            );
+            assert!(!model.unresolved_network_names, "{flag}");
+            let labels =
+                create_ownership_labels_override(&files, Uuid::now_v7(), Uuid::now_v7(), false)
+                    .unwrap();
+            let doc: Value = serde_yaml_ng::from_str(&labels).unwrap();
+            assert_eq!(doc["networks"].get("shared").is_none(), external, "{flag}");
+            assert!(
+                doc.get("x-citadel-conditional-networks").is_none(),
+                "{flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn network_names_resolve_yaml_merges_and_reject_invalid_ones() {
+        let content = r#"
+x-defaults: &defaults
+  external: true
+  name: counter_default
+x-networks: &networks
+  shared: {<<: *defaults}
+  dynamic: {<<: *defaults, name: "${NET:-shared}"}
+x-base: &base
+  networks:
+    <<: [*networks]
+x-project: &project
+  <<: *base
+<<: [*project, {networks: {}}]
+services:
+  app: {image: nginx, networks: [shared, dynamic]}
+"#;
+        let model = parse_compose(&[content.into()]).unwrap();
+        assert_eq!(
+            model.network_names,
+            BTreeMap::from([("shared".into(), "counter_default".into())])
+        );
+        assert!(model.unresolved_network_names);
+        assert!(
+            parse_compose(&["services: {app: {image: nginx}}\nnetworks: {<<: false}".into()])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn network_names_resolve_only_explicit_literal_identities() {
         let model = parse_compose(&["services:\n  web:\n    image: nginx\nnetworks:\n  implicit: {}\n  shared:\n    external: true\n  renamed:\n    name: proxy\n  variable:\n    name: ${NETWORK}\n  legacy:\n    external:\n      name: shared-legacy\n".into()]).unwrap();
+        assert!(model.unresolved_network_names);
+        let implicit =
+            parse_compose(&["services: {web: {image: nginx}}\nnetworks: {backend: {}}".into()])
+                .unwrap();
+        assert!(!implicit.unresolved_network_names);
         assert_eq!(
             model.network_names,
             BTreeMap::from([

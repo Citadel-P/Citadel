@@ -54,7 +54,7 @@ impl BackupService {
         });
         self.progress(
             claim.run.id,
-            "Running",
+            "Preparing",
             "Checking restore permissions and preparing the target volume...",
         );
         let token = shutdown.child_token();
@@ -65,6 +65,7 @@ impl BackupService {
         let execution = async {
             match self.authorizer.authorize_restore(&claim).await {
                 Ok(()) => {
+                    self.progress(claim.run.id, "Running", "Restoring data...");
                     self.executor
                         .restore_with_progress(&claim, &token, self.log_progress(claim.run.id))
                         .await
@@ -96,11 +97,22 @@ impl BackupService {
             && result.error_code.as_deref() == Some("HostBusy")
             && self.store.defer_restore(&claim).await?
         {
+            self.progress(
+                claim.run.id,
+                "Queued",
+                "Waiting for the restore host to become available...",
+            );
             self.changed(BackupChange::Restore {
                 policy: claim.source.backup_policy_id,
                 restore: claim.run.id,
             });
             return Ok(true);
+        }
+        if matches!(
+            result.status,
+            BackupRestoreStatus::Succeeded | BackupRestoreStatus::SucceededWithWarnings
+        ) {
+            self.progress(claim.run.id, "Processing", "Saving restore result...");
         }
         let confirmed = completion::persist(claim.run.id, shutdown, || async {
             // Keep ownership alive while retrying persistence of this same

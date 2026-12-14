@@ -1,6 +1,7 @@
 import { statusTextClass } from '@/components/custom/status-tone';
 import { useBackupRepositoryDraft } from '../backup-repositories/hooks/useBackupRepositoryDraft';
 import { useS3Preset } from '../backup-repositories/form/provider';
+import { storageProviderLabel } from '../backup-repositories/presets';
 import { useReconcileBackupRepository } from '../backup-repositories/cache';
 import {
   BackupRepositoryFormInput,
@@ -143,6 +144,7 @@ function RepositoryDialog({
   const update = useMutate('updateBackupRepository', { onSuccess: (_, { id }) => reconcile(id) });
   const { canRun, run, pending: pendingOperation } = useRepositoryOperations(editing);
   const [updatingCredentials, setUpdatingCredentials] = useState(false);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const saving = create.isPending || update.isPending;
   const operating =
     updatingCredentials || !!pendingOperation || editing?.controlState === ResourceControlState.Processing;
@@ -195,8 +197,9 @@ function RepositoryDialog({
         if (repository) {
           onCreated(repository);
           setDraft({});
+          setMaintenanceOpen(true);
         }
-        toast.success('Repository created. Initialize or validate it before assigning it to critical policies.');
+        toast.success('Repository settings saved. Finish setup in Maintenance.');
       }
     } catch {
       // toast.error(create.validationErrors ?? update.validationErrors ?? 'Failed to save repository.');
@@ -343,13 +346,17 @@ function RepositoryDialog({
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {!editing && (
-                    <div className="space-y-2">
-                      <Label>Storage provider</Label>
-                      {setup.selector(setSpec, specDisabled)}
-                      <p className="text-xs text-muted-foreground">{setup.preset.guidance}</p>
-                    </div>
-                  )}
+                  <div className="space-y-2">
+                    <Label>Storage provider</Label>
+                    {editing ? (
+                      <p className="text-sm">{storageProviderLabel(s3Spec.endpoint)}</p>
+                    ) : (
+                      <>
+                        {setup.selector(setSpec, specDisabled)}
+                        <p className="text-xs text-muted-foreground">{setup.preset.guidance}</p>
+                      </>
+                    )}
+                  </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
                       <Label htmlFor="repository-endpoint">Endpoint</Label>
@@ -491,7 +498,10 @@ function RepositoryDialog({
           )}
 
           {editing && (
-            <details className="group rounded-lg border">
+            <details
+              open={maintenanceOpen}
+              onToggle={(event) => setMaintenanceOpen(event.currentTarget.open)}
+              className="group rounded-lg border">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-medium [&::-webkit-details-marker]:hidden">
                 Maintenance
                 <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
@@ -502,50 +512,56 @@ function RepositoryDialog({
                 )}
                 <div className="mb-3 flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-sm font-medium">
-                    <StateIndicator value={editing.status} />
                     Repository status
+                    <StateIndicator variant="badge" value={editing.status} />
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Initialize a new empty destination once. Validate an existing Restic repository before using it.
-                    Check and prune are maintenance actions for ready repositories.
-                  </p>
+                  {!ready && (
+                    <p className="text-xs text-muted-foreground">
+                      Saving settings does not create a Restic repository. Initialize only an empty destination. If you
+                      already have backups, verify {isS3 ? 'the bucket and prefix' : 'the path'} before validating.
+                    </p>
+                  )}
                 </div>
 
-                <div className={cn('grid gap-2 sm:grid-cols-2', ready ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
-                  <RepositoryOperationButton
-                    icon={<CheckCircle2 className="size-3.5" />}
-                    label="Validate"
-                    description="Confirm Citadel can access this repository."
-                    disabled={!canRun('validate', maintenanceLocked)}
-                    loading={pendingOperation === 'validate'}
-                    onClick={() => run('validate', maintenanceLocked)}
-                  />
+                <div className={cn('grid gap-2 sm:grid-cols-2', ready && 'lg:grid-cols-3')}>
                   {!ready && (
                     <RepositoryOperationButton
                       icon={<DatabaseBackup className="size-3.5" />}
                       label="Initialize"
-                      description="Create the Restic repository in an empty destination."
+                      description="Create a new Restic repository here, then validate it."
                       disabled={!canRun('initialize', maintenanceLocked)}
                       loading={pendingOperation === 'initialize'}
                       onClick={() => run('initialize', maintenanceLocked)}
                     />
                   )}
                   <RepositoryOperationButton
-                    icon={<RefreshCw className="size-3.5" />}
-                    label="Check"
-                    description="Verify repository integrity."
-                    disabled={!canRun('check', maintenanceLocked)}
-                    loading={pendingOperation === 'check'}
-                    onClick={() => run('check', maintenanceLocked)}
+                    icon={<CheckCircle2 className="size-3.5" />}
+                    label="Validate"
+                    description="Check access to an existing Restic repository."
+                    disabled={!canRun('validate', maintenanceLocked)}
+                    loading={pendingOperation === 'validate'}
+                    onClick={() => run('validate', maintenanceLocked)}
                   />
-                  <RepositoryOperationButton
-                    icon={<Scissors className="size-3.5" />}
-                    label="Prune"
-                    description="Reclaim unreferenced data without removing snapshots. Policy retention controls snapshot expiration."
-                    disabled={!canRun('prune', maintenanceLocked)}
-                    loading={pendingOperation === 'prune'}
-                    onClick={() => run('prune', maintenanceLocked)}
-                  />
+                  {ready && (
+                    <>
+                      <RepositoryOperationButton
+                        icon={<RefreshCw className="size-3.5" />}
+                        label="Check"
+                        description="Verify repository integrity."
+                        disabled={!canRun('check', maintenanceLocked)}
+                        loading={pendingOperation === 'check'}
+                        onClick={() => run('check', maintenanceLocked)}
+                      />
+                      <RepositoryOperationButton
+                        icon={<Scissors className="size-3.5" />}
+                        label="Prune"
+                        description="Reclaim unreferenced data without removing snapshots. Policy retention controls snapshot expiration."
+                        disabled={!canRun('prune', maintenanceLocked)}
+                        loading={pendingOperation === 'prune'}
+                        onClick={() => run('prune', maintenanceLocked)}
+                      />
+                    </>
+                  )}
                 </div>
               </div>
             </details>
@@ -580,6 +596,7 @@ function ReadyRepositoryDetails({ repository }: { repository: BackupRepositoryVi
     spec.$type === 'S3Compatible'
       ? [
           ['Type', 'S3 compatible'],
+          ['Storage provider', storageProviderLabel(spec.endpoint)],
           ['Endpoint', spec.endpoint],
           ['Bucket', spec.bucket],
           ['Prefix', spec.prefix || 'Bucket root'],

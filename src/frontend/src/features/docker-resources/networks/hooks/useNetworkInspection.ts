@@ -5,12 +5,24 @@ import { useRead } from '@/lib/hooks';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 
+function networkUsageKey(network: NetworkView) {
+  // A short ID can start or stop matching while another owner still blocks
+  // deletion. Compare saved relationships, ignoring unrelated endpoint updates.
+  return JSON.stringify([
+    network.canRemoveOrphan,
+    network.usage?.entries
+      .filter((entry) => entry.relationship === 'SavedReference')
+      .map((entry) => [entry.workloadKind, entry.workloadId, entry.reference]),
+  ]);
+}
+
 // Mounted only while a single details panel is open. Daemon notifications
 // coalesce into one selected-network inspection, with no polling or row fan-out.
 export function useNetworkInspection(network: NetworkView, platformId?: string) {
   const client = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const canRead = !!platformId && hasCapability(network, 'canRead');
+  const usageKey = networkUsageKey(network);
   const query = useRead(
     'inspectNetwork',
     {
@@ -18,7 +30,12 @@ export function useNetworkInspection(network: NetworkView, platformId?: string) 
       networkId: network.id,
       query: { dockerNodeId: network.dockerNodeId ?? undefined },
     },
-    { enabled: canRead, staleTime: 30_000 },
+    {
+      enabled: canRead,
+      staleTime: 30_000,
+      // The list may have received a correction while the sheet was closed.
+      refetchOnMount: ({ state }) => (state.data && networkUsageKey(state.data.data) !== usageKey ? 'always' : true),
+    },
   );
   const invalidate = useCallback(() => {
     if (timer.current || !canRead) return;
@@ -44,6 +61,11 @@ export function useNetworkInspection(network: NetworkView, platformId?: string) 
     },
     [invalidate],
   );
+  const previousUsage = useRef(usageKey);
+  useEffect(() => {
+    if (previousUsage.current !== usageKey) invalidate();
+    previousUsage.current = usageKey;
+  }, [invalidate, usageKey]);
   useDockerDaemonGroup(canRead ? platformId : undefined, {
     onContainerStateChange: (patches) => {
       const entries = query.data?.data?.usage?.entries ?? network.usage?.entries ?? [];

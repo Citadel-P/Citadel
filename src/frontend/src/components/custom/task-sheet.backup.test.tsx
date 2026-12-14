@@ -115,3 +115,74 @@ it.each(['Failed', 'TimedOut', 'Interrupted', 'Rejected'])(
     expect(screen.queryByText('Run warning')).not.toBeInTheDocument();
   },
 );
+
+it('summarizes the saved run and retention without mounting the raw viewer until requested', async () => {
+  Object.assign(mocks.run, {
+    status: 'Succeeded',
+    errorMessage: '',
+    errorCode: '',
+    filesProcessed: 4,
+    bytesProcessed: 756801,
+    bytesAdded: 0,
+    startedAt: '2026-01-01T10:00:00Z',
+    completedAt: '2026-01-01T10:00:08.900Z',
+    sourceSnapshot: { $type: 'CitadelSystem' },
+    snapshotAvailability: 'Available',
+    resticSnapshotId: '0123456789abcdef',
+  });
+  mocks.logs = [
+    ...Array(117).fill('{"message_type":"status","percent_done":1}'),
+    '{"message_type":"summary","total_files_processed":99}',
+    '[{"keep":[{}],"remove":null},{"keep":[{}],"remove":[{}]}]',
+  ].join('\n');
+  const { user } = renderCitadel(<TaskSheet type="BackupPolicy" />);
+  expect(screen.getByText('Succeeded')).toBeVisible();
+  expect(screen.getByText('Citadel System')).toBeVisible();
+  expect(screen.getByText('4')).toBeVisible();
+  expect(screen.getByText('0 B')).toBeVisible();
+  expect(screen.getByText('8.9s')).toBeVisible();
+  expect(screen.getByText('Available')).toBeVisible();
+  expect(screen.getByText('2 kept · 1 removed')).toBeVisible();
+  expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
+  const toggle = screen.getByRole('button', { name: 'Technical logs' });
+  await user.click(toggle);
+  expect(screen.getByTestId('execution-log').textContent).toEqual(mocks.logs);
+  await user.click(toggle);
+  expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
+});
+
+it('shows warnings and individual source errors outside the technical logs', () => {
+  Object.assign(mocks.run, {
+    status: 'SucceededWithWarnings',
+    errorMessage: '',
+    errorCode: '',
+    warnings: ['Retention failed'],
+    items: [{ id: 'item', status: 'Failed', hostPath: '/data', errorMessage: 'Source unavailable' }],
+  });
+  mocks.logs = '{"message_type":"warning","message":"File changed"}\n[{"keep":42,"remove":null}]';
+  renderCitadel(<TaskSheet type="BackupPolicy" />);
+  expect(screen.getByText('Retention failed')).toBeVisible();
+  expect(screen.getByText('File changed')).toBeVisible();
+  expect(screen.getByText('/data')).toBeVisible();
+  expect(screen.getByText('Source unavailable')).toBeVisible();
+  expect(screen.queryByText(/kept ·/)).not.toBeInTheDocument();
+  expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
+});
+
+it('shows restore targets and overwrite mode without backup-only metrics', () => {
+  mocks.kind = 'backupRestoreRunLogs';
+  Object.assign(mocks.run, {
+    status: 'Succeeded',
+    errorCode: '',
+    errorMessage: '',
+    targetHostPath: '/recovered',
+    overwriteExisting: false,
+  });
+  mocks.logs = 'restored 4 files';
+  renderCitadel(<TaskSheet type="BackupPolicy" />);
+  expect(screen.getByText('/recovered')).toBeVisible();
+  expect(screen.getByText('Bind mount restore')).toBeVisible();
+  expect(screen.getByText('Overwrite disabled')).toBeVisible();
+  expect(screen.queryByText('Snapshot')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
+});

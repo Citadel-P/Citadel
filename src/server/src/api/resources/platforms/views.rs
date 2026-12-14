@@ -484,6 +484,9 @@ impl From<citadel_platforms::ImageDetails> for ImageView {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkView {
+    /// True only after checking an empty local Compose network for ownership and saved use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_remove_orphan: Option<bool>,
     #[schema(value_type=Option<crate::api::resources::schema_models::network_usage::NetworkUsageSchema>)]
     pub usage: Option<citadel_platforms::network_usage::NetworkUsage>,
     pub name: String,
@@ -526,6 +529,7 @@ impl TryFrom<citadel_platforms::NetworkDetails> for NetworkView {
         let is_system = runtime_mapping::system_network(&value.name, value.ingress);
         Ok(Self {
             usage: None,
+            can_remove_orphan: None,
             name: value.name,
             id: value.id,
             created: value.created,

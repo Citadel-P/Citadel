@@ -67,6 +67,17 @@ impl PlatformReadService {
     ) -> Result<Option<Uuid>, AuthorizedReadError> {
         self.store.image_registry_id(platform, docker_image).await
     }
+    pub async fn removable_orphan_networks(
+        &self,
+        platform: Uuid,
+        scope: crate::network_usage::NetworkUsageScope<'_>,
+    ) -> Result<std::collections::BTreeSet<String>, AuthorizedReadError> {
+        if scope.candidates.is_empty() {
+            return Ok(Default::default());
+        }
+        self.store.removable_orphan_networks(platform, scope).await
+    }
+
     pub async fn validate_swarm_network_deletion(
         &self,
         platform: Uuid,

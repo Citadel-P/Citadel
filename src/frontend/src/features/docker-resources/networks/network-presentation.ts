@@ -1,4 +1,4 @@
-import type { NetworkView, RuntimeIpamConfig } from '@/api/generated/api.types';
+import type { NetworkUsageEntry, NetworkView, RuntimeIpamConfig } from '@/api/generated/api.types';
 
 export function networkAddresses(network: NetworkView, field: 'subnet' | 'gateway' | 'ipRange'): string[] {
   return [
@@ -17,19 +17,47 @@ export function networkProperties(network: NetworkView): string[] {
   ].filter((value): value is string => !!value);
 }
 
+export function isStackOwner(network: NetworkView, entry: NetworkUsageEntry): boolean {
+  return (
+    entry.workloadKind === 'Stack' &&
+    !!entry.workloadId &&
+    entry.workloadId.toLowerCase() === network.labels?.['com.citadel.stack-id']?.toLowerCase()
+  );
+}
+
+export function isProjectMatch(network: NetworkView, entry: NetworkUsageEntry): boolean {
+  return (
+    entry.relationship === 'SavedReference' &&
+    entry.workloadKind === 'Stack' &&
+    entry.reference === null &&
+    !isStackOwner(network, entry)
+  );
+}
+
+function requiresComposeCheck(network: NetworkView): boolean {
+  return (
+    network.labels?.['com.citadel.stack-id'] != null ||
+    (network.scope === 'local' && network.labels?.['com.docker.compose.project'] != null)
+  );
+}
+
+function isLocalComposeNetwork(network: NetworkView): boolean {
+  return (
+    network.scope === 'local' &&
+    !!network.labels?.['com.docker.compose.project'] &&
+    !!network.labels?.['com.docker.compose.network']
+  );
+}
+
 // A Compose project label links the Stack in the explorer even when its
 // saved configuration never names this network.
 function matchesComposeProjectOnly(network: NetworkView): boolean {
   const usage = network.usage;
   return (
-    network.scope === 'local' &&
-    !!network.labels?.['com.docker.compose.project'] &&
-    !!network.labels?.['com.docker.compose.network'] &&
+    isLocalComposeNetwork(network) &&
     !!usage?.entries.length &&
     !usage.truncated &&
-    usage.entries.every(
-      (entry) => entry.relationship === 'SavedReference' && entry.workloadKind === 'Stack' && entry.reference === null,
-    )
+    usage.entries.every((entry) => isProjectMatch(network, entry))
   );
 }
 
@@ -46,13 +74,18 @@ export function networkUsageLabel(network: NetworkView): string {
   );
   if (services.size) return `${services.size} observed ${services.size === 1 ? 'service' : 'services'}`;
   if (network.inUse) return 'In use';
-  if (matchesComposeProjectOnly(network)) return 'Compose project only';
+  if (network.usage?.entries.some((entry) => isStackOwner(network, entry))) return 'Stack-owned network';
   const references = new Set(
     network.usage?.entries
-      .filter((entry) => entry.relationship === 'SavedReference')
+      .filter((entry) => entry.relationship === 'SavedReference' && !isProjectMatch(network, entry))
       .map((entry) => `${entry.workloadKind}:${entry.workloadId}`),
   );
   if (references.size) return `${references.size} saved ${references.size === 1 ? 'reference' : 'references'}`;
+  if (network.labels?.['com.citadel.stack-id'] != null || network.labels?.['com.docker.stack.namespace'] != null) {
+    return canDeleteNetwork(network) ? 'Orphaned Compose network' : 'Protected stack network';
+  }
+  if (requiresComposeCheck(network) && !canDeleteNetwork(network)) return 'Protected Compose network';
+  if (matchesComposeProjectOnly(network)) return 'Compose project only';
   return 'No connected containers reported';
 }
 
@@ -111,6 +144,7 @@ export function canDeleteNetwork(network: NetworkView): boolean {
     network.labels?.['com.citadel.system'] == null &&
     network.labels?.['com.citadel.system-role'] == null &&
     network.labels?.['com.docker.stack.namespace'] == null &&
-    network.labels?.['com.citadel.stack-id'] == null
+    (!requiresComposeCheck(network) ||
+      (network.canRemoveOrphan === true && !!network.usage && isLocalComposeNetwork(network)))
   );
 }

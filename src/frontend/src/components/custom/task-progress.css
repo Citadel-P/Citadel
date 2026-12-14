@@ -1,0 +1,74 @@
+.task-progress-track {
+  box-shadow: inset 0 1px 2px color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+
+.task-progress-fill {
+  transform: translateX(var(--task-offset));
+  background-image: linear-gradient(90deg, transparent 40%, color-mix(in oklab, currentColor 70%, white));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 22%, transparent);
+}
+
+/* A patterned track has no leading edge that could be mistaken for a percentage. */
+.task-progress-activity {
+  background: repeating-linear-gradient(
+    -55deg,
+    color-mix(in oklab, currentColor 22%, transparent) 0 5px,
+    color-mix(in oklab, currentColor 10%, transparent) 5px 9px
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .task-progress-fill {
+    transition: transform 550ms cubic-bezier(0.33, 0.12, 0.24, 1);
+  }
+
+  /* Move one tile at a time inside the fill without shifting the measured edge. */
+  .task-progress-track:not([aria-valuenow='0'], [aria-valuenow='100']) .task-progress-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 -16px;
+    background: linear-gradient(-45deg, transparent 25%, white 25% 50%, transparent 50% 75%, white 75%) 0 0 / 16px 16px;
+    opacity: 0.23;
+    animation: task-progress-flow 850ms linear infinite;
+  }
+
+  /* The first measured frame can already be at 100% on small transfers. */
+  @starting-style {
+    .task-progress-fill {
+      transform: translateX(-100%);
+    }
+  }
+
+  .task-progress-activity {
+    animation: task-progress-fade-in 220ms ease-out;
+  }
+
+  .task-progress-activity::after {
+    content: '';
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, transparent 22%, currentColor 50%, transparent 78%);
+    animation: task-progress-sweep 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes task-progress-flow {
+  to {
+    transform: translateX(16px);
+  }
+}
+
+@keyframes task-progress-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes task-progress-sweep {
+  from {
+    transform: translateX(-80%);
+  }
+  to {
+    transform: translateX(80%);
+  }
+}

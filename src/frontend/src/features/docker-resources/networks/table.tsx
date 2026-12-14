@@ -217,7 +217,7 @@ export const NetworkNameRow = ({ network }: { network: NetworkView }) => {
   return (
     <div className="flex items-center gap-2 whitespace-nowrap">
       <div className="flex items-center">
-        <StateIndicator value={network.inUse} />
+        <StateIndicator value={network.inUse} tooltip={networkUsageLabel(network)} />
       </div>
 
       <button

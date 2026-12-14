@@ -33,10 +33,35 @@ function formatBuildRunLogTimestamp(value: unknown): string | undefined {
   return parseCitadelDate(value)?.toISOString();
 }
 
-function getBuildRunLogSeverity(message: string): LogSeverity | undefined {
+function stripAnsi(message: string) {
   // ANSI escape sequences start with the ESC control character.
   // eslint-disable-next-line no-control-regex
-  const plain = message.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim();
+  return message.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim();
+}
+
+// A single push header can precede many per-layer messages. Inspect each incoming
+// batch once and keep it separate from the bounded Dockerfile activity window.
+export function hasBuildPush(logs: BuildLogEntry[]) {
+  return logs.some(
+    ({ message }) =>
+      /push/i.test(message) &&
+      /^(?:The push refers to repository|#\d+ pushing (?:layers|manifest))/im.test(stripAnsi(message)),
+  );
+}
+
+export function buildActivity(logs: LogEntry[]) {
+  // Steps in parallel Dockerfile stages have independent counters.
+  for (let i = logs.length - 1; i >= Math.max(0, logs.length - 80); i--) {
+    const line = stripAnsi(logs[i].message.slice(0, 256)).replace(/^\[\w+\]\s*/, '');
+    if (/^#\d+ exporting /i.test(line)) return 'Exporting image';
+    const step = line.match(/^#\d+ \[(?:([\w.-]+) )?(\d+)\/(\d+)\]/);
+    if (step) return `${step[1] ?? 'Building image'} · Step ${step[2]} of ${step[3]}`;
+  }
+  return 'Building image';
+}
+
+function getBuildRunLogSeverity(message: string): LogSeverity | undefined {
+  const plain = stripAnsi(message);
   const text = plain.replace(/^#\d+\s+(?:\d+(?:\.\d+)?\s+)?/, '');
 
   if (

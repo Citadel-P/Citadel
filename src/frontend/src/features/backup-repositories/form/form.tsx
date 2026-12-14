@@ -1,6 +1,6 @@
 import { statusTextClass } from '@/components/custom/status-tone';
 import { useBackupRepositoryDraft } from '../hooks/useBackupRepositoryDraft';
-import type { S3Spec } from '../presets';
+import { storageProviderLabel, type S3Spec } from '../presets';
 import { useS3Preset } from './provider';
 import { type RepositorySecretTarget, useBackupRepositorySecrets } from '../hooks/useBackupRepositorySecrets';
 import { useReconcileBackupRepository } from '../cache';
@@ -260,17 +260,18 @@ export function BackupRepositoryForm({
                   id: 's3',
                   label: 'S3',
                   items: [
-                    ...(mode === 'add'
-                      ? [
-                          defineField<BackupRepositoryFormInput, 'spec'>({
-                            key: 'spec',
-                            label: 'Storage provider',
-                            description: setup.preset.guidance,
-                            disabled: specDisabled,
-                            render: (_, set) => setup.selector((spec) => set({ spec }), specDisabled),
-                          }),
-                        ]
-                      : []),
+                    defineField<BackupRepositoryFormInput, 'spec'>({
+                      key: 'spec',
+                      label: 'Storage provider',
+                      description: mode === 'add' ? setup.preset.guidance : undefined,
+                      disabled: mode === 'edit' || specDisabled,
+                      render: (spec, set) =>
+                        mode === 'edit' && spec?.$type === 'S3Compatible' ? (
+                          <span className="text-sm">{storageProviderLabel(spec.endpoint)}</span>
+                        ) : (
+                          setup.selector((spec) => set({ spec }), specDisabled)
+                        ),
+                    }),
                     defineField<BackupRepositoryFormInput, 'spec.endpoint'>({
                       key: 'spec.endpoint',
                       label: 'Endpoint',

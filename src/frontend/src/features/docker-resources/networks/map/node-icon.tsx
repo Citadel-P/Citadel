@@ -2,6 +2,7 @@ import { CitadelIcons } from '@/lib/icons';
 import type { MapNode } from './model';
 import { getStateIconAppearance } from '@/components/custom/state-indicator';
 import { cn } from '@/lib/utils';
+import { networkUsageLabel } from '../network-presentation';
 import { NetworkUsageIcon } from '../network-usage-icon';
 
 export function MapNodeIcon({ node, className }: { node: MapNode; className?: string }) {
@@ -12,7 +13,14 @@ export function MapNodeIcon({ node, className }: { node: MapNode; className?: st
         ? CitadelIcons.SwarmService
         : CitadelIcons[node.entries[0]?.workloadKind ?? 'Container'];
   if (node.kind === 'network') {
-    return <NetworkUsageIcon inUse={node.inUse} isStale={node.isStale} className={className} />;
+    return (
+      <NetworkUsageIcon
+        inUse={node.inUse}
+        isStale={node.isStale}
+        usageLabel={node.network && networkUsageLabel(node.network)}
+        className={className}
+      />
+    );
   }
 
   const entry = node.entries[0];

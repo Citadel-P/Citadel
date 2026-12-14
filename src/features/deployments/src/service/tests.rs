@@ -1384,9 +1384,15 @@ async fn completion_retries_preserve_successful_docker_work_and_do_not_fail_the_
             "completion retries must never recreate the container"
         );
         let output = format!("{messages:?}");
+        let stages: Vec<_> = messages
+            .iter()
+            .filter_map(|message| message.status.as_deref())
+            .collect();
         if failures_before_success == 2 {
+            assert_eq!(stages, ["Configuring", "Applying", "Saving", "Completed"]);
             assert!(output.contains("Deployment is now running."), "{output}");
         } else {
+            assert_eq!(stages, ["Configuring", "Applying", "Saving"]);
             assert!(
                 output.contains("Container is running, but saving the deployment result failed."),
                 "{output}"

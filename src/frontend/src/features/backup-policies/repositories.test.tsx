@@ -74,9 +74,11 @@ it('edits only metadata on a ready repository and keeps storage readable', async
     }),
   );
   const { user } = renderCitadel(<BackupRepositoriesSection />);
+  expect(screen.getByText('S3-compatible')).toBeVisible();
   await user.click(screen.getByText('Production backups'));
   const dialog = within(screen.getByRole('dialog'));
   expect(await dialog.findByText('Restic password')).toBeVisible();
+  expect(dialog.getByText('Repository status')).not.toBeVisible();
   expect(dialog.getByText('https://storage.example.test')).toBeVisible();
   expect(dialog.queryByRole('combobox')).not.toBeInTheDocument();
   const save = dialog.getByRole('button', { name: 'Save changes' });
@@ -382,9 +384,78 @@ it.each([true, false])('creates ordinary B2 storage immediately after paste (dia
   );
   if (dialog) {
     await screen.findByText('Edit Backup Repository');
+    expect(screen.getByText('Backblaze B2')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Storage provider' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(screen.getByText(/Initialize only an empty destination/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /Initialize/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: /Validate/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Prune/ })).not.toBeInTheDocument();
+    await user.click(screen.getByText('Maintenance', { exact: true }));
+    expect(screen.getByText('Repository status')).not.toBeVisible();
   }
+});
+
+it.each([true, false])(
+  'shows the endpoint provider on reopen without changing saved settings (dialog %s)',
+  async (dialog) => {
+    const saved = {
+      ...repository,
+      status: BackupRepositoryStatus.Unavailable,
+      spec: { ...repository.spec, endpoint: 'https://s3.us-east-005.backblazeb2.com', region: 'manual' },
+    };
+    const editor = (status: BackupRepositoryStatus) => {
+      const current = { ...saved, status };
+      vi.mocked(useBackupRepositoriesGroup).mockReturnValue({
+        repositories: [current],
+        isLoading: false,
+        capabilities: current.capabilities,
+      } as ReturnType<typeof useBackupRepositoriesGroup>);
+      return dialog ? <BackupRepositoriesSection /> : <BackupRepositoryForm mode="edit" resource={current} />;
+    };
+    const { user, rerender } = renderCitadel(editor(BackupRepositoryStatus.Unavailable));
+    if (dialog) {
+      expect(screen.getByText('Backblaze B2')).toBeVisible();
+      await user.click(screen.getByText(repository.name));
+    }
+    const form = dialog ? within(screen.getByRole('dialog')) : screen;
+    expect(await form.findByText('Backblaze B2')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Region' })).toHaveValue('manual');
+    expect(screen.queryByRole('combobox', { name: 'Storage provider' })).not.toBeInTheDocument();
+    rerender(editor(BackupRepositoryStatus.Ready));
+    expect(form.getByText('Backblaze B2')).toBeVisible();
+    if (dialog) {
+      await user.click(screen.getByText('Maintenance', { exact: true }));
+      expect(screen.queryByRole('button', { name: /Initialize/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Prune/ })).toBeEnabled();
+    }
+  },
+);
+
+it.each([true, false])('switches untouched S3 presets without confirmation (dialog %s)', async (dialog) => {
+  const { select, provider } = await openS3Form(dialog);
+  const region = screen.getByRole('textbox', { name: 'Region' });
+  await select('Cloudflare R2');
+  expect(region).toHaveValue('auto');
+  await select('MinIO');
+  expect(region).toHaveValue('us-east-1');
+  await select('Wasabi');
+  expect(screen.queryByRole('dialog', { name: /Switch to/ })).not.toBeInTheDocument();
+  expect(provider).toHaveTextContent('Wasabi');
+  expect(region).toHaveValue('');
+});
+
+it.each([true, false])('confirms a switch after retyping the suggested region (dialog %s)', async (dialog) => {
+  const { user, select, provider } = await openS3Form(dialog);
+  await select('MinIO');
+  const region = screen.getByRole('textbox', { name: 'Region' });
+  await user.clear(region);
+  await user.type(region, 'us-east-1');
+  await select('Wasabi');
+  const confirmation = screen.getByRole('dialog', { name: 'Switch to Wasabi?' });
+  await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+  expect(provider).toHaveTextContent('MinIO');
+  expect(region).toHaveValue('us-east-1');
 });
 
 it.each([true, false])('preserves explicit overrides and confirms connection resets (dialog %s)', async (dialog) => {

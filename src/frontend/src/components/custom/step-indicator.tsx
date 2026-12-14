@@ -1,7 +1,17 @@
-import { Check } from 'lucide-react';
+import { Check, LoaderCircle, Minus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export type WizardStep = { id: string; title: string; description?: string };
+export type WizardStep = { id: string; title: string; description?: string; skipped?: boolean };
+
+type StepProgress = 'active' | 'failed' | 'complete';
+
+function stepState(step: WizardStep, index: number, current: number, progress?: StepProgress) {
+  if (step.skipped) return { state: 'skipped', Icon: Minus };
+  if (index < current) return { state: 'completed', Icon: Check };
+  if (index !== current) return { state: 'upcoming' };
+  if (progress === 'failed') return { state: 'failed', Icon: X };
+  return { state: 'current step', Icon: progress ? LoaderCircle : undefined };
+}
 
 /** Displays progress; only completed steps can be revisited without validation. */
 export function StepIndicator({
@@ -10,48 +20,54 @@ export function StepIndicator({
   onStepChange,
   disabled = false,
   label = 'Steps',
+  progress,
 }: {
   steps: readonly WizardStep[];
   currentStep: string;
   onStepChange?: (id: string) => void;
   disabled?: boolean;
   label?: string;
+  progress?: StepProgress;
 }) {
-  const currentIndex = steps.findIndex((step) => step.id === currentStep);
+  const currentIndex = progress === 'complete' ? steps.length : steps.findIndex((step) => step.id === currentStep);
 
   return (
     <nav aria-label={label}>
-      <ol className="flex gap-3 sm:gap-5">
+      <ol className={cn('flex gap-3 sm:gap-5', progress && 'gap-1 sm:gap-3')}>
         {steps.map((step, index) => {
-          const completed = index < currentIndex;
-          const active = index === currentIndex;
+          const { state, Icon } = stepState(step, index, currentIndex, progress);
+          const completed = state === 'completed';
+          const failed = state === 'failed';
+          const active = state === 'current step';
           const content = (
             <>
               <span
                 aria-hidden="true"
                 className={cn(
                   'flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold transition-colors motion-reduce:transition-none sm:size-8',
-                  active
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : completed
-                      ? 'border-primary/25 bg-primary/10 text-primary'
-                      : 'border-border bg-background text-muted-foreground',
+                  'border-border bg-background text-muted-foreground',
+                  completed && 'border-primary/25 bg-primary/10 text-primary',
+                  failed && 'border-status-danger-border bg-status-danger-subtle text-status-danger-foreground',
+                  active &&
+                    (progress
+                      ? 'border-status-info-border bg-status-info-subtle text-status-info-foreground'
+                      : 'border-primary bg-primary text-primary-foreground'),
                 )}>
-                {completed ? <Check className="size-3.5" /> : index + 1}
+                {Icon ? <Icon className={cn('size-3.5', active && 'motion-safe:animate-spin')} /> : index + 1}
               </span>
               <span className="min-w-0">
                 <span
                   className={cn(
-                    'block text-xs font-medium sm:text-sm',
-                    active ? 'text-foreground' : 'text-muted-foreground',
+                    'block wrap-anywhere text-xs font-medium sm:text-sm',
+                    failed ? 'text-status-danger-foreground' : active ? 'text-foreground' : 'text-muted-foreground',
                   )}>
                   {step.title}
                 </span>
                 {step.description && (
                   <span className="mt-0.5 hidden text-xs text-muted-foreground lg:block">{step.description}</span>
                 )}
-                <span className="sr-only">
-                  {completed ? ' — completed' : active ? ' — current step' : ' — upcoming'}
+                <span className={step.skipped ? 'block text-2xs text-muted-foreground' : 'sr-only'}>
+                  {step.skipped ? 'Skipped' : ` — ${state}`}
                 </span>
               </span>
             </>
@@ -61,7 +77,10 @@ export function StepIndicator({
             <li
               key={step.id}
               aria-current={active ? 'step' : undefined}
-              className="flex min-w-0 flex-1 items-center gap-3 last:flex-initial sm:gap-5">
+              className={cn(
+                'flex min-w-0 flex-1 items-center gap-3 last:flex-initial sm:gap-5',
+                progress && 'sm:gap-3',
+              )}>
               {completed && onStepChange ? (
                 <button
                   type="button"

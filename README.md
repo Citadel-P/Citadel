@@ -68,7 +68,7 @@ Check running services against security policies before enforcing new rules on a
   <a href="docs/public/screenshots/platform-security-dark.png"><img src="docs/public/screenshots/platform-security-dark.png" alt="Storefront API privilege finding alongside the platform protection settings and update status for three Swarm nodes in dark mode" width="400"></a>
 </p>
 
-[Back up Docker volumes](https://docs.citadelplane.com/resources/backups/#backup-policies) to local or S3-compatible storage. Restore a separate copy while your app keeps using the original.
+[Back up Docker volumes](https://docs.citadelplane.com/resources/backups/#backup-policies) to local or S3-compatible storage. [Try Backblaze B2 and test a restore](https://docs.citadelplane.com/guides/backblaze-b2/) while your app keeps using the original volume.
 
 <p align="center">
   <a href="docs/public/screenshots/backup-policy-source-destination.png"><img src="docs/public/screenshots/backup-policy-source-destination.png" alt="Backup policy for the Storefront data volume with the Operations backups repository selected and retention set to 14 snapshots in light mode" width="400"></a>

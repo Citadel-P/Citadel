@@ -25,7 +25,7 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyView> = {
     showSearch: true,
     showAdd: true,
     showTagFilter: true,
-    addButtonTitle: 'Add Policy',
+    addButtonTitle: 'Add Backup Policy',
   },
   DropdownActions: BackupPolicyDropdownActions,
   GroupActions: ({ items }) => (

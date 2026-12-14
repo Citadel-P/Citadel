@@ -16,16 +16,16 @@ vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => {} }));
 
 function PolicyButton() {
   const { capabilities } = useBackupPoliciesGroup();
-  return <button disabled={!capabilities?.canWrite}>Add Policy</button>;
+  return <button disabled={!capabilities?.canWrite}>Add Backup Policy</button>;
 }
 
 it('refreshes create permission when policy rows retain the same reference', () => {
   const view = renderCitadel(<PolicyButton />);
-  expect(screen.getByRole('button', { name: 'Add Policy' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Add Backup Policy' })).toBeDisabled();
   const policies = state.response.data.policies;
   for (const canWrite of [true, false]) {
     state.response = { data: { policies, capabilities: { canRead: true, canWrite, canExecute: false } } };
     view.rerender(<PolicyButton />);
-    expect(screen.getByRole('button', { name: 'Add Policy' })).toHaveProperty('disabled', !canWrite);
+    expect(screen.getByRole('button', { name: 'Add Backup Policy' })).toHaveProperty('disabled', !canWrite);
   }
 });

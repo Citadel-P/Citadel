@@ -784,6 +784,8 @@ pub(super) async fn execute_apply(
                     .join("\n")
             };
             let persistence = if result.status == StackReleaseStatus::Healthy {
+                // Commit the release even when a progress observer has fallen behind.
+                let _ = sender.try_send(StackProgressItem::system("Saving Stack release..."));
                 let container_ids =
                     applied_container_ids(runtime.as_ref(), &claim, &cancellation).await;
                 let applied_at = chrono::Utc::now();

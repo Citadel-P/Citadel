@@ -207,3 +207,162 @@ export async function adoption({ page, routes, platform, id, expect, captureThem
   });
   await page.unroute(preview);
 }
+
+export async function backblaze({ page, routes, lookups, platform, id, fixture, expect, captureThemes }) {
+  const secrets = ["restic-password", "b2-key-id", "b2-application-key"].map(
+    (name, i) => ({ id: id(801 + i), name }),
+  );
+  const destination = {
+    endpoint: "https://s3.us-west-002.backblazeb2.com",
+    bucket: "example-team-backups",
+    prefix: "citadel/uploads",
+  };
+  const repository = {
+    ...routes["/backupRepositories"].repositories[0],
+    id: id(804), name: "Backblaze uploads", controlState: "Idle",
+    passwordSecretId: secrets[0].id,
+    spec: {
+      $type: "S3Compatible", ...destination, region: "us-west-002", bucketLookup: "Auto",
+      accessKeySecretId: secrets[1].id, secretKeySecretId: secrets[2].id,
+    },
+  };
+  const source = {
+    $type: "DockerVolume", consistency: "Live", platformId: platform.id, volumeName: "app_uploads",
+  };
+  const policy = {
+    ...routes[`/backupPolicies/${id(21)}`],
+    id: id(805), name: "Uploads to B2", backupRepositoryId: repository.id, source,
+    controlState: "Idle", cron: null, timeZone: null,
+  };
+  const run = {
+    ...routes["/backupRuns"].runs[0],
+    id: id(806), backupPolicyId: policy.id, backupRepositoryId: repository.id,
+    policyNameSnapshot: policy.name, sourceSnapshot: source, items: [],
+    resticSnapshotId: "d3b80a6f", filesProcessed: 48, bytesProcessed: 25165824, bytesAdded: 23101440,
+    completedAt: "2026-01-01T08:00:14Z",
+  };
+  const capabilities = repository.capabilities;
+  routes["/resourceBindings/global"] = { entries: [], capabilities };
+  routes["/resourceBindings/secrets"] = { secrets: [], capabilities };
+  routes["/resourceBindings/secret-providers"] = { providers: [] };
+  routes["/backupPolicies"] = { policies: [], capabilities: policy.capabilities };
+  routes["/backupRepositories"].repositories = [{ ...repository, status: "Uninitialized" }];
+  const dialog = page.getByRole("dialog");
+  await captureThemes("bindings", async (capture) => {
+    await page.getByRole("button", { name: "Add Binding" }).click();
+    await page.getByRole("menuitem", { name: "Create stored secret" }).click();
+    await dialog.getByPlaceholder("API_KEY").fill(secrets[2].name);
+    const value = dialog.getByPlaceholder("Secret value");
+    await expect(value).toHaveAttribute("type", "password");
+    await value.fill("example-only");
+    await value.blur();
+    await capture("backblaze-secret", dialog);
+  });
+
+  // Show the saved global keys without submitting the form or storing any secret values.
+  routes["/resourceBindings/secrets"] = { secrets, capabilities };
+  routes["/resourceBindings/global"].entries = secrets.map((secret, i) => ({
+    id: id(810 + i), name: secret.name, kind: "Secret", secretId: secret.id,
+    secretDeliveryMode: "EnvironmentVariable", value: null,
+  }));
+  const size = page.viewportSize();
+  await page.setViewportSize({ ...size, width: 1100 });
+  await page.goto("about:blank");
+  await captureThemes("bindings", async (capture) => {
+    const table = page.locator('[data-slot="data-table"]');
+    await expect(table.getByText("********", { exact: true })).toHaveCount(secrets.length);
+    for (const secret of secrets) {
+      await expect(table.getByRole("row").filter({ hasText: secret.name })).toBeVisible();
+    }
+    const header = page.getByRole("region", { name: "Bindings filters" }).locator("..");
+    await capture("backblaze-bindings", header, table);
+  });
+  await page.setViewportSize(size);
+  await captureThemes("backup-policies", async (capture) => {
+    await page.getByRole("button", { name: "Add Repository" }).first().click();
+    await dialog.getByRole("combobox", { name: "Type" }).click();
+    await page.getByRole("option", { name: "S3-compatible" }).click();
+    await dialog.getByRole("combobox", { name: "Storage provider" }).click();
+    await page.getByRole("option", { name: "Backblaze B2" }).click();
+    await dialog.getByPlaceholder("daily-core-backups").fill(repository.name);
+    await dialog.getByPlaceholder("citadel-backups", { exact: true }).fill(destination.bucket);
+    await dialog.getByPlaceholder("production/core").fill(destination.prefix);
+    await dialog.getByPlaceholder("s3.us-west-002.backblazeb2.com").fill(destination.endpoint);
+    for (const { name } of secrets) {
+      await dialog.getByText("Select a stored secret").first().click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await expect(page.getByRole("option", { name, exact: true })).toHaveCount(0);
+    }
+    await expect(dialog.getByRole("button", { name: "Create repository" })).toBeEnabled();
+    await capture("backblaze-repository", dialog);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.getByText(repository.name, { exact: true }).click();
+    await dialog.getByText("Maintenance", { exact: true }).click();
+    await expect(dialog.getByText("Initialize", { exact: true })).toBeVisible();
+    await capture("backblaze-maintenance", dialog.locator("details").filter({ hasText: "Maintenance" }));
+  });
+
+  routes["/backupRepositories"].repositories = [repository];
+  lookups.BackupRepository = [repository];
+  routes[`/backupPolicies/${policy.id}`] = policy;
+  routes[`/volumes/${platform.id}`] = {
+    volumes: [fixture("VolumeView", { name: source.volumeName, driver: "local", platformId: platform.id })],
+  };
+  routes["/backupRuns"] = { runs: [run] };
+  routes[`/backupRuns/${run.id}`] = run;
+  routes[`/backupRuns/${run.id}/logs`] = { logs: "Snapshot saved." };
+  // Keep the single-column form readable in the guide at normal zoom.
+  await page.setViewportSize({ ...size, width: 940 });
+  await captureThemes(`backup-policies/edit/${policy.id}#config`, async (capture) => {
+    await expect(page.locator("#source")).toContainText(source.volumeName);
+    await expect(page.locator("#destination")).toContainText(repository.name);
+    await capture("backblaze-policy", page.locator("#source"), page.locator("#destination"));
+
+    // Keep the sample response open while the sheet displays a partial Restic reading.
+    // No run request leaves the browser. The context still blocks all real writes.
+    await page.evaluate(({ policyId, runId, total }) => {
+      const originalFetch = window.fetch;
+      const path = `/api/v1/backupPolicies/${policyId}/run`;
+      window.fetch = async (url, options) => {
+        if (options?.method !== "POST" || new URL(url, location.href).pathname !== path) {
+          return originalFetch(url, options);
+        }
+        options.signal.throwIfAborted();
+        const status = {
+          message_type: "status", percent_done: 0.625, files_done: 30,
+          bytes_done: total * 0.625, total_bytes: total,
+        };
+        const events = [
+          { runId, status: "Running", message: "Creating snapshot..." },
+          { runId, stream: "stdout", message: JSON.stringify(status) },
+        ];
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(events).slice(0, -1)));
+            options.signal.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }));
+      };
+    }, { policyId: policy.id, runId: run.id, total: run.bytesProcessed });
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    const transfer = dialog.getByRole("progressbar", { name: "Current transfer" });
+    await expect(transfer).toHaveAttribute("aria-valuenow", "62");
+    await expect(dialog.locator('[aria-current="step"]')).toContainText("Snapshot");
+    await capture("backblaze-progress", dialog);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("tab", { name: "Runs" }).click();
+    await page.getByTitle("View logs", { exact: true }).click();
+    await expect(dialog.getByText("Available", { exact: true })).toBeVisible();
+    // Let the top loading bar finish fading after the run and its logs load.
+    await page.waitForTimeout(1400);
+    await capture("backblaze-snapshot", dialog);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByTitle("Restore backup", { exact: true }).click();
+    await dialog.getByLabel("Target Volume", { exact: true }).fill("app_uploads_check");
+    await expect(dialog.getByRole("switch")).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Restore", exact: true })).toBeEnabled();
+    await capture("backblaze-restore", dialog);
+  });
+  await page.setViewportSize(size);
+}

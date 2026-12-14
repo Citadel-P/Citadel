@@ -285,7 +285,12 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
       </div>
 
       {allowRestore && restoreRun && (
-        <BackupRestoreDialog key={restoreRun.id} run={restoreRun} onClose={() => setRestoreRun(undefined)} />
+        <BackupRestoreDialog
+          canCancel={allowCancel}
+          key={restoreRun.id}
+          run={restoreRun}
+          onClose={() => setRestoreRun(undefined)}
+        />
       )}
     </div>
   );
@@ -457,7 +462,15 @@ const restoreRunColumns = (
   },
 ];
 
-export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onClose: () => void }) {
+export function BackupRestoreDialog({
+  run,
+  onClose,
+  canCancel = false,
+}: {
+  canCancel?: boolean;
+  run: BackupRunView;
+  onClose: () => void;
+}) {
   const source = run.sourceSnapshot;
   const directBindSource = source.$type === 'BindMount' ? source : undefined;
   const successfulItems = useMemo(
@@ -512,6 +525,7 @@ export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onCl
     openSheet({
       kind: 'backupRestoreRun',
       payload: {
+        ...(canCancel && { canCancel }),
         id: run.id,
         name: targetName,
         targetPlatformId,

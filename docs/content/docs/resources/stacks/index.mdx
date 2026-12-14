@@ -97,6 +97,11 @@ being removed ends only that container's stream; logs from other members continu
 and the replacement appears after inventory updates. Permission or connection
 failures still stop the subscription and show an error.
 
+The sheet follows **Prepare → Deploy → Save** or **Prepare → Rollback → Save**.
+Compose can pull an image for one service while starting another. Both activities
+appear in the middle stage. During **Save**, Citadel records the Stack release.
+Expand **Technical logs** to follow individual services and review errors.
+
 Deploy and rollback progress stays connected during quiet periods, such as long
 image pulls, with keepalive data that does not add log entries. A connection
 error alone does not mean the Stack operation failed; check its status and history.
