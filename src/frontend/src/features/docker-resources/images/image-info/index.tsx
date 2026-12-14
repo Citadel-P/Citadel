@@ -1,3 +1,5 @@
+import { useQueryClient } from '@tanstack/react-query';
+import type { ResourceResponse } from '@/api/types';
 import { useCallback } from 'react';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
@@ -53,14 +55,31 @@ export const ImageInfoComponents: RequiredDockerInfoComponents<ImageInspectionVi
   useData: (platformId: string, resourceId: string) => {
     const [searchParams] = useSearchParams();
     const dockerNodeId = searchParams.get('dockerNodeId') ?? undefined;
+    const client = useQueryClient();
     const { data, isLoading, error, refetch, isFetching } = useRead('inspectImage', {
       platformId,
       imageId: resourceId,
       query: { dockerNodeId },
     });
-    const refresh = useCallback(() => {
-      void refetch({ cancelRefetch: false });
-    }, [refetch]);
+    const refresh = useCallback(
+      (snapshot: { platformId: string }) => {
+        if (snapshot.platformId !== platformId) return;
+        void refetch({ cancelRefetch: false });
+        // Routes may use short IDs. Usage pages are keyed by the full inspected ID.
+        const image = client.getQueryData<ResourceResponse<'inspectImage'>>([
+          'inspectImage',
+          { platformId, imageId: resourceId, query: { dockerNodeId } },
+        ])?.data;
+        if (image)
+          void client.invalidateQueries({
+            queryKey: [
+              'getImageUsage',
+              { platformId, imageId: image.id, query: { dockerNodeId: image.dockerNodeId ?? undefined } },
+            ],
+          });
+      },
+      [client, platformId, resourceId, dockerNodeId, refetch],
+    );
     const setupEventListeners = useCallback(
       (connection: RealtimeConnection) => {
         connection.on('ImagesInfoUpdated', refresh);

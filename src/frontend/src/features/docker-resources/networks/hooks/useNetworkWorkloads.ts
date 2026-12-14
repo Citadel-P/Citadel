@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useRead } from '@/lib/hooks';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 
@@ -9,12 +9,10 @@ export function useNetworkWorkloads(platformId: string, containerId?: string, in
   const client = useQueryClient();
   const metadata = useRef(new Map<string, string>());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const catalog = useRead('listNetworkContainers', { id: platformId }, { staleTime: 30_000, enabled: includeCatalog });
-  const networking = useRead(
-    'getContainerNetworking',
-    { id: containerId },
-    { enabled: !!containerId, staleTime: 30_000 },
-  );
+  // No observer receives endpoint or owner changes while the explorer is closed.
+  // Refresh only the requested catalog or container when it opens again.
+  const catalog = useRead('listNetworkContainers', { id: platformId }, { enabled: includeCatalog });
+  const networking = useRead('getContainerNetworking', { id: containerId }, { enabled: !!containerId });
   const invalidate = useCallback(() => {
     if (timer.current) return;
     timer.current = setTimeout(() => {
@@ -71,5 +69,18 @@ export function useNetworkWorkloads(platformId: string, containerId?: string, in
       if (id === platformId) invalidate();
     },
   });
-  return { catalog, networking };
+  return { catalog: onOpen(catalog), networking: onOpen(networking) };
+}
+
+// Keep background refreshes visible, but don't offer a previous session's
+// containers or endpoints while opening a new explorer.
+function onOpen<T>(query: UseQueryResult<T>) {
+  const opening = query.isFetching && !query.isFetchedAfterMount;
+  return {
+    data: opening ? undefined : query.data,
+    isLoading: opening || query.isLoading,
+    error: query.error,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
+  };
 }

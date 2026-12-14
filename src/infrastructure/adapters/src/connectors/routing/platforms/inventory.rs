@@ -28,14 +28,15 @@ impl NetworkInventoryPort for Runtime<'_> {
 impl VolumeInventoryPort for Runtime<'_> {
     fn list_volume_names<'a>(
         &'a self,
+        filter: VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         match self {
             Runtime::Local(runtime) => {
-                VolumeInventoryPort::list_volume_names(*runtime, cancellation)
+                VolumeInventoryPort::list_volume_names(*runtime, filter, cancellation)
             }
-            Runtime::Agent(runtime) => runtime.list_volume_names(cancellation),
-            Runtime::Edge(runtime) => runtime.list_volume_names(cancellation),
+            Runtime::Agent(runtime) => runtime.list_volume_names(filter, cancellation),
+            Runtime::Edge(runtime) => runtime.list_volume_names(filter, cancellation),
         }
     }
 

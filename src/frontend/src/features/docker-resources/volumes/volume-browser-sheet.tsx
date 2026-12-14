@@ -63,7 +63,7 @@ export function VolumeBrowserSheet({ open, onOpenChange, volume, platformId }: V
             </AlertMessage>
           ) : volume && effectivePlatformId ? (
             <VolumeTree
-              key={`${effectivePlatformId}:${volume.id}:${treeVersion}`}
+              key={JSON.stringify([effectivePlatformId, volume.dockerNodeId, volume.id, treeVersion])}
               platformId={effectivePlatformId}
               volumeName={volume.id}
               dockerNodeId={volume.dockerNodeId}

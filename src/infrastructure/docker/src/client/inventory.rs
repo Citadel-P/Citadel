@@ -94,13 +94,17 @@ impl citadel_platforms::NetworkObservationPort for DockerClient {
 impl citadel_platforms::VolumeInventoryPort for DockerClient {
     fn list_volume_names<'a>(
         &'a self,
+        filter: citadel_platforms::VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => Err(cancelled_error()),
-                result = self.list_volume_names_filtered(None) => result.map_err(normalize_docker_error),
+                result = self.list_volume_names_filtered(match filter {
+                    citadel_platforms::VolumeNameFilter::All => None,
+                    citadel_platforms::VolumeNameFilter::Unused => Some(r#"{"dangling":["true"]}"#),
+                }) => result.map_err(normalize_docker_error),
             }
         })
     }

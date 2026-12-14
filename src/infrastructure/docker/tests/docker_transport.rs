@@ -19,6 +19,8 @@ mod event_observation;
 mod generated_boundary;
 #[path = "docker_transport/volume_events.rs"]
 mod volume_events;
+#[path = "docker_transport/volume_removal.rs"]
+mod volume_removal;
 
 #[tokio::test]
 async fn volume_sizes_are_joined_by_name_from_volume_only_disk_usage() {
@@ -69,7 +71,7 @@ async fn volume_sizes_are_joined_by_name_from_volume_only_disk_usage() {
     let client = DockerClient::new(&path, Duration::from_secs(2)).unwrap();
     let cancel = tokio_util::sync::CancellationToken::new();
     assert_eq!(
-        citadel_platforms::VolumeInventoryPort::list_volume_names(&client, &cancel)
+        citadel_platforms::VolumeInventoryPort::list_volume_names(&client, citadel_platforms::VolumeNameFilter::All, &cancel)
             .await
             .unwrap(),
         ["data", "empty", "unknown"]
@@ -85,7 +87,12 @@ async fn volume_sizes_are_joined_by_name_from_volume_only_disk_usage() {
     assert_eq!(volumes[1].content_access_allowed, Some(true));
     assert_eq!(volumes[1].usage_data.as_ref().unwrap()["Size"], 0);
     assert!(!volumes[1].in_use);
-    assert!(volumes[2].usage_data.is_none());
+    // Missing disk usage leaves the size unavailable. The complete container
+    // inventory still establishes that no container references this volume.
+    assert_eq!(
+        volumes[2].usage_data,
+        Some(serde_json::json!({"Size": -1, "RefCount": 0}))
+    );
     use citadel_platforms::VolumeObservation;
     let metadata = client
         .observe_volume("data", VolumeObservation::Metadata)

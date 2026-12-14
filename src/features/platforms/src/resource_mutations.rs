@@ -2,7 +2,8 @@
 //! each confirmed removal; adapters own transport selection.
 use crate::{
     AuthorizedReadError, NetworkInventoryPort, NetworkMutationPort, NetworkObservationPort,
-    PlatformReadService, RuntimeCapabilityError, RuntimeErrorKind, VolumeMutationPort,
+    PlatformReadService, RuntimeCapabilityError, RuntimeErrorKind, RuntimeVolumeSummary,
+    VolumeNameFilter, VolumeObservation, runtime_provider::VolumeRuntimePort,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -106,19 +107,102 @@ pub async fn delete_networks(
 }
 
 pub async fn delete_volumes(
-    runtime: &(impl VolumeMutationPort + ?Sized),
+    runtime: &(impl VolumeRuntimePort + ?Sized),
     names: &[String],
     force: bool,
     cancel: &CancellationToken,
     removed: impl Fn(&str) + Send + Sync,
 ) -> Result<(), RuntimeCapabilityError> {
+    // Share the daemon's usage and system-storage checks across a batch.
+    // A missing list entry alone cannot confirm a removal.
+    let mut inventory = std::collections::HashMap::new();
+    if names.len() > 1 {
+        for volume in runtime.list_volumes(cancel).await? {
+            inventory.insert(volume.name.clone(), volume);
+        }
+    }
+    let mut missing = std::collections::HashSet::new();
+    let mut uncertain = Vec::new();
+    for name in names {
+        if let Some(volume) = inventory.remove(name) {
+            check_volume_removal(name, &volume)?;
+            if reference_count(&volume) != Some(0) {
+                uncertain.push(name);
+            }
+            continue;
+        }
+        match runtime.inspect_volume(name, cancel).await {
+            Ok(volume) => check_volume_removal(name, &volume)?,
+            Err(error) if error.kind == RuntimeErrorKind::NotFound => {
+                // Details also reads disk usage and containers. Only a missing
+                // volume on the metadata endpoint confirms an absent target.
+                match runtime
+                    .observe_volume(name, VolumeObservation::Metadata, cancel)
+                    .await
+                {
+                    Err(error) if error.kind == RuntimeErrorKind::NotFound => {
+                        missing.insert(name);
+                    }
+                    Err(error) => return Err(error),
+                    Ok(_) => {
+                        return Err(conflict(format!(
+                            "Could not verify usage for volume '{name}'. Refresh and retry."
+                        )));
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !uncertain.is_empty() {
+        // One names-only lookup verifies the whole uncertain subset without
+        // repeating disk usage and container inventory for each volume.
+        let unused: std::collections::HashSet<_> = runtime
+            .list_volume_names(VolumeNameFilter::Unused, cancel)
+            .await?
+            .into_iter()
+            .collect();
+        if let Some(name) = uncertain.into_iter().find(|name| !unused.contains(*name)) {
+            return Err(conflict(format!(
+                "Volume '{name}' is in use or its usage could not be verified."
+            )));
+        }
+    }
     for (deleted, name) in names.iter().enumerate() {
-        match runtime.delete_volume(name, force, cancel).await {
-            Ok(()) => {}
-            Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
-            Err(error) => return Err(partial(error, deleted, names.len(), "Volumes")),
+        if !missing.contains(name) {
+            match runtime.delete_volume(name, force, cancel).await {
+                Ok(()) => {}
+                Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
+                Err(error) => return Err(partial(error, deleted, names.len(), "Volumes")),
+            }
         }
         removed(name);
+    }
+    Ok(())
+}
+
+fn reference_count(volume: &RuntimeVolumeSummary) -> Option<i64> {
+    volume.usage_data.as_ref()?.get("RefCount")?.as_i64()
+}
+
+fn check_volume_removal(
+    name: &str,
+    volume: &RuntimeVolumeSummary,
+) -> Result<(), RuntimeCapabilityError> {
+    if volume.name != name || volume.content_access_allowed.is_none() {
+        return Err(conflict(format!(
+            "Could not verify protection for volume '{name}'."
+        )));
+    }
+    if volume.is_system {
+        return Err(conflict(format!(
+            "System volume '{name}' cannot be deleted."
+        )));
+    }
+    if volume.in_use || !volume.containers.is_empty() || reference_count(volume).is_some_and(|n| n > 0) {
+        return Err(conflict(format!(
+            "Volume '{name}' is in use and cannot be deleted."
+        )));
     }
     Ok(())
 }

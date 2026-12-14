@@ -67,13 +67,14 @@ impl AgentClient {
     }
     async fn volume_list(
         &self,
-        names_only: bool,
+        names: Option<citadel_platforms::VolumeNameFilter>,
         cancellation: &CancellationToken,
     ) -> Result<ListVolumesResponse, RuntimeCapabilityError> {
         self.retry_unary(cancellation, || async {
             let request = self.signer.sign(
                 ListVolumesRequest {
-                    names_only,
+                    names_only: names.is_some(),
+                    dangling: (names == Some(citadel_platforms::VolumeNameFilter::Unused)).then_some(true),
                     ..Default::default()
                 },
                 LIST_VOLUMES_METHOD,
@@ -91,11 +92,12 @@ impl AgentClient {
 impl citadel_platforms::VolumeInventoryPort for AgentClient {
     fn list_volume_names<'a>(
         &'a self,
+        filter: citadel_platforms::VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
             Ok(self
-                .volume_list(true, cancellation)
+                .volume_list(Some(filter), cancellation)
                 .await?
                 .volumes
                 .into_iter()
@@ -109,7 +111,7 @@ impl citadel_platforms::VolumeInventoryPort for AgentClient {
     ) -> BoxFuture<'a, Result<Vec<RuntimeVolumeSummary>, RuntimeCapabilityError>> {
         Box::pin(async move {
             Ok(self
-                .volume_list(false, cancellation)
+                .volume_list(None, cancellation)
                 .await?
                 .volumes
                 .into_iter()

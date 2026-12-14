@@ -4,7 +4,7 @@ pub mod host_updates;
 pub use capabilities::{
     ContainerInventoryPort, ContainerStatsPort, ImageInventoryPort, NetworkInventoryPort,
     NetworkMutationPort, NetworkObservationPort, PlatformInfoPort, PlatformStatsPort,
-    SwarmInventoryPort, VolumeInventoryPort, VolumeMutationPort, VolumeObservation,
+    SwarmInventoryPort, VolumeInventoryPort, VolumeMutationPort, VolumeNameFilter, VolumeObservation,
     VolumeObservationPort,
 };
 pub mod model;

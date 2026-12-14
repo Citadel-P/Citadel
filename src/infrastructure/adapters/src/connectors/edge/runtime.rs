@@ -323,6 +323,7 @@ impl citadel_platforms::NetworkInventoryPort for EdgeRuntime {
 impl citadel_platforms::VolumeInventoryPort for EdgeRuntime {
     fn list_volume_names<'a>(
         &'a self,
+        filter: citadel_platforms::VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
@@ -331,6 +332,7 @@ impl citadel_platforms::VolumeInventoryPort for EdgeRuntime {
                 EdgeCommandKind::VolumeList,
                 ListVolumesRequest {
                     names_only: true,
+                    dangling: (filter == citadel_platforms::VolumeNameFilter::Unused).then_some(true),
                     ..Default::default()
                 },
                 cancellation,

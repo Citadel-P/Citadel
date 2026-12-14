@@ -1,16 +1,22 @@
 import { screen, within } from '@testing-library/react';
 import { renderCitadel } from '@/test/render-citadel';
-import { BackupCoverageStatus, type VolumeView } from '@/api/generated/api.types';
+import { VolumeGroupActions } from './actions';
+import { VolumeInfoActions } from './volume-info/actions';
+import { BackupCoverageStatus, PlatformType, type VolumeView } from '@/api/generated/api.types';
 import { VolumesTable } from './table';
 import { VolumeComponents } from './index';
 import { RegularResourceView } from '@/pages/regular-resource';
 
-const data = vi.hoisted(() => ({ items: [] as VolumeView[] }));
+const data = vi.hoisted(() => ({ items: [] as VolumeView[], swarm: false }));
 vi.mock('./hooks/useVolumesGroup', () => ({
   useVolumesGroup: () => ({ volumes: { volumes: data.items }, isLoading: false }),
 }));
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: { id: 'platform' } }) }));
+vi.mock('@/lib/context/app-context', () => ({
+  useAppContext: () => ({
+    currentPlatform: { id: 'platform', type: data.swarm ? PlatformType.DockerSwarm : PlatformType.Docker },
+  }),
+}));
 
 vi.mock('./volume-browser-sheet', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./volume-browser-sheet')>()),
@@ -199,4 +205,66 @@ it('does not offer configuration when the actor cannot create policies', async (
   expect(
     within(await screen.findByRole('dialog')).queryByRole('link', { name: /Configure backup/ }),
   ).not.toBeInTheDocument();
+});
+
+it('keeps selection separate for same-named volumes on different nodes', async () => {
+  const { user } = renderCitadel(
+    <VolumesTable
+      items={[volume('data'), { ...volume('data'), dockerNodeId: 'worker' }]}
+      actions={{}}
+      isLoading={false}
+    />,
+  );
+  const [manager, worker] = screen.getAllByRole('checkbox', { name: 'Select volume' });
+  await user.click(worker);
+  expect(worker).toBeChecked();
+  expect(manager).not.toBeChecked();
+});
+
+it.each([null, { size: 1024, refCount: -1 }])(
+  'shows unknown usage when Docker cannot establish references (%j)',
+  (usageData) => {
+    const item = { ...volume('data'), inUse: false, usageData };
+    renderCitadel(<VolumesTable items={[item]} actions={{}} isLoading={false} />);
+    expect(screen.getByRole('img', { name: /unknown/i })).toBeVisible();
+    expect(screen.queryByRole('img', { name: 'Unused' })).not.toBeInTheDocument();
+  },
+);
+
+it.each([
+  ['unused standalone', {}, true],
+  ['missing usage', { usageData: null }, false],
+  ['unavailable count', { usageData: { size: 123, refCount: -1 } }, false],
+  ['positive count', { usageData: { size: 123, refCount: 1 } }, false],
+  ['custom driver', { contentAccessAllowed: false, driver: 'plugin' }, true],
+  ['system', { isSystem: true, contentAccessAllowed: false }, false],
+  ['unverified', { contentAccessAllowed: null }, false],
+  ['stale', { isStale: true }, false],
+  ['reported usage without container details', { inUse: true }, false],
+  ['attached container', { containers: [{ id: 'stopped' }] }, false],
+  ['node-specific', { dockerNodeId: 'worker' }, false],
+  ['read only', { capabilities: { canExecute: false } }, false],
+  ['Swarm manager', {}, false],
+] as const)('uses the same deletion rules for %s in the list and details', (kind, patch, allowed) => {
+  data.swarm = kind === 'Swarm manager';
+  const ordinary = { ...volume('other'), inUse: false, usageData: { size: -1, refCount: 0 } };
+  const selected = { ...ordinary, id: 'data', name: 'data', ...patch } as VolumeView;
+  const Group = VolumeGroupActions.delete;
+  const Detail = VolumeInfoActions.delete;
+  try {
+    renderCitadel(
+      <>
+        <Group resources={[ordinary, selected]} />
+        <Detail resource={selected} />
+      </>,
+    );
+    const buttons = screen.getAllByRole('button', { name: 'Delete' });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      if (allowed) expect(button).toBeEnabled();
+      else expect(button).toBeDisabled();
+    }
+  } finally {
+    data.swarm = false;
+  }
 });

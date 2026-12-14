@@ -17,6 +17,7 @@ import { truncate } from '@/lib/truncate';
 import { VolumeBackupCoverage } from './volume-backup-coverage';
 import { useAppContext } from '@/lib/context/app-context';
 import { VolumeBrowserSheet } from './volume-browser-sheet';
+import { volumeUsage } from './volume-usage';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
 import { SystemBadge } from '@/components/custom/system-badge';
 
@@ -44,7 +45,14 @@ export const VolumesTable = ({
 
   return (
     <>
-      <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
+      <DataTable
+        key={currentPlatform?.id}
+        getRowId={(volume) => JSON.stringify([volume.dockerNodeId ?? null, volume.id])}
+        columns={cols}
+        data={items}
+        isLoading={isLoading}
+        onSelectionChange={setSelectedResources}
+      />
       <VolumeBrowserSheet
         open={!!browsingVolume}
         onOpenChange={(open) => !open && setBrowsingVolume(null)}
@@ -166,7 +174,7 @@ const VolumeNameRow = ({ volume }: { volume: VolumeView }) => {
   return (
     <div className="flex items-center whitespace-nowrap">
       <div className="flex items-center">
-        <StateIndicator value={volume.inUse} />
+        <StateIndicator value={volumeUsage(volume)} />
       </div>
       <span
         className="cursor-pointer hover:underline"

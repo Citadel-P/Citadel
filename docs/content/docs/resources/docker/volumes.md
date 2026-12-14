@@ -84,9 +84,18 @@ driver options, and labels. Before **Delete**,
 confirm that the data is no longer needed or that you have a usable backup.
 Deleting a volume removes its stored data.
 
-Deletion is unavailable while the volume is in use or when viewing Node-specific
-inventory. A stopped container can still reference a volume; inspect its
-attachments before treating it as unused.
+**Delete** is available on Docker Standalone. Citadel checks the entire selection
+before deleting any volume. If Docker cannot report a reference count, Citadel
+checks attached containers directly. Even a stopped container can block deletion.
+
+Citadel protects volumes marked as system storage even after their containers
+are removed. It also blocks deletion when a volume overlaps a system container's
+bind mount or Docker provides too little information to verify protection.
+
+**Unknown** means the inventory is stale or Citadel could not verify the volume's
+attachments. Open the volume to check its current usage. **Delete** stays
+disabled until Citadel can confirm the volume is unused. Swarm volume deletion is unavailable
+on both managers and workers.
 
 ## If browsing fails
 

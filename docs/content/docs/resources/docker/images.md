@@ -133,9 +133,10 @@ contextual pulls are unavailable under the current Agent restrictions.
 
 The **Used by** column summarizes known containers and managed workloads you can
 read. **None found** means no known references were found; partial coverage is
-marked. Open **Workloads using this image** in image details for the references,
-and use its reload action to refresh them. On Swarm, observed containers belong
-to the selected Node.
+marked. Open **Workloads using this image** in image details to see the references.
+With realtime enabled, the open view refreshes when a workload changes. You can
+also select **Refresh references**. On Swarm, observed containers belong to the
+selected Node.
 
 Use **More references** in image details to continue through large inventories.
 A page without matches can still offer more references to check;
