@@ -168,6 +168,35 @@ pub(super) async fn verify(
                 .await
                 .unwrap();
         assert_eq!(extra_resources.len(), 2);
+        // A detail read must stay bounded even when the spec references multiple files.
+        let with_files = extra_resources[0];
+        let mut deployment = store
+            .get_authorized(admin.actor_id, true, with_files)
+            .await
+            .unwrap()
+            .resource;
+        deployment.spec.config_files = Some(
+            ["second", "first"]
+                .map(|name| citadel_primitives::config_file::ConfigFile {
+                    path: format!("{name}.conf"),
+                    target: format!("/etc/{name}.conf"),
+                    content: Some(format!("contents-{name}")),
+                    revision: None,
+                    bindings: None,
+                })
+                .into(),
+        );
+        store
+            .update_config(
+                admin.actor_id,
+                true,
+                with_files,
+                deployment.row_version,
+                &deployment.spec,
+            )
+            .await
+            .unwrap();
+        let files_path = format!("/api/v1/deployments/{with_files}");
         let mut grants = extra_resources;
         grants.push(deployment_id);
         set_read_access(pool, reader, &grants, false).await;
@@ -181,6 +210,7 @@ pub(super) async fn verify(
             ),
             (admin, "/api/v1/deployments".to_owned(), 1_i64),
             (admin, format!("/api/v1/deployments/{deployment_id}"), 1_i64),
+            (admin, files_path.clone(), 1_i64),
         ] {
             let before = query_count(pool).await;
             let response = request(app, Method::GET, &path, Some(principal.clone()), None).await;
@@ -189,6 +219,12 @@ pub(super) async fn verify(
             let count = query_count(pool).await - before;
             if path == "/api/v1/deployments" && !principal.is_administrator() {
                 assert_eq!(body["deployments"].as_array().unwrap().len(), 3);
+                assert!(!body.to_string().contains("contents-"));
+            }
+            if path == files_path {
+                let files = &body["spec"]["configFiles"];
+                assert_eq!(files[0]["content"], "contents-second");
+                assert_eq!(files[1]["content"], "contents-first");
             }
             assert_eq!(
                 count, expected,
