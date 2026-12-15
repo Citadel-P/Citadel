@@ -83,6 +83,25 @@ async fn exercise(client: &SwarmInventoryClient<'_>) {
         "content"
     );
 }
+
+async fn assert_complete_inventory(runtime: &impl SwarmInventoryPort) {
+    let cancel = CancellationToken::new();
+    assert_eq!(runtime.list_swarm_nodes(&cancel).await.unwrap().len(), 501);
+    assert_eq!(
+        runtime.list_swarm_services(&cancel).await.unwrap().len(),
+        501
+    );
+    assert_eq!(runtime.list_swarm_tasks(&cancel).await.unwrap().len(), 501);
+    assert_eq!(
+        runtime.list_swarm_configs(&cancel).await.unwrap().len(),
+        501
+    );
+    assert_eq!(
+        runtime.list_swarm_secrets(&cancel).await.unwrap().len(),
+        501
+    );
+}
+
 fn node() -> SwarmNodeMessage {
     SwarmNodeMessage {
         id: "node".into(),
@@ -113,7 +132,7 @@ async fn edge_inventory_uses_canonical_requests_and_exact_manager_session() {
         session: session.clone(),
     };
     let responder = tokio::spawn(async move {
-        for _ in 0..13 {
+        for _ in 0..17 {
             let envelope = tokio::time::timeout(Duration::from_secs(5), commands.recv())
                 .await
                 .unwrap()
@@ -123,6 +142,43 @@ async fn edge_inventory_uses_canonical_requests_and_exact_manager_session() {
             };
             let kind = EdgeCommandKind::try_from(command.kind).unwrap();
             let data = match kind {
+                EdgeCommandKind::SwarmNodeList => {
+                    let input = ListSwarmNodesRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(input.max_items, i32::MAX);
+                    assert!(!input.include_task_counts);
+                    ListSwarmNodesResponse {
+                        nodes: vec![SwarmNodeMessage::default(); 501],
+                    }
+                    .encode_to_vec()
+                }
+                EdgeCommandKind::SwarmServiceList => {
+                    let input =
+                        ListSwarmServicesRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(input.max_items, i32::MAX);
+                    assert!(input.stack_namespace.is_none());
+                    ListSwarmServicesResponse {
+                        services: vec![SwarmServiceMessage::default(); 501],
+                    }
+                    .encode_to_vec()
+                }
+                EdgeCommandKind::SwarmConfigList => {
+                    let input =
+                        ListSwarmConfigsRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(input.max_items, i32::MAX);
+                    ListSwarmConfigsResponse {
+                        configs: vec![SwarmConfigMessage::default(); 501],
+                    }
+                    .encode_to_vec()
+                }
+                EdgeCommandKind::SwarmSecretList => {
+                    let input =
+                        ListSwarmSecretsRequest::decode(command.payload.as_slice()).unwrap();
+                    assert_eq!(input.max_items, i32::MAX);
+                    ListSwarmSecretsResponse {
+                        secrets: vec![SwarmSecretMessage::default(); 501],
+                    }
+                    .encode_to_vec()
+                }
                 EdgeCommandKind::SwarmTaskList => {
                     let input = ListSwarmTasksRequest::decode(command.payload.as_slice()).unwrap();
                     assert_eq!(
@@ -201,14 +257,7 @@ async fn edge_inventory_uses_canonical_requests_and_exact_manager_session() {
         }
     });
     exercise(&SwarmInventoryClient::Edge(&runtime)).await;
-    assert_eq!(
-        runtime
-            .list_swarm_tasks(&CancellationToken::new())
-            .await
-            .unwrap()
-            .len(),
-        501
-    );
+    assert_complete_inventory(&runtime).await;
     responder.await.unwrap();
     assert!(other.try_recv().is_err());
 }
@@ -333,15 +382,25 @@ impl SwarmService for Fixture {
     }
     async fn list_nodes(
         &self,
-        _: Request<ListSwarmNodesRequest>,
+        request: Request<ListSwarmNodesRequest>,
     ) -> Result<Response<ListSwarmNodesResponse>, Status> {
-        Err(Status::unimplemented("not exercised"))
+        let input = self.checked(request)?;
+        assert_eq!(input.max_items, i32::MAX);
+        assert!(!input.include_task_counts);
+        Ok(Response::new(ListSwarmNodesResponse {
+            nodes: vec![SwarmNodeMessage::default(); 501],
+        }))
     }
     async fn list_services(
         &self,
-        _: Request<ListSwarmServicesRequest>,
+        request: Request<ListSwarmServicesRequest>,
     ) -> Result<Response<ListSwarmServicesResponse>, Status> {
-        Err(Status::unimplemented("not exercised"))
+        let input = self.checked(request)?;
+        assert_eq!(input.max_items, i32::MAX);
+        assert!(input.stack_namespace.is_none());
+        Ok(Response::new(ListSwarmServicesResponse {
+            services: vec![SwarmServiceMessage::default(); 501],
+        }))
     }
     async fn prepare_or_create_service(
         &self,
@@ -401,9 +460,12 @@ impl SwarmService for Fixture {
     }
     async fn list_secrets(
         &self,
-        _: Request<ListSwarmSecretsRequest>,
+        request: Request<ListSwarmSecretsRequest>,
     ) -> Result<Response<ListSwarmSecretsResponse>, Status> {
-        Err(Status::unimplemented("not exercised"))
+        assert_eq!(self.checked(request)?.max_items, i32::MAX);
+        Ok(Response::new(ListSwarmSecretsResponse {
+            secrets: vec![SwarmSecretMessage::default(); 501],
+        }))
     }
     async fn inspect_secret(
         &self,
@@ -413,9 +475,12 @@ impl SwarmService for Fixture {
     }
     async fn list_configs(
         &self,
-        _: Request<ListSwarmConfigsRequest>,
+        request: Request<ListSwarmConfigsRequest>,
     ) -> Result<Response<ListSwarmConfigsResponse>, Status> {
-        Err(Status::unimplemented("not exercised"))
+        assert_eq!(self.checked(request)?.max_items, i32::MAX);
+        Ok(Response::new(ListSwarmConfigsResponse {
+            configs: vec![SwarmConfigMessage::default(); 501],
+        }))
     }
     async fn inspect_config(
         &self,
@@ -480,15 +545,8 @@ async fn direct_agent_inventory_preserves_wire_contract_and_does_not_retry_write
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         } else {
             exercise(&client).await;
-            assert_eq!(
-                agent
-                    .list_swarm_tasks(&CancellationToken::new())
-                    .await
-                    .unwrap()
-                    .len(),
-                501
-            );
-            assert_eq!(calls.load(Ordering::SeqCst), 13);
+            assert_complete_inventory(&agent).await;
+            assert_eq!(calls.load(Ordering::SeqCst), 17);
         }
         cancel.cancel();
         server.await.unwrap();

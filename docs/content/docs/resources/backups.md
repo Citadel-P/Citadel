@@ -692,7 +692,9 @@ can leave files on the target, so check the destination before retrying.
 Open **Runs → View logs** to review the duration, files processed, data processed
 and added, and snapshot availability. The summary includes the snapshot ID and
 the number of snapshots kept and removed when available. Restore runs show the
-target and whether overwrite was enabled.
+target and whether overwrite was enabled. If you open a backup or restore
+while it's running, the sheet shows the final result and saved logs when
+the run finishes and realtime is connected.
 
 Warnings and failures appear above the summary. Expand **Technical logs** to
 inspect the execution output. This section opens automatically on failure when

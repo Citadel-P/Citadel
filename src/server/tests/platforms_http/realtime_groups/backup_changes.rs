@@ -37,7 +37,7 @@ async fn committed_policy_change_refreshes_its_run_and_one_authorized_catalog_ro
     let mut second = connect(&f, &restricted, address).await;
     for (socket, policy, run) in [(&mut first, a, run_a), (&mut second, b, run_b)] {
         join(socket, &format!("backup-policy:{policy}"), 1).await;
-        join(socket, &format!("backup-runs:{policy}"), 1).await;
+        join(socket, &format!("backup-runs:{policy}"), 2).await; // Window plus 1 row.
         join(socket, &format!("backup-run:{run}"), 1).await;
     }
     join(&mut first, "backup-policies", 2).await;

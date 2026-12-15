@@ -307,9 +307,11 @@ console.log(`Triggered by ${args.repository?.full_name} on ${branch}`);
 The Runs tab shows recent script runs.
 
 Select a run to see its result, trigger, execution identity, duration, and logs.
+If you open an active run, the saved output appears when it finishes while
+realtime is connected.
 Failures and **Cleanup pending** notices appear above the logs. Scheduled and
 webhook triggers are separate from the account whose permissions the run uses.
-Use the cancellation action to stop an active run.
+With Execute access, select **Cancel** to stop a queued or running script.
 
 Run statuses:
 

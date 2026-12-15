@@ -729,7 +729,7 @@ async fn native_swarm_preflights_entire_batches_permissions_usage_and_versions()
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn native_swarm_partial_delete_reconciles_successful_siblings_and_never_retries() {
     let (f, runtime) = fixture_swarm().await;
-    for name in ["first", "second"] {
+    for name in ["absent", "first", "second"] {
         assert_status(
             send_json(
                 &f,
@@ -743,13 +743,17 @@ async fn native_swarm_partial_delete_reconciles_successful_siblings_and_never_re
         )
         .await;
     }
-    runtime.lock().await.rejected_delete = Some("config-second".into());
+    {
+        let mut state = runtime.lock().await;
+        state.configs.remove("config-absent");
+        state.rejected_delete = Some("config-second".into());
+    }
     let response = send_json(
         &f,
         Method::DELETE,
         &url(&f, "configs"),
         f.administrator.clone(),
-        json!({"ids":["config-first","config-second"]}),
+        json!({"ids":["config-absent","config-first","config-second"]}),
     )
     .await;
     let status = response.status();
@@ -760,17 +764,14 @@ async fn native_swarm_partial_delete_reconciles_successful_siblings_and_never_re
         "{}",
         String::from_utf8_lossy(&bytes)
     );
-    assert!(String::from_utf8_lossy(&bytes).contains("Deleted 1 of 2"));
-    assert_status(
-        send(
-            &f,
-            &url(&f, "configs/config-first"),
-            Some(f.administrator.clone()),
+    assert!(String::from_utf8_lossy(&bytes).contains("Deleted 1 of 3"));
+    for path in ["configs/config-absent", "configs/config-first"] {
+        assert_status(
+            send(&f, &url(&f, path), Some(f.administrator.clone())).await,
+            StatusCode::NOT_FOUND,
         )
-        .await,
-        StatusCode::NOT_FOUND,
-    )
-    .await;
+        .await;
+    }
     assert_eq!(
         json_body(
             send(

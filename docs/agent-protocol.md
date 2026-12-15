@@ -177,6 +177,12 @@ container inventory already fetched for usage counts; configured networks withou
 an endpoint are not reported as attachments. Core filters relationships and endpoint
 details by actor permissions. Direct and Edge share this mapping.
 
+For manager inventory, Core requests complete node, service, task, config and
+secret lists over Direct and Edge using `max_items = i32::MAX`. Other positive
+limits are capped at 500 items by the Agent. Core counts running tasks before
+retaining up to 500 task projections. An oversized transport response fails
+the refresh so that a partial list cannot be mistaken for resource removal.
+
 Swarm service inventory includes explicit network selections and networks reported
 in Docker's service virtual IPs, including ingress, even with zero running tasks.
 Local, Direct and Edge use the same mapping; these are service memberships, not

@@ -34,7 +34,7 @@ Use the **Health** filter to find failures or missing coverage. Hiding **Health*
 
 You need an online Docker Standalone Platform and an image name.
 
-1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform.
+1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform. Start the name with a letter or digit.
 2. Choose **External** and a Registry, then enter the image and tag.
 3. Select at least one existing **Network**, then add the application's required ports and persistent storage.
 4. Select **Save**, then **Deploy**. Wait for the operation to finish.
@@ -42,6 +42,11 @@ You need an online Docker Standalone Platform and an image name.
 
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).
 The sections below explain the other settings. Saving alone does not update the running container.
+
+After a rename, select **Redeploy** to replace the container. Citadel first checks
+the name on the target Docker daemon. If another container already owns it, even
+a stopped one, Citadel leaves the linked container in place. Choose a free name
+and redeploy.
 
 ## Security
 

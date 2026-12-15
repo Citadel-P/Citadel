@@ -1941,6 +1941,22 @@ async fn swarm_stack_observations_recover_complete_releases_and_preserve_incompl
             .remote_commit_sha
             .is_none()
     );
+    let mut empty = snapshot.clone();
+    empty.swarm.as_mut().unwrap().services.clear();
+    empty.swarm.as_mut().unwrap().tasks.clear();
+    empty.observed_at -= chrono::Duration::seconds(1);
+    store.persist(&empty).await.unwrap();
+    assert_eq!(status(&pool, release).await, "Healthy", "stale snapshot");
+    empty.observed_at = Utc::now();
+    store.persist(&empty).await.unwrap();
+    assert_eq!(
+        status(&pool, release).await,
+        "Degraded",
+        "all services disappeared from the manager"
+    );
+    snapshot.observed_at = Utc::now();
+    store.persist(&snapshot).await.unwrap();
+    assert_eq!(status(&pool, release).await, "Healthy");
     snapshot.swarm.as_mut().unwrap().services[0].running_task_count = 0;
     snapshot.observed_at = Utc::now();
     store.persist(&snapshot).await.unwrap();

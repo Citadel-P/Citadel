@@ -24,7 +24,7 @@ impl BuildConsumerRuntime for BuildConsumers {
                 BuildConsumerType::Deployment => {
                     let mut output = self
                         .deployments
-                        .apply_versioned(actor, true, claim.resource_id, false, Some(version))
+                        .redeploy_versioned(actor, true, claim.resource_id, version)
                         .await
                         .map_err(failure)?;
                     while let Some(item) = output.recv().await {

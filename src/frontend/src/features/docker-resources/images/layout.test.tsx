@@ -41,6 +41,12 @@ it('renders update status and usage directly from the image list payload', () =>
   expect(screen.getByText('1 deployment')).toBeVisible();
   expect(screen.getByText('1 stack')).toBeVisible();
 });
+it('shows unknown usage instead of unused when the image inventory is stale', () => {
+  const stale = { ...image, isStale: true, isInUse: false };
+  renderCitadel(<ImagesTable items={[stale]} isLoading={false} actions={{}} />);
+  expect(screen.getByRole('img', { name: /unknown/i })).toBeVisible();
+  expect(screen.queryByRole('img', { name: 'Unused' })).not.toBeInTheDocument();
+});
 it('shows additional tags on demand and remembers optional columns', async () => {
   localStorage.removeItem('images-show-registry');
   localStorage.removeItem('images-show-created');

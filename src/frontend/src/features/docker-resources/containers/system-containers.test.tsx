@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import {
   ContainerStateStatus,
@@ -13,7 +13,7 @@ import {
   ContainerDropdownActions,
   ContainerGroupActions,
   type ContainerStackGroupResource,
-  containsSystemContainer,
+  canDeleteContainers,
   createContainerActions,
   isAdoptableContainer,
   isContainerAdoptionAvailable,
@@ -26,6 +26,13 @@ import { AppContext } from '@/lib/context/app-context';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ReactNode } from 'react';
 import { ContainersTable } from './table';
+import { Provider } from 'jotai';
+import { useSelectedResources } from '@/lib/atoms';
+import { renderCitadel } from '@/test/render-citadel';
+import { http, HttpResponse } from 'msw';
+import { server } from '@/test/server';
+import { ContainerInfoActions } from './container-info/actions';
+import { toContainerDetailsView } from './hooks/useContainerInfoGroup';
 import { DockerContainerCell } from '@/components/custom/common';
 
 vi.mock('@/lib/monaco', () => ({
@@ -33,7 +40,7 @@ vi.mock('@/lib/monaco', () => ({
 }));
 vi.mock('monaco-editor', () => ({ MarkerSeverity: { Warning: 4 } }));
 
-const ContainerActionsContext = ({
+const ContainerPlatformContext = ({
   children,
   platformType = PlatformType.Docker,
 }: {
@@ -50,8 +57,14 @@ const ContainerActionsContext = ({
       liveAlertEvents: {},
       receivedAlertEventIds: [],
     }}>
-    <MemoryRouter>{children}</MemoryRouter>
+    {children}
   </AppContext.Provider>
+);
+
+const ContainerActionsContext = (props: { children: ReactNode; platformType?: PlatformType }) => (
+  <MemoryRouter>
+    <ContainerPlatformContext {...props} />
+  </MemoryRouter>
 );
 
 const renderActions = (children: ReactNode, platformType = PlatformType.Docker) =>
@@ -124,7 +137,7 @@ describe('system containers', () => {
     expect(actions.pauseAction.secondary.canExecute?.(systemContainer)).toBe(false);
     expect(actions.restartAction.canExecute?.(systemContainer)).toBe(false);
     expect(actions.restartAction.canExecute?.([normalContainer, systemContainer])).toBe(false);
-    expect(containsSystemContainer([normalContainer, systemContainer])).toBe(true);
+    expect(canDeleteContainers([normalContainer, systemContainer])).toBe(false);
   });
 
   it('blocks direct lifecycle actions for Swarm task containers', () => {
@@ -186,6 +199,92 @@ describe('unmanaged container import actions', () => {
     containers: [composeContainer, composeSibling],
     isStackGroup: true,
   } as ContainerStackGroupResource;
+
+  it('updates the selection after rename and stale inventory without reacting to observation timestamps', () => {
+    const selection = vi.fn();
+    const Selected = () => {
+      const [rows] = useSelectedResources<ContainerView>('Container');
+      selection(rows);
+      return null;
+    };
+    const table = (item: ContainerView) => (
+      <Provider>
+        <ContainerActionsContext>
+          <ContainersTable items={[item]} isLoading={false} actions={{}} />
+          <Selected />
+        </ContainerActionsContext>
+      </Provider>
+    );
+    const { rerender } = render(table(standalone));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select row' }));
+    expect(selection.mock.lastCall![0][0].name).toBe(standalone.name);
+    const renamed = { ...standalone, name: 'renamed' };
+    rerender(table(renamed));
+    expect(selection.mock.lastCall![0][0].name).toBe('renamed');
+    const stale = { ...renamed, projectionStaleSince: 12 };
+    rerender(table(stale));
+    const selected = selection.mock.lastCall![0];
+    expect(canDeleteContainers(selected)).toBe(false);
+    rerender(table({ ...stale, projectionObservedAt: 13 }));
+    expect(selection.mock.lastCall![0]).toBe(selected);
+  });
+
+  it.each([
+    { state: ContainerStateStatus.Offline },
+    { isSwarmTask: true },
+    { controlState: ResourceControlState.Processing },
+    { controlState: ResourceControlState.Queued },
+    { projectionStaleSince: 1 },
+    { isSystem: true },
+  ])('blocks deletion in mixed selections, stacks and details for %j', (change) => {
+    const capabilities = { canExecute: true } as ContainerView['capabilities'];
+    const eligible = { ...standalone, capabilities };
+    const blocked = { ...composeSibling, ...change, capabilities };
+    const group = { ...composeRoot, capabilities, containers: [composeContainer, blocked] };
+    renderCitadel(
+      <ContainerPlatformContext>
+        <ContainerGroupActions.delete resources={[eligible]} />
+        <ContainerGroupActions.delete resources={[eligible, blocked]} />
+        <ContainerGroupActions.delete resources={[group]} />
+        <ContainerInfoActions.delete resource={toContainerDetailsView(blocked)} />
+      </ContainerPlatformContext>,
+    );
+    const [valid, mixed, stack, detail] = screen.getAllByRole('button', { name: 'Delete' });
+    expect(valid).toBeEnabled();
+    expect(mixed).toBeDisabled();
+    expect(stack).toBeDisabled();
+    expect(detail).toBeDisabled();
+  });
+
+  it.each(['stack', 'details'])('deletes the confirmed container resource ids from %s', async (surface) => {
+    const deleted = vi.fn();
+    server.use(
+      http.delete('http://localhost/api/v1/containers', async ({ request }) => {
+        deleted(await request.json());
+        return HttpResponse.json({});
+      }),
+    );
+    const capabilities = { canExecute: true } as ContainerView['capabilities'];
+    const { user } = renderCitadel(
+      <ContainerPlatformContext>
+        {surface === 'stack' ? (
+          <ContainerGroupActions.delete resources={[{ ...composeRoot, capabilities }]} />
+        ) : (
+          <ContainerInfoActions.delete resource={toContainerDetailsView({ ...standalone, capabilities })} />
+        )}
+      </ContainerPlatformContext>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByRole('textbox'), surface === 'stack' ? 'Delete' : standalone.name);
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(deleted).toHaveBeenCalledExactlyOnceWith({
+        force: true,
+        containerIds: surface === 'stack' ? [composeContainer.id, composeSibling.id] : [standalone.id],
+      }),
+    );
+  });
 
   it.each(['nginx', '/nginx', 'n', '/n'])('preserves the container name in the table: %s', (name) => {
     renderActions(<ContainersTable items={[{ ...standalone, name }]} isLoading={false} actions={{}} />);

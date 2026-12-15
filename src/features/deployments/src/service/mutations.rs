@@ -214,9 +214,18 @@ use citadel_primitives::merge_json;
 
 pub(super) fn normalize_name(name: &mut String) -> Result<(), DeploymentError> {
     *name = name.trim().to_owned();
+    validate_name(name)
+}
+
+pub(super) fn validate_name(name: &str) -> Result<(), DeploymentError> {
     if name.is_empty() || name.len() > 64 {
         return Err(DeploymentError::Validation(
             "Deployment name must contain between 1 and 64 characters.".to_owned(),
+        ));
+    }
+    if !name.as_bytes()[0].is_ascii_alphanumeric() {
+        return Err(DeploymentError::Validation(
+            "Deployment name must start with a letter or digit.".to_owned(),
         ));
     }
     if !name

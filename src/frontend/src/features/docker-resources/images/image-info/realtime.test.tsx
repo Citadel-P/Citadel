@@ -52,6 +52,7 @@ it('updates saved workload names for the inspected image and node only', async (
   let name = 'before';
   const requests = vi.fn();
   server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('http://localhost/api/v1/images/platform-1/short', () =>
       HttpResponse.json({ id: 'full', dockerNodeId: 'worker' }),
     ),
@@ -78,7 +79,9 @@ it('updates saved workload names for the inspected image and node only', async (
     return resource ? <ImageUsage imageId={resource.id} dockerNodeId={resource.dockerNodeId} managedOnly /> : null;
   }
   const { queryClient } = renderCitadel(<Inspection />, { route: '/?dockerNodeId=worker' });
-  expect(await screen.findByRole('link', { name: 'before' })).toBeVisible();
+  const workload = await screen.findByRole('link', { name: 'before' });
+  expect(workload).toBeVisible();
+  workload.focus();
   const sibling = [
     'getImageUsage',
     { platformId: 'platform-1', imageId: 'full', query: { dockerNodeId: 'sibling', offset: 0 } },
@@ -92,6 +95,7 @@ it('updates saved workload names for the inspected image and node only', async (
   expect(requests).toHaveBeenCalledTimes(1);
   await act(async () => refresh({ platformId: 'platform-1' }));
   expect(await screen.findByRole('link', { name: 'after' })).toBeVisible();
+  expect(workload).toHaveFocus();
   expect(requests.mock.calls).toEqual([['worker'], ['worker']]);
   expect(queryClient.getQueryState(sibling)?.isInvalidated).toBe(false);
 });

@@ -6,6 +6,7 @@ import {
   BuildProjectBuilderKind,
   ResourceControlState,
 } from '@/api/generated/api.types';
+import { createQueryClient } from '@/query-client-wrapper';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { BuildRunsTab } from './runs';
@@ -49,7 +50,7 @@ describe('BuildRunsTab', () => {
     act(() => fake.emit('BuildRunInfoUpdated', { ...run, status: 'Running' }, 'update'));
     expect(await screen.findByText('Running')).toBeVisible();
     act(() => fake.emit('BuildRunInfoUpdated', { id: runId }, 'delete'));
-    expect(screen.queryByText('Webhook')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Webhook')).toBeNull());
     expect(read).toHaveBeenCalledTimes(1);
   });
 
@@ -325,4 +326,77 @@ it('waits for a build outcome after cancellation is accepted and allows completi
   expect(await sheet.findByText('Succeeded')).toBeVisible();
   expect(sheet.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(sheet.queryByRole('button', { name: /Cancel/ })).not.toBeInTheDocument();
+});
+
+it('does not open or subscribe to logs from another project through a deep link', async () => {
+  const logs = vi.fn(() => HttpResponse.json({ logs: [] }));
+  server.use(
+    http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [] })),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}`, () =>
+      HttpResponse.json({ id: runId, buildProjectId: 'other' }),
+    ),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, logs),
+  );
+  const fake = new FakeRealtimeConnection();
+  renderCitadel(<BuildRunsTab resource={{ id: projectId } as AuthorizedProject} />, {
+    route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
+    },
+  });
+  expect(await screen.findByText('This run is unavailable for this build project.')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fake.invoke).not.toHaveBeenCalledWith('JoinGroup', `build-run:${runId}`);
+  expect(logs).not.toHaveBeenCalled();
+});
+
+it('keeps a completed build when the older history request finishes late', async () => {
+  const run = {
+    id: runId,
+    buildProjectId: projectId,
+    status: 'Running',
+    trigger: 'Webhook',
+    imageReferences: [],
+    queuedAt: '2026-09-22T10:00:00Z',
+  };
+  let release!: () => void;
+  const response = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.fn(async () => {
+    await response;
+    return HttpResponse.json({ runs: [run] });
+  });
+  server.use(http.get('http://localhost/api/v1/buildRuns', list));
+  const fake = new FakeRealtimeConnection();
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(['listBuildRuns', { query: { projectId, limit: 50 } }], {
+    data: { runs: [run, { ...run, id: 'expired', trigger: 'Manual' }] },
+  });
+  renderCitadel(
+    <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
+    {
+      queryClient,
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
+      },
+    },
+  );
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', `build-runs:${projectId}`));
+  expect(screen.getByText('Manual')).toBeVisible();
+  act(() => fake.emit('RunHistoryWindow', { group: 'build-runs:another', ids: [] }));
+  expect(screen.getByText('Manual')).toBeVisible();
+  act(() => fake.emit('RunHistoryWindow', { group: `build-runs:${projectId}`, ids: [runId] }));
+  act(() =>
+    fake.emit('BuildRunInfoUpdated', { ...run, status: 'Succeeded', completedAt: '2026-09-22T10:01:00Z' }, 'update'),
+  );
+  release();
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ['listBuildRuns'] })).toBe(0));
+  expect(await screen.findByText('Succeeded')).toBeVisible();
+  expect(screen.queryByText('Manual')).toBeNull();
+  expect(screen.queryByTitle('Cancel build')).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
 });

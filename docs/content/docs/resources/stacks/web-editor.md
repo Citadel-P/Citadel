@@ -320,7 +320,10 @@ container should not be restarted merely to clear a warning. See
 
 Rollback uses a previously healthy release snapshot. For web editor stacks, the rollback snapshot includes the Compose content and stack settings from that release.
 
-If the current Compose editor has newer changes, rollback does not deploy those edits. It deploys the selected release snapshot.
+When you edit a stopped Stack, **Start** runs its existing containers. Use
+**Redeploy** to apply your edits. The previous working configuration stays
+available for rollback, even if you saved several drafts before redeploying.
+Rollback applies the selected snapshot and replaces the current editor contents.
 
 Rollback does not restore application volumes or historical secret values.
 Bindings are resolved again, and mutable image tags can point to newer images.

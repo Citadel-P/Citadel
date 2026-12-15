@@ -519,7 +519,8 @@ pub async fn delete_resources(
     cancel: &CancellationToken,
     removed: &mut Vec<String>,
 ) -> Result<(), RuntimeCapabilityError> {
-    for (index, id) in ids.iter().enumerate() {
+    let mut deleted = 0;
+    for id in ids {
         let result = if kind == SwarmResourceKind::Service {
             runtime.delete_service(id, cancel).await
         } else {
@@ -528,10 +529,11 @@ pub async fn delete_resources(
                 .await
         };
         match result {
-            Ok(()) => {}
+            Ok(()) => deleted += 1,
             Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
-            Err(error) => return Err(partial(error, index, ids.len(), "Deleted")),
+            Err(error) => return Err(partial(error, deleted, ids.len(), "Deleted")),
         }
+        // Already absent resources still need their projections removed.
         removed.push(id.clone());
     }
     Ok(())

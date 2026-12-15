@@ -52,10 +52,13 @@ pub trait DeploymentRuntime: Send + Sync {
             ))
         })
     }
+    /// On recreation, verify that the replacement name is free or belongs to
+    /// this exact container on the target daemon before deleting it.
     fn delete_container<'a>(
         &'a self,
         platform_id: Uuid,
         docker_container_id: &'a str,
+        replacement_name: Option<&'a str>,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>>;
 

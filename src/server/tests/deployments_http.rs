@@ -93,6 +93,7 @@ impl DeploymentRuntime for RecordingRuntime {
         &'a self,
         _platform_id: Uuid,
         docker_container_id: &'a str,
+        _replacement_name: Option<&'a str>,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async move {

@@ -193,6 +193,10 @@ actions depend on current state, ownership, permissions, and connectivity.
 | **Pause** / **Resume** | Suspend or resume its processes |
 | **Delete** | Remove the container, including data stored only in its writable layer |
 
+**Delete** requires every selected container to be eligible, including all
+members of a selected group. If a container is busy, offline, or has stale
+inventory, wait for a fresh observation or deselect it.
+
 For configuration or image changes, use **Deploy** or **Redeploy** on the owning
 Deployment or Stack. Citadel system containers are protected from ordinary
 container lifecycle actions. Swarm Task containers are controlled through their

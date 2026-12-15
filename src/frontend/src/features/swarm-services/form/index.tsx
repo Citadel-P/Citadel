@@ -190,7 +190,7 @@ const ServiceActions = ({ resource }: { resource: ManagedSwarmServiceView }) => 
   ].filter(Boolean);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <ScaleServiceButton resource={resource} />
+      <ScaleServiceButton key={resource.id} resource={resource} />
       <GenericActionBarButtons
         resource={resource}
         actions={actions as any}
@@ -202,14 +202,23 @@ const ServiceActions = ({ resource }: { resource: ManagedSwarmServiceView }) => 
 
 const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView }) => {
   const [open, setOpen] = useState(false);
-  const [replicas, setReplicas] = useState(Number(resource.spec.replicas ?? resource.desiredTaskCount ?? 1));
+  const currentReplicas = Number(resource.spec.replicas ?? resource.desiredTaskCount ?? 1);
+  const [replicas, setReplicas] = useState<number | undefined>(currentReplicas);
   const taskSheet = useTaskSheet('SwarmService');
   const disabled =
     resource.spec.schedulingMode !== SchedulingMode.Replicated ||
     !resource.dockerServiceId ||
     resource.controlState === ResourceControlState.Processing ||
+    !hasCapability(resource, 'canWrite') ||
     !hasCapability(resource, 'canApply');
+  const canSubmit =
+    !disabled && replicas != null && Number.isInteger(replicas) && replicas >= 0 && replicas <= 2147483647;
+  const openDialog = () => {
+    setReplicas(currentReplicas);
+    setOpen(true);
+  };
   const submit = () => {
+    if (!canSubmit) return;
     setOpen(false);
     taskSheet.open({
       kind: 'swarmService',
@@ -218,7 +227,7 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
   };
   return (
     <>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={openDialog}>
         <Maximize2 className="size-3.5" /> Scale
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -227,12 +236,12 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
             <DialogTitle>Scale {resource.name}</DialogTitle>
             <DialogDescription>Set the desired replica count for this replicated Service.</DialogDescription>
           </DialogHeader>
-          <FieldInput type="number" value={replicas} onChange={(value) => setReplicas(Math.max(0, Number(value)))} />
+          <FieldInput type="number" min={0} step={1} value={replicas} onChange={setReplicas} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button type="button" onClick={submit}>
+            <Button type="button" disabled={!canSubmit} onClick={submit}>
               Scale
             </Button>
           </DialogFooter>

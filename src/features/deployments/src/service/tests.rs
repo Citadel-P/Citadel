@@ -21,7 +21,9 @@ fn metadata_normalization_retains_deployment_specific_limits() {
     let mut name = " api.v1 ".to_owned();
     normalize_name(&mut name).unwrap();
     assert_eq!(name, "api.v1");
-    assert!(normalize_name(&mut "api service".to_owned()).is_err());
+    for invalid in ["api service", ".api", "_api", "-api"] {
+        assert!(normalize_name(&mut invalid.to_owned()).is_err());
+    }
     assert!(normalize_name(&mut "a".repeat(65)).is_err());
     let mut description = Some(" \t ".to_owned());
     normalize_description(&mut description).unwrap();
@@ -523,6 +525,24 @@ impl DeploymentRepository for TimeoutStore {
         .boxed()
     }
 
+    fn claim_apply_versioned(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        expected_version: Option<i64>,
+    ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
+        if let Some(version) = expected_version
+            && self
+                .apply_claim
+                .as_ref()
+                .is_none_or(|claim| claim.row_version != version + 1)
+        {
+            return Box::pin(async { Err(DeploymentError::Conflict("Stale deployment".into())) });
+        }
+        self.claim_apply(actor, administrator, id)
+    }
+
     fn save_apply_findings<'a>(
         &'a self,
         _actor: ActorId,
@@ -602,6 +622,7 @@ impl DeploymentRuntime for PendingRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        _: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         std::future::pending().boxed()
@@ -627,6 +648,7 @@ impl DeploymentRuntime for SignalledPendingRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        _: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async move {
@@ -639,6 +661,7 @@ impl DeploymentRuntime for SignalledPendingRuntime {
 
 #[derive(Default)]
 struct SuccessfulApplyRuntime {
+    occupied_name: Option<String>,
     reject_at_deletion_count: Option<usize>,
     start_error: Option<String>,
     deletions: AtomicUsize,
@@ -667,8 +690,12 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        replacement_name: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+        if replacement_name.is_some() && replacement_name == self.occupied_name.as_deref() {
+            return Box::pin(async { Err(DeploymentError::Conflict("Name in use".into())) });
+        }
         self.deletions.fetch_add(1, Ordering::Relaxed);
         async { Ok(()) }.boxed()
     }
@@ -731,6 +758,7 @@ impl DeploymentRuntime for PendingApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        _: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async { Ok(()) }.boxed()
@@ -781,6 +809,7 @@ impl DeploymentRuntime for ObservedApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        _: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async { Ok(()) }.boxed()
@@ -1027,6 +1056,66 @@ async fn rejected_start_reports_the_reason_once_and_masks_secrets() {
     }
     assert_eq!(errors, ["Deployment failed: invalid command ********"]);
     assert_eq!(failures.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn manual_and_automatic_redeploy_check_the_replacement_name_before_deletion() {
+    for automatic in [false, true] {
+        for (name, occupied, expected_error) in [
+            ("renamed", false, None),
+            ("renamed", true, Some(409)),
+            (".invalid", false, Some(400)),
+        ] {
+            let actor = ActorId::new(Uuid::now_v7());
+            let id = Uuid::now_v7();
+            let failures = Arc::new(AtomicUsize::new(0));
+            let mut store = apply_store(id, Arc::default(), failures.clone());
+            let claim = store.apply_claim.as_mut().unwrap();
+            claim.existing_docker_container_id = Some("original".into());
+            claim.name = name.into();
+            let runtime = Arc::new(SuccessfulApplyRuntime {
+                occupied_name: occupied.then(|| claim.name.clone()),
+                ..Default::default()
+            });
+            let service = DeploymentService::new(
+                Arc::new(TestTasks::default()),
+                Arc::new(store),
+                runtime.clone(),
+                Arc::new(AllowEntitlements),
+                Arc::new(crate::EmptyDeploymentBindingResolver),
+                CancellationToken::new(),
+            );
+            let mut progress = if automatic {
+                assert!(matches!(
+                    service.redeploy_versioned(actor, true, id, 42).await,
+                    Err(DeploymentError::Conflict(_))
+                ));
+                service
+                    .redeploy_versioned(actor, true, id, 0)
+                    .await
+                    .unwrap()
+            } else {
+                service.apply(actor, true, id, true).await.unwrap()
+            };
+            let mut errors = Vec::new();
+            while let Some(item) = progress.recv().await {
+                errors.extend(item.error.map(|error| error.code));
+            }
+            assert_eq!(errors, expected_error.into_iter().collect::<Vec<_>>());
+            assert_eq!(
+                runtime.deletions.load(Ordering::Relaxed),
+                usize::from(expected_error.is_none())
+            );
+            assert_eq!(
+                runtime.commands.lock().unwrap().len(),
+                usize::from(expected_error.is_none())
+            );
+            assert_eq!(
+                failures.load(Ordering::Relaxed),
+                usize::from(expected_error.is_some())
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -1419,6 +1508,7 @@ impl DeploymentRuntime for UnavailableObservationRuntime {
         &'a self,
         _: Uuid,
         _: &'a str,
+        _: Option<&'a str>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         unreachable!("recovery must only observe Docker")

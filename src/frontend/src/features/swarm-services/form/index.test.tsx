@@ -68,6 +68,65 @@ describe('SwarmServiceFormComponents', () => {
     expect(button()).toHaveAttribute('aria-busy', 'true');
   });
 
+  it('opens Scale with the latest saved replicas and discards cancelled edits', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const service = managedService();
+    const { user, rerender } = renderCitadel(<Actions resource={service} />);
+    const open = screen.getByRole('button', { name: 'Scale' });
+    await user.click(open);
+    const input = await screen.findByRole('spinbutton');
+    await user.type(input, '0');
+    expect(input).toHaveValue(10);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(open);
+    expect(await screen.findByRole('spinbutton')).toHaveValue(1);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    rerender(<Actions resource={{ ...service, spec: { ...service.spec, replicas: 0 } }} />);
+    await user.click(open);
+    expect(await screen.findByRole('spinbutton')).toHaveValue(0);
+    rerender(<Actions resource={{ ...service, id: 'another-service' }} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('only accepts an explicit nonnegative integer for Scale, including zero', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const { user } = renderCitadel(<Actions resource={managedService()} />);
+    await user.click(screen.getByRole('button', { name: 'Scale' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const input = dialog.getByRole('spinbutton');
+    const confirm = dialog.getByRole('button', { name: 'Scale' });
+    for (const value of ['-1', '1.5', '2147483648']) {
+      await user.clear(input);
+      expect(confirm).toBeDisabled();
+      await user.type(input, value);
+      expect(confirm).toBeDisabled();
+    }
+    await user.clear(input);
+    await user.type(input, '0');
+    expect(confirm).toBeEnabled();
+  });
+
+  it('requires Write and Apply for Scale and disables confirmation when the Service becomes busy', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const service = managedService();
+    const readApply = { ...service, capabilities: { ...service.capabilities!, canWrite: false, canExecute: false } };
+    const { user, rerender } = renderCitadel(<Actions resource={readApply} />);
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeDisabled();
+    rerender(<Actions resource={{ ...service, capabilities: { ...service.capabilities!, canApply: false } }} />);
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeDisabled();
+    rerender(<Actions resource={service} />);
+    await user.click(screen.getByRole('button', { name: 'Scale' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Scale' });
+    expect(confirm).toBeEnabled();
+    rerender(<Actions resource={readApply} />);
+    expect(confirm).toBeDisabled();
+    rerender(<Actions resource={{ ...service, controlState: ResourceControlState.Processing }} />);
+    expect(confirm).toBeDisabled();
+  });
+
   function serviceHeader(resource: ManagedSwarmServiceView) {
     const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
     const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;

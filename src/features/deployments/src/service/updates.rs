@@ -197,7 +197,7 @@ impl DeploymentService {
                     }
                     let applied = async {
                         let mut output = self
-                            .apply_versioned(actor, true, id, false, Some(checked.row_version))
+                            .redeploy_versioned(actor, true, id, checked.row_version)
                             .await?;
                         while let Some(item) = output.recv().await {
                             if item.error.is_some() {

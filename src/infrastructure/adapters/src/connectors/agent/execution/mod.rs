@@ -329,12 +329,23 @@ impl AgentExecutionClient {
         limit: Option<i32>,
         cancellation: &CancellationToken,
     ) -> Result<Vec<citadel_platforms::RuntimeContainerSummary>, RuntimeCapabilityError> {
+        self.list_containers_filtered("label", label, limit, cancellation)
+            .await
+    }
+
+    pub(crate) async fn list_containers_filtered(
+        &self,
+        key: &str,
+        filter: &str,
+        limit: Option<i32>,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<citadel_platforms::RuntimeContainerSummary>, RuntimeCapabilityError> {
         let mut request = super::client::container_metadata_request(false);
         request.limit = limit;
         request.filters.insert(
-            "label".into(),
+            key.into(),
             OptionChain {
-                options: [(label.to_owned(), true)].into(),
+                options: [(filter.to_owned(), true)].into(),
             },
         );
         self.list_container_metadata(request, cancellation).await

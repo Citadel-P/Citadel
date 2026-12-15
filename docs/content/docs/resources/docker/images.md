@@ -163,12 +163,17 @@ the action. Refresh stale inventory before deleting. Docker can still reject
 removal if usage changes or the image has multiple tags; Citadel does not retry
 with force or automatically remove all tags.
 
-The backend checks live container usage when deletion is submitted.
+**Unknown** usage means the image inventory is stale. Wait for the Platform
+or Node to reconnect and refresh inventory before deleting.
+
+Citadel checks live container usage for the entire selection before removing
+the first image. It checks each remaining image again just before removal.
 Saved Local image Deployment dependencies also block non-forced deletion, even
 when you cannot read the owning Deployment; hidden workload names are not exposed.
 
-Deletion can still be rejected if image usage or permissions have changed.
-Resolve the reported error before retrying. Pulling a newer image moves its tags in the
+If Docker rejects a later removal or permissions change, earlier removals
+still apply. Check the reported count and refresh inventory before retrying.
+Pulling a newer image moves its tags in the
 inventory while preserving the old local image and its saved dependencies.
 
 If a pull fails, read the operation error and check the image name, tag, Registry

@@ -118,17 +118,23 @@ async fn delete_images_preserves_authorization_and_reconciles_partial_failure() 
         StatusCode::NOT_FOUND
     );
     assert!(deleted.lock().await.is_empty());
-    assert_eq!(
-        send_json(
-            &f,
-            Method::DELETE,
-            "/api/v1/images",
-            f.administrator.clone(),
-            body
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
+    let partial = send_json(
+        &f,
+        Method::DELETE,
+        "/api/v1/images",
+        f.administrator.clone(),
+        body,
+    )
+    .await;
+    assert_eq!(partial.status(), StatusCode::CONFLICT);
+    let problem: Value =
+        serde_json::from_slice(&to_bytes(partial.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Deleted 1 of 2 images"),
+        "{problem}"
     );
     assert!(
         !images.matches(&ProjectionWrite::begin(f.platform_id, None, ProjectionKind::Images).await)

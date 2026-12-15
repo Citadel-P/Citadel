@@ -12,7 +12,18 @@ impl DeploymentService {
             .await
     }
 
-    pub async fn apply_versioned(
+    pub async fn redeploy_versioned(
+        &self,
+        actor_id: ActorId,
+        administrator: bool,
+        id: Uuid,
+        expected_version: i64,
+    ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
+        self.apply_versioned(actor_id, administrator, id, true, Some(expected_version))
+            .await
+    }
+
+    async fn apply_versioned(
         &self,
         actor_id: ActorId,
         administrator: bool,
@@ -196,6 +207,7 @@ impl ApplyOperation {
         &mut self,
         cancellation: &CancellationToken,
     ) -> Result<(), DeploymentError> {
+        super::mutations::validate_name(&self.claim.name)?;
         match &self.claim.spec.image {
             DeploymentImageInfo::External { image_tag, .. } => {
                 self.send(DeploymentProgress::info(format!(
@@ -302,7 +314,12 @@ impl ApplyOperation {
             && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
         {
             self.runtime
-                .delete_container(self.claim.platform_id, container_id, cancellation)
+                .delete_container(
+                    self.claim.platform_id,
+                    container_id,
+                    Some(&command.name),
+                    cancellation,
+                )
                 .await?;
             self.send(DeploymentProgress::info(format!(
                 "Container deleted: {container_id}"

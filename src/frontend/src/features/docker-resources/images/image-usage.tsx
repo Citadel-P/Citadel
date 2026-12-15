@@ -1,5 +1,6 @@
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import type { DateTimeFormatter } from '@/lib/date-time';
 import { RefreshCw } from 'lucide-react';
 import type { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '@/components/ui/data-table';
@@ -24,10 +25,8 @@ function referenceDescription(entry: ImageUsageEntry) {
       ? 'Saved Local image dependency'
       : `Saved ${entry.relationship === 'SavedDigest' ? 'digest' : 'tag'} reference: ${entry.reference}`;
 }
-function ImageUsageTable({ usage }: { usage: ImageUsageView }) {
-  const formatDateTime = useProfileDateTimeFormatter();
-  type Row = ImageUsageEntry & { id: string };
-  const columns: ColumnDef<StockFeatures, Row>[] = [
+function usageColumns(formatDateTime: DateTimeFormatter): ColumnDef<StockFeatures, ImageUsageEntry & { id: string }>[] {
+  return [
     {
       accessorKey: 'workloadName',
       header: 'Name',
@@ -58,6 +57,11 @@ function ImageUsageTable({ usage }: { usage: ImageUsageView }) {
       ),
     },
   ];
+}
+
+function ImageUsageTable({ usage }: { usage: ImageUsageView }) {
+  const formatDateTime = useProfileDateTimeFormatter();
+  const columns = useMemo(() => usageColumns(formatDateTime), [formatDateTime]);
   const groups = [
     { kind: 'Deployment', title: 'Deployments' },
     { kind: 'Stack', title: 'Stacks' },

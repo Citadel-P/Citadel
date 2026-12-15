@@ -105,6 +105,11 @@ fn next_status<'a>(
     services: &[&RuntimeSwarmService],
     tasks: &[citadel_platforms::RuntimeSwarmTask],
 ) -> Option<&'a str> {
+    // Only successful manager refreshes reach reconciliation. Their service
+    // list is complete, even when no service remains to supply the count label.
+    if services.is_empty() {
+        return (old == "Healthy").then_some("Degraded");
+    }
     let counts = services
         .iter()
         .map(|service| {
@@ -194,6 +199,15 @@ async fn complete_resources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn losing_every_service_degrades_a_healthy_release_without_resolving_recovery() {
+        assert_eq!(next_status("Healthy", &[], &[]), Some("Degraded"));
+        for old in ["Stopped", "Paused", "Unknown", "TimedOut", "Pending"] {
+            assert_eq!(next_status(old, &[], &[]), None, "{old}");
+        }
+    }
+
     #[test]
     fn interrupted_stack_waits_for_every_owned_service_to_converge() {
         let mut service = RuntimeSwarmService {

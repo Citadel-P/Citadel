@@ -53,7 +53,13 @@ export function ScriptRunsTab({ resource }: { resource: AuthorizedScript }) {
         : undefined;
   const selectedRun = runs.find((run) => run.id === logRunId) ?? (linked?.id === logRunId ? linked : undefined);
 
-  const logs = useRead('getScriptRunLogs', { id: resource.id, runId: logRunId ?? '' }, { enabled: Boolean(logRunId) });
+  // Script output is persisted when the run finishes. An in-flight read
+  // from the active run must not populate the completed run's log cache.
+  const logs = useRead(
+    'getScriptRunLogs',
+    { id: resource.id, runId: logRunId ?? '' },
+    { enabled: Boolean(logRunId), cacheRevision: selectedRun?.finishedAt ?? undefined },
+  );
 
   const handleCancel = useCallback(
     async (run: ScriptRunView) => {
@@ -67,9 +73,10 @@ export function ScriptRunsTab({ resource }: { resource: AuthorizedScript }) {
     [cancelRun, cancelErrors, resource.id],
   );
 
+  const cancel = resource.capabilities?.canExecute === true ? handleCancel : undefined;
   const columns = useMemo(
-    () => runColumns(setLogRunId, handleCancel, cancelPending, formatDateTime),
-    [cancelPending, handleCancel, formatDateTime, setLogRunId],
+    () => runColumns(setLogRunId, cancel, cancelPending, formatDateTime),
+    [cancelPending, cancel, formatDateTime, setLogRunId],
   );
 
   return (
@@ -95,7 +102,7 @@ export function ScriptRunsTab({ resource }: { resource: AuthorizedScript }) {
 
 const runColumns = (
   onSelectLog: (id: string) => void,
-  onCancel: (run: ScriptRunView) => void,
+  onCancel: ((run: ScriptRunView) => void) | undefined,
   cancelPending: boolean,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, ScriptRunView>[] => [
@@ -150,7 +157,7 @@ const runColumns = (
       const cancellable = isActiveRun(row.original);
       return (
         <div className="flex justify-end gap-1">
-          {cancellable && (
+          {onCancel && cancellable && (
             <Button
               type="button"
               size="icon-sm"
