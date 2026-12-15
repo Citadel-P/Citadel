@@ -1,3 +1,8 @@
+import {
+  ResourceDeletionBoundary,
+  ResourceRemovalActions,
+  ResourceDetailContent,
+} from '@/components/custom/resource-deletion';
 import { useDashboardRead } from './use-dashboard-read';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
@@ -20,6 +25,14 @@ export default function DashboardBoard() {
 }
 
 export function SavedDashboard({ id }: { id: string | undefined }) {
+  return (
+    <ResourceDeletionBoundary key={id}>
+      <DashboardDetail id={id} />
+    </ResourceDeletionBoundary>
+  );
+}
+
+function DashboardDetail({ id }: { id: string | undefined }) {
   const [editing, setEditing] = useState(false);
   const board = useDashboardRead('getDashboard', { id }, { enabled: !!id, staleTime: 0 });
   const saved = board.isFetchedAfterMount ? board.data?.data : undefined;
@@ -54,16 +67,20 @@ export function SavedDashboard({ id }: { id: string | undefined }) {
           }
           badge={<DashboardVisibilityHint visibility={saved.summary.visibility} />}
           edit={openEditor}>
-          <DashboardActions board={saved.summary} />
+          <ResourceRemovalActions>
+            <DashboardActions board={saved.summary} />
+          </ResourceRemovalActions>
         </DashboardHeader>
       )}
-      {config ? (
-        <div hidden={!!edit}>
-          <DashboardView config={config} view={view} editing={!!edit} onAddWidget={openEditor} />
-        </div>
-      ) : (
-        <UnsupportedConfiguration />
-      )}
+      <ResourceDetailContent>
+        {config ? (
+          <div hidden={!!edit}>
+            <DashboardView config={config} view={view} editing={!!edit} onAddWidget={openEditor} />
+          </div>
+        ) : (
+          <UnsupportedConfiguration />
+        )}
+      </ResourceDetailContent>
       {edit && (
         <Suspense fallback={<Loader />}>
           <Editor board={saved.summary} initial={config} close={() => setEditing(false)} />

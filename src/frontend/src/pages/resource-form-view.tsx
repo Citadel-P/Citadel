@@ -6,6 +6,11 @@ import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
 import { BackToTop } from '@/components/custom/back-to-top';
+import {
+  ResourceDeletionBoundary,
+  ResourceRemovalActions,
+  ResourceDetailContent,
+} from '@/components/custom/resource-deletion';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { Pencil, Plus, Save, X } from 'lucide-react';
@@ -68,13 +73,9 @@ const EditFormPage = ({
 
   // Each resource type supplies a different hook tree; never reuse it across resources.
   return (
-    <EditFormData
-      key={`${type}:${id}`}
-      id={id!}
-      type={type}
-      Components={Components}
-      skipMetadataUpdate={skipMetadataUpdate}
-    />
+    <ResourceDeletionBoundary key={`${type}:${id}`}>
+      <EditFormData id={id!} type={type} Components={Components} skipMetadataUpdate={skipMetadataUpdate} />
+    </ResourceDeletionBoundary>
   );
 };
 
@@ -214,14 +215,16 @@ const EditFormContent = ({
         onRename={(name) => handleRenameResource(name)}
         onChangeDescription={updateMetadata ? (description) => handleUpdateMetadata({ description }) : undefined}
       />
-      {Components.SubHeader && <Components.SubHeader resource={item} />}
-      <ResourceTabs
-        localKey={localKey}
-        resource={item}
-        tabs={tabs}
-        metadataChanged={metadatChanged}
-        actions={Components.TabActions && <Components.TabActions resource={item} />}
-      />
+      <ResourceDetailContent>
+        {Components.SubHeader && <Components.SubHeader resource={item} />}
+        <ResourceTabs
+          localKey={localKey}
+          resource={item}
+          tabs={tabs}
+          metadataChanged={metadatChanged}
+          actions={Components.TabActions && <Components.TabActions resource={item} />}
+        />
+      </ResourceDetailContent>
       <TaskSheet type={type} />
     </SaveNoticeContext.Provider>
   );
@@ -281,7 +284,11 @@ const EditHeader = <T extends RequiredFormFields>({
   return (
     <ResourceDetailHeader
       icon={<Icon className="size-5" />}
-      actions={<Actions resource={item} />}
+      actions={
+        <ResourceRemovalActions>
+          <Actions resource={item} />
+        </ResourceRemovalActions>
+      }
       footer={Footer && <Footer resource={item} />}
       alignActions={alignActions}>
       <EditableTitle

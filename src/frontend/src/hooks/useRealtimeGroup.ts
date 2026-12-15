@@ -1,5 +1,6 @@
+import { ResourceReadsPaused } from '@/lib/context/resource-deletion';
 import { collectionListeners } from '@/lib/collection-scope';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { GROUP_CAPACITY_ERROR, RealtimeConnection, RealtimeConnectionState } from '@/lib/realtime-connection';
 import { useRealtimeContext } from '@/lib/context/realtime-context';
 
@@ -21,9 +22,11 @@ export const useRealtimeGroup = ({
   onJoinedGroup,
   onSubscriptionError,
   onCollectionSnapshot,
-  skip,
+  skip: skipGroup,
   enabled = true,
 }: UseRealtimeGroupOpts) => {
+  const paused = useContext(ResourceReadsPaused);
+  const skip = skipGroup || paused;
   const { groups } = useRealtimeContext();
   const connection = groups?.connection;
   const connectionState = groups?.connectionState ?? RealtimeConnectionState.Disconnected;

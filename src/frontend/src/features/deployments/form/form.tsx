@@ -196,29 +196,20 @@ export const DeploymentForm = ({
   const adoptionDraft = adoptionDraftData?.data;
   const duplicateWarnings = duplicateDraft?.warnings ?? [];
   const copyReview = useConfigurationCopyReview<DeploymentInput>({
+    title: 'Review deployment copy',
     sourceName: duplicateDraft?.draft.duplicateSource?.resourceName ?? '',
-    describe: (payload) => (
-      <>
-        <p>
-          Create <strong>{payload.name}</strong> without starting it. Automatic activation is disabled.
-        </p>
-        <ul className="space-y-1 break-all">
-          {payload.spec?.volumes?.map((mount: string) => (
-            <li key={mount} className="font-mono text-xs">
-              {mount}
-            </li>
+    describe: (payload) => ({
+      name: payload.name,
+      warning:
+        'Named volumes and host paths can reuse data on the destination platform. Check networks, published ports, bindings and credentials before deploying.',
+      details: !!payload.spec?.volumes?.length && (
+        <ul aria-label="Volume mounts" className="space-y-1 font-mono text-xs">
+          {payload.spec.volumes.map((mount: string) => (
+            <li key={mount}>{mount}</li>
           ))}
         </ul>
-        <p>
-          Named volumes and host paths may reuse existing data on the destination Platform. These references are not
-          data copies.
-        </p>
-        <p>
-          Networks, published ports, bindings and credentials may still connect to the same external systems. No running
-          state, history or access grants are copied.
-        </p>
-      </>
-    ),
+      ),
+    }),
   });
   const adoptionIssues = adoptionDraft?.issues ?? EMPTY_ADOPTION_ISSUES;
   const sourceImageUnavailable = adoptionIssues.some((issue) => issue.code === 'SOURCE_IMAGE_UNAVAILABLE');
@@ -1273,7 +1264,7 @@ export const DeploymentForm = ({
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft || hasAdoptionBlocker))
         }
-        saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review copy' : 'Save'}
+        saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review & create' : 'Save'}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
         draftVersion={original.rowVersion ?? 1}

@@ -4,7 +4,7 @@ import { resourceQueryKey } from '@/api/dispatch';
 import { resourceReadOptions } from '@/api/read-options';
 import type { Api } from '@/api/generated/api.types';
 import type { ResourceArgs } from '@/api/types';
-import { useMutate } from '@/lib/hooks';
+import { useMutate, useRead } from '@/lib/hooks';
 
 type RegistryListArgs = ResourceArgs<'listRegistries'>;
 
@@ -26,8 +26,7 @@ export function useRegistryList(args: RegistryListArgs, enabled = true) {
 }
 
 export function useRegistryConfig(id?: string) {
-  const { apiClient } = useApiClientContext();
-  return useQuery(registryQueries.config(apiClient, id));
+  return useRead('getRegistryConfig', { id });
 }
 
 // Every filtered list may change membership. Only affected configuration reads are stale.
@@ -50,5 +49,8 @@ export function useUpdateRegistry() {
 
 export function useRegistryDeletionEffects(ids: readonly string[]) {
   const client = useQueryClient();
-  return () => invalidateRegistries(client, ids);
+  return () => {
+    for (const id of ids) client.removeQueries({ queryKey: registryKeys.config(id), exact: true });
+    return invalidateRegistries(client);
+  };
 }

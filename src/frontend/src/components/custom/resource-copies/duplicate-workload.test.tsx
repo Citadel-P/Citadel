@@ -135,7 +135,7 @@ it('uses exact backup dates even with relative display and starts only after con
   await user.click(screen.getByRole('button', { name: 'Choose backups' }));
   await user.click(await screen.findByRole('combobox', { name: 'data' }));
   await user.click(screen.getByRole('option', { name: `Daily · ${exactDate}` }));
-  await user.click(screen.getByRole('button', { name: 'Review copy' }));
+  await user.click(screen.getByRole('button', { name: 'Review & create' }));
   expect(await screen.findByText('New volume: new-data')).toBeVisible();
   expect(screen.getByText(`Backup: Daily · ${exactDate}`)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Create copy' })).toBeDisabled();
@@ -206,7 +206,7 @@ it('revalidates storage inside the wizard when it changes after opening the menu
   await user.click(screen.getByRole('menuitem', { name: /Configuration \+ data/ }));
   await user.click(screen.getByRole('button', { name: 'Review volumes' }));
   expect(await screen.findByText('Bind mounts cannot be copied automatically.')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Review copy' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Review & create' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Configuration only' })).toBeEnabled();
 });
 
@@ -358,9 +358,9 @@ it('copies current data without backups and requires a consistency confirmation 
   await user.click(screen.getByRole('button', { name: 'Review volumes' }));
   expect(await screen.findByText('Copy the current volume data')).toBeVisible();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review copy' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Review & create' })).toBeDisabled();
   await user.click(screen.getByRole('checkbox', { name: /The source data is ready/ }));
-  await user.click(screen.getByRole('button', { name: 'Review copy' }));
+  await user.click(screen.getByRole('button', { name: 'Review & create' }));
   expect(await screen.findByText('New volume: new-data')).toBeVisible();
   expect(start).not.toHaveBeenCalled();
   expect(requests).toEqual(
@@ -471,7 +471,7 @@ it('selects an authorized destination and uses existing backups for cross-platfo
   expect(requests[0]).toMatchObject({ destinationPlatformId: 'destination', dataMode: 'ExistingBackup' });
   await user.click(screen.getByRole('combobox', { name: 'data' }));
   await user.click(screen.getByRole('option', { name: /Daily/ }));
-  await user.click(screen.getByRole('button', { name: 'Review copy' }));
+  await user.click(screen.getByRole('button', { name: 'Review & create' }));
   expect(await screen.findByText('New volume: new-data')).toBeVisible();
   expect(screen.getByText('Destination')).toBeVisible();
 });

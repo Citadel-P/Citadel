@@ -18,6 +18,7 @@ const license = vi.hoisted(() => ({ enabled: true }));
 const duplicateDraft = {
   draft: {
     name: 'swarm-copy',
+    duplicateSource: { resourceName: 'production' },
     platformId: swarmPlatformId,
     description: null,
     stackSource: StackSource.WebEditor,
@@ -200,6 +201,10 @@ describe('Swarm Stack form', () => {
       }),
     );
     expect(await screen.findByText('Swarm compatible')).toBeInTheDocument();
+    const review = await screen.findByRole('dialog', { name: 'Review stack copy' });
+    expect(review).toHaveAccessibleDescription('Create swarm-copy from production.');
+    expect(review).toHaveTextContent('Volumes and bind mounts can reuse existing data.');
+    expect(review).toHaveTextContent('Check the Compose file');
   });
 
   it('keeps portability warnings visible until the user saves again', async () => {

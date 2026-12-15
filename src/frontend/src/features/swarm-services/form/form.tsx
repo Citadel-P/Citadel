@@ -211,29 +211,22 @@ export const SwarmServiceForm = ({
   const adoptionDraft = adoptionDraftData?.data;
   const duplicateWarnings = duplicateDraft?.warnings ?? [];
   const copyReview = useConfigurationCopyReview<FormValue>({
+    title: 'Review Swarm service copy',
     sourceName: duplicateDraft?.draft.duplicateSource?.resourceName ?? '',
-    describe: (payload) => (
-      <>
-        <p>
-          Create <strong>{payload.name}</strong> without starting it. Automatic activation is disabled.
-        </p>
-        <ul className="space-y-1 break-all">
-          {payload.spec?.mounts?.map((mount) => (
-            <li key={mount.target} className="font-mono text-xs">
+    describe: (payload) => ({
+      name: payload.name,
+      warning:
+        'Local volumes stay on their Swarm nodes. Check mount paths, placement, networks, ports, bindings and credentials before deploying.',
+      details: !!payload.spec?.mounts?.length && (
+        <ul aria-label="Volume mounts" className="space-y-1 font-mono text-xs">
+          {payload.spec.mounts.map((mount) => (
+            <li key={mount.target}>
               {mount.source || 'Anonymous storage'} → {mount.target}
             </li>
           ))}
         </ul>
-        <p>
-          Volume data belongs to individual Swarm nodes. Existing storage paths remain references; no data is copied or
-          moved between nodes.
-        </p>
-        <p>
-          Networks, published ports, bindings and credentials may still connect to the same external systems. No running
-          state, history or access grants are copied.
-        </p>
-      </>
-    ),
+      ),
+    }),
   });
   const adoptionIssues = adoptionDraft?.issues ?? [];
   const latest = useMemo<FormValue>(
@@ -1416,7 +1409,7 @@ export const SwarmServiceForm = ({
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft))
         }
-        saveLabel={adoptFrom ? 'Adopt Service' : duplicateFrom ? 'Review copy' : 'Save'}
+        saveLabel={adoptFrom ? 'Adopt Service' : duplicateFrom ? 'Review & create' : 'Save'}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : formDraftKey}
         draftVersion={original.rowVersion}

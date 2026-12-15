@@ -14,6 +14,7 @@ import {
 } from '@tanstack/react-query';
 import { useApiClientContext } from '@/api/api-client-context';
 import { SaveNoticeContext } from './context/save-notice';
+import { ResourceDeletionScope, ResourceReadsPaused } from './context/resource-deletion';
 import { ReadAdmissionContext } from './read-admission';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -55,6 +56,7 @@ export function useRead<
 ): UseQueryResult<TResult, Error> {
   const { apiClient } = useApiClientContext();
   const admit = useContext(ReadAdmissionContext);
+  const paused = useContext(ResourceReadsPaused);
   const query = resourceReadOptions(apiClient, resource, args);
   // A new revision must not reuse a previous response. Keep it out of the HTTP arguments.
   const { cacheRevision, ...readOptions } = options ?? {};
@@ -65,6 +67,7 @@ export function useRead<
       return admit ? admit(context.signal, read) : read();
     },
     ...readOptions,
+    subscribed: !paused && readOptions.subscribed !== false,
     enabled: query.enabled ? (options?.enabled ?? true) : false,
   });
 }
@@ -74,12 +77,17 @@ export function useMutate<TResource extends KnownResourceName>(
   options?: Omit<UseMutationOptions<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>>, 'mutationFn'>,
 ) {
   const { apiClient } = useApiClientContext();
+  const removalScope = useContext(ResourceDeletionScope);
   const resDef = resources[resource];
   if (!resDef) throw new Error(`Unknown resource: ${String(resource)}`);
 
   const mutation = useMutation<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>>({
     mutationKey: [resource],
     ...options,
+    meta:
+      removalScope && resDef.method === 'DELETE' && (resource.startsWith('delete') || resource.startsWith('archive'))
+        ? { ...options?.meta, removalScope }
+        : options?.meta,
     mutationFn: (variables) => invokeResource<TResource>(apiClient, resource, variables),
   });
 
@@ -172,13 +180,16 @@ export function useConfirmByName(args: {
   disabled?: boolean;
   onConfirm?: () => void | Promise<unknown>;
   onClose?: () => void;
-  hotkeysEnabled?: boolean;
+  open: boolean;
 }) {
   const { name, disabled, onConfirm, onClose } = args;
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  // Dialog content remains mounted during the exit animation.
+  const isConfirmDisabled = !args.open || !!disabled || name !== input || isLoading;
   const handleConfirm = useCallback(() => {
+    if (isConfirmDisabled) return;
     try {
       setIsLoading(true);
       const maybe = onConfirm?.();
@@ -190,9 +201,8 @@ export function useConfirmByName(args: {
       notifyRequestError(error);
       setIsLoading(false);
     }
-  }, [onConfirm, onClose]);
+  }, [isConfirmDisabled, onConfirm, onClose]);
 
-  const isConfirmDisabled = !!disabled || name !== input || isLoading;
   const reset = () => setInput('');
 
   return { input, setInput, isLoading, isConfirmDisabled, handleConfirm, reset } as const;

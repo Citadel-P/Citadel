@@ -781,22 +781,13 @@ export const StackForm = ({
     : undefined;
   const duplicateWarnings = duplicateDraft?.warnings ?? [];
   const copyReview = useConfigurationCopyReview<StackInput>({
+    title: 'Review stack copy',
     sourceName: duplicateDraft?.draft.duplicateSource?.resourceName ?? '',
-    describe: (payload) => (
-      <>
-        <p>
-          Create <strong>{payload.name}</strong> without starting it. Automatic activation is disabled.
-        </p>
-        <p>
-          Storage references in the Compose configuration remain references. External volumes, explicit volume names and
-          bind paths can reuse existing data. Inspect the final Compose configuration before creating this Stack.
-        </p>
-        <p>
-          Networks, published ports, bindings and credentials may still connect to the same external systems. No running
-          state, history or access grants are copied.
-        </p>
-      </>
-    ),
+    describe: (payload) => ({
+      name: payload.name,
+      warning:
+        'Volumes and bind mounts can reuse existing data. Check the Compose file for shared networks, ports, bindings and credentials before deploying.',
+    }),
   });
   const importIssues = [...(importDraft?.issues ?? []), ...(importValidation?.issues ?? [])];
   const hasRuntimeImportBlocker = (importDraft?.issues ?? []).some(
@@ -2410,7 +2401,7 @@ export const StackForm = ({
               ? 'Import Stack'
               : 'Import Project'
             : duplicateFrom
-              ? 'Review copy'
+              ? 'Review & create'
               : 'Save'
         }
         confirmSave={

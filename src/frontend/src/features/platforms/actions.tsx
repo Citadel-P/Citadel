@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { PlatformView } from '@/api/generated/api.types';
 import { SearchCode, Trash } from 'lucide-react';
 import { useMatch, useNavigate } from 'react-router';
@@ -29,10 +30,14 @@ export const { dropdown: PlatformDropdownActions, info: PlatformInfoActions } = 
     invalidate: 'listPlatforms',
     useSuccessHandler: ({ resources }) => {
       const navigate = useNavigate();
+      const client = useQueryClient();
       const editRoute = useMatch('/platforms/edit/:id');
+      const inventoryRoute = useMatch('/platforms/:platformId/:type');
+      const viewedId = editRoute?.params.id ?? inventoryRoute?.params.platformId;
       const selected = Array.isArray(resources) ? resources : [resources];
       return () => {
-        if (editRoute && selected.some((platform) => platform.id === editRoute.params.id)) {
+        for (const { id } of selected) client.removeQueries({ queryKey: ['getPlatfom', { id }], exact: true });
+        if (viewedId && selected.some((platform) => platform.id === viewedId)) {
           navigate('/platforms', { replace: true });
         }
       };

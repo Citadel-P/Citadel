@@ -109,19 +109,15 @@ export function ScriptForm({
     setUpdate({ ...duplicate.draft, runAsActorId: '', webhook: null });
   }, [duplicateFrom, duplicate]);
   const copyReview = useConfigurationCopyReview<ScriptFormValue>({
+    title: 'Review script copy',
     sourceName: duplicate?.sourceName ?? '',
-    describe: (payload) => (
-      <>
-        <p>
-          Create <strong>{payload.name}</strong> as a disabled Script, with its schedule and webhook off.
-        </p>
-        <p>The new Script runs as you when enabled. No run history, access grants or webhook credentials are copied.</p>
-        <p>
-          Review the script and arguments for resource IDs, production endpoints and credentials. These values are
-          copied as written and may still target the original resources.
-        </p>
-      </>
-    ),
+    describe: (payload) => ({
+      name: payload.name,
+      activation: 'The script starts disabled, with its schedule and webhook off. It runs as you when enabled.',
+      warning:
+        'Check the code and arguments for resource IDs, URLs and credentials that still target the original systems.',
+      exclusions: 'Excludes run history, access grants and webhook credentials.',
+    }),
   });
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
@@ -541,7 +537,7 @@ export function ScriptForm({
         pending={isPending}
         disabled={disabled}
         saveDisabled={!!duplicateFrom && (duplicateLoading || !duplicate)}
-        saveLabel={duplicateFrom ? 'Review copy' : 'Save'}
+        saveLabel={duplicateFrom ? 'Review & create' : 'Save'}
         confirmSave={duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : `script:${id ?? 'new'}`}
         draftVersion={metadataChanged ? 2 : 1}

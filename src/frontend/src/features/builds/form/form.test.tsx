@@ -185,10 +185,13 @@ it('reviews a disabled configuration copy before creating it', async () => {
   await user.type(screen.getByRole('textbox', { name: 'Name' }), 'staging-image');
   for (const control of screen.getAllByRole('switch', { name: 'Enabled', checked: false }))
     expect(control).toBeDisabled();
-  await user.click(screen.getAllByRole('button', { name: 'Review copy' })[0]);
-  expect(await screen.findByRole('dialog')).toHaveTextContent('staging-image');
+  await user.click(screen.getAllByRole('button', { name: 'Review & create' })[0]);
+  const review = await screen.findByRole('dialog', { name: 'Review build project copy' });
+  expect(review).toHaveTextContent('staging-image');
+  expect(review).toHaveTextContent('Local image only');
+  expect(review).not.toHaveTextContent('volume data');
   expect(saved).toBeUndefined();
-  await user.click(screen.getByRole('button', { name: 'Create configuration copy' }));
+  await user.click(screen.getByRole('button', { name: 'Create copy' }));
   await waitFor(() =>
     expect(saved).toMatchObject({
       name: 'staging-image',

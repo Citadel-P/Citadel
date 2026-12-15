@@ -321,7 +321,8 @@ The duplicate flow:
 1. opens the normal add form
 2. copies editable configuration into a draft
 3. shows warnings for platform-specific values such as host bind mounts
-4. lets you edit the draft, then select **Review copy** before creating anything
+4. lets you edit the draft and select **Review & create** to check shared resources
+5. saves the new Deployment when you select **Create copy**
 
 The new Deployment stays undeployed. Automatic updates and build-triggered
 redeployment are disabled; configure these on the new Deployment after reviewing

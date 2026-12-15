@@ -16,11 +16,14 @@ function useImageDeletion(platformId: string, ids: string[]) {
   async function run() {
     try {
       await deletion.mutateAsync({ data: { platformId, ids, force: false, noPrune: true } });
-      await Promise.all(
-        ['listImages', 'getImageUsage', 'inspectImage'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
+      // A route may use a short image ID. Mark detail entries stale without
+      // issuing a new inspection for an image Docker has just removed.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['listImages'] }),
+        ...['getImageUsage', 'inspectImage'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key, { platformId }], refetchType: 'none' }),
         ),
-      );
+      ]);
     } catch (error) {
       // A batch can remove earlier images before a later Docker conflict.
       await Promise.all(

@@ -32,6 +32,48 @@ function RegistryConfigPage() {
   return data ? <Config resource={data.data} /> : null;
 }
 
+it.each([
+  ['DockerHub', RegistryStatus.Active],
+  ['Custom', RegistryStatus.Active],
+  ['GitHub', RegistryStatus.Disabled],
+] as const)('creates a %s registry with the displayed status', async (provider, status) => {
+  let payload: unknown;
+  server.use(
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.post('*/api/v1/registries', async ({ request }) => {
+      payload = await request.json();
+      return HttpResponse.json(resource);
+    }),
+  );
+  const { user } = renderCitadel(
+    <Routes>
+      <Route path="/registries/add" element={<RegistryForm mode="add" />} />
+      <Route path="/registries/edit/:id" element={<span>Registry created</span>} />
+    </Routes>,
+    { route: '/registries/add' },
+  );
+
+  await user.type(screen.getByPlaceholderText('my-registry'), 'test-registry');
+  const selector = screen.getByRole('combobox', { name: 'Status' });
+  if (status !== RegistryStatus.Active) {
+    await user.click(selector);
+    await user.click(screen.getByRole('option', { name: /Disabled/ }));
+  }
+  if (provider === 'DockerHub') {
+    await user.type(screen.getByRole('textbox', { name: 'Username' }), 'operator');
+    await user.type(screen.getByPlaceholderText('Personal access token'), 'example-token');
+  } else {
+    await user.click(screen.getByRole('combobox', { name: 'Provider' }));
+    await user.click(screen.getByRole('option', { name: provider === 'GitHub' ? /GitHub/ : /Custom/ }));
+    if (provider === 'Custom') await user.type(screen.getByPlaceholderText('myregistry.example'), 'registry.example');
+    else await user.type(screen.getByPlaceholderText('e.g. jellyfin'), 'example');
+  }
+  expect(selector).toHaveTextContent(status);
+  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await screen.findByText('Registry created');
+  expect(payload).toMatchObject({ name: 'test-registry', status, configuration: { $type: provider } });
+});
+
 it.each<RegistryConfigResponse['configuration']>([
   { $type: 'DockerHub', userName: 'operator', hasPat: true },
   { $type: 'GitHub', nameSpace: 'example', ghcrAuthEnabled: true, hasPat: true },

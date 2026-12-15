@@ -21,7 +21,7 @@ test('snapshot copy works through the browser and a Core crash cannot finalize a
     await dialog.getByRole('button', { name: 'Choose backups' }).click();
     await dialog.getByRole('combobox', { name: fixture.source, exact: true }).click();
     await page.getByRole('option', { name: new RegExp(fixture.name) }).click();
-    await dialog.getByRole('button', { name: 'Review copy' }).click();
+    await dialog.getByRole('button', { name: 'Review & create' }).click();
     await expect(dialog.getByRole('button', { name: 'Create copy' })).toBeDisabled();
     await dialog.getByRole('checkbox').check();
     const submitted = page.waitForResponse(response => response.request().method() === 'POST' && /\/resource-copies\/[^/]+\/start$/.test(new URL(response.url()).pathname));

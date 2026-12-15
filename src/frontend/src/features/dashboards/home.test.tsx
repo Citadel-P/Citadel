@@ -401,3 +401,29 @@ it('switches between a saved Home dashboard and the Overview example without cha
   expect(new Set(board.mock.calls.map(([{ params }]) => params.id))).toEqual(new Set(['mine', 'example']));
   expect(writes).toEqual([]);
 });
+
+it('pauses the open dashboard while deleting it and returns to the list', async () => {
+  const { board } = setup(true, 'example');
+  let finish!: () => void;
+  server.use(
+    http.delete(
+      api + '/dashboards/example',
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = () => resolve(new HttpResponse(null, { status: 204 }));
+        }),
+    ),
+  );
+  const { user, router, queryClient } = renderCitadelRoutes(appRoutes);
+  await screen.findByRole('heading', { name: 'Overview' });
+  await user.click(screen.getByRole('button', { name: 'Delete' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Confirm Delete' }));
+  await user.type(dialog.getByRole('textbox'), 'Overview');
+  await user.click(dialog.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await screen.findByText('Deleting…');
+  await act(() => queryClient.invalidateQueries({ queryKey: ['getDashboard'] }));
+  finish();
+  await waitFor(() => expect(router.state.location.pathname).toBe('/dashboards'));
+  expect(board).toHaveBeenCalledOnce();
+});

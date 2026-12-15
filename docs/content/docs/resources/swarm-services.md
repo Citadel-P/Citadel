@@ -109,9 +109,9 @@ row's action menu, and in the bottom action bar when one Swarm Service is select
 Choosing **Configuration + data** from the list opens the copy wizard on the
 source resource's page. Unavailable data copies show a reason.
 
-**Duplicate → Configuration only** opens a prefilled form and **Review copy** reviews the
-edited values before creating an undeployed Service. Automatic updates and
-webhooks are disabled. The source Service is unchanged.
+**Duplicate → Configuration only** opens a prefilled form. Select **Review & create**
+to check shared resources, then **Create copy** to save the Service without deploying it.
+Automatic updates and webhooks are disabled. The source Service is unchanged.
 
 Configuration only does not copy volume contents. Mounts, networks, secrets, configs and placement
 constraints remain references that need review before Apply. A local volume

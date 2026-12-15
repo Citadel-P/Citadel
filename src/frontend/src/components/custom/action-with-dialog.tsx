@@ -196,7 +196,7 @@ export const ActionWithDialog = ({
     disabled,
     onConfirm: onClick,
     onClose: () => setOpen(false),
-    hotkeysEnabled: open,
+    open,
   });
 
   useDialogHotkeys({
@@ -341,7 +341,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
     disabled,
     onConfirm: onClick,
     onClose: () => setOpen(false),
-    hotkeysEnabled: open,
+    open,
   });
   useDialogHotkeys({
     enabled: open,
