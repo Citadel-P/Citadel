@@ -64,9 +64,6 @@ impl Harness {
                 .await
                 .unwrap();
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
         let mut config = AgentConfig::from_lookup(|name| match name {
             "CITADEL_AGENT_ID" => Some(id.clone()),
             "CITADEL_CORE_PUBLIC_KEY" => {
@@ -76,7 +73,8 @@ impl Harness {
             _ => None,
         })
         .unwrap();
-        config.port = port;
+        // Let the Agent claim an ephemeral port in a single bind, even in parallel tests.
+        config.port = 0;
         let agent = Agent::bind(config).await.unwrap();
         let address = format!("http://127.0.0.1:{}", agent.local_addr().unwrap().port());
         tokio::spawn(agent.serve(stop.clone()));
