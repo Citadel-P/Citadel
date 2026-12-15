@@ -196,6 +196,13 @@ it.each(['', compose, standaloneStarter])('preserves edited Compose on a platfor
   expect(editor).toHaveValue(value);
 });
 
+async function openRestoredEnv(view: ReturnType<typeof renderCitadel>, name = 'saved.env') {
+  const tab = within(view.container);
+  // The private file tab is visible but disabled while its contents are decrypted.
+  await tab.findByText(/Private edits are encrypted/);
+  await view.user.click(tab.getByRole('button', { name }));
+}
+
 it('restores new private env files after a reload without persisting plaintext', async () => {
   const app = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   await app.user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
@@ -216,7 +223,7 @@ it('restores new private env files after a reload without persisting plaintext',
   expect(JSON.stringify(sessionStorage)).not.toContain(btoa('a'.repeat(32)));
   app.unmount();
   const next = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
-  await next.user.click(await screen.findByRole('button', { name: '.env' }));
+  await openRestoredEnv(next, '.env');
   expect(await screen.findByDisplayValue('TOKEN=private-sentinel')).toBeVisible();
   fireEvent.change(editor(), { target: { value: 'TOKEN=${TOKEN}' } });
   expect(screen.queryByText('File contents needed')).not.toBeInTheDocument();
@@ -303,6 +310,7 @@ it('previews and restores file-only Stack edits, then discards them with the for
   await first.user.click(button('saved.env'));
   await first.user.click(button('Replace contents'));
   fireEvent.change(editor(), { target: { value: 'ARBITRARY=private-sentinel' } });
+  await screen.findByText(/Private edits are encrypted/);
   await first.user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
   const preview = JSON.parse(screen.getByTestId('changes').textContent!);
   expect(preview.original.files).toMatchObject([{ path: 'saved.env', revision: 'saved' }]);
@@ -314,7 +322,7 @@ it('previews and restores file-only Stack edits, then discards them with the for
   const second = mountEdit();
   await second.user.click(await screen.findByRole('button', { name: 'app.json' }));
   expect(editor()).toHaveValue('{"port":8080}');
-  await second.user.click(button('saved.env'));
+  await openRestoredEnv(second);
   expect(await screen.findByDisplayValue('ARBITRARY=private-sentinel')).toBeVisible();
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
   fireEvent.change(editor(), { target: { value: 'OTHER=private-sentinel' } });
@@ -423,7 +431,7 @@ it.each(['Compose', 'private file', 'reset'])(
       const restored = mountEdit();
       const tab = within(restored.container);
       expect(await tab.findByDisplayValue('services: {} # first')).toBeVisible();
-      await restored.user.click(tab.getByRole('button', { name: 'saved.env' }));
+      await openRestoredEnv(restored);
       expect(await tab.findByDisplayValue('KEY=first-private')).toBeVisible();
     } finally {
       storage.mockRestore();
@@ -497,7 +505,7 @@ it('sends restored files only through the private save path', async () => {
   await screen.findByText(/Private edits are encrypted/);
   first.unmount();
   const next = mountEdit();
-  await next.user.click(await screen.findByRole('button', { name: 'saved.env' }));
+  await openRestoredEnv(next);
   expect(await screen.findByDisplayValue('CUSTOM=fresh-value')).toBeVisible();
   expect(JSON.stringify(localStorage)).not.toContain('fresh-value');
   savePrivate.mockRejectedValueOnce(new Error('Save failed'));
@@ -505,7 +513,7 @@ it('sends restored files only through the private save path', async () => {
   expect(sessionStorage.length).toBe(1);
   next.unmount();
   const retry = mountEdit();
-  await retry.user.click(await screen.findByRole('button', { name: 'saved.env' }));
+  await openRestoredEnv(retry);
   expect(await screen.findByDisplayValue('CUSTOM=fresh-value')).toBeVisible();
   await retry.user.click(screen.getByRole('button', { name: 'compose.yml' }));
   fireEvent.change(editor(), { target: { value: 'services: {} # edited after the private file' } });
