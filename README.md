@@ -25,7 +25,7 @@
 
 **Already running Docker?** [Adopt containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/) without restarting them. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
 
-**Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison)
+**Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison) · [Community commitment](https://docs.citadelplane.com/overview/community-commitment/)
 
 ## Deploy from Git or the web editor
 
