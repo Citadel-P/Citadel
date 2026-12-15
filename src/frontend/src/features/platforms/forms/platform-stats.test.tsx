@@ -1,4 +1,5 @@
 import { createPlatform as platformDefaults } from '@/test/factories/resources';
+import { renderCitadel } from '@/test/render-citadel';
 import { PlatformConnectorType, PlatformStatus, PlatformType, PlatformView } from '@/api/generated/api.types';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useRead } from '@/lib/hooks';
@@ -48,6 +49,41 @@ describe('platform current statistics', () => {
       data: { data: { stats: [historical] } },
       isLoading: false,
     } as ReturnType<typeof useRead>);
+  });
+
+  it('updates the header meters from the newest container sample without reading history', () => {
+    const { rerender } = render(<PlatformHostSummary platform={{ ...platform, stats: [current, historical] }} />);
+    const cpu = screen.getByRole('meter', { name: 'Container CPU usage' });
+    const memory = screen.getByRole('meter', { name: 'Container memory usage' });
+    expect(cpu).toHaveAttribute('aria-valuetext', '1.19% used');
+    expect(memory).toHaveAttribute('aria-valuenow', '5');
+    expect(screen.getByText('16 GB')).toBeVisible();
+
+    rerender(
+      <PlatformHostSummary platform={{ ...platform, stats: [{ ...current, cpuUsage: 0, memoryUsage: 100 }] }} />,
+    );
+    expect(cpu).toHaveAttribute('aria-valuenow', '0');
+    expect(memory).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByText('0%')).toBeVisible();
+    expect(screen.getByText('100.00%')).toBeVisible();
+    expect(useRead).not.toHaveBeenCalled();
+  });
+
+  it('keeps capacity visible and omits unavailable, invalid or offline readings', () => {
+    const { rerender } = render(
+      <PlatformHostSummary platform={{ ...platform, stats: [{ ...current, cpuUsage: null }] }} />,
+    );
+    expect(screen.queryByRole('meter', { name: 'Container CPU usage' })).not.toBeInTheDocument();
+    expect(screen.getByRole('meter', { name: 'Container memory usage' })).toBeVisible();
+
+    rerender(
+      <PlatformHostSummary platform={{ ...platform, stats: [{ ...current, cpuUsage: -1, memoryUsage: 101 }] }} />,
+    );
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    rerender(<PlatformHostSummary platform={{ ...platform, status: PlatformStatus.Offline }} />);
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    expect(screen.getByText('1 core')).toBeVisible();
+    expect(screen.getByText('16 GB')).toBeVisible();
   });
 
   it('shows the latest CPU and memory on opening the tab, before any realtime update', () => {
@@ -176,6 +212,41 @@ describe('platform current statistics', () => {
     rerender(<PlatformStatsTab platform={{ ...platform, status: PlatformStatus.Offline }} />);
     expect(screen.queryByText('1.19%')).not.toBeInTheDocument();
     expect(screen.queryByText('819.2 MB')).not.toBeInTheDocument();
+  });
+});
+
+describe('platform header host updates', () => {
+  it.each([
+    [PlatformStatus.Online, null, 'No package check has been recorded'],
+    [PlatformStatus.Online, { checking: false, unavailable: true, total: 0 }, 'The PackageKit check failed'],
+    [PlatformStatus.Offline, null, 'The host is offline'],
+  ] as const)('explains unavailable updates on focus for %s with %j', async (status, hostUpdates, reason) => {
+    const platform = platformDefaults({ status, platformDescriptor: { $type: 'Docker', hostUpdates } });
+    const { user } = renderCitadel(<PlatformHostSummary platform={platform} />);
+    const link = screen.getByRole('link', { name: 'Unavailable' });
+    expect(link).toHaveAttribute('href', '/platforms/edit/platform-1#security');
+    await user.tab();
+    expect(link).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(reason);
+  });
+
+  it('distinguishes a previous result from missing data and keeps Swarm updates per node', () => {
+    const platform = platformDefaults({
+      status: PlatformStatus.Offline,
+      platformDescriptor: {
+        $type: 'Docker',
+        hostUpdates: { checking: false, unavailable: true, total: 0, queriedAt: '2026-01-01T00:00:00Z' },
+      },
+    });
+    const { rerender } = renderCitadel(<PlatformHostSummary platform={platform} />);
+    expect(screen.getByRole('link', { name: 'Last known' })).toBeVisible();
+    rerender(<PlatformHostSummary platform={platformDefaults({ platformDescriptor: { $type: 'DockerSwarm' } })} />);
+    expect(screen.getByRole('link', { name: 'View node updates' })).toHaveAttribute(
+      'href',
+      '/platforms/edit/platform-1#security',
+    );
+    rerender(<PlatformHostSummary platform={platformDefaults()} />);
+    expect(screen.queryByText('Host updates')).not.toBeInTheDocument();
   });
 });
 
@@ -360,6 +431,11 @@ describe('platform disk statistics', () => {
     expect(screen.getByText('Local')).toBeVisible();
     expect(screen.getByText('29.7.2')).toBeVisible();
     expect(screen.getByText('75 B / 100 B')).toBeVisible();
+    expect(screen.getByText('75.00%')).toBeVisible();
+    expect(screen.getByRole('meter', { name: 'Docker storage filesystem usage' })).toHaveAttribute(
+      'aria-valuenow',
+      '75',
+    );
     expect(screen.getByText('75 B / 100 B').closest('[title]')).toHaveAttribute(
       'title',
       'Docker storage filesystem, 75.00% used',
@@ -368,6 +444,17 @@ describe('platform disk statistics', () => {
     rerender(<PlatformHostSummary platform={{ ...platform, status: PlatformStatus.Offline }} />);
     expect(screen.getByText('Not available')).toBeVisible();
     expect(screen.queryByText('75 B / 100 B')).not.toBeInTheDocument();
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    expect(screen.queryByText('75.00%')).not.toBeInTheDocument();
+
+    const empty = { ...platform.stats![0], diskUsage: 0, diskUsedBytes: 0 };
+    rerender(<PlatformHostSummary platform={{ ...platform, stats: [empty] }} />);
+    expect(screen.getByRole('meter', { name: 'Docker storage filesystem usage' })).toHaveAttribute(
+      'aria-valuenow',
+      '0',
+    );
+    expect(screen.getAllByRole('meter')).toHaveLength(3);
+    expect(within(screen.getByText('Disk')).getByText('0%')).toBeVisible();
   });
 
   it('does not report valid current metrics as unavailable while history is empty', () => {

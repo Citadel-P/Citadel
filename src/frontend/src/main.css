@@ -243,7 +243,7 @@
     --surface-padding: 1.25rem;
     --section-gap: 1.5rem;
 
-    --sidebar-width: 250px;
+    --sidebar-width: 224px;
     --sidebar-width-icon: 65px;
     --sidebar-width-mobile: 18rem;
   }
@@ -310,6 +310,7 @@
 
     /* Sidebar */
     --sidebar: #fafafa;
+    --pressed-shadow: inset 0 1px 2px rgb(0 0 0 / 7%), inset 0 0 0 1px rgb(0 0 0 / 3%), 0 1px 0 rgb(255 255 255 / 80%);
 
     /* Code, inspection and terminal panels */
     --code-surface: #edf1f5;
@@ -365,6 +366,7 @@
     --chart-3: #4ade80;
 
     --sidebar: #141414;
+    --pressed-shadow: inset 0 1px 2px rgb(0 0 0 / 32%), inset 0 0 0 1px rgb(0 0 0 / 16%), 0 1px 0 rgb(255 255 255 / 6%);
     --code-surface: var(--color-zinc-950);
     --terminal-background: #151b25;
   }
@@ -517,7 +519,6 @@
 
 .sidebar-expanded,
 .sidebar-collapsed {
-  --sidebar-width: 248px;
   --sidebar-width-icon: 58px;
 }
 
