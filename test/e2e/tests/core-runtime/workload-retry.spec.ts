@@ -22,6 +22,10 @@ async function retrySavedChanges(page: Page, name: string) {
   const dialog = page.getByRole('dialog', { name: 'Confirm Redeploy' });
   await dialog.getByLabel(`Enter ${name} to confirm`).fill(name);
   await dialog.getByRole('button', { name: 'Redeploy', exact: true }).click();
+  // Wait for the confirmation's exit animation and focus restoration.
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: /^(Deploy|Stack)$/ })).toBeFocused();
+  await expect(page.locator('[data-slot="tooltip-content"]:visible')).toHaveCount(0);
 }
 
 test('a failed first deployment can be renamed and retried without replacing the name owner', async ({

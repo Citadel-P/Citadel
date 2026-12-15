@@ -697,9 +697,8 @@ while it's running, the sheet shows the final result and saved logs when
 the run finishes and realtime is connected.
 
 Warnings and failures appear above the summary. Expand **Technical logs** to
-inspect the execution output. This section opens automatically on failure when
-there is additional output. Citadel consolidates repeated Restic progress
-updates for new runs.
+inspect any additional execution output. Citadel consolidates repeated Restic
+progress updates for new runs.
 
 If a policy contains multiple volumes or bind mounts, Citadel creates one backup
 item per storage target, each with its own status and snapshot metadata.

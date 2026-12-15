@@ -1821,8 +1821,10 @@ export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: Reso
   return (
     <Sheet open={state.open} onOpenChange={handleOpenChange}>
       <SheetContent
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
+        onOpenAutoFocus={(event) => {
+          // Give the focus trap a target before the closing confirmation restores its trigger.
+          event.preventDefault();
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
         }}
         side={side}
         className={`mx-auto w-300 max-w-[100vw] ${side === 'top' ? 'rounded-b-md' : 'rounded-t-md'}`}>

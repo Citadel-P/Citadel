@@ -56,6 +56,7 @@ it.each([
     name: deploy ? 'Applying deployment to local...' : 'Starting container web...',
   });
   const stages = screen.getByRole('navigation', { name: /stages/ });
+  expect(stages).toAppearBefore(bar);
   expect(stages.querySelector('[aria-current]')).toHaveTextContent(kind === 'stackRollback' ? 'Rollback' : 'Deploy');
   expect(bar).not.toHaveAttribute('aria-valuenow');
   expect(screen.getByText('Review the memory limit.')).toBeVisible();
@@ -92,7 +93,10 @@ it.each([
     ),
   );
   stream.close();
-  expect(await screen.findByText('Operation finished.')).toBeVisible();
+  const result = await screen.findByText('Operation finished.');
+  expect(result).toBeVisible();
+  expect(result).toAppearBefore(stages);
+  expect(stages).toAppearBefore(logs);
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(screen.getByText('Review the memory limit.')).toBeVisible();
   expect(stages.querySelector('[aria-current]')).toBeNull();
@@ -113,7 +117,8 @@ it('keeps an explicit error on the failing stage and ignores milestone text from
   );
   renderCitadel(<TaskSheet type="Stack" />);
   const stages = await screen.findByRole('navigation', { name: 'Stack stages' });
-  expect(await screen.findAllByText(/Compose failed/)).not.toHaveLength(0);
+  expect(await screen.findByText(/Compose failed/)).toAppearBefore(stages);
+  expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'false');
   expect(stages).toHaveTextContent('Deploy — failed');
   expect(stages).toHaveTextContent('Save — upcoming');
 });
@@ -129,8 +134,9 @@ it('marks a failed save without retrying the deployment', async () => {
   );
   server.use(http.post('http://localhost/api/v1/deployments/apply', deploy));
   renderCitadel(<TaskSheet type="Deployment" />);
-  await screen.findAllByText(/Could not save result/);
+  const error = await screen.findByText(/Could not save result/);
   const stages = screen.getByRole('navigation', { name: 'Deployment stages' });
+  expect(error).toAppearBefore(stages);
   expect(stages).toHaveTextContent('Deploy — completed');
   expect(stages).toHaveTextContent('Save — failed');
   expect(deploy).toHaveBeenCalledOnce();

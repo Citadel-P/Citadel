@@ -45,6 +45,7 @@ import { PaginationPrevious } from '@/components/ui/pagination';
 import { PaginationControls, targetPath } from '@/components/custom/common';
 import { FindingList } from '@/components/custom/finding-list';
 import { StateBadge } from '@/components/custom/state-badge';
+import { resolveBadgeTone } from '@/components/custom/status-resolver';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
 import Loader from '@/components/ui/loader';
@@ -253,7 +254,7 @@ function ProblemReason({ kind, reason }: { kind: string; reason: DashboardFleetR
   return (
     <div className="space-y-2 text-sm">
       <p className="leading-relaxed whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{message}</p>
-      <p className="text-muted-foreground">{problemGuidance(kind, reason.code)}</p>
+      <p className="text-foreground/75">{problemGuidance(kind, reason.code)}</p>
       <Observed reason={reason} />
     </div>
   );
@@ -342,6 +343,12 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
           const commit = reason.code === 'New Git commit';
           const alert = reason.code.endsWith(' alert');
           const backup = reason.code.startsWith('Backup ');
+          const problem = ['Failed', 'Degraded', 'Offline'].includes(reason.code);
+          const tone = backup
+            ? resolveBadgeTone(reason.code.slice(7), 'run')
+            : problem
+              ? resolveBadgeTone(reason.code, 'default')
+              : undefined;
           const target = reasons.find((r) => r.target)?.target;
           const title =
             alert && reason.evidence
@@ -353,6 +360,7 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
             <DetailSection
               key={reason.code + (reason.target ?? '')}
               title={title}
+              tone={tone}
               icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
               actions={
                 alert && reason.evidence ? (
@@ -370,7 +378,7 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
                   </p>
                   <Observed reason={reason} />
                 </div>
-              ) : ['Failed', 'Degraded', 'Offline'].includes(reason.code) ? (
+              ) : problem ? (
                 <ProblemReason kind={row.kind} reason={reason} />
               ) : (
                 <>

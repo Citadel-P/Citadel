@@ -93,6 +93,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   );
   const { steps, label } = operations[operation];
   const current = logs.at(-1);
+  const result = error || completionMessage;
   const progress = completionMessage
     ? 'complete'
     : reportedFailure
@@ -103,36 +104,35 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   const hasDetails = logs.length > 1 || (current && current.message !== error && current.message !== completionMessage);
   return (
     <div className="min-w-0 space-y-3 px-4 pb-4">
-      {progress && (
-        <div className="rounded-lg border bg-background px-4 py-3">
-          <StepIndicator steps={steps} label={label} currentStep={stage ?? steps[0].id} progress={progress} />
-        </div>
+      {result && (
+        <AlertMessage type={error ? 'error' : warnings.length ? 'warning' : 'success'} defaultExpanded>
+          <span role={error ? 'alert' : 'status'} className="font-medium wrap-anywhere text-foreground">
+            {result}
+          </span>
+        </AlertMessage>
       )}
-      {error ? (
-        <AlertMessage type="error" className="wrap-anywhere" defaultExpanded>
-          {error}
-        </AlertMessage>
-      ) : completionMessage ? (
-        <AlertMessage type={warnings.length ? 'warning' : 'success'} defaultExpanded>
-          {completionMessage}
-        </AlertMessage>
-      ) : (
-        isPending &&
-        (stage === 'register' ? (
-          <TaskProgress label="Checking the image in Docker inventory..." />
-        ) : stage === 'save' ? (
-          <TaskProgress label={operation === 'deploy' ? 'Saving deployment result...' : 'Saving Stack release...'} />
-        ) : layers?.length ? (
-          <PullProgress layers={layers} />
-        ) : (
-          <TaskProgress
-            label={
-              current?.severity === 'warning' || !current?.message
-                ? 'Waiting for Docker'
-                : current.message.slice(0, 160)
-            }
-          />
-        ))
+      {progress && (
+        <div className="space-y-3 rounded-lg border bg-background px-4 py-3">
+          <StepIndicator steps={steps} label={label} currentStep={stage ?? steps[0].id} progress={progress} />
+          {progress === 'active' &&
+            (stage === 'register' ? (
+              <TaskProgress label="Checking the image in Docker inventory..." />
+            ) : stage === 'save' ? (
+              <TaskProgress
+                label={operation === 'deploy' ? 'Saving deployment result...' : 'Saving Stack release...'}
+              />
+            ) : layers?.length ? (
+              <PullProgress layers={layers} />
+            ) : (
+              <TaskProgress
+                label={
+                  current?.severity === 'warning' || !current?.message
+                    ? 'Waiting for Docker'
+                    : current.message.slice(0, 160)
+                }
+              />
+            ))}
+        </div>
       )}
       {warnings.length > 0 && (
         <AlertMessage type="warning" title="Warnings" defaultExpanded>
@@ -143,7 +143,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
           </ul>
         </AlertMessage>
       )}
-      {hasDetails && <TechnicalLogs logs={logs} live={isPending} failed={!!error} />}
+      {hasDetails && <TechnicalLogs logs={logs} live={isPending} />}
     </div>
   );
 });

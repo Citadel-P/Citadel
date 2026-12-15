@@ -61,10 +61,14 @@ it.each(['backupRunLogs', 'backupRestoreRunLogs'])(
     expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
   },
 );
-it('keeps engine output visible alongside the saved failure', () => {
+it('shows the saved failure first and keeps engine output available on demand', async () => {
   mocks.logs = 'repository connection failed';
-  renderCitadel(<TaskSheet type="BackupPolicy" />);
+  const { user } = renderCitadel(<TaskSheet type="BackupPolicy" />);
   expect(screen.getByText(mocks.run.errorMessage)).toBeVisible();
+  const logs = screen.getByRole('button', { name: 'Technical logs' });
+  expect(logs).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
+  await user.click(logs);
   expect(screen.getByTestId('execution-log')).toHaveTextContent(mocks.logs);
 });
 it('does not present a successful empty log as a failure', () => {

@@ -125,7 +125,8 @@ it('samples measured layers, keeps phase logs compact and waits for the persiste
   expect(screen.queryByText(/Image downloaded/)).not.toBeInTheDocument();
   stream.enqueue(encoder.encode(',{"dockerImageId":"image"}]'));
   stream.close();
-  expect(await screen.findByText(/Image downloaded/)).toBeVisible();
+  expect(await screen.findByText(/Image downloaded/)).toAppearBefore(stages);
+  expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'true');
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(pull).toHaveBeenCalledOnce();
 });

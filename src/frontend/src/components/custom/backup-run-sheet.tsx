@@ -76,7 +76,7 @@ function BackupProgress({
     .filter(Boolean)
     .join(' · ');
   const bar = measured && (
-    <TaskProgress label="Current transfer" percent={transfer.percent} className="border-0 p-0">
+    <TaskProgress label="Current transfer" percent={transfer.percent}>
       {counters}
       {transfer.total != null && transfer.bytes != null && ` / ${byteTransform(transfer.total, 1)}`}
     </TaskProgress>
@@ -340,7 +340,7 @@ export function BackupRunSheet({
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading run details and logs...</p>
         ) : hasLogs ? (
-          !onlyFailure && <TechnicalLogs logs={logs} live={live} failed={failed} enableSearch={enableLogSearch} />
+          !onlyFailure && <TechnicalLogs logs={logs} live={live} enableSearch={enableLogSearch} />
         ) : (
           !unavailable &&
           !live && (

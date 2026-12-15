@@ -374,7 +374,7 @@ function BuildProgress({ run, logs, pushStarted }: { run: BuildRunView; logs: Lo
           { id: 'publish', title: 'Publish', skipped: !run.registryId },
         ]}
       />
-      {!succeeded && <TaskProgress label={activity} className="border-0 p-0" />}
+      {!succeeded && <TaskProgress label={activity} />}
     </div>
   );
 }

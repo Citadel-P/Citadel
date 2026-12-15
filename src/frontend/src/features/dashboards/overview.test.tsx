@@ -768,6 +768,7 @@ it('details each image update with its workload and platform', async () => {
   expect(sheet.getByText('Stack · demo-host')).toBeVisible();
   expect(sheet.getByRole('link', { name: 'Open stack' })).toHaveAttribute('href', '/stacks/edit/stack-1');
   expect(sheet.getByText('Image updates')).toBeVisible();
+  expect(sheet.getByText('Image updates').closest('section')).toHaveClass('bg-sidebar');
   expect(sheet.getByText('2 images')).toBeVisible();
   expect(sheet.getByText('redis:7')).toBeVisible();
   expect(sheet.getByText('voting/vote:latest')).toBeVisible();
@@ -948,6 +949,7 @@ it.each([
   ['Stack', 'Failed', 'Host port already allocated.', 'review the last operation in Activities'],
   ['Deployment', 'Degraded', 'Container name in use.', 'check the linked container'],
   ['SwarmService', 'Degraded', '2 of 3 tasks are running.', 'check the service tasks'],
+  ['Platform', 'Offline', 'Connection refused.', 'check its connection'],
 ] as const)('shows the recorded %s diagnostic in the problem drawer', async (kind, state, evidence, nextStep) => {
   const { user } = renderAttention({
     total: 1,
@@ -965,6 +967,9 @@ it.each([
   await user.click(await screen.findByRole('button', { name: /counter-2/ }));
   const drawer = within(await screen.findByRole('dialog', { name: 'counter-2' }));
   expect(drawer.getByText(evidence)).toBeVisible();
+  expect(drawer.getByText(evidence).closest('section')).toHaveClass(
+    state === 'Degraded' ? 'bg-status-warning-subtle' : 'bg-status-danger-subtle',
+  );
   expect(drawer.getByText(nextStep, { exact: false })).toBeVisible();
   expect(drawer.getByText(/Observed/)).toBeVisible();
 });
@@ -991,6 +996,7 @@ it('explains a failed backup from the attention page without another request', a
   await user.click(await screen.findByRole('button', { name: /Nightly/ }));
   const drawer = within(await screen.findByRole('dialog', { name: 'Nightly' }));
   expect(drawer.getByText('Repository unavailable.')).toBeVisible();
+  expect(drawer.getByText('Repository unavailable.').closest('section')).toHaveClass('bg-status-danger-subtle');
   expect(drawer.getByRole('link', { name: 'Open backup run' })).toHaveAttribute(
     'href',
     '/backup-policies/edit/policy?runId=run-1#runs',
