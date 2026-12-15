@@ -42,7 +42,7 @@ async fn edge_platform_creation_and_enrollment_endpoints_preserve_ui_contract_an
     )
     .await;
     assert_eq!(policy.status(), StatusCode::OK);
-    assert_eq!(json_body(policy).await["policy"]["mode"], "Evaluate");
+    assert_eq!(json_body(policy).await["policy"]["mode"], "Disabled");
     let enrollment = format!("/api/v1/platforms/{id}/edge/enrollments");
     assert_eq!(
         request(&app, Method::POST, &enrollment, None, None)
