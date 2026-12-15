@@ -388,7 +388,10 @@ async fn build_runs_claim_once_persist_results_cancel_and_recover() {
         }])
         .await;
     assert!(
-        matches!(result, Err(citadel_stacks::StackError::Validation(message)) if message.contains("no successful deployable image"))
+        matches!(&result, Err(citadel_stacks::StackError::Validation(message))
+            if message.contains("Service 'local' needs a published image")
+                && message.contains("Push to registry")),
+        "expected publication guidance for the local-only build, got {result:?}"
     );
     let current = store.get(local.id).await.unwrap();
     let mut patched = current
