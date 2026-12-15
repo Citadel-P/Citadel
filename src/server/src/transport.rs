@@ -322,17 +322,31 @@ async fn security_middleware(
     }
     // Liveness must not fail because public HTTP traffic exhausted its budget.
     let health_probe = request.uri().path() == "/health";
-    let authentication = matches!(
-        request.uri().path(),
+    let path = request.uri().path();
+    let budget = if matches!(
+        path,
         "/api/v1/authentication/login" | "/api/v1/setup/initialize"
-    ) || request
-        .uri()
-        .path()
-        .starts_with("/api/v1/authentication/mfa/");
+    ) || path.starts_with("/api/v1/authentication/mfa/")
+    {
+        RequestBudget::Authentication
+    } else if path.starts_with("/assets/")
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && state.transport.static_root.is_some()
+        && request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .is_none()
+    {
+        // Only the SPA fallback serves bundled files. A registered route always
+        // uses the ordinary budget, even if its path starts with /assets/.
+        RequestBudget::Asset
+    } else {
+        RequestBudget::General
+    };
     if !health_probe
         && (!state.clients.admit(
             client_ip(&state.transport, &request),
-            authentication,
+            budget,
             state.transport.requests_per_minute,
             current_minute(),
         ) || !state.rate_limit.admit())
@@ -497,12 +511,21 @@ struct ClientWindows {
     minute: u64,
     entries: HashMap<IpAddr, ClientWindow>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestBudget {
+    General,
+    Authentication,
+    Asset,
+}
+
+#[derive(Default)]
 struct ClientWindow {
+    assets: u64,
     requests: u64,
     authentication: u64,
 }
 impl ClientRateLimits {
-    fn admit(&self, ip: IpAddr, authentication: bool, limit: u64, minute: u64) -> bool {
+    fn admit(&self, ip: IpAddr, budget: RequestBudget, limit: u64, minute: u64) -> bool {
         const MAX_CLIENTS: usize = 10_000;
         let mut state = self.0.lock().expect("client rate limit poisoned");
         // All clients use the same fixed window. Expire it once, rather than
@@ -515,10 +538,17 @@ impl ClientRateLimits {
         if entries.len() >= MAX_CLIENTS && !entries.contains_key(&ip) {
             return false;
         }
-        let entry = entries.entry(ip).or_insert(ClientWindow {
-            requests: 0,
-            authentication: 0,
-        });
+        let entry = entries.entry(ip).or_default();
+        if budget == RequestBudget::Asset {
+            // A cold page load fetches many chunks. Keep their allowance bounded
+            // independently, under the same aggregate Core ceiling.
+            if entry.assets >= limit.saturating_mul(4) {
+                return false;
+            }
+            entry.assets += 1;
+            return true;
+        }
+        let authentication = budget == RequestBudget::Authentication;
         if entry.requests >= limit || (authentication && entry.authentication >= 20) {
             return false;
         }
@@ -636,17 +666,17 @@ mod tests {
         let alice = "192.0.2.1".parse().unwrap();
         let bob = "192.0.2.2".parse().unwrap();
         for _ in 0..20 {
-            assert!(limits.admit(alice, true, 600, 10));
+            assert!(limits.admit(alice, RequestBudget::Authentication, 600, 10));
         }
-        assert!(!limits.admit(alice, true, 600, 10));
-        assert!(limits.admit(alice, false, 600, 10));
-        assert!(limits.admit(bob, true, 600, 10));
-        assert!(limits.admit(alice, true, 600, 11));
+        assert!(!limits.admit(alice, RequestBudget::Authentication, 600, 10));
+        assert!(limits.admit(alice, RequestBudget::General, 600, 10));
+        assert!(limits.admit(bob, RequestBudget::Authentication, 600, 10));
+        assert!(limits.admit(alice, RequestBudget::Authentication, 600, 11));
         for _ in 1..600 {
-            assert!(limits.admit(alice, false, 600, 11));
+            assert!(limits.admit(alice, RequestBudget::General, 600, 11));
         }
-        assert!(!limits.admit(alice, false, 600, 11));
-        assert!(limits.admit(bob, false, 600, 11));
+        assert!(!limits.admit(alice, RequestBudget::General, 600, 11));
+        assert!(limits.admit(bob, RequestBudget::General, 600, 11));
     }
 
     #[test]
@@ -654,12 +684,12 @@ mod tests {
         let limits = ClientRateLimits::default();
         let ip = |i| IpAddr::V4(std::net::Ipv4Addr::from(i));
         for i in 0..10_000_u32 {
-            assert!(limits.admit(ip(i), false, 1, 10));
+            assert!(limits.admit(ip(i), RequestBudget::General, 1, 10));
         }
-        assert!(!limits.admit(ip(0), false, 1, 10));
-        assert!(!limits.admit(ip(10_000), false, 1, 10));
-        assert!(limits.admit(ip(10_000), false, 1, 11));
-        assert!(limits.admit(ip(0), false, 1, 11));
+        assert!(!limits.admit(ip(0), RequestBudget::General, 1, 10));
+        assert!(!limits.admit(ip(10_000), RequestBudget::General, 1, 10));
+        assert!(limits.admit(ip(10_000), RequestBudget::General, 1, 11));
+        assert!(limits.admit(ip(0), RequestBudget::General, 1, 11));
         assert_eq!(limits.0.lock().unwrap().entries.len(), 2);
     }
 
@@ -725,6 +755,64 @@ mod tests {
             let response = app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), status, "{peer} {path}");
         }
+    }
+
+    #[tokio::test]
+    async fn bundled_assets_have_a_bounded_budget_separate_from_api_and_page_requests() {
+        let root = std::env::temp_dir().join(format!("citadel-assets-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("assets/app.js"), "export {};").unwrap();
+        std::fs::write(root.join("index.html"), "index").unwrap();
+        let readiness = Arc::new(Readiness::default());
+        readiness.set(true, true);
+        readiness.set_setup(true);
+        let mut transport = fixture_transport();
+        transport.requests_per_minute = 1;
+        transport.static_root = Some(root.clone());
+        let app = secure_router(
+            Router::new()
+                .route("/api/v1/test", get(|| async { "ok" }))
+                .route("/assets/dynamic", get(|| async { "dynamic" })),
+            &transport,
+            readiness,
+        )
+        .unwrap();
+        for (method, path, status) in [
+            (Method::GET, "/assets/app.js?v=1", StatusCode::OK),
+            (Method::GET, "/api/v1/test", StatusCode::OK),
+            (
+                Method::GET,
+                "/assets/dynamic",
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+            (
+                Method::POST,
+                "/assets/app.js",
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+            (Method::GET, "/stacks", StatusCode::TOO_MANY_REQUESTS),
+            (Method::HEAD, "/assets/app.js", StatusCode::OK),
+            (Method::GET, "/assets/app.js", StatusCode::OK),
+            (Method::GET, "/assets/app.js", StatusCode::OK),
+            (Method::GET, "/assets/app.js", StatusCode::TOO_MANY_REQUESTS),
+            (Method::GET, "/api/v1/test", StatusCode::TOO_MANY_REQUESTS),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                assert!(
+                    response
+                        .headers()
+                        .contains_key(axum::http::header::RETRY_AFTER)
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

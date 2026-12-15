@@ -87,7 +87,7 @@ describe('AlertBell', () => {
   it('opens the alert sheet without leaving the current page', async () => {
     const { user } = renderCitadel(<AlertTestRoot showBell />, { route: '/platforms/example' });
 
-    await user.click(screen.getByRole('button', { name: 'Open alert notifications' }));
+    await user.click(screen.getByRole('button', { name: 'Open alert notifications, 1 unresolved' }));
     await user.click(await screen.findByText(alertEvent.message));
 
     expect(screen.getByTestId('location')).toHaveTextContent('/platforms/example');

@@ -114,6 +114,10 @@ fn rust_permission_matrix_matches_the_shared_dotnet_contract() {
             expected_capability
                 .specifics
                 .insert(SpecificPermission::Pull, PermissionLevel::Read);
+            expected_capability.specifics.insert(
+                SpecificPermission::RevealPrivateEnvFiles,
+                PermissionLevel::Read,
+            );
         }
         let capability = actual
             .get(&resource_type)

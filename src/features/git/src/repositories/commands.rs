@@ -112,12 +112,8 @@ pub fn validate_description(description: Option<&str>) -> Result<(), GitReposito
 
 #[must_use]
 pub fn normalize_git_url(url: &str) -> String {
-    let normalized = url.trim().trim_end_matches('/');
-    normalized
-        .strip_suffix(".git")
-        .or_else(|| normalized.strip_suffix(".GIT"))
-        .unwrap_or(normalized)
-        .to_owned()
+    // The clone URL is a transport address. Some hosts require the suffix.
+    url.trim().trim_end_matches('/').to_owned()
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitRepositoryMutationKind {
@@ -137,11 +133,11 @@ mod tests {
     fn git_urls_are_normalized_without_changing_the_repository_path() {
         assert_eq!(
             normalize_git_url(" https://git.example/team/repo.git/ "),
-            "https://git.example/team/repo"
+            "https://git.example/team/repo.git"
         );
         assert_eq!(
-            normalize_git_url("https://git.example/team/repo.git"),
-            "https://git.example/team/repo"
+            normalize_git_url("git@git.example:team/repo.GIT"),
+            "git@git.example:team/repo.GIT"
         );
     }
 }

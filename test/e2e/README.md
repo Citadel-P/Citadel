@@ -37,6 +37,10 @@ first-run setup endpoint, then reuses that administrator session. Override the
 test administrator with `CITADEL_E2E_ADMIN_NAME`,
 `CITADEL_E2E_ADMIN_EMAIL`, and `CITADEL_E2E_ADMIN_PASSWORD` when needed.
 
+The disposable Core uses the production request limits. Fresh browser contexts
+download the application assets from the same IP, so the browser suites also
+exercise the separate budget for bundled assets.
+
 ## Test Suites
 
 ```powershell
@@ -57,11 +61,10 @@ suite deliberately exercises a real network interruption. Both runtime suites
 create disposable resources whose names start with `e2e-runtime-` and remove them
 after each test.
 
-Run smoke and accessibility as separate batches. Each fresh browser context
-loads the app assets again, and Core counts those requests toward the same
-per-client limit as API calls. If a page fails to load, check the trace for
-HTTP 429 responses on `/assets/` and `/api/`. Wait for the indicated
-`Retry-After` interval before rerunning the affected suite.
+Run each suite in full. If a page fails to load, check the trace for HTTP 429
+responses. Requests for bundled files under `/assets/` have a separate per-IP
+budget from pages and API calls. Both still count toward the global limit.
+Wait for the indicated `Retry-After` interval before rerunning an affected suite.
 
 Runtime tests deliberately interrupt the fixture daemon/Core and exercise restores.
 They require control of their disposable Compose project; never target a shared or

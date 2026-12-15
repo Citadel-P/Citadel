@@ -88,15 +88,15 @@ Use this when the deployment should run images produced by a build:
 
 - Image Source: `Build`
 - Build: the build project that produces the image
-- Redeploy On Build: automatically redeploy this deployment after the selected build succeeds
+- Redeploy On Build: automatically redeploy this deployment after the selected build publishes an image
 
 `Redeploy On Build` requires Team's `Automated Operations` capability. Without
-it, a successful build advances the desired artifact, but an operator must
+it, a published image advances the desired artifact, but an operator must
 deploy it manually.
 
-You can save a deployment before the selected build has a successful run. The form shows latest, desired, and applied artifacts. A successful build advances desired state; a successful deploy advances applied state. Deploy or redeploy succeeds only after the build has produced an image reference.
+You can save the deployment before the first build. The form shows the latest, desired, and applied images. Enable **Push to registry** on the Build Project and publish an image before deploying.
 
-Citadel deploys the stored desired artifact and pins it to its digest when available. It falls back to the latest successful build only when the deployment has not resolved an artifact yet.
+Citadel deploys the stored desired artifact and pins it to its digest when available. If the deployment has no saved artifact, Citadel uses the most recent image the project published.
 
 For build setup and webhook-triggered builds, see [Builds](/resources/builds).
 

@@ -942,7 +942,8 @@ impl AgentClient {
         if request.container_id.trim().is_empty()
             || request.container_id.len() > 256
             || request.cmd.is_empty()
-            || request.cmd.len() > 256
+            || (request.cmd.len() > 256
+                && !citadel_docker::backup::is_retention_command(&request.cmd))
             || maximum_output_bytes == 0
         {
             return Err(RuntimeCapabilityError::new(

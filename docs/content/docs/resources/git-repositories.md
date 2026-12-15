@@ -70,7 +70,7 @@ Create a repository and choose:
 - On Pull / On Clone: optional shell commands executed on Core during synchronization.
 - Webhook: optional provider webhook that queues a repository pull.
 
-Citadel normalizes repository URLs by trimming whitespace, a trailing slash, and a trailing `.git` suffix.
+Citadel trims surrounding whitespace and trailing slashes while preserving the `.git` suffix. If your server requires that suffix and the saved URL omits it, edit the URL and sync again.
 
 When a Git account is linked, the repository URL domain must match the account domain. For example, an account with domain `github.com` can be linked to `https://github.com/org/repo`, but not to `https://gitlab.com/org/repo`.
 

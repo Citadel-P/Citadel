@@ -447,6 +447,14 @@ helpers mount only the selected validated host path with nested mounts disabled.
 Arbitrary shell commands, script changes, unsafe paths, credential-environment
 injection and mismatched backup/restore mount directions are rejected.
 
+For backup retention, Core and the Swarm-node Agent share the exact Restic
+command check in [backup.rs](../src/infrastructure/docker/src/backup.rs).
+Only policy-scoped retention can exceed the usual 256 binary execution arguments.
+It accepts one run tag per protected run, up to the policy limit of 1,000.
+The timestamp fallback is allowed only when the policy keeps more runs than
+the number of supplied run tags. The Agent still checks the helper, repository
+and environment.
+
 Current-data workload copying uses a separate exact helper shape: two distinct
 plain local named volumes, read-only `/source` and an owned writable `/target/source`,
 network mode `none`, bounded lifetime and resource limits. Binary exec accepts

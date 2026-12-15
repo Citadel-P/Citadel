@@ -454,12 +454,12 @@ Supported sources:
 - **Deployment storage**: backs up declared named volumes and supported bind mounts discovered from the synchronized container on standalone Docker. Runtime-only anonymous volumes still need a direct Docker volume policy.
 - **Swarm service storage**: backs up supported local Docker volumes and bind mounts on the Nodes running the managed Service’s current Tasks.
 
-![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](../../../public/screenshots/backup-policy-source-destination.png)
-![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful snapshots](../../../public/screenshots/backup-policy-source-destination-dark.png)
+![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful runs](../../../public/screenshots/backup-policy-source-destination.png)
+![Backup policy selecting a Stack, previewing its named volume, and choosing a repository with retention of fourteen successful runs](../../../public/screenshots/backup-policy-source-destination-dark.png)
 
 Example policy using demo resources. Review the resolved volume and Node under
 **Source**, then choose the repository and retention under **Destination**.
-The example keeps 14 successful snapshots. **Volume policy configured** in the
+The example keeps 14 successful runs. **Volume policy configured** in the
 source preview means a direct volume policy exists; it does not confirm a
 successful backup. Inspect completed runs to verify snapshots.
 
@@ -747,9 +747,13 @@ do not run from webhooks.
 
 ## Retention
 
-The **Keep last successful** setting controls how many successful snapshots Citadel keeps for a policy.
+**Retention** accepts a whole number from 1 to 1,000. It counts successful runs for the policy in its current repository. If a Stack backs up three volumes and you keep two runs, Citadel protects all three snapshots from each run. Retention leaves snapshots from other policies untouched.
 
-When retention is enabled, Citadel runs restic retention after the backup completes. A retention failure is reported as a warning so the backup snapshot itself is still recorded.
+After a successful backup, Citadel applies retention even if the backup helpers have different hostnames. The next run can remove older snapshots that remained in storage after Citadel marked them expired. When the run history is incomplete, Restic also protects recent snapshots by timestamp. Once Citadel knows every run to keep, it uses run IDs so differences between host clocks cannot extend retention.
+
+If a stored retention value falls outside the supported range, Citadel skips deletion. Correct the value before the next backup.
+
+If retention fails, Citadel records the new snapshot with a warning and leaves older runs listed. Check the logs and validate the repository before relying on an older snapshot.
 
 ## Alerts
 
@@ -808,9 +812,18 @@ permissions do not grant control-plane export access.
 
 ### Capacity and interrupted operations
 
+**Timeout** under **Execution** accepts a whole number from 60 to 86,400 seconds.
+
 Backups and restores share Core's tracking limit. Each Agent admits data work
 under its data and shared heavy-work capacities. Items in a multi-volume backup
 run sequentially; a busy host does not increase parallel work on that host.
+
+A queued restore protects its source even outside the retention window. Backups
+continue if the restore target is offline. If the policy and queued restores
+together need more than 1,000 runs, Citadel skips retention and records a warning.
+After the restore finishes or is cancelled, the next successful backup applies
+retention again. If a backup is already running for that policy, wait for it to
+finish and refresh the run list before restoring.
 
 Repository and source storage stay reserved throughout the operation, including
 retention and cleanup. Locks renew during long runs. Expiry or an unreachable

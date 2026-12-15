@@ -85,7 +85,9 @@ describe('useStackGroup recovery', () => {
     await user.unhover(button());
     expect(button()).toHaveClass(pulse);
 
-    act(() => fake.emit('StackInfoUpdated', { ...edited, rowVersion: 3, status: StackReleaseStatus.Applying }, 'update'));
+    act(() =>
+      fake.emit('StackInfoUpdated', { ...edited, rowVersion: 3, status: StackReleaseStatus.Applying }, 'update'),
+    );
     await waitFor(() => expect(button()).toBeDisabled());
     expect(button()).not.toHaveClass(pulse);
     const healthy = { ...edited, rowVersion: 4, status: StackReleaseStatus.Healthy };

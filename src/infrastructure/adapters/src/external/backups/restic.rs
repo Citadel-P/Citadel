@@ -517,6 +517,7 @@ impl ResticOperation<'_> {
             Ok((snapshot, mut logs, items, summary, mut warnings)) => {
                 on_retention();
                 let retention = self.run_retention(claim, plan, cancellation).await;
+                let retention_succeeded = retention.is_ok();
                 let status = match retention {
                     Ok(retention_logs) => {
                         logs.extend(retention_logs);
@@ -534,6 +535,7 @@ impl ResticOperation<'_> {
                     }
                 };
                 BackupExecutionResult {
+                    retention_succeeded,
                     status,
                     snapshot_availability: citadel_backups::BackupSnapshotAvailability::Available,
                     restic_snapshot_id: snapshot,
@@ -1286,6 +1288,11 @@ impl ResticOperation<'_> {
         plan: &BackupSourcePlan,
         cancellation: &CancellationToken,
     ) -> Result<Vec<BackupLog>, String> {
+        BackupPolicyConfiguration::validate_retention(claim.policy.keep_last_successful)
+            .map_err(|error| error.to_string())?;
+        if claim.retained_run_ids.len() >= 1000 {
+            return Err("Queued restores would require protecting more than 1,000 runs. Retention will retry after the next successful backup.".into());
+        }
         if plan.local_directory.is_some() {
             return self.run_direct_retention(claim, cancellation).await;
         }
@@ -1306,15 +1313,7 @@ impl ResticOperation<'_> {
                     &agent,
                     (item.platform_id, item.docker_node_id.as_deref()),
                     &claim.repository,
-                    vec![
-                        "forget".into(),
-                        "--json".into(),
-                        "--tag".into(),
-                        policy_tag(claim.policy.id),
-                        "--keep-last".into(),
-                        claim.policy.keep_last_successful.to_string(),
-                        "--prune".into(),
-                    ],
+                    retention_arguments(claim),
                     Duration::from_secs(
                         u64::try_from(claim.policy.timeout_seconds).unwrap_or(14_400),
                     ),
@@ -1332,16 +1331,8 @@ impl ResticOperation<'_> {
         let result = async {
             let name = format!("citadel-retention-{}", claim.run.id.simple());
             let (mut args, env) = self.base_args(&name, &claim.repository).await?;
-            args.extend([
-                self.executor.image.clone().into(),
-                "forget".into(),
-                "--json".into(),
-                "--tag".into(),
-                policy_tag(claim.policy.id).into(),
-                "--keep-last".into(),
-                claim.policy.keep_last_successful.to_string().into(),
-                "--prune".into(),
-            ]);
+            args.push(self.executor.image.clone().into());
+            args.extend(retention_arguments(claim).into_iter().map(OsString::from));
             let output = self
                 .execute(
                     args,
@@ -1375,17 +1366,8 @@ impl ResticOperation<'_> {
         let (repository, environment) = self
             .direct_repository_environment(&claim.repository)
             .await?;
-        let arguments = vec![
-            "-r".into(),
-            repository,
-            "forget".into(),
-            "--json".into(),
-            "--tag".into(),
-            policy_tag(claim.policy.id).into(),
-            "--keep-last".into(),
-            claim.policy.keep_last_successful.to_string().into(),
-            "--prune".into(),
-        ];
+        let mut arguments = vec!["-r".into(), repository];
+        arguments.extend(retention_arguments(claim).into_iter().map(OsString::from));
         let mut request = ProcessRequest::new(self.executor.restic.clone())
             .args(arguments)
             .limits(ProcessLimits {
@@ -2947,6 +2929,7 @@ fn failed_backup(
     items: Vec<BackupRunItemResult>,
 ) -> BackupExecutionResult {
     BackupExecutionResult {
+        retention_succeeded: false,
         status: if cancelled {
             citadel_backups::BackupRunStatus::Cancelled
         } else {
@@ -3030,6 +3013,35 @@ fn redact(value: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn retention_arguments(claim: &BackupClaim) -> Vec<String> {
+    // Helpers have ephemeral hostnames. Group only by the policy filter and
+    // protect whole runs, including every source of a multi-volume workload.
+    let mut args = vec![
+        "forget".into(),
+        "--json".into(),
+        "--tag".into(),
+        policy_tag(claim.policy.id),
+        "--group-by=".into(),
+    ];
+    // Fall back to timestamps only while the recorded history is incomplete.
+    // Once all slots are known, a fast helper clock must not retain an expired run.
+    if usize::try_from(claim.policy.keep_last_successful)
+        .is_ok_and(|keep| claim.retained_run_ids.len() + 1 < keep)
+    {
+        args.extend([
+            "--keep-last".into(),
+            claim.policy.keep_last_successful.to_string(),
+        ]);
+    }
+    args.push("--prune".into());
+    args.extend(
+        std::iter::once(&claim.run.id)
+            .chain(&claim.retained_run_ids)
+            .map(|id| format!("--keep-tag=backup-run:{id}")),
+    );
+    args
 }
 
 fn policy_tag(id: Uuid) -> String {

@@ -460,7 +460,13 @@ Citadel does not provide a certificate-validation bypass.
 ## Request and login limits
 
 Core limits each client IP to 600 requests per minute by default, configurable
-with `CITADEL_HTTP_REQUESTS_PER_MINUTE`. Login, initial setup and public MFA
+with `CITADEL_HTTP_REQUESTS_PER_MINUTE`. When Core serves the frontend, GET and
+HEAD requests for bundled files under `/assets/` have a separate per-IP budget
+of four times this value (2,400 per minute by default). Loading scripts and
+styles therefore leaves the regular budget available for pages and API calls.
+Both budgets count toward the global ceiling.
+
+Login, initial setup and public MFA
 requests also share a 20-attempt per-client minute budget. Password verification
 allows five attempts per account per minute; a successful verification resets
 that account's budget. Username and email aliases share the same account limit.

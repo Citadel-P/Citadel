@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod backup;
 pub mod bind_mount;
 pub mod builds;
 pub mod client;

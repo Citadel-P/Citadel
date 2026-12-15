@@ -207,10 +207,11 @@ impl BackupService {
             self.changed(BackupChange::Run {
                 policy: claim.policy.id,
                 run: claim.run.id,
-                retention: matches!(
-                    status,
-                    BackupRunStatus::Succeeded | BackupRunStatus::SucceededWithWarnings
-                ),
+                retention: result.retention_succeeded
+                    && matches!(
+                        status,
+                        BackupRunStatus::Succeeded | BackupRunStatus::SucceededWithWarnings
+                    ),
             });
         }
         Ok(true)

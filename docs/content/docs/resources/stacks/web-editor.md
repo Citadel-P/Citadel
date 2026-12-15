@@ -218,14 +218,14 @@ For each service binding:
 
 - Compose Service: exact service name from the Compose file
 - Build: build project that produces the service image
-- Redeploy On Build: automatically reapply that service after the selected build succeeds
+- Redeploy On Build: automatically reapply that service after the selected build publishes an image
 
 `Redeploy On Build` requires Team's `Automated Operations` capability. Without
 it, Citadel records the desired artifact and waits for a manual stack apply.
 
-When the stack is applied, Citadel uses the desired artifact stored on each binding and injects that image into the generated Compose content. A binding without a resolved artifact falls back to the latest successful build. You can save bindings before the first successful build, but apply fails until each selected build has a successful image.
+When the stack is applied, Citadel uses the desired artifact stored on each binding and injects that image into the generated Compose content. A binding without a resolved artifact falls back to the latest successful build that published an image. You can save bindings before the first build. Each mapped project must publish an image before you apply the stack.
 
-When a mapped build succeeds later, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
+When a mapped build publishes an image, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
 
 Service-scoped deployment is supported only for Docker Standalone Stacks.
 For a Swarm Stack, leave **Redeploy On Build** disabled and deploy the complete

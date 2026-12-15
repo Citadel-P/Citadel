@@ -227,7 +227,7 @@ impl PostgresBackupPersistence {
                 if recovery {
                     recover_stale(&mut tx, stale_before).await?;
                 }
-                let row=sqlx::query("SELECT r.id,r.backuppolicyid,r.backuprepositoryid,r.sourceplan,p.source FROM backupruns r JOIN backuppolicies p ON p.id=r.backuppolicyid JOIN backuprepositories br ON br.id=r.backuprepositoryid WHERE r.status='Queued' AND (r.nextattemptat IS NULL OR r.nextattemptat<=CURRENT_TIMESTAMP) AND NOT EXISTS(SELECT 1 FROM resourcecopyrestores cr JOIN resourcecopies cp ON cp.id=cr.copyid JOIN backuprestoreruns rr ON rr.id=cr.restoreid WHERE rr.backuprepositoryid=r.backuprepositoryid AND cp.status IN ('Restoring','Cancelling')) AND p.archivedat IS NULL AND br.archivedat IS NULL AND NOT EXISTS(SELECT 1 FROM backuprepositoryleases l WHERE l.backuprepositoryid=r.backuprepositoryid) ORDER BY COALESCE(r.nextattemptat,r.queuedat),r.queuedat,r.id FOR UPDATE OF r,p,br SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await.map_err(storage)?;
+                let row=sqlx::query("SELECT r.id,r.backuppolicyid,r.backuprepositoryid,r.sourceplan,p.source,p.keeplastsuccessful FROM backupruns r JOIN backuppolicies p ON p.id=r.backuppolicyid JOIN backuprepositories br ON br.id=r.backuprepositoryid WHERE r.status='Queued' AND (r.nextattemptat IS NULL OR r.nextattemptat<=CURRENT_TIMESTAMP) AND NOT EXISTS(SELECT 1 FROM resourcecopyrestores cr JOIN resourcecopies cp ON cp.id=cr.copyid JOIN backuprestoreruns rr ON rr.id=cr.restoreid WHERE rr.backuprepositoryid=r.backuprepositoryid AND cp.status IN ('Restoring','Cancelling')) AND p.archivedat IS NULL AND br.archivedat IS NULL AND NOT EXISTS(SELECT 1 FROM backuprepositoryleases l WHERE l.backuprepositoryid=r.backuprepositoryid) ORDER BY COALESCE(r.nextattemptat,r.queuedat),r.queuedat,r.id FOR UPDATE OF r,p,br SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await.map_err(storage)?;
                 let Some(row) = row else {
                     tx.commit().await.map_err(storage)?;
                     return Ok(None);
@@ -275,9 +275,24 @@ impl PostgresBackupPersistence {
                     ));
                 }
                 sqlx::query("UPDATE backuprepositories SET controlstate='Processing',currentrunid=$2,controlstartedat=EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::bigint,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1").bind(repo_id).bind(id).execute(&mut *tx).await.map_err(storage)?;
+                // The new run fills one slot. Protect queued restores in addition to
+                // the policy window. The repository lock fences concurrent enqueues.
+                // A 1,000th prior run signals overflow, so retention must skip deletion.
+                let keep: i32 = row.try_get("keeplastsuccessful").map_err(storage)?;
+                let retained_run_ids = sqlx::query_scalar::<_, Uuid>(
+                    "(SELECT id FROM backupruns WHERE backuppolicyid=$1 AND backuprepositoryid=$2
+                       AND snapshotavailability='Available' AND status IN ('Succeeded','SucceededWithWarnings')
+                       ORDER BY completedat DESC NULLS LAST,id DESC LIMIT $3)
+                     UNION
+                     SELECT src.id FROM backuprestoreruns rr JOIN backupruns src ON src.id=rr.backuprunid
+                     WHERE rr.backuprepositoryid=$2 AND rr.status='Queued' AND src.backuppolicyid=$1
+                     LIMIT 1000"
+                ).bind(policy_id).bind(repo_id).bind(keep.clamp(1, 1000) - 1)
+                    .fetch_all(&mut *tx).await.map_err(storage)?;
                 record_run_activity(&mut tx, id).await?;
                 tx.commit().await.map_err(storage)?;
                 return Ok(Some(BackupClaim {
+                    retained_run_ids,
                     attempt_id: attempt,
                     source_plan: row
                         .try_get::<Option<sqlx::types::Json<BackupSourcePlan>>, _>("sourceplan")
@@ -454,14 +469,21 @@ impl PostgresBackupPersistence {
                 &result.logs,
             )
             .await?;
-            if matches!(
-                result.status,
-                citadel_backups::BackupRunStatus::Succeeded
-                    | citadel_backups::BackupRunStatus::SucceededWithWarnings
-            ) {
-                sqlx::query("WITH retained AS (SELECT id FROM backupruns WHERE backuppolicyid=$1 AND snapshotavailability='Available' AND status IN ('Succeeded','SucceededWithWarnings') ORDER BY completedat DESC NULLS LAST,id DESC LIMIT $2) UPDATE backupruns SET snapshotavailability='Expired' WHERE backuppolicyid=$1 AND snapshotavailability='Available' AND status IN ('Succeeded','SucceededWithWarnings') AND id NOT IN (SELECT id FROM retained)")
+            if result.retention_succeeded
+                && matches!(
+                    result.status,
+                    citadel_backups::BackupRunStatus::Succeeded
+                        | citadel_backups::BackupRunStatus::SucceededWithWarnings
+                )
+            {
+                sqlx::query("UPDATE backupruns SET snapshotavailability='Expired'
+                    WHERE backuppolicyid=$1 AND backuprepositoryid=$2 AND id<>$3
+                    AND snapshotavailability='Available' AND status IN ('Succeeded','SucceededWithWarnings')
+                    AND NOT (id = ANY($4))")
                     .bind(claim.policy.id)
-                    .bind(i64::from(claim.policy.keep_last_successful.max(1)))
+                    .bind(claim.repository.id)
+                    .bind(claim.run.id)
+                    .bind(&claim.retained_run_ids)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;

@@ -87,10 +87,16 @@ WHERE project.enabled AND project.archivedat IS NULL"#,)
                 let reference = match retained {
                     Some(reference) => reference.to_owned(),
                     None => reference.clone().ok_or_else(|| {
-                        StackError::Validation(format!(
-                            "Service '{}': Build has no successful deployable image.",
-                            binding.service_name
-                        ))
+                        StackError::Validation(match binding.resolved_build_run_id {
+                            Some(id) => format!(
+                                "Service '{}' has no available published image for Build Run {id}. Check the saved build or publish a new image from this project.",
+                                binding.service_name
+                            ),
+                            None => format!(
+                                "Service '{}' needs a published image. Enable Push to registry on the Build Project and run a successful build.",
+                                binding.service_name
+                            ),
+                        })
                     })?,
                 };
                 resolved.push(ResolvedStackBuildImageBinding {
@@ -163,6 +169,24 @@ mod tests {
             );
         }
         assert_eq!(resolved.len(), bindings.len());
+        let mut missing = bindings[0].clone();
+        let pinned = Uuid::now_v7();
+        missing.resolved_build_run_id = Some(pinned);
+        let error = resolver.resolve(&[missing]).await.unwrap_err().to_string();
+        assert!(error.contains("service-0") && error.contains(&pinned.to_string()));
+        assert!(!error.contains("Push to registry"));
+        sqlx::query("UPDATE buildruns SET registrysnapshot='null'::jsonb")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            resolver
+                .resolve(&bindings[1..2])
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Push to registry")
+        );
         sqlx::query("UPDATE buildprojects SET enabled=false")
             .execute(&pool)
             .await

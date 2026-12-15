@@ -71,7 +71,7 @@ Community can:
 Team capabilities add:
 
 - `Automated Operations`: webhook-triggered builds and automatic deployment or
-  stack apply after a successful build
+  stack apply after a build publishes an image
 - `Elastic Build Execution`: builds dispatched through an external Build Pool
 
 A webhook-triggered build using an external Build Pool requires both
@@ -251,12 +251,11 @@ Citadel resolves the final image references when the run resolves the Git commit
 Disable **Push to registry** to keep the output on the selected builder. Registry
 and image-repository settings are then cleared. The run records its local image
 references, but another Platform cannot pull those images automatically. Builder
-cleanup can remove them, especially on ephemeral infrastructure. Keep publishing
-enabled for the build-to-deployment workflow above.
+cleanup can remove them, especially on ephemeral infrastructure. Deployments and Stacks that use a Build Project as their image source require a published image. Enable **Push to registry** and run the build again before deploying.
 
 ## Using Build Output
 
-Build projects produce image references. Deployments and stacks consume those image references from their own forms.
+If an error names a specific Build Run, check its published image. Citadel keeps the saved selection even when another build is available. To update the desired image, publish a new build from the linked project.
 
 ### Deployments
 
@@ -264,15 +263,15 @@ In a deployment, choose:
 
 - Image Source: `Build`
 - Build: the build project that produces the image
-- Redeploy On Build: whether Citadel should redeploy this deployment automatically after a successful build
+- Redeploy On Build: whether Citadel should redeploy this deployment automatically after a build publishes an image
 
 `Redeploy On Build` requires `Automated Operations`. Without it, Citadel still
 records the new desired artifact and shows it as pending, but an operator must
 select **Deploy** or **Redeploy** manually.
 
-The deployment form shows the latest build artifact, the artifact currently desired by the deployment, and the artifact last applied successfully. You can save the deployment before the first successful build, but the deployment cannot be applied from that build image until a run succeeds.
+The deployment form shows the latest build artifact, the artifact currently desired by the deployment, and the artifact last applied successfully. You can save the deployment before the first build. Deploying requires a published image.
 
-When a build succeeds, Citadel updates each deployment that uses that build image source with the new desired image reference and digest, records a `DeploymentUpdated` activity event, streams the deployment update to connected clients, and writes the update to the build run log. If `Redeploy On Build` is enabled, Citadel redeploys the deployment after the build finishes.
+When a build publishes an image, Citadel updates each deployment that uses that build image source with the new desired image reference and digest, records a `DeploymentUpdated` activity event, streams the deployment update to connected clients, and writes the update to the build run log. If `Redeploy On Build` is enabled, Citadel redeploys the deployment after the build finishes.
 
 Deployment uses the saved desired artifact. A newer build arriving during deployment does not change the image being deployed. Citadel pins the image digest when available and records it as applied only after the deployment starts successfully. A failed redeploy leaves the desired artifact pending.
 
@@ -284,20 +283,20 @@ Each binding contains:
 
 - Compose Service: exact Compose service name, such as `api`
 - Build: the build project that produces that service image
-- Redeploy On Build: whether Citadel should redeploy that service after a successful build
+- Redeploy On Build: whether Citadel should redeploy that service after a build publishes an image
 
 `Redeploy On Build` requires `Automated Operations`. Without it, Citadel records
 the desired artifact but does not automatically apply the stack.
 
-When the stack is applied, Citadel uses the desired artifact stored on each binding. A binding without a resolved artifact falls back to the latest successful build. For web editor stacks, Citadel replaces the service image in the generated Compose content. For Git stacks, Citadel writes a generated Compose override file with the resolved image references.
+When the stack is applied, Citadel uses the desired artifact stored on each binding. A binding without a resolved artifact falls back to the latest successful build that published an image. For web editor stacks, Citadel replaces the service image in the generated Compose content. For Git stacks, Citadel writes a generated Compose override file with the resolved image references.
 
-When a build succeeds, Citadel updates matching stack build image bindings with the new desired image reference and digest, records a `StackUpdated` activity event, streams the stack update to connected clients, and writes the affected service names to the build run log. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped services. Applied provenance changes only for services that were included in a successful apply.
+When a build publishes an image, Citadel updates matching stack build image bindings with the new desired image reference and digest, records a `StackUpdated` activity event, streams the stack update to connected clients, and writes the affected service names to the build run log. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped services. Applied provenance changes only for services that were included in a successful apply.
 
 This service-scoped redeployment is supported only for Docker Standalone
 Stacks. For a Swarm Stack, leave **Redeploy On Build** disabled and deploy the
 complete Stack manually after the desired build image changes.
 
-If a mapped build has no successful image yet, save is allowed, but stack apply fails until that build has a successful run.
+You can save the stack before the first build. Each mapped project must publish an image before you apply the stack.
 
 ## Build Arguments
 
@@ -503,7 +502,7 @@ If the push fails:
 - confirm the registry token has push permission
 - confirm the selected builder can reach the registry
 
-If a deployment or stack does not update after a successful build:
+If a deployment or stack does not update after a build publishes an image:
 
 - confirm the deployment uses Image Source `Build`, not `External` or `Local`
 - confirm the stack has a Build Images binding for the exact Compose service name
