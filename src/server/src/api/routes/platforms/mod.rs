@@ -404,10 +404,10 @@ fn network_matches(network: &RuntimeNetworkSummary, filters: &NetworkFilters) ->
             .is_none_or(|name| contains_ascii_case_insensitive(&network.name, name))
 }
 
-fn volume_matches(volume: &RuntimeVolumeSummary, filters: &VolumeFilters) -> bool {
+fn volume_matches(volume: &RuntimeVolumeSummary, filters: &VolumeFilters, is_stale: bool) -> bool {
     filters
         .dangling
-        .is_none_or(|dangling| dangling == !volume.in_use)
+        .is_none_or(|dangling| !is_stale && volume.confirmed_in_use() == Some(!dangling))
         && filters
             .driver
             .as_ref()

@@ -54,7 +54,7 @@ pub(super) async fn list_volumes(
     let mut volumes: Vec<_> = api_result(
         values
             .into_iter()
-            .filter(|volume| volume_matches(volume, &filters))
+            .filter(|volume| volume_matches(volume, &filters, false))
             .map(|volume| map_volume(volume, capabilities))
             .collect::<Result<_, _>>()
             .map_err(ApiError::internal),
@@ -71,7 +71,7 @@ pub(super) async fn list_volumes(
     volumes.extend(api_result(
         node_volumes
             .into_iter()
-            .filter(|volume| volume_matches(&volume.resource, &filters))
+            .filter(|volume| volume_matches(&volume.resource, &filters, volume.is_stale))
             .map(|volume| map_node_volume(volume, capabilities))
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApiError::internal),

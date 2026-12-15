@@ -33,6 +33,16 @@ pub(super) fn cluster(v: ClusterVolumeMessage) -> Value {
     })
 }
 
+pub(crate) fn volume_names_request(
+    filter: citadel_platforms::VolumeNameFilter,
+) -> ListVolumesRequest {
+    ListVolumesRequest {
+        names_only: true,
+        dangling: (filter == citadel_platforms::VolumeNameFilter::Unused).then_some(true),
+        ..Default::default()
+    }
+}
+
 impl AgentClient {
     async fn inspect_volume_once(
         &self,
@@ -67,16 +77,12 @@ impl AgentClient {
     }
     async fn volume_list(
         &self,
-        names: Option<citadel_platforms::VolumeNameFilter>,
+        input: ListVolumesRequest,
         cancellation: &CancellationToken,
     ) -> Result<ListVolumesResponse, RuntimeCapabilityError> {
         self.retry_unary(cancellation, || async {
             let request = self.signer.sign(
-                ListVolumesRequest {
-                    names_only: names.is_some(),
-                    dangling: (names == Some(citadel_platforms::VolumeNameFilter::Unused)).then_some(true),
-                    ..Default::default()
-                },
+                input.clone(),
                 LIST_VOLUMES_METHOD,
                 Some(self.operation_timeout),
             )?;
@@ -97,7 +103,7 @@ impl citadel_platforms::VolumeInventoryPort for AgentClient {
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
             Ok(self
-                .volume_list(Some(filter), cancellation)
+                .volume_list(volume_names_request(filter), cancellation)
                 .await?
                 .volumes
                 .into_iter()
@@ -111,7 +117,7 @@ impl citadel_platforms::VolumeInventoryPort for AgentClient {
     ) -> BoxFuture<'a, Result<Vec<RuntimeVolumeSummary>, RuntimeCapabilityError>> {
         Box::pin(async move {
             Ok(self
-                .volume_list(None, cancellation)
+                .volume_list(ListVolumesRequest::default(), cancellation)
                 .await?
                 .volumes
                 .into_iter()

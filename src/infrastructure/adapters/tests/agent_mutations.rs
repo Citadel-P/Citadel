@@ -463,9 +463,25 @@ impl NetworkService for MutationFixture {
 impl VolumeService for MutationFixture {
     async fn list(
         &self,
-        _: Request<ListVolumesRequest>,
+        request: Request<ListVolumesRequest>,
     ) -> Result<Response<ListVolumesResponse>, Status> {
-        Err(Status::unimplemented("not used"))
+        require_signature(&request)?;
+        let request = request.into_inner();
+        assert!(request.names_only);
+        let names = match request.dangling {
+            None => vec!["data", "db"],
+            Some(true) => vec!["data"],
+            Some(false) => panic!("unexpected filter for attached volumes"),
+        };
+        Ok(Response::new(ListVolumesResponse {
+            volumes: names
+                .into_iter()
+                .map(|name| VolumeResponse {
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .collect(),
+        }))
     }
 
     async fn inspect(
@@ -549,6 +565,21 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
         .name,
         "data"
     );
+    for (filter, expected) in [
+        (citadel_platforms::VolumeNameFilter::All, vec!["data", "db"]),
+        (citadel_platforms::VolumeNameFilter::Unused, vec!["data"]),
+    ] {
+        assert_eq!(
+            citadel_platforms::VolumeInventoryPort::list_volume_names(
+                &client,
+                filter,
+                &cancellation
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+    }
     citadel_platforms::VolumeMutationPort::delete_volume(&client, "data", true, &cancellation)
         .await
         .unwrap();

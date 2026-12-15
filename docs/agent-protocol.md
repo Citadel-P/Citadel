@@ -20,8 +20,11 @@ memory from Docker's general `file` counter.
 
 Volume name inventories use the signed or session-scoped Volume List operation with
 `names_only`. The Agent applies the requested filters and returns the matching
-names without collecting disk usage or container attachments. Existence checks use
-a named metadata inspection. Only an explicit NotFound establishes absence.
+names without collecting disk usage or container attachments. For batch deletion,
+Core requests `dangling=true` once if attachment evidence is incomplete. Each
+unverified volume must appear in that response before deletion can proceed.
+Existence checks use a named metadata inspection. Only an explicit NotFound
+establishes absence.
 
 ## Transports
 

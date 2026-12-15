@@ -17,6 +17,7 @@ mod node_agents;
 mod swarm_inventory;
 mod terminal;
 mod volumes;
+pub(crate) use volumes::volume_names_request;
 pub(crate) mod workloads;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

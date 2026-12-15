@@ -95,9 +95,10 @@ pub async fn delete_networks(
             blocked.name
         )).into());
     }
-    for (deleted, id) in targets.iter().enumerate() {
+    let mut deleted = 0;
+    for id in &targets {
         match runtime.delete_network(id, cancel).await {
-            Ok(()) => {}
+            Ok(()) => deleted += 1,
             Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
             Err(error) => return Err(partial(error, deleted, ids.len(), "Networks").into()),
         }
@@ -126,9 +127,14 @@ pub async fn delete_volumes(
     for name in names {
         if let Some(volume) = inventory.remove(name) {
             check_volume_removal(name, &volume)?;
-            if reference_count(&volume) != Some(0) {
+            if volume.confirmed_in_use().is_none() {
                 uncertain.push(name);
             }
+            continue;
+        }
+        // Details starts a container inventory even for an absent volume.
+        if names.len() > 1 && volume_is_missing(runtime, name, cancel).await? {
+            missing.insert(name);
             continue;
         }
         match runtime.inspect_volume(name, cancel).await {
@@ -136,20 +142,12 @@ pub async fn delete_volumes(
             Err(error) if error.kind == RuntimeErrorKind::NotFound => {
                 // Details also reads disk usage and containers. Only a missing
                 // volume on the metadata endpoint confirms an absent target.
-                match runtime
-                    .observe_volume(name, VolumeObservation::Metadata, cancel)
-                    .await
-                {
-                    Err(error) if error.kind == RuntimeErrorKind::NotFound => {
-                        missing.insert(name);
-                    }
-                    Err(error) => return Err(error),
-                    Ok(_) => {
-                        return Err(conflict(format!(
-                            "Could not verify usage for volume '{name}'. Refresh and retry."
-                        )));
-                    }
+                if !volume_is_missing(runtime, name, cancel).await? {
+                    return Err(conflict(format!(
+                        "Could not verify usage for volume '{name}'. Refresh and retry."
+                    )));
                 }
+                missing.insert(name);
             }
             Err(error) => return Err(error),
         }
@@ -168,10 +166,13 @@ pub async fn delete_volumes(
             )));
         }
     }
-    for (deleted, name) in names.iter().enumerate() {
+    // Absent names still need inventory invalidation, but only successful
+    // Docker deletes count toward a partial failure report.
+    let mut deleted = 0;
+    for name in names {
         if !missing.contains(name) {
             match runtime.delete_volume(name, force, cancel).await {
-                Ok(()) => {}
+                Ok(()) => deleted += 1,
                 Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
                 Err(error) => return Err(partial(error, deleted, names.len(), "Volumes")),
             }
@@ -181,8 +182,19 @@ pub async fn delete_volumes(
     Ok(())
 }
 
-fn reference_count(volume: &RuntimeVolumeSummary) -> Option<i64> {
-    volume.usage_data.as_ref()?.get("RefCount")?.as_i64()
+async fn volume_is_missing(
+    runtime: &(impl VolumeRuntimePort + ?Sized),
+    name: &str,
+    cancel: &CancellationToken,
+) -> Result<bool, RuntimeCapabilityError> {
+    match runtime
+        .observe_volume(name, VolumeObservation::Metadata, cancel)
+        .await
+    {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind == RuntimeErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn check_volume_removal(
@@ -199,7 +211,7 @@ fn check_volume_removal(
             "System volume '{name}' cannot be deleted."
         )));
     }
-    if volume.in_use || !volume.containers.is_empty() || reference_count(volume).is_some_and(|n| n > 0) {
+    if volume.confirmed_in_use() == Some(true) {
         return Err(conflict(format!(
             "Volume '{name}' is in use and cannot be deleted."
         )));

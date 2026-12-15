@@ -86,6 +86,46 @@ fn volume_usage_is_serialized_with_the_existing_ui_field_names() {
 }
 
 #[test]
+fn volume_usage_preserves_reference_counts_without_size() {
+    for usage in [
+        serde_json::json!({"RefCount":0}),
+        serde_json::json!({"size":null,"refCount":0}),
+    ] {
+        let view = map_volume(
+            RuntimeVolumeSummary {
+                usage_data: Some(usage),
+                ..Default::default()
+            },
+            VolumeCapabilitiesView::default(),
+        )
+        .unwrap();
+        let usage = view.usage_data.unwrap();
+        assert_eq!(usage.size, -1);
+        assert_eq!(usage.ref_count, 0);
+    }
+}
+
+#[test]
+fn volume_usage_preserves_size_without_reference_count() {
+    for usage in [
+        serde_json::json!({"Size":1024}),
+        serde_json::json!({"size":1024,"refCount":null}),
+    ] {
+        let view = map_volume(
+            RuntimeVolumeSummary {
+                usage_data: Some(usage),
+                ..Default::default()
+            },
+            VolumeCapabilitiesView::default(),
+        )
+        .unwrap();
+        let usage = view.usage_data.unwrap();
+        assert_eq!(usage.size, 1024);
+        assert_eq!(usage.ref_count, -1);
+    }
+}
+
+#[test]
 fn null_volume_status_matches_the_empty_dotnet_string() {
     let volume = RuntimeVolumeSummary {
         status: std::collections::BTreeMap::from([("missing".into(), serde_json::Value::Null)]),
@@ -182,8 +222,38 @@ fn docker_inventory_filters_use_runtime_identity_and_usage() {
             dangling: Some(false),
             driver: Some("LOCAL".into()),
             name: Some("DATA".into()),
-        }
+        },
+        false
     ));
+}
+
+#[test]
+fn volume_dangling_filter_requires_confirmed_usage() {
+    for (usage_data, dangling) in [
+        (None, None),
+        (Some(json!({"Size": 128})), None),
+        (Some(json!({"RefCount": -1})), None),
+        (Some(json!({"RefCount": 0})), Some(true)),
+        (Some(json!({"refCount": 1})), Some(false)),
+    ] {
+        let volume = RuntimeVolumeSummary {
+            usage_data,
+            ..Default::default()
+        };
+        for stale in [false, true] {
+            assert!(volume_matches(&volume, &VolumeFilters::default(), stale));
+            for value in [false, true] {
+                let filters = VolumeFilters {
+                    dangling: Some(value),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    volume_matches(&volume, &filters, stale),
+                    !stale && dangling == Some(value)
+                );
+            }
+        }
+    }
 }
 
 #[test]

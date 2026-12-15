@@ -330,11 +330,7 @@ impl citadel_platforms::VolumeInventoryPort for EdgeRuntime {
             let response: ListVolumesResponse = unary(
                 &self.session,
                 EdgeCommandKind::VolumeList,
-                ListVolumesRequest {
-                    names_only: true,
-                    dangling: (filter == citadel_platforms::VolumeNameFilter::Unused).then_some(true),
-                    ..Default::default()
-                },
+                agent::volume_names_request(filter),
                 cancellation,
             )
             .await?;

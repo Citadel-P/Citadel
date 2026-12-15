@@ -112,7 +112,9 @@ pub(crate) async fn lookup_platform_resources(
     let names = async {
         let runtime = state.runtime.inventory(platform_id, &cancellation).await?;
         if kind == citadel_discovery::LookupResourceType::Volume {
-            runtime.list_volume_names(citadel_platforms::VolumeNameFilter::All, &cancellation).await
+            runtime
+                .list_volume_names(citadel_platforms::VolumeNameFilter::All, &cancellation)
+                .await
         } else {
             runtime
                 .list_networks(&cancellation)

@@ -50,9 +50,9 @@ struct VolumeUsage {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct VolumeSize {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "refCount", skip_serializing_if = "Option::is_none")]
     ref_count: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "size", skip_serializing_if = "Option::is_none")]
     size: Option<i64>,
 }
 impl DataUsage {

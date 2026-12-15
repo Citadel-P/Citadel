@@ -21,14 +21,14 @@ fn mounts_complete(container: &ContainerSummary) -> bool {
 fn reconcile_references(volume: &mut DockerVolume, observed: usize, complete: bool) {
     let usage = volume.usage_data.as_ref();
     let reported = usage.and_then(|v| v["RefCount"].as_i64()).unwrap_or(-1);
-    let count = if observed > 0 || complete {
-        reported.max(observed as i64)
-    } else {
-        reported
+    let count = match reported.max(observed as i64) {
+        0 if !complete => -1,
+        count => count,
     };
     let size = usage.and_then(|v| v["Size"].as_i64());
     if count != reported || (count >= 0 && size.is_none()) {
-        volume.usage_data = Some(serde_json::json!({"Size": size.unwrap_or(-1), "RefCount": count}));
+        volume.usage_data =
+            Some(serde_json::json!({"Size": size.unwrap_or(-1), "RefCount": count}));
     }
 }
 
@@ -80,7 +80,9 @@ impl DockerClient {
         )?;
         Self::apply_volume_mounts(std::slice::from_mut(&mut volume), &containers);
         let attached = if !containers.iter().all(mounts_complete) {
-            // The daemon has stronger membership evidence than an incomplete summary.
+            // Keep any positive mount evidence even if the filtered read
+            // races a detach or the daemon omits an attachment.
+            Self::fill_volume_references(std::iter::once(&mut volume), &containers);
             self.volume_containers(name).await?
         } else {
             containers

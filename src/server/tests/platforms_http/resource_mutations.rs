@@ -2,7 +2,8 @@ use super::*;
 use citadel_platforms::{
     CreateRuntimeNetwork, CreateRuntimeVolume, CreatedRuntimeNetwork, NetworkInventoryPort,
     NetworkMutationPort, NetworkObservationPort, RuntimeCapabilityError, RuntimeErrorKind,
-    VolumeInventoryPort, VolumeMutationPort, VolumeObservation, VolumeObservationPort,
+    VolumeInventoryPort, VolumeMutationPort, VolumeNameFilter, VolumeObservation,
+    VolumeObservationPort,
     resource_mutations::{self, NetworkDeletionError},
 };
 use futures_util::future::BoxFuture;
@@ -11,12 +12,14 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 struct Runtime {
     inspected: std::sync::Mutex<Vec<String>>,
+    metadata_reads: std::sync::Mutex<Vec<String>>,
     inventory_reads: std::sync::atomic::AtomicUsize,
     deleted: std::sync::Mutex<Vec<String>>,
     protected: Option<RuntimeNetworkSummary>,
     inventory: Vec<RuntimeNetworkSummary>,
     volumes: Vec<RuntimeVolumeSummary>,
-    volume_details: Vec<RuntimeVolumeSummary>,
+    unused_volumes: Vec<String>,
+    unused_reads: std::sync::atomic::AtomicUsize,
 }
 impl NetworkInventoryPort for Runtime {
     fn list_networks<'a>(
@@ -86,6 +89,19 @@ impl NetworkMutationPort for Runtime {
     }
 }
 impl VolumeInventoryPort for Runtime {
+    fn list_volume_names<'a>(
+        &'a self,
+        filter: VolumeNameFilter,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
+        Box::pin(async move {
+            assert_eq!(filter, VolumeNameFilter::Unused);
+            self.unused_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(self.unused_volumes.clone())
+        })
+    }
+
     fn list_volumes<'a>(
         &'a self,
         _: &'a CancellationToken,
@@ -106,11 +122,11 @@ impl VolumeObservationPort for Runtime {
     ) -> BoxFuture<'a, Result<RuntimeVolumeSummary, RuntimeCapabilityError>> {
         Box::pin(async move {
             if observation == VolumeObservation::Metadata {
-                assert_eq!(name, "gone");
+                self.metadata_reads.lock().unwrap().push(name.into());
             } else {
                 assert_eq!(observation, VolumeObservation::Details);
+                self.inspected.lock().unwrap().push(name.into());
             }
-            self.inspected.lock().unwrap().push(name.into());
             if name == "gone" {
                 return Err(RuntimeCapabilityError::new(
                     RuntimeErrorKind::NotFound,
@@ -119,9 +135,8 @@ impl VolumeObservationPort for Runtime {
                 ));
             }
             Ok(self
-                .volume_details
+                .volumes
                 .iter()
-                .chain(&self.volumes)
                 .find(|volume| volume.name == name)
                 .cloned()
                 .unwrap_or_else(|| volume(name)))
@@ -163,6 +178,10 @@ async fn volume_deletion_checks_the_whole_selection_before_any_removal() {
         RuntimeVolumeSummary {
             is_system: true,
             content_access_allowed: Some(false),
+            ..volume("protected")
+        },
+        RuntimeVolumeSummary {
+            usage_data: Some(json!({"RefCount": 1})),
             ..volume("protected")
         },
         RuntimeVolumeSummary {
@@ -212,7 +231,7 @@ async fn volume_deletion_checks_the_whole_selection_before_any_removal() {
 }
 
 #[tokio::test]
-async fn volume_batch_inspects_only_uncertain_usage_before_removing_anything() {
+async fn volume_batch_requires_positive_unused_confirmation_before_removing_anything() {
     for usage_data in [
         None,
         Some(json!({"Size": 0})),
@@ -223,11 +242,8 @@ async fn volume_batch_inspects_only_uncertain_usage_before_removing_anything() {
             ..volume("uncertain")
         };
         let runtime = Runtime {
-            volumes: vec![volume("free"), uncertain.clone()],
-            volume_details: vec![RuntimeVolumeSummary {
-                containers: vec![json!({"state": "Exited"})],
-                ..uncertain
-            }],
+            volumes: vec![volume("free"), uncertain],
+            unused_volumes: vec!["free".into(), "uncertain-other".into()],
             ..Default::default()
         };
         let error = resource_mutations::delete_volumes(
@@ -241,7 +257,13 @@ async fn volume_batch_inspects_only_uncertain_usage_before_removing_anything() {
         .unwrap_err();
         assert_eq!(error.kind, RuntimeErrorKind::Conflict);
         assert!(error.message.contains("in use"));
-        assert_eq!(*runtime.inspected.lock().unwrap(), ["uncertain"]);
+        assert_eq!(
+            runtime
+                .unused_reads
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        assert!(runtime.inspected.lock().unwrap().is_empty());
         assert!(runtime.deleted.lock().unwrap().is_empty());
     }
 }
@@ -266,12 +288,49 @@ async fn volume_deletion_distinguishes_custom_storage_and_confirms_absent_names(
     )
     .await
     .unwrap();
-    assert_eq!(
-        *runtime.inspected.lock().unwrap(),
-        ["gone", "gone", "missing"]
-    );
+    assert_eq!(*runtime.metadata_reads.lock().unwrap(), ["gone", "missing"]);
+    assert_eq!(*runtime.inspected.lock().unwrap(), ["missing"]);
     assert_eq!(*runtime.deleted.lock().unwrap(), ["custom", "missing"]);
     assert_eq!(*removed.lock().unwrap(), ["custom", "gone", "missing"]);
+}
+
+#[tokio::test]
+async fn volume_partial_failure_counts_only_successful_deletes() {
+    for absent in ["gone", "missing"] {
+        let runtime = Runtime::default();
+        let removed = std::sync::Mutex::new(Vec::new());
+        let error = resource_mutations::delete_volumes(
+            &runtime,
+            &[absent.into(), "fail".into()],
+            true,
+            &CancellationToken::new(),
+            |name| removed.lock().unwrap().push(name.to_owned()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind, RuntimeErrorKind::Remote);
+        assert_eq!(error.message, "rejected");
+        assert_eq!(*removed.lock().unwrap(), [absent]);
+    }
+
+    let runtime = Runtime::default();
+    let removed = std::sync::Mutex::new(Vec::new());
+    let error = resource_mutations::delete_volumes(
+        &runtime,
+        &["first", "gone", "missing", "fail"].map(String::from),
+        true,
+        &CancellationToken::new(),
+        |name| removed.lock().unwrap().push(name.to_owned()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, RuntimeErrorKind::Conflict);
+    assert!(error.message.starts_with("Deleted 1 of 4 Volumes "));
+    assert_eq!(*removed.lock().unwrap(), ["first", "gone", "missing"]);
+    assert_eq!(
+        *runtime.deleted.lock().unwrap(),
+        ["first", "missing", "fail"]
+    );
 }
 
 #[tokio::test]
@@ -422,7 +481,7 @@ async fn resource_deletion_preflights_networks_and_reports_only_confirmed_remova
                 .unwrap_err()
         };
         assert_eq!(error.kind, RuntimeErrorKind::Conflict);
-        assert!(error.message.starts_with("Deleted 2 of 4 "));
+        assert!(error.message.starts_with("Deleted 1 of 4 "));
         assert_eq!(*removed.lock().unwrap(), ["first", "missing"]);
         assert_eq!(
             *runtime.deleted.lock().unwrap(),
