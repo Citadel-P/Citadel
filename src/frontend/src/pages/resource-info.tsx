@@ -1,3 +1,8 @@
+import {
+  ResourceDeletionBoundary,
+  ResourceRemovalActions,
+  ResourceDetailContent,
+} from '@/components/custom/resource-deletion';
 import { canShowCachedResource } from '@/lib/request-error';
 import { AppContent } from '@/components/custom/app-content';
 import { PageTitle } from '@/features/tags/components';
@@ -15,10 +20,30 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
   type,
   showHeaderId = true,
 }: ResourceInfoViewProps<T>) => {
-  const { platformId = '', resourceId = '' } = useParams<{
-    platformId: string;
-    resourceId: string;
-  }>();
+  const { platformId = '', resourceId = '', type: collection } = useParams();
+  // Swarm inventory previously relied on a live removal event to leave the page.
+  const returnTo =
+    type === 'Secret' || type === 'Config' || type === 'Service' ? `/platforms/${platformId}/${collection}` : undefined;
+  return (
+    <ResourceDeletionBoundary key={`${platformId}:${type}:${resourceId}`} returnTo={returnTo}>
+      <ResourceInfoData
+        Components={Components}
+        type={type}
+        showHeaderId={showHeaderId}
+        platformId={platformId}
+        resourceId={resourceId}
+      />
+    </ResourceDeletionBoundary>
+  );
+};
+
+const ResourceInfoData = <T extends { id: string; name: string }>({
+  Components,
+  type,
+  showHeaderId,
+  platformId,
+  resourceId,
+}: ResourceInfoViewProps<T> & { platformId: string; resourceId: string }) => {
   const { resource, isLoading, error, refetch, isFetching } = Components.useData(platformId, resourceId);
   if (error && !canShowCachedResource(error))
     return (
@@ -46,7 +71,11 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
                 <ResourceDetailHeader
                   icon={<Icon className="size-5" />}
                   actionsLabel={`${type} actions`}
-                  actions={<Header.ActionButtons resource={resource} />}>
+                  actions={
+                    <ResourceRemovalActions>
+                      <Header.ActionButtons resource={resource} />
+                    </ResourceRemovalActions>
+                  }>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <PageTitle>{resource.name}</PageTitle>
                     {Header.Status ? (
@@ -67,15 +96,17 @@ export const ResourceInfoView = <T extends { id: string; name: string }>({
                     </div>
                   )}
                 </ResourceDetailHeader>
-                {Components.SubHeader && <Components.SubHeader resource={resource} />}
-                {!!Components.Tabs?.length && (
-                  <ResourceTabs
-                    localKey={`${type}-info-${resourceId}`}
-                    resource={resource as any}
-                    tabs={Components.Tabs}
-                  />
-                )}
-                {Components.Footer && <Components.Footer resource={resource} />}
+                <ResourceDetailContent>
+                  {Components.SubHeader && <Components.SubHeader resource={resource} />}
+                  {!!Components.Tabs?.length && (
+                    <ResourceTabs
+                      localKey={`${type}-info-${resourceId}`}
+                      resource={resource as any}
+                      tabs={Components.Tabs}
+                    />
+                  )}
+                  {Components.Footer && <Components.Footer resource={resource} />}
+                </ResourceDetailContent>
               </>
             )
           )}

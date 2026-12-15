@@ -17,6 +17,9 @@ describe('Platform deletion navigation', () => {
   it.each([
     ['/platforms/edit/platform-1', '/platforms'],
     ['/platforms/edit/platform-1/#config', '/platforms'],
+    ['/platforms/platform-1/containers', '/platforms'],
+    ['/platforms/platform-1/services', '/platforms'],
+    ['/platforms/another-platform/volumes', '/platforms/another-platform/volumes'],
     ['/platforms?search=docker', '/platforms?search=docker'],
     ['/platforms/edit/another-platform', '/platforms/edit/another-platform'],
   ])('returns to the list only when deleting the edited platform at %s', async (route, expected) => {
@@ -27,7 +30,7 @@ describe('Platform deletion navigation', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user } = renderCitadel(
+    const { user, queryClient } = renderCitadel(
       <>
         <PlatformInfoActions.delete resource={platform} />
         <CurrentLocation />
@@ -35,6 +38,10 @@ describe('Platform deletion navigation', () => {
       { route },
     );
 
+    const key = ['getPlatfom', { id: platform.id }];
+    const other = ['getPlatfom', { id: 'another-platform' }];
+    queryClient.setQueryData(key, platform);
+    queryClient.setQueryData(other, { id: 'another-platform' });
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = within(screen.getByRole('dialog'));
     await user.type(dialog.getByRole('textbox'), platform.name);
@@ -43,6 +50,8 @@ describe('Platform deletion navigation', () => {
     await waitFor(() => expect(deleted).toHaveBeenCalledWith({ ids: [platform.id] }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByTestId('location').textContent).toBe(expected);
+    expect(queryClient.getQueryData(key)).toBeUndefined();
+    expect(queryClient.getQueryData(other)).toEqual({ id: 'another-platform' });
   });
 
   it('stays on the edit page when deletion fails', async () => {

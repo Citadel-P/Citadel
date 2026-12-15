@@ -66,6 +66,7 @@ const registryOptions = Object.entries(registryInfo).map(([value, info]) => ({ v
 
 const RegistryKindSelector = ({ value, onChange, disabled }: any) => (
   <DescribedSelect
+    aria-label="Provider"
     value={value}
     onValueChange={onChange}
     options={registryOptions}
@@ -123,12 +124,12 @@ export const RegistryForm = ({
             status: resource.status,
             configuration: registrySettings(resource.configuration),
           }
-        : {},
+        : { status: RegistryStatus.Active, configuration: { $type: RegistryKind.DockerHub } },
     [resource],
   );
   const hasPat = !!resource && 'hasPat' in resource.configuration && resource.configuration.hasPat;
   const hasPassword = !!resource && 'hasPassword' in resource.configuration && resource.configuration.hasPassword;
-  const provider = update.configuration?.$type ?? resource?.configuration?.$type ?? RegistryKind.DockerHub;
+  const provider = update.configuration?.$type ?? original.configuration?.$type;
   const isCustomAuthEnabled =
     ((update.configuration as RegistryConfigurationPatch)?.authEnabled ??
       (original.configuration as RegistryConfigurationPatch)?.authEnabled) === true;
@@ -148,7 +149,7 @@ export const RegistryForm = ({
             disabled: mode === 'edit',
             render: (value, set) => (
               <RegistryKindSelector
-                value={value ?? RegistryKind.DockerHub}
+                value={value}
                 disabled={mode === 'edit'}
                 onChange={(v: RegistryKind) =>
                   set(() => ({
@@ -203,6 +204,7 @@ export const RegistryForm = ({
           defineField({
             label: 'Status',
             key: 'status',
+            required: true,
             description: 'Choose the current state of the registry.',
             render: (val, set) => (
               <ItemSelector

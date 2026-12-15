@@ -69,6 +69,7 @@ const { dropdown, group, info } = createActionsBuilder<OidcProviderView>()
         type: 'OidcProvider',
         title,
         mutateKey: 'deleteOidcProvider',
+        listPath: '/oidc-providers',
         variables: (item) => ({ id: item.id }),
         onRemoved: () => invalidateOidcProviderQueries(queryClient),
         message: (count) => `${count} ${count === 1 ? 'provider' : 'providers'} deleted`,

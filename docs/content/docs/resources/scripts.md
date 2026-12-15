@@ -112,8 +112,9 @@ Save the script before using manual, scheduled, or webhook triggers.
 ## Duplicate configuration
 
 Choose **Duplicate**, edit the prefilled form, then select
-**Review copy**. The new Script is disabled with its schedule and webhook off;
-its run-as identity defaults to you. Enable and configure its triggers only
+**Review & create**. Check the shared resources and select **Create copy**.
+The new Script is disabled with its schedule and webhook off.
+Its run-as identity defaults to you. Enable and configure its triggers only
 after reviewing the script and arguments.
 
 Code and arguments are copied as written. Resource IDs, URLs and credentials

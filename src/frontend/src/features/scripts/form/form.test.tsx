@@ -279,10 +279,13 @@ it('keeps copied scripts inactive and reviews the edited name before saving', as
   await user.type(name, 'Prune staging');
   for (const control of screen.getAllByRole('switch', { name: 'Enabled', checked: false }))
     expect(control).toBeDisabled();
-  await user.click(screen.getAllByRole('button', { name: 'Review copy' })[0]);
-  expect(await screen.findByRole('dialog')).toHaveTextContent('Prune staging');
+  await user.click(screen.getAllByRole('button', { name: 'Review & create' })[0]);
+  const review = await screen.findByRole('dialog', { name: 'Review script copy' });
+  expect(review).toHaveTextContent('Prune staging');
+  expect(review).toHaveTextContent('It runs as you when enabled.');
+  expect(review).not.toHaveTextContent('volume data');
   expect(mocks.save).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: 'Create configuration copy' }));
+  await user.click(screen.getByRole('button', { name: 'Create copy' }));
   expect(mocks.save).toHaveBeenCalledWith(
     expect.objectContaining({
       name: 'Prune staging',

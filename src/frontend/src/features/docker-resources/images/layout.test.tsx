@@ -1,3 +1,5 @@
+import { useRead } from '@/lib/hooks';
+import { DeleteImageButton } from './delete-image-dialog';
 import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
@@ -396,3 +398,42 @@ it.each(['pointer', 'keyboard'])(
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   },
 );
+
+it('refreshes inventory without rereading the deleted image by its short or full ID', async () => {
+  const root = 'http://localhost/api/v1/images/platform-1';
+  const inspect = vi.fn(() => HttpResponse.json({ id: image.dockerImageId }));
+  const usage = vi.fn(() => HttpResponse.json({}));
+  const list = vi.fn(() => HttpResponse.json({ images: [] }));
+  server.use(
+    http.get(root, list),
+    http.get(root + '/aaaaaaaaaaaa', inspect),
+    http.get(root + '/' + image.dockerImageId + '/usage', usage),
+    http.delete('http://localhost/api/v1/images', () => HttpResponse.json({ deletedImages: [image.dockerImageId] })),
+  );
+  function Probe() {
+    useRead('listImages', { platformId: 'platform-1' });
+    useRead('inspectImage', { platformId: 'platform-1', imageId: 'aaaaaaaaaaaa' });
+    useRead('getImageUsage', { platformId: 'platform-1', imageId: image.dockerImageId });
+    return (
+      <DeleteImageButton
+        detail
+        resources={[
+          {
+            ...image,
+            isInUse: false,
+            capabilities: { canRead: true, canExecute: true, canWrite: true, canPull: true, canInspect: true },
+          },
+        ]}
+      />
+    );
+  }
+  const { user } = renderCitadel(<Probe />);
+  await waitFor(() => expect(usage).toHaveBeenCalledOnce());
+  await user.click(screen.getByRole('button', { name: 'Delete' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByRole('textbox'), image.name);
+  await user.click(dialog.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(usage).toHaveBeenCalledOnce();
+  expect(inspect).toHaveBeenCalledOnce();
+});

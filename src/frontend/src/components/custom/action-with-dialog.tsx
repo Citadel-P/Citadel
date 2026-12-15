@@ -1,4 +1,14 @@
-import { ComponentProps, forwardRef, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ComponentProps,
+  createContext,
+  forwardRef,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Dialog,
   DialogContent,
@@ -12,7 +22,7 @@ import { toast } from 'sonner';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
 import { cn } from '@/lib/utils';
-import { Loader2 } from 'lucide-react';
+import { Info, Loader2 } from 'lucide-react';
 import { useSelectedResources } from '@/lib/atoms';
 import { ResourceType } from '@/api/types';
 import { useConfirmByName, useDialogHotkeys } from '@/lib/hooks';
@@ -21,6 +31,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 type ButtonVariant = ComponentProps<typeof Button>['variant'];
 
 const triggerVariant = (variant: ButtonVariant) => (variant === 'destructive' ? 'destructive-outline' : variant);
+
+export const ActionHintPlacement = createContext<'top' | 'left' | 'inline' | 'silent' | undefined>(undefined);
 
 export const ActionButton = forwardRef<
   HTMLButtonElement,
@@ -56,6 +68,7 @@ export const ActionButton = forwardRef<
     },
     ref,
   ) => {
+    const placement = useContext(ActionHintPlacement);
     const renderIcon = loading ? <Loader2 className="w-4 h-4 animate-spin" /> : icon;
 
     const button = (
@@ -70,6 +83,7 @@ export const ActionButton = forwardRef<
         onClick={onClick}
         onBlur={onBlur}
         aria-busy={loading || undefined}
+        aria-description={disabled && placement === 'silent' ? disabledReason : undefined}
         disabled={disabled || loading}
         ref={ref}>
         {iconPosition === 'left' && renderIcon}
@@ -78,6 +92,22 @@ export const ActionButton = forwardRef<
       </Button>
     );
 
+    if (placement === 'silent') return button;
+    if (disabled && disabledReason && placement === 'inline') {
+      return (
+        <span className="relative flex flex-col">
+          {button}
+          <details name="selection-action-reason" className="text-xs text-muted-foreground">
+            <summary
+              aria-label={`Why is ${title} unavailable?`}
+              className="absolute inset-x-0 top-0 flex h-(--control-height) cursor-pointer items-center justify-end rounded-sm px-2 focus-visible:ring-2 focus-visible:ring-ring">
+              <Info className="size-4" aria-hidden="true" />
+            </summary>
+            <span className="block px-3 pb-2">{disabledReason}</span>
+          </details>
+        </span>
+      );
+    }
     if (!disabled && hint) {
       return (
         <Tooltip>
@@ -89,7 +119,7 @@ export const ActionButton = forwardRef<
     if (!disabled || !disabledReason) return button;
 
     return (
-      <Tooltip>
+      <Tooltip disableHoverableContent={!!placement}>
         <TooltipTrigger asChild>
           {/* Disabled buttons cannot receive focus; this wrapper exposes their reason to keyboard users. */}
           {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
@@ -97,7 +127,12 @@ export const ActionButton = forwardRef<
             {button}
           </span>
         </TooltipTrigger>
-        <TooltipContent>{disabledReason}</TooltipContent>
+        <TooltipContent
+          side={placement === 'left' ? 'left' : 'top'}
+          sideOffset={placement === 'left' ? 14 : 4}
+          className={cn(placement && 'pointer-events-none', placement === 'left' && 'max-w-56')}>
+          {disabledReason}
+        </TooltipContent>
       </Tooltip>
     );
   },
@@ -196,7 +231,7 @@ export const ActionWithDialog = ({
     disabled,
     onConfirm: onClick,
     onClose: () => setOpen(false),
-    hotkeysEnabled: open,
+    open,
   });
 
   useDialogHotkeys({
@@ -341,7 +376,7 @@ export const GroupActionWithDialog = <T extends { id: string; name: string }>({
     disabled,
     onConfirm: onClick,
     onClose: () => setOpen(false),
-    hotkeysEnabled: open,
+    open,
   });
   useDialogHotkeys({
     enabled: open,

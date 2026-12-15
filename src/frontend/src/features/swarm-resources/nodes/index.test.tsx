@@ -75,6 +75,25 @@ describe('NodeComponents', () => {
       'href',
       `/platforms/${platformId}/services/service-1`,
     );
+
+    const checkbox = screen.getByRole('checkbox', { name: 'Select Node manager-1' });
+    const row = checkbox.closest('tr');
+    expect(row).toHaveAttribute('data-state', 'selected');
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(checkbox).not.toBeChecked();
+    expect(row).not.toHaveAttribute('data-state', 'selected');
+    expect(screen.queryByRole('button', { name: 'Drain' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'web.1' })).toBeVisible();
+
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Drain' }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(checkbox).toBeChecked();
+    await user.keyboard('{Escape}');
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Clear selection' })).not.toBeInTheDocument();
   });
 });
 

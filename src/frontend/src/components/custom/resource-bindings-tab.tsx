@@ -1,3 +1,4 @@
+import { TableSelectionScope } from '@/components/ui/table-selection';
 import type { ResourceResponse } from '@/api/types';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { EmptyValue } from '@/features/tags/components';
@@ -391,14 +392,16 @@ const ResourceBindingsTabEditor = ({
         </div>
       </div>
 
-      <ResourceBindingsDataTable
-        items={displayEntries}
-        secrets={secrets}
-        isLoading={isLoading}
-        actions={actions.dropdown}
-      />
+      <TableSelectionScope>
+        <ResourceBindingsDataTable
+          items={displayEntries}
+          secrets={secrets}
+          isLoading={isLoading}
+          actions={actions.dropdown}
+        />
 
-      <ActionBar type="Binding" items={displayEntries} actions={Object.values(actions.group)} />
+        <ActionBar type="Binding" items={displayEntries} actions={Object.values(actions.group)} />
+      </TableSelectionScope>
 
       <GlobalBindingsLink />
 

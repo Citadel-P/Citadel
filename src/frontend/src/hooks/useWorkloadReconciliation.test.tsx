@@ -1,9 +1,16 @@
+import {
+  ResourceDeletionBoundary,
+  ResourceRemovalActions,
+  ResourceDetailContent,
+} from '@/components/custom/resource-deletion';
+import { ResourceBindingScope } from '@/api/generated/api.types';
 import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
 import { useStackGroup } from '@/features/stacks/form/hooks/useStackGroup';
 import { useSwarmServiceGroup } from '@/features/swarm-services/hooks/useSwarmServiceGroup';
-import { useRead } from '@/lib/hooks';
+import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
+import { useMutate, useRead } from '@/lib/hooks';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -220,4 +227,148 @@ it.each([
   act(() => fake.emit(event, resource(4), 'update'));
   await screen.findByText('4/none');
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  {
+    scope: 'Deployment',
+    path: 'deployments',
+    operation: 'deleteDeployments',
+    group: 'deployment',
+    useDetail: useDeploymentGroup,
+  },
+  { scope: 'Stack', path: 'stacks', operation: 'deleteStacks', group: 'stack', useDetail: useStackGroup },
+  {
+    scope: 'SwarmService',
+    path: 'swarmServices',
+    operation: 'deleteSwarmServices',
+    group: 'swarm-service',
+    useDetail: useSwarmServiceGroup,
+  },
+] as const)(
+  'pauses only the deleting $scope during live updates and resumes on failure',
+  async ({ scope, path, operation, group, useDetail }) => {
+    const fake = new FakeRealtimeConnection();
+    const resource = { id: 'r1', rowVersion: 1, spec: { image: { $type: 'External' } } };
+    const config = vi.fn(() => HttpResponse.json(resource));
+    const protections = vi.fn(({ request }: { request: Request }) => {
+      if (protections.mock.calls.length === 1) return HttpResponse.json({});
+      // The refresh after a rejected delete is still in flight when the user retries.
+      return new Promise<Response>((resolve) => {
+        request.signal.addEventListener('abort', () => resolve(new HttpResponse(null, { status: 404 })));
+      });
+    });
+    const bindings = vi.fn(() => HttpResponse.json({}));
+    const other = vi.fn(() => HttpResponse.json({}));
+    const replies: ((response: Response) => void)[] = [];
+    server.use(
+      http.get('*/api/v1/' + path + '/r1', () => HttpResponse.json(resource)),
+      http.get('*/api/v1/' + path + '/r1/_cfg', config),
+      http.get('*/api/v1/resourceBindings/' + scope + '/r1', bindings),
+      http.get('*/api/v1/platforms/p1/security/workloads/' + scope + '/r1', protections),
+      http.get('*/api/v1/platforms/p1/security/workloads/' + scope + '/r2', other),
+      http.delete(
+        '*/api/v1/' + path,
+        () =>
+          new Promise<Response>((resolve) => {
+            replies.push(resolve);
+          }),
+      ),
+    );
+    function Panel() {
+      useRead('getResourceBindings', { scope: ResourceBindingScope[scope], resourceId: 'r1' });
+      useRead('getDeploymentConfig', { deploymentId: 'r1' }, { enabled: scope === 'Deployment' });
+      useRead('getStackConfig', { stackId: 'r1' }, { enabled: scope === 'Stack' });
+      useWorkloadProtections('p1', scope, 'r1');
+      return <input aria-label="Draft" />;
+    }
+    function Delete() {
+      const remove = useMutate(operation);
+      return <button onClick={() => remove.mutate({ data: ['other', 'r1'] })}>{remove.status}</button>;
+    }
+    function Detail() {
+      useDetail('r1');
+      return (
+        <>
+          <ResourceRemovalActions>
+            <Delete />
+          </ResourceRemovalActions>
+          <ResourceDetailContent>
+            <Panel />
+          </ResourceDetailContent>
+        </>
+      );
+    }
+    function Probe() {
+      useWorkloadProtections('p1', scope, 'r2');
+      return (
+        <ResourceDeletionBoundary>
+          <Detail />
+        </ResourceDeletionBoundary>
+      );
+    }
+    const { user, queryClient, rerender } = renderCitadel(<Probe />, { groups: liveGroups(fake) });
+    const button = screen.getByRole('button');
+    const membership = group + ':r1';
+    await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', membership));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const initialConfigReads = scope === 'SwarmService' ? 0 : 1;
+    expect(config).toHaveBeenCalledTimes(initialConfigReads);
+    await user.type(screen.getByLabelText('Draft'), 'edited');
+    await user.click(button);
+    await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('LeaveGroup', membership));
+    act(() => fake.emit(scope + 'InfoUpdated', { ...resource, rowVersion: 2 }, 'update'));
+    await act(() => queryClient.invalidateQueries());
+    expect(bindings).toHaveBeenCalledOnce();
+    expect(other).toHaveBeenCalledTimes(2);
+    expect(protections).toHaveBeenCalledOnce();
+    expect(config).toHaveBeenCalledTimes(initialConfigReads);
+    await waitFor(() => expect(replies).toHaveLength(1));
+    replies[0](HttpResponse.json({ detail: 'Busy' }, { status: 409 }));
+    await screen.findByText('error');
+    expect(screen.getByRole('textbox')).toHaveValue('edited');
+    await waitFor(() => expect(protections).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fake.listenerCount(scope + 'InfoUpdated')).toBe(1));
+    await user.click(button);
+    await waitFor(() => expect(fake.listenerCount(scope + 'InfoUpdated')).toBe(0));
+    await waitFor(() => expect(replies).toHaveLength(2));
+    await waitFor(() => expect(protections.mock.calls[1][0].request.signal.aborted).toBe(true));
+    replies[1](new HttpResponse(null, { status: 204 }));
+    await screen.findByText('success');
+    await act(() => queryClient.invalidateQueries());
+    expect(protections).toHaveBeenCalledTimes(2);
+    expect(fake.listenerCount(scope + 'InfoUpdated')).toBe(0);
+
+    // Reopening the URL must perform a fresh read even with the delete still in cache.
+    rerender(<Probe key="reopened" />);
+    await waitFor(() => expect(fake.listenerCount(scope + 'InfoUpdated')).toBe(1));
+    expect(screen.getByRole('textbox')).toBeVisible();
+  },
+);
+
+it('keeps the deployment subscribed when deleting one of its bindings', async () => {
+  const args = { scope: ResourceBindingScope.Deployment, resourceId: 'r1' };
+  const bindings = vi.fn(() => HttpResponse.json([]));
+  server.use(
+    http.get('*/api/v1/resourceBindings/Deployment/r1', bindings),
+    http.delete('*/api/v1/resourceBindings/Deployment/r1/b1', () => new HttpResponse(null, { status: 204 })),
+  );
+  function BindingsTab() {
+    useRead('getResourceBindings', args);
+    const remove = useMutate('deleteResourceBinding');
+    return <button onClick={() => remove.mutate({ ...args, id: 'b1' })}>{remove.status}</button>;
+  }
+  const { user, queryClient } = renderCitadel(
+    <ResourceDeletionBoundary>
+      <ResourceDetailContent>
+        <BindingsTab />
+      </ResourceDetailContent>
+    </ResourceDeletionBoundary>,
+  );
+  await waitFor(() => expect(bindings).toHaveBeenCalledOnce());
+  await user.click(screen.getByRole('button'));
+  await screen.findByText('success');
+  await act(() => queryClient.invalidateQueries());
+  expect(bindings).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button')).toBeVisible();
 });

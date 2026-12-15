@@ -1,3 +1,4 @@
+import { TableSelectionScope } from '@/components/ui/table-selection';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { House } from 'lucide-react';
 import { createContext, useContext } from 'react';
@@ -72,11 +73,11 @@ export function DashboardsTable({ items, isLoading }: { items: DashboardSummaryV
   const home = useRead('getDashboardDefault', undefined, { enabled: items.length > 0, staleTime: 0 });
   const homeId = home.isError ? undefined : home.data?.data.dashboardId;
   return (
-    <>
+    <TableSelectionScope>
       <HomeDashboardId.Provider value={homeId}>
         <DataTable columns={columns} data={items} isLoading={isLoading} onSelectionChange={setSelected} />
       </HomeDashboardId.Provider>
       <ActionBar type="Dashboard" items={items} actions={dashboardGroupActions} />
-    </>
+    </TableSelectionScope>
   );
 }

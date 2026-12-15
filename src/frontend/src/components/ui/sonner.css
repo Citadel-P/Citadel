@@ -3,10 +3,10 @@
   font-family: var(--app-font-sans);
 }
 
-/* Keep toasts above the bulk action bar while it is open (Sonner sets the offsets inline). */
-body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
-  --offset-bottom: calc(var(--layout-footer-height) + 1rem) !important;
-  --mobile-offset-bottom: 7rem !important;
+/* Override Sonner's inline offsets only when the toast would cover selection actions. */
+body:has(.selection-toolbar:not([data-toast-fits])) .citadel-toaster[data-sonner-toaster] {
+  --offset-bottom: var(--selection-bar-clearance) !important;
+  --mobile-offset-bottom: var(--selection-bar-clearance) !important;
 }
 
 .citadel-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
@@ -42,23 +42,23 @@ body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
 
 .citadel-toaster[data-sonner-toaster] [data-sonner-toast] [data-icon] {
   margin: 2px 0 0;
-  color: var(--muted-foreground);
+  color: var(--toast-accent, var(--muted-foreground));
 }
 
-.citadel-toaster[data-sonner-toaster] [data-type='success'] [data-icon] {
-  color: var(--status-success);
+.citadel-toaster[data-sonner-toaster] [data-type='success'] {
+  --toast-accent: var(--status-success);
 }
 
-.citadel-toaster[data-sonner-toaster] [data-type='error'] [data-icon] {
-  color: var(--destructive);
+.citadel-toaster[data-sonner-toaster] [data-type='error'] {
+  --toast-accent: var(--destructive);
 }
 
-.citadel-toaster[data-sonner-toaster] [data-type='warning'] [data-icon] {
-  color: var(--status-warning);
+.citadel-toaster[data-sonner-toaster] [data-type='warning'] {
+  --toast-accent: var(--status-warning);
 }
 
-.citadel-toaster[data-sonner-toaster] [data-type='info'] [data-icon] {
-  color: var(--status-info);
+.citadel-toaster[data-sonner-toaster] [data-type='info'] {
+  --toast-accent: var(--status-info);
 }
 
 .citadel-toaster[data-sonner-toaster] [data-sonner-toast] [data-button] {
@@ -95,11 +95,38 @@ body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
   box-shadow: none;
 }
 
-/* The policy toast's invisible animation preserves its remaining time across description updates. */
+/* Policy findings use animationend to dismiss, even when motion is reduced. */
 .citadel-toast-countdown {
   position: absolute;
   pointer-events: none;
-  animation: citadel-toast-countdown 10s linear;
+  animation: citadel-toast-countdown 10s linear forwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Sonner reserves the toast's own pseudo-elements for swipe and hover. */
+  .citadel-toaster [data-countdown][data-styled='true'] > [data-content]::after {
+    content: '';
+    animation: citadel-toast-countdown var(--toast-lifetime) linear forwards;
+  }
+
+  .citadel-toaster [data-countdown] > [data-content]::after,
+  .citadel-toaster .citadel-toast-countdown {
+    position: absolute;
+    pointer-events: none;
+    inset-inline: max(2px, var(--radius));
+    bottom: 0;
+    height: 2px;
+    border-radius: 999px;
+    background: var(--toast-accent, var(--muted-foreground));
+    opacity: 0.6;
+    transform-origin: left;
+  }
+
+  [data-paused] .citadel-toaster [data-countdown] > [data-content]::after,
+  .citadel-toaster [data-countdown][data-expanded='true'] > [data-content]::after,
+  .citadel-toaster:active [data-countdown] > [data-content]::after {
+    animation-play-state: paused;
+  }
 }
 
 [data-sonner-toaster]:hover .citadel-toast-countdown,
@@ -110,6 +137,6 @@ body:has([data-slot='action-bar']) .citadel-toaster[data-sonner-toaster] {
 
 @keyframes citadel-toast-countdown {
   to {
-    opacity: 0;
+    transform: scaleX(0);
   }
 }

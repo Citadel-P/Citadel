@@ -1,3 +1,5 @@
+import { useMutationState } from '@tanstack/react-query';
+import type { UseMutateVariables } from '@/api/types';
 import { useMemo } from 'react';
 import { useParams } from 'react-router';
 import { AppContext } from './app-context';
@@ -13,13 +15,22 @@ const AppProviderContent: React.FC<{
 }> = ({ children, applicationInfo }) => {
   const { platformId, type, id } = useParams();
   const selectedPlatformId = platformId ?? (type === 'platforms' ? id : undefined);
+  // The app shell also observes the selected Platform outside the detail page.
+  const deletingPlatforms = useMutationState({
+    filters: {
+      mutationKey: ['deletePlatforms'],
+      predicate: ({ state }) => state.status === 'pending' || state.status === 'success',
+    },
+    select: ({ state }) => (state.variables as UseMutateVariables<'deletePlatforms'>).data.ids,
+  });
+  const deleting = !!selectedPlatformId && deletingPlatforms.some((ids) => ids.includes(selectedPlatformId));
   const {
     data: platformData,
     isLoading: platformIsLoading,
     error,
     refetch,
     isFetching,
-  } = useRead('getPlatfom', { id: selectedPlatformId });
+  } = useRead('getPlatfom', { id: selectedPlatformId }, { subscribed: !deleting });
   const { platformsMessage, isLoading: platformsIsLoading } = usePlatformsGroup({ useTagFilter: false });
   const alertEventsGroup = useAlertEventsGroup();
 

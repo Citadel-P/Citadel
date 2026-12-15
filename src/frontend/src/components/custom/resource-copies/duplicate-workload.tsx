@@ -642,7 +642,7 @@ export function DuplicateWorkload({
                     {step === 'review'
                       ? 'Create copy'
                       : step === 'data'
-                        ? 'Review copy'
+                        ? 'Review & create'
                         : currentData
                           ? 'Review volumes'
                           : 'Choose backups'}

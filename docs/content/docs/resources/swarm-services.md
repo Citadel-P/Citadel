@@ -105,13 +105,13 @@ need to change between replicated and global mode.
 ### Duplicate
 
 The same **Duplicate** options are available on the resource page, in each list
-row's action menu, and in the bottom action bar when one Swarm Service is selected.
+row's action menu, and under **More** in the floating action bar when one Swarm Service is selected.
 Choosing **Configuration + data** from the list opens the copy wizard on the
 source resource's page. Unavailable data copies show a reason.
 
-**Duplicate → Configuration only** opens a prefilled form and **Review copy** reviews the
-edited values before creating an undeployed Service. Automatic updates and
-webhooks are disabled. The source Service is unchanged.
+**Duplicate → Configuration only** opens a prefilled form. Select **Review & create**
+to check shared resources, then **Create copy** to save the Service without deploying it.
+Automatic updates and webhooks are disabled. The source Service is unchanged.
 
 Configuration only does not copy volume contents. Mounts, networks, secrets, configs and placement
 constraints remain references that need review before Apply. A local volume
@@ -211,7 +211,8 @@ This Platform page is observed inventory, so it does not show an **Add Service**
 button. Create a new managed Service from Citadel's **Swarm Services** page.
 
 An unmanaged Service displays an unlink icon and offers **Adopt Service** from
-its row, detail page, and the bottom action bar. Adoption opens a reviewed
+its row, detail page, and **More** in the floating action bar. On small screens,
+open **Actions** instead of **More**. Adoption opens a reviewed
 managed-Service draft and links the saved Citadel Service to the existing
 Docker Service without changing Docker. The first later Apply updates the same
 Docker Service and establishes Citadel ownership labels. Services belonging to

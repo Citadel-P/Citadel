@@ -449,27 +449,25 @@ export const BuildForm = ({
     setUpdate(duplicate.draft);
   }, [duplicateFrom, duplicate]);
   const copyReview = useConfigurationCopyReview<BuildInput>({
+    title: 'Review build project copy',
     sourceName: duplicate?.sourceName ?? '',
-    describe: (payload) => (
-      <>
+    describe: (payload) => ({
+      name: 'name' in payload ? payload.name : '',
+      activation: 'The project starts disabled with its webhook off.',
+      warning:
+        'The copy shares Git, registry, build target and secret references. Check the image name and tag templates to avoid overwriting existing tags.',
+      details: (
         <p>
-          Create <strong>{'name' in payload ? payload.name : ''}</strong> as a disabled Build Project.
-        </p>
-        <p>
-          Git repository, registry, execution target and secret references remain shared. No build runs, artifacts or
-          access grants are copied.
-        </p>
-        <p>
-          Output:{' '}
+          Output{' '}
           <strong>
             {payload.pushToRegistry === false
               ? 'Local image only'
               : payload.imageRepository || 'No image repository selected'}
           </strong>
-          . Review image names and tag templates before enabling this project to avoid replacing existing tags.
         </p>
-      </>
-    ),
+      ),
+      exclusions: 'Excludes build history, artifacts, access grants and webhook credentials.',
+    }),
   });
   const { runId: urlRunId, hash: urlHash, clearRunId } = useBuildRunQuery();
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
@@ -1016,7 +1014,7 @@ export const BuildForm = ({
         pending={isPending}
         mode={mode}
         saveDisabled={!!duplicateFrom && (duplicateLoading || !duplicate)}
-        saveLabel={duplicateFrom ? 'Review copy' : 'Save'}
+        saveLabel={duplicateFrom ? 'Review & create' : 'Save'}
         confirmSave={duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : `Build:${id ?? 'new'}`}
         draftVersion={resource?.rowVersion ?? 'new'}

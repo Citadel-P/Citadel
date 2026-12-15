@@ -1,10 +1,25 @@
+import { useConfirmByName } from '@/lib/hooks';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Rocket } from 'lucide-react';
 import { ActionWithDialog } from './action-with-dialog';
 
 describe('ActionWithDialog', () => {
+  it('blocks another confirmation as soon as the dialog starts closing', () => {
+    const onConfirm = vi.fn();
+    const { result, rerender } = renderHook((open) => useConfirmByName({ name: 'nginx', open, onConfirm }), {
+      initialProps: true,
+    });
+    act(() => result.current.setInput('nginx'));
+    expect(result.current.isConfirmDisabled).toBe(false);
+
+    rerender(false);
+    expect(result.current.isConfirmDisabled).toBe(true);
+    act(() => result.current.handleConfirm());
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('keeps the standard triggered confirmation flow working', async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn();
