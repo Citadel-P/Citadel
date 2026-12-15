@@ -48,7 +48,7 @@ export const Sidebar = () => {
             onClick={toggleSidebar}
             className="group/expand relative flex size-8 items-center justify-center rounded-md outline-hidden transition-colors motion-reduce:transition-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">
             <LogoIcon
-              className="size-8 transition-opacity motion-reduce:transition-none group-hover/expand:opacity-0 group-focus-visible/expand:opacity-0"
+              className="size-7 transition-opacity motion-reduce:transition-none group-hover/expand:opacity-0 group-focus-visible/expand:opacity-0"
               aria-hidden="true"
             />
             <PanelLeft
@@ -62,10 +62,8 @@ export const Sidebar = () => {
               to="/"
               aria-label="Citadel home"
               className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-              <span className="flex size-8 shrink-0 items-center justify-center">
-                <LogoIcon className="size-8" />
-              </span>
-              <b className="truncate text-lg font-semibold tracking-tight text-sidebar-foreground">Citadel</b>
+              <LogoIcon className="size-7 shrink-0" />
+              <b className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">Citadel</b>
             </Link>
             <Button
               variant="ghost"

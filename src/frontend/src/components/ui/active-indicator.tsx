@@ -1,12 +1,11 @@
 import { activeIndicatorTransitionClass, useActiveIndicator } from '@/hooks/useActiveIndicator';
 import { cn } from '@/lib/utils';
 
-export const pressedSurfaceClass =
-  'bg-sidebar-foreground/[0.07] shadow-[inset_0_1px_2px_rgb(0_0_0/0.1),inset_0_0_0_1px_rgb(0_0_0/0.04)] dark:bg-black/30 dark:shadow-[inset_0_1px_3px_rgb(0_0_0/0.6),inset_0_0_0_1px_rgb(0_0_0/0.3),0_1px_0_rgb(255_255_255/0.04)]';
+export const pressedSurfaceClass = 'bg-sidebar-foreground/6 shadow-(--pressed-shadow) dark:bg-black/20';
 
 /** Hover tint and momentary press for items whose selection is drawn by a pressed surface. */
 export const pressableItemClass =
-  'hover:bg-sidebar-foreground/5 active:bg-sidebar-foreground/[0.07] active:shadow-[inset_0_1px_2px_rgb(0_0_0/0.08)] dark:active:bg-black/20 dark:active:shadow-[inset_0_1px_2px_rgb(0_0_0/0.5)]';
+  'hover:bg-sidebar-foreground/4 active:bg-sidebar-foreground/6 active:shadow-(--pressed-shadow) dark:active:bg-black/20';
 
 export type ActiveIndicatorVariant = 'surface' | 'underline';
 

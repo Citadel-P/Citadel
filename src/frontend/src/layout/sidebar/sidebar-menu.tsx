@@ -33,7 +33,7 @@ export const SidebarMenu = () => {
         <Fragment key={menu.group}>
           {/* Let section gaps shrink before the menu needs to scroll. */}
           {menu.group && (
-            <div aria-hidden="true" className="flex basis-3 items-center justify-center">
+            <div aria-hidden="true" className="flex basis-2 items-center justify-center">
               {sidebarMinimized && <span className="h-px w-5 bg-sidebar-border" />}
             </div>
           )}
@@ -86,7 +86,7 @@ function SidebarRow({ item, minimized, badgeCount }: { item: ISubMenuItem; minim
         className={cn(
           hasBadge && !minimized && 'pr-12',
           // The shared indicator draws the active surface so it can slide between rows.
-          item.active && 'bg-transparent shadow-none dark:bg-transparent dark:shadow-none',
+          item.active && 'bg-transparent shadow-none dark:bg-transparent',
         )}>
         <Link
           to={item.route ?? '/'}

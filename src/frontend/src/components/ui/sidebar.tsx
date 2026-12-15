@@ -203,7 +203,7 @@ function Sidebar({
             'flex h-full w-full flex-col bg-sidebar',
             variant === 'floating' || variant === 'inset'
               ? 'rounded-lg border border-sidebar-border shadow-sm'
-              : 'border-r border-sidebar-border',
+              : 'border-r border-sidebar-border/70',
           )}>
           {children}
         </div>
@@ -304,7 +304,7 @@ function SidebarGroupLabel({ className, ...props }: React.ComponentProps<'div'>)
     <div
       data-slot="sidebar-group-label"
       className={cn(
-        'flex h-7 shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-200 ease-linear',
+        'flex h-7 shrink-0 items-center rounded-md px-2 text-2xs font-medium text-sidebar-foreground/65 outline-hidden transition-[margin,opacity] duration-200 ease-linear',
         'group-data-[collapsible=icon]:hidden',
         className,
       )}
@@ -368,7 +368,11 @@ function SidebarMenuButton({
         isMobile && 'min-h-10',
         isActive
           ? cn(pressedSurfaceClass, 'font-medium text-sidebar-foreground')
-          : cn(pressableItemClass, 'hover:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5'),
+          : cn(
+              pressableItemClass,
+              'text-sidebar-foreground/80 hover:text-sidebar-foreground focus-visible:text-sidebar-foreground aria-expanded:bg-sidebar-foreground/5',
+              '[&_svg]:text-muted-foreground hover:[&_svg]:text-current focus-visible:[&_svg]:text-current',
+            ),
         'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-(--control-height) group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:*:data-sidebar-label:hidden',
         className,
       )}
