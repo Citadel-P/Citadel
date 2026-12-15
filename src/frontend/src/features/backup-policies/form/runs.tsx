@@ -31,29 +31,14 @@ import type { DateTimeFormatter } from '@/lib/date-time';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useReconcileBackupPolicy } from '../cache';
 import { useRunHistoryGroup } from '@/hooks/useRunHistoryGroup';
-import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { updateRunDetails } from '@/hooks/useBackupRunDetail';
+import { useQueryClient } from '@tanstack/react-query';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Ban, FileText, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-
-// The history stream carries the same row as the detail GET. Only refresh
-// logs for a run that finishes while its sheet is open.
-function updateRunDetails(client: QueryClient, run: BackupRunView | BackupRestoreRunView) {
-  const operation = 'backupPolicyId' in run ? 'getBackupRun' : 'getBackupRestoreRun';
-  const queryKey = [operation, { id: run.id }];
-  const current = client.getQueryState<{ data: typeof run }>(queryKey);
-  if (!current) return;
-  if (current.fetchStatus === 'fetching') void client.cancelQueries({ queryKey, exact: true });
-  client.setQueryData(queryKey, { data: run });
-  if (run.completedAt && !current.data?.data.completedAt) {
-    const logs = { queryKey: [operation + 'Logs', { id: run.id }], exact: true };
-    void client.cancelQueries(logs);
-    void client.invalidateQueries(logs);
-  }
-}
 
 export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }) {
   const [search] = useSearchParams();
@@ -470,6 +455,7 @@ export function BackupRestoreDialog({
       payload: {
         ...(canCancel && { canCancel }),
         id: run.id,
+        policyId: run.backupPolicyId,
         name: targetName,
         targetPlatformId,
         targetVolumeName: bindSource ? '' : targetName,

@@ -1,4 +1,5 @@
-import { screen, waitFor } from '@testing-library/react';
+import { FakeRealtimeConnection } from '@/test/fakes/realtime';
+import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { toast } from 'sonner';
 import { renderCitadel } from '@/test/render-citadel';
@@ -264,4 +265,169 @@ it('tracks preparation and saving separately from restore transfers and waits fo
   stream.enqueue(encoder.encode(',' + frame('Succeeded') + ']'));
   stream.close();
   expect(await screen.findByText('Succeeded')).toBeVisible();
+});
+
+it.each([
+  ['backupRun', backupUrl, 'backupRuns', 'BackupRunInfoUpdated'],
+  ['backupRestoreRun', restoreUrl, 'backupRestoreRuns', 'BackupRestoreRunInfoUpdated'],
+])(
+  'follows the same %s after a stream disconnect without repeating the POST',
+  async (kind, url, resource, eventName) => {
+    task.kind = kind;
+    const restore = kind === 'backupRestoreRun';
+    Object.assign(task.payload, { canCancel: !restore, policyId: 'policy' });
+    const connection = new FakeRealtimeConnection();
+    const run = {
+      id: 'existing',
+      ...(restore ? { backupRunId: 'original', targetVolumeName: 'restore-target' } : { backupPolicyId: 'policy' }),
+      status: 'Running',
+      completedAt: null,
+    };
+    const start = vi.fn(() => HttpResponse.json([{ [restore ? 'restoreRunId' : 'runId']: run.id, status: 'Running' }]));
+    const detail = vi.fn(() => HttpResponse.json(run));
+    const path = 'http://localhost/api/v1/' + resource + '/existing';
+    server.use(
+      http.post(url, start),
+      http.get(path, detail),
+      http.get(path + '/logs', () => HttpResponse.json({ logs: '' })),
+    );
+    const { queryClient } = renderCitadel(<TaskSheet type="BackupPolicy" />, {
+      groups: { connectionFactory: () => connection },
+    });
+    const history = [
+      restore ? 'listBackupRestoreRuns' : 'listBackupRuns',
+      { query: { policyId: 'policy', limit: 50 } },
+    ];
+    queryClient.setQueryData(history, { data: { runs: [run] } });
+    expect(await screen.findByText(/Tracking the saved run status/)).toBeVisible();
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(false);
+    expect(screen.queryByText('Run status unavailable')).not.toBeInTheDocument();
+    expect(!!screen.queryByRole('button', { name: 'Cancel' })).toBe(!restore);
+    await waitFor(() => expect(connection.listenerCount(eventName)).toBeGreaterThan(0));
+    const failed = {
+      ...run,
+      status: 'Failed',
+      errorMessage: 'The S3 repository check timed out.',
+      completedAt: '2026-12-15T22:18:06Z',
+    };
+    act(() => connection.emit(eventName, { ...failed, id: 'unrelated' }, 'update'));
+    expect(screen.getByText('Running')).toBeVisible();
+    act(() => connection.emit(eventName, failed, 'update'));
+    expect(await screen.findByText(failed.errorMessage)).toBeVisible();
+    await waitFor(() => expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true));
+    expect(screen.queryByText(/Tracking the saved run status/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(start).toHaveBeenCalledOnce();
+    expect(detail).toHaveBeenCalledOnce();
+  },
+);
+
+it('recovers a committed backup after a network error and discards stale transfer progress', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const start = vi.fn(
+    () =>
+      new HttpResponse(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(
+              new TextEncoder().encode(
+                '[{"runId":"run","status":"Running"}\n, ' +
+                  JSON.stringify({ ...transfer, message: '{"message_type":"status","percent_done":0.5}' }),
+              ),
+            );
+          },
+        }),
+      ),
+  );
+  server.use(
+    http.post(backupUrl, start),
+    http.get('http://localhost/api/v1/backupRuns/run', () =>
+      HttpResponse.json({
+        id: 'run',
+        backupPolicyId: 'policy',
+        status: 'Succeeded',
+        snapshotAvailability: 'Available',
+        completedAt: '2026-12-15T22:18:06Z',
+      }),
+    ),
+    http.get('http://localhost/api/v1/backupRuns/run/logs', () => HttpResponse.json({ logs: '' })),
+  );
+  renderCitadel(<TaskSheet type="BackupPolicy" />, { groups: { realtimeTransport: undefined } });
+  expect(await screen.findByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+  stream.error(new Error('network error'));
+  expect(await screen.findByText('Available')).toBeVisible();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.queryByText('network error')).not.toBeInTheDocument();
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it('refreshes only an active disconnected run when realtime is unavailable', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const run = { id: 'existing', backupPolicyId: 'policy', status: 'Running', completedAt: null };
+    const start = vi.fn(() => HttpResponse.json([{ runId: run.id, status: 'Queued' }]));
+    const detail = vi
+      .fn()
+      .mockImplementationOnce(() => HttpResponse.json(run))
+      .mockImplementationOnce(() => new HttpResponse(null, { status: 503 }))
+      .mockImplementation(() =>
+        HttpResponse.json({
+          ...run,
+          status: 'Failed',
+          completedAt: '2026-12-15T22:18:06Z',
+          errorMessage: 'Repository unreachable',
+        }),
+      );
+    server.use(
+      http.post(backupUrl, start),
+      http.get('http://localhost/api/v1/backupRuns/existing', detail),
+      http.get('http://localhost/api/v1/backupRuns/existing/logs', () => HttpResponse.json({ logs: '' })),
+    );
+    const { queryClient } = renderCitadel(<TaskSheet type="BackupPolicy" />, {
+      groups: { realtimeTransport: undefined },
+    });
+    const policy = ['getBackupPolicy', { id: 'policy' }];
+    const other = ['getBackupPolicy', { id: 'other' }];
+    queryClient.setQueryData(policy, { data: { status: 'Processing' } });
+    queryClient.setQueryData(other, { data: { status: 'Processing' } });
+    expect(await screen.findByText('Running')).toBeVisible();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(await screen.findByText(/keep checking the same run/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(await screen.findByText('Repository unreachable')).toBeVisible();
+    await waitFor(() => expect(queryClient.getQueryState(policy)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(detail).toHaveBeenCalledTimes(3);
+    expect(start).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stops tracking and hides cached status when access to a disconnected run is revoked', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const run = { id: 'existing', backupPolicyId: 'policy', status: 'Running', completedAt: null };
+    const detail = vi
+      .fn()
+      .mockImplementationOnce(() => HttpResponse.json(run))
+      .mockImplementation(() => new HttpResponse(null, { status: 403 }));
+    server.use(
+      http.post(backupUrl, () => HttpResponse.json([{ runId: run.id, status: 'Running' }])),
+      http.get('http://localhost/api/v1/backupRuns/existing', detail),
+    );
+    renderCitadel(<TaskSheet type="BackupPolicy" />, { groups: { realtimeTransport: undefined } });
+    expect(await screen.findByText('Running')).toBeVisible();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(await screen.findByText(/Unable to load complete run details/)).toBeVisible();
+    expect(screen.queryByText('Running')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(detail).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

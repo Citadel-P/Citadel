@@ -14,7 +14,7 @@ use citadel_stacks::{
 };
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -149,7 +149,6 @@ impl LocalStackApply {
             {
                 return Err(citadel_stacks::environment::invalid());
             }
-            use tokio::io::AsyncWriteExt;
             let mut file = tokio::fs::File::create_new(&path).await.map_err(|_| {
                 StackError::Validation(
                     "The generated environment path conflicts with a project file. Choose a different path.".into(),
@@ -184,7 +183,7 @@ impl LocalStackApply {
         let mut submitted = false;
         let mut rollout = rollout::Diagnostics::default();
         let outcome = async {
-            let compose_paths = source
+            let mut compose_paths = source
                 .compose_paths
                 .iter()
                 .map(|path| resolve_source_path(root, path))
@@ -309,7 +308,7 @@ impl LocalStackApply {
             }
             if !swarm || convert_compose_to_swarm {
                 let config = compose_config(labels_override.as_deref());
-                let findings = engine_access::check_rendered(
+                let (findings, network_override) = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerCompose,
                     ownership.as_ref(),
@@ -325,6 +324,15 @@ impl LocalStackApply {
                 {
                     return Ok(rejected);
                 }
+                if let Some(labels) = network_override {
+                    let path = private.path().join("network-labels.json");
+                    let mut file = tokio::fs::File::create_new(&path)
+                        .await
+                        .map_err(runtime_io)?;
+                    file.write_all(&labels).await.map_err(runtime_io)?;
+                    file.flush().await.map_err(runtime_io)?;
+                    compose_paths.push(path);
+                }
             }
             if self.orchestration == StackOrchestrationMode::DockerSwarm {
                 let mut staged = Vec::new();
@@ -338,7 +346,7 @@ impl LocalStackApply {
                 let mut config = vec!["stack".to_owned(), "config".to_owned()];
                 config.extend_from_slice(&files);
                 prepend_docker_config(&mut config, docker_config.as_deref());
-                let findings = engine_access::check_rendered(
+                let (findings, _) = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerSwarm,
                     ownership.as_ref(),

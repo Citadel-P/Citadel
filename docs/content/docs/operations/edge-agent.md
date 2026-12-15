@@ -238,6 +238,10 @@ The data volume may not be persisted. Keep the `/app/data` mount so the key and 
 
 Check that the container has access to `/var/run/docker.sock` and that Docker is running on the host.
 
+`The Agent rejected the Stack before deployment`
+
+An online Agent can still reject a command after a Core upgrade. Check the Agent version on the Platform against the running Core version. If they differ, open **Administration → Updates** and [update the Agent](/operations/upgrade-and-rollback#update-agents). Wait for it to reconnect and confirm the new version before retrying. If the versions already match, review the Stack configuration.
+
 `Core URL works in a browser but the agent cannot connect`
 
 The agent container must be able to reach the URL from inside Docker. Use the externally reachable Citadel URL, not a browser-only or machine-local address.

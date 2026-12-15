@@ -1,6 +1,7 @@
 use super::{DockerEndpoint, LocalStackApply, StackError, StackOrchestrationMode};
 use citadel_execution::{ProcessError, ProcessLimits, ProcessRequest};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 
@@ -131,6 +132,58 @@ fn check_rendered_ownership(
     Ok(())
 }
 
+// Compose can replace a network and reconnect unchanged containers without
+// their DNS aliases. Include each attached managed network in the service's
+// configuration hash so Compose recreates the affected endpoints itself.
+fn network_hash_override<'a>(
+    document: &serde_json::Value,
+    selected: impl Iterator<Item = &'a str>,
+) -> Result<Option<Vec<u8>>, StackError> {
+    let mut networks = BTreeMap::new();
+    for (key, network) in document["networks"].as_object().into_iter().flatten() {
+        if network["external"] == true {
+            continue;
+        }
+        let mut definition = network.clone();
+        definition.sort_all_objects();
+        // The key ties per-service aliases and addresses to the physical network.
+        // Swapping two definitions must change the hash even if the set is equal.
+        let bytes = serde_json::to_vec(&(key, definition)).map_err(|_| unreadable())?;
+        networks.insert(key, Sha256::digest(bytes));
+    }
+
+    let mut services = serde_json::Map::new();
+    for name in selected {
+        let Some(attached) = document["services"][name]["networks"].as_object() else {
+            continue;
+        };
+        let mut hashes = attached
+            .keys()
+            .filter_map(|key| networks.get(key))
+            .collect::<Vec<_>>();
+        if hashes.is_empty() {
+            continue;
+        }
+        hashes.sort_unstable();
+        let mut hash = Sha256::new();
+        for digest in hashes {
+            hash.update(digest);
+        }
+        let value =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, hash.finalize());
+        services.insert(
+            name.to_owned(),
+            serde_json::json!({"labels": {"com.citadel.networks-hash": value}}),
+        );
+    }
+    if services.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_vec(&serde_json::json!({"services": services}))
+        .map(Some)
+        .map_err(|_| unreadable())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
@@ -141,7 +194,7 @@ pub(super) async fn check_rendered(
     private_root: Option<&Path>,
     environment: &[String],
     cancellation: &CancellationToken,
-) -> Result<super::protections::Assessment, StackError> {
+) -> Result<(super::protections::Assessment, Option<Vec<u8>>), StackError> {
     // The resolved project and Compose errors may contain interpolated secrets.
     // Capture privately, with bounded output and without a progress subscriber.
     let output = render(
@@ -578,7 +631,15 @@ pub(super) async fn check_rendered(
             }
         }
     }
-    Ok(assessment)
+    let network_override = if ownership.is_some()
+        && runtime.orchestration == StackOrchestrationMode::DockerCompose
+        && mode == StackOrchestrationMode::DockerCompose
+    {
+        network_hash_override(&document, project.services.keys().map(String::as_str))?
+    } else {
+        None
+    };
+    Ok((assessment, network_override))
 }
 
 // Only configured networks whose external flag needs interpolation reach this
@@ -828,6 +889,62 @@ pub fn exposes_socket(source: &str, endpoint: &DockerEndpoint) -> Result<bool, S
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn network_hash_tracks_only_selected_services_and_their_managed_networks() {
+        let mut document = json!({
+            "services": {
+                "web": {"networks": {"default": null, "shared": null}},
+                "worker": {"networks": {"jobs": null}},
+                "proxy": {"networks": {"shared": null}},
+                "local": {"network_mode": "host"}
+            },
+            "networks": {
+                "default": {"name": "app_default", "labels": {"revision": "one"}},
+                "jobs": {"name": "app_jobs"},
+                "shared": {"name": "shared", "external": true}
+            }
+        });
+        let render = |doc: &serde_json::Value| {
+            network_hash_override(doc, ["web", "proxy", "local"].into_iter())
+                .unwrap()
+                .unwrap()
+        };
+        let initial = render(&document);
+        let labels: serde_json::Value = serde_json::from_slice(&initial).unwrap();
+        assert_eq!(labels["services"].as_object().unwrap().len(), 1);
+        assert!(labels["services"]["web"]["labels"]["com.citadel.networks-hash"].is_string());
+        document["networks"]["shared"]["name"] = json!("another");
+        document["networks"]["jobs"]["internal"] = json!(true);
+        document["networks"]["default"] =
+            json!({"labels": {"revision": "one"}, "name": "app_default"});
+        assert_eq!(render(&document), initial);
+        document["networks"]["default"]["labels"]["revision"] = json!("two");
+        assert_ne!(render(&document), initial);
+        assert!(
+            network_hash_override(&document, ["proxy", "local"].into_iter())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn swapping_network_names_updates_services_attached_to_both() {
+        let mut document = json!({
+            "services": {"app": {"networks": {
+                "api": {"aliases": ["public"]}, "db": {"aliases": ["internal"]}
+            }}},
+            "networks": {"api": {"name": "one"}, "db": {"name": "two"}}
+        });
+        let render = |doc: &serde_json::Value| {
+            network_hash_override(doc, std::iter::once("app"))
+                .unwrap()
+                .unwrap()
+        };
+        let before = render(&document);
+        document["networks"] = json!({"api": {"name": "two"}, "db": {"name": "one"}});
+        assert_ne!(before, render(&document));
+    }
 
     #[test]
     fn rendered_services_preserve_generated_labels_and_allow_application_labels() {

@@ -2,6 +2,7 @@ mod admission;
 mod local_helpers;
 mod process;
 mod progress;
+mod repository_probe;
 use super::restore_storage::RestoreVolumeOwner;
 use crate::persistence::postgres::backups::data_admission::PostgresBackupDataAdmission;
 use citadel_backups::spec::{BackupExecutionLocation, BackupRepositorySpec};
@@ -755,6 +756,7 @@ impl ResticOperation<'_> {
         }
         let mut logs = Vec::new();
         let mut results = Vec::with_capacity(plan.items.len());
+        let mut checked = std::collections::HashSet::new();
         for item in &plan.items {
             if cancellation.is_cancelled() {
                 return Err(("Backup was cancelled.".into(), logs, results));
@@ -770,12 +772,16 @@ impl ResticOperation<'_> {
                 Ok(target) => target,
                 Err(error) => return Err((error, logs, results)),
             };
+            let probe = matches!(
+                claim.repository.spec,
+                BackupRepositorySpec::S3Compatible { .. }
+            ) && checked.insert((item.platform_id, item.docker_node_id.as_deref()));
             let outcome = match target {
                 BackupExecutionTarget::Local => {
-                    self.run_backup_item(claim, item, cancellation).await
+                    self.run_backup_item(claim, item, probe, cancellation).await
                 }
                 BackupExecutionTarget::Agent(agent) => {
-                    self.run_agent_backup_item(&agent, claim, item, cancellation)
+                    self.run_agent_backup_item(&agent, claim, item, probe, cancellation)
                         .await
                 }
             };
@@ -852,6 +858,14 @@ impl ResticOperation<'_> {
             .direct_repository_environment(&claim.repository)
             .await
             .map_err(|error| (error, vec![]))?;
+        if matches!(
+            claim.repository.spec,
+            BackupRepositorySpec::S3Compatible { .. }
+        ) {
+            self.probe_system_repository(&repository, &environment, cancellation)
+                .await
+                .map_err(|error| (error, vec![]))?;
+        }
         let args = vec![
             "-r".into(),
             repository,
@@ -914,6 +928,7 @@ impl ResticOperation<'_> {
         &self,
         claim: &BackupClaim,
         item: &BackupSourceItem,
+        probe: bool,
         cancellation: &CancellationToken,
     ) -> Result<(String, Vec<BackupLog>, ResticSummary), (String, Vec<BackupLog>)> {
         let scope = self
@@ -924,7 +939,9 @@ impl ResticOperation<'_> {
             )
             .await
             .map_err(|error| (error, vec![]))?;
-        let result = self.run_local_backup_item(claim, item, cancellation).await;
+        let result = self
+            .run_local_backup_item(claim, item, probe, cancellation)
+            .await;
         self.finish_local(scope)
             .await
             .map_err(|error| (error, vec![]))?;
@@ -935,8 +952,16 @@ impl ResticOperation<'_> {
         &self,
         claim: &BackupClaim,
         item: &BackupSourceItem,
+        probe: bool,
         cancellation: &CancellationToken,
     ) -> Result<(String, Vec<BackupLog>, ResticSummary), (String, Vec<BackupLog>)> {
+        // Checking a slow repository must not widen the gap between checking
+        // the source and mounting it. Docker can recreate a missing named volume.
+        if probe {
+            self.probe_repository(&claim.repository, None, cancellation)
+                .await
+                .map_err(|error| (error, vec![]))?;
+        }
         let volume = &item.volume_name;
         if let Some(path) = &item.host_path {
             citadel_backups::spec::validate_bind_path(path)
@@ -1045,6 +1070,7 @@ impl ResticOperation<'_> {
         agent: &AgentExecutionClient,
         claim: &BackupClaim,
         item: &BackupSourceItem,
+        probe: bool,
         cancellation: &CancellationToken,
     ) -> Result<(String, Vec<BackupLog>, ResticSummary), (String, Vec<BackupLog>)> {
         let scoped = self
@@ -1057,7 +1083,7 @@ impl ResticOperation<'_> {
             .await
             .map_err(|error| (error, vec![]))?;
         let result = scoped
-            .run_agent_backup_item_admitted(agent, claim, item, cancellation)
+            .run_agent_backup_item_admitted(agent, claim, item, probe, cancellation)
             .await;
         scoped
             .finish_data()
@@ -1070,19 +1096,41 @@ impl ResticOperation<'_> {
         agent: &AgentExecutionClient,
         claim: &BackupClaim,
         item: &BackupSourceItem,
+        probe: bool,
         cancellation: &CancellationToken,
     ) -> Result<(String, Vec<BackupLog>, ResticSummary), (String, Vec<BackupLog>)> {
         let timeout =
             Duration::from_secs(u64::try_from(claim.policy.timeout_seconds).unwrap_or(14_400));
-        if let Some(path) = &item.host_path {
-            self.validate_agent_bind_path(agent, item.platform_id, path, cancellation)
-                .await
-                .map_err(|error| (error, vec![]))?;
+        if probe {
+            self.probe_repository(
+                &claim.repository,
+                Some((agent, item.platform_id)),
+                cancellation,
+            )
+            .await
+            .map_err(|error| (error, vec![]))?;
         }
         let repository_mount = self
             .agent_repository_mount(agent, item.platform_id, &claim.repository, cancellation)
             .await
             .map_err(|error| (error, vec![]))?;
+        if let Some(path) = &item.host_path {
+            self.validate_agent_bind_path(agent, item.platform_id, path, cancellation)
+                .await
+                .map_err(|error| (error, vec![]))?;
+        } else if !agent
+            .volume_exists(&item.volume_name, cancellation)
+            .await
+            .map_err(|error| (error.to_string(), vec![]))?
+        {
+            return Err((
+                format!(
+                    "Docker Volume '{}' is unavailable on the target Agent.",
+                    item.volume_name
+                ),
+                vec![],
+            ));
+        }
         let container_id = self
             .create_agent_helper(
                 agent,
@@ -3003,9 +3051,10 @@ fn redact(value: &str) -> String {
     value
         .lines()
         .map(|line| {
-            if line.to_ascii_lowercase().contains("password")
-                || line.contains("AWS_SECRET_ACCESS_KEY")
-            {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("wrong password or no key found") {
+                "Wrong password or no key found.".to_owned()
+            } else if lower.contains("password") || line.contains("AWS_SECRET_ACCESS_KEY") {
                 "[redacted]".to_owned()
             } else {
                 line.to_owned()
@@ -3327,6 +3376,81 @@ mod tests {
         ) -> BoxFuture<'_, Result<zeroize::Zeroizing<String>, BackupError>> {
             Box::pin(async move { Ok(zeroize::Zeroizing::new(format!("fixture-{id}"))) })
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn s3_probe_uses_only_config_suppresses_output_and_cleans_up_on_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let executable = temp.path().join("probe");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+set -eu
+case "$1" in
+  run)
+    case "$*" in *--volume*|*--mount*) exit 12;; *"fixture-image cat config") ;; *) exit 13;; esac
+    test "$RESTIC_REPOSITORY" = "s3:https://fixture.test/bucket"
+    echo 'private config'
+    echo 'connection refused' >&2
+    exit 1;;
+  rm) test "$2" = "--force"; touch "$0.cleaned";;
+  -r) test "$*" = "-r s3:https://fixture.test/bucket cat config"
+      test -n "$RESTIC_PASSWORD"
+      echo 'private config';;
+  *) exit 14;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let executor = DockerResticBackupExecutor::new(
+            citadel_runtime::DynamicTasks::new(CancellationToken::new()),
+            &executable,
+            "fixture-image",
+            Arc::new(FixtureSecrets),
+            4096,
+            sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+                .unwrap(),
+        )
+        .with_restic(&executable);
+        let mut repo = test_repository();
+        repo.spec = serde_json::from_value(serde_json::json!({
+            "$type": "S3Compatible", "endpoint": "https://fixture.test", "bucket": "bucket",
+            "accessKeySecretId": Uuid::now_v7(), "secretKeySecretId": Uuid::now_v7(),
+        }))
+        .unwrap();
+        let operation = ResticOperation::new(
+            &executor,
+            OperationOwner {
+                repository: repo.id,
+                run: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+            },
+            false,
+            Some(Arc::new(|_| panic!("probe output must remain private"))),
+        );
+        let cancellation = CancellationToken::new();
+        let (location, environment) = operation
+            .direct_repository_environment(&repo)
+            .await
+            .unwrap();
+        operation
+            .probe_system_repository(&location, &environment, &cancellation)
+            .await
+            .unwrap();
+        let error = operation
+            .probe_repository(&repo, None, &cancellation)
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("could not reach the S3 repository"),
+            "{error}"
+        );
+        assert!(!error.contains("private config"));
+        assert!(temp.path().join("probe.cleaned").exists());
     }
 
     #[tokio::test]

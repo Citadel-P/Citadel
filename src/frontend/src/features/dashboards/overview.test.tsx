@@ -51,7 +51,8 @@ function activityBoard() {
 }
 
 it('shares reads and realtime listeners across the activity and alert widgets of a private board', async () => {
-  const config = activityBoard();
+  localStorage.removeItem('resource-header-open');
+  const config = { ...activityBoard(), description: 'Live fleet status' };
   const alertsTile = config.widgets.find((w) => w.settings.kind === 'OpenAlerts')!;
   config.widgets.push({
     ...alertsTile,
@@ -89,7 +90,7 @@ it('shares reads and realtime listeners across the activity and alert widgets of
     http.get('*/api/v1/alertEvents', alerts),
     http.get('*/api/v1/activities/recent', recent),
   );
-  const { unmount } = renderCitadel(
+  const { unmount, user } = renderCitadel(
     <AppProvider>
       <Routes>
         <Route path="/dashboards/:id" element={<Board />} />
@@ -144,6 +145,17 @@ it('shares reads and realtime listeners across the activity and alert widgets of
   const liveEvent = collectionEventKey(scope, 'DashboardSnapshot');
   const groupCalls = () => live.invoke.mock.calls.filter(([, group]) => group === scope);
   const initialGroupCalls = groupCalls();
+  const description = screen.getByText('Live fleet status');
+  const filter = screen.getByRole('button', { name: 'Add tag filter' });
+  await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
+  expect(description.closest('[inert]')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'My overview' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add tag filter' })).toBe(filter);
+  expect(screen.queryByRole('button', { name: 'Edit dashboard' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'More actions' }));
+  expect(screen.getByRole('button', { name: 'Edit dashboard' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Expand resource header' }));
+  expect(description.closest('[inert]')).toBeNull();
   try {
     act(() => focusManager.setFocused(false));
     expect(live.listenerCount(liveEvent)).toBe(1);

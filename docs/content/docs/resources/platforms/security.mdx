@@ -29,6 +29,8 @@ In **Evaluate** and **Enforced**, Core schedules each deployed managed workload 
 
 Under **Policy findings**, **Next run** shows the next deadline. With Platform Write access, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
 
+While checks are disabled, the **Security** tab hides its findings count and the **Policy findings** section. Host updates remain visible. Stack and Deployment pages hide earlier policy warnings in the workload header. You can still review the original findings in **Activities**. Deployment failures remain visible.
+
 | Workload | What Citadel inspects |
 | --- | --- |
 | Deployment | The bound container, including a stopped container. |

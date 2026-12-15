@@ -45,21 +45,20 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
           />
         );
       },
+      PrimaryAction: ScriptInfoActions.run,
       ActionButtons: ({ resource }) => {
         const { edit: _edit, duplicate: _duplicate, ...actions } = ScriptInfoActions;
         return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
       },
       Tags: ({ resource }) => (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ResourceHeaderTagsEditor
-            resourceType="Script"
-            resourceId={resource.id}
-            tags={(resource as AuthorizedScript).tags}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-          <ScriptInfoActions.duplicate resource={resource} />
-        </div>
+        <ResourceHeaderTagsEditor
+          resourceType="Script"
+          resourceId={resource.id}
+          tags={(resource as AuthorizedScript).tags}
+          disabled={!hasCapability(resource, 'canWrite')}
+        />
       ),
+      SecondaryActions: ({ resource }) => <ScriptInfoActions.duplicate resource={resource} />,
     },
     Tabs: [
       {

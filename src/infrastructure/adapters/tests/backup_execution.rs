@@ -939,17 +939,18 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
         .execute(&pool)
         .await
         .unwrap();
+    let protector = Arc::new(AesGcmSecretProtector::new(&[92_u8; 32]).unwrap());
+    sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue) VALUES($1,$2)")
+        .bind(secret)
+        .bind(protector.protect(b"fixture-password").unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
     let executor = DockerResticBackupExecutor::new(
         citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         "docker-command-must-not-run",
         "restic/restic:test",
-        Arc::new(
-            PostgresBackupSecretResolver::new(
-                pool.clone(),
-                Arc::new(AesGcmSecretProtector::new(&[92_u8; 32]).unwrap()),
-            )
-            .unwrap(),
-        ),
+        Arc::new(PostgresBackupSecretResolver::new(pool.clone(), protector).unwrap()),
         4096,
         pool.clone(),
     );
@@ -1257,9 +1258,13 @@ async fn edge_failure_cleans_helper_on_the_exact_node(
     use citadel_adapters::connectors::edge::EdgeRegistry;
     use citadel_adapters::connectors::edge::EdgeTarget;
     use citadel_contracts::citadel::{
-        containers::v1::{CreateContainerRequest, CreateContainerResponse},
+        containers::v1::{
+            CreateContainerRequest, CreateContainerResponse, ExecBinaryRequest, ExecExit,
+            ExecServerMessage, exec_server_message,
+        },
         edge::v1::{EdgeCommandKind, core_envelope},
-        shared_models::v1::PlatformInfoResponse,
+        shared_models::v1::{PlatformInfoResponse, VolumeResponse},
+        volumes::v1::{InspectVolumeRequest, inspect_volume_request},
     };
     use prost::Message;
     let mut claim = claim.clone();
@@ -1296,9 +1301,16 @@ async fn edge_failure_cleans_helper_on_the_exact_node(
     let cancellation = CancellationToken::new();
     let run = executor.backup(&claim, &plan, &cancellation);
     let agent = async {
+        let mut probing = true;
         for kind in [
             EdgeCommandKind::ImageCheckBuildHost,
             EdgeCommandKind::ImageReserveData,
+            EdgeCommandKind::PlatformGetInfo,
+            EdgeCommandKind::ContainerCreate,
+            EdgeCommandKind::ContainerStart,
+            EdgeCommandKind::ContainerExecBinary,
+            EdgeCommandKind::ContainerDelete,
+            EdgeCommandKind::VolumeInspect,
             EdgeCommandKind::PlatformGetInfo,
             EdgeCommandKind::ContainerCreate,
             EdgeCommandKind::ContainerStart,
@@ -1326,8 +1338,46 @@ async fn edge_failure_cleans_helper_on_the_exact_node(
                     .encode_to_vec(),
                 );
             }
+            if kind == EdgeCommandKind::ContainerExecBinary {
+                let request = ExecBinaryRequest::decode(command.payload.as_slice()).unwrap();
+                assert_eq!(request.cmd, ["restic", "cat", "config"]);
+                assert_eq!(request.env["RESTIC_PASSWORD"], "fixture-password");
+                selected.output(
+                    id,
+                    ExecServerMessage {
+                        msg: Some(exec_server_message::Msg::Exit(ExecExit { exit_code: 0 })),
+                    }
+                    .encode_to_vec(),
+                );
+            }
+            if kind == EdgeCommandKind::VolumeInspect {
+                probing = false;
+                let request = InspectVolumeRequest::decode(command.payload.as_slice()).unwrap();
+                assert_eq!(request.name, "volume-one");
+                assert_eq!(
+                    request.observation,
+                    inspect_volume_request::Observation::Metadata as i32
+                );
+                selected.output(
+                    id,
+                    VolumeResponse {
+                        name: request.name,
+                        driver: "local".into(),
+                        scope: "local".into(),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                );
+            }
             if kind == EdgeCommandKind::ContainerCreate {
                 let request = CreateContainerRequest::decode(command.payload.as_slice()).unwrap();
+                if probing {
+                    assert!(request.mounts.is_empty());
+                } else {
+                    assert_eq!(request.mounts.len(), 1);
+                    assert_eq!(request.mounts[0].source.as_deref(), Some("volume-one"));
+                    assert_eq!(request.mounts[0].read_only, Some(true));
+                }
                 assert_eq!(request.image_id, "citadel-agent:installed-on-node-two");
                 assert!(!request.cap_add.iter().any(|cap| cap == "CHOWN"));
                 selected.output(
@@ -1338,7 +1388,7 @@ async fn edge_failure_cleans_helper_on_the_exact_node(
                     .encode_to_vec(),
                 );
             }
-            selected.complete(id, kind != EdgeCommandKind::ContainerStart);
+            selected.complete(id, probing || kind != EdgeCommandKind::ContainerStart);
         }
     };
     let (result, ()) = tokio::join!(run, agent);

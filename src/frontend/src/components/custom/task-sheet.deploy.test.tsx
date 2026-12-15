@@ -95,6 +95,9 @@ it.each([
   stream.close();
   const result = await screen.findByText('Operation finished.');
   expect(result).toBeVisible();
+  const healthHint = screen.queryByText(/Health checks may still be running/);
+  if (deploy) expect(healthHint).not.toBeInTheDocument();
+  else expect(healthHint).toBeVisible();
   expect(result).toAppearBefore(stages);
   expect(stages).toAppearBefore(logs);
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
@@ -118,6 +121,7 @@ it('keeps an explicit error on the failing stage and ignores milestone text from
   renderCitadel(<TaskSheet type="Stack" />);
   const stages = await screen.findByRole('navigation', { name: 'Stack stages' });
   expect(await screen.findByText(/Compose failed/)).toAppearBefore(stages);
+  expect(screen.queryByText(/Health checks may still be running/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'false');
   expect(stages).toHaveTextContent('Deploy — failed');
   expect(stages).toHaveTextContent('Save — upcoming');

@@ -17,6 +17,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
+import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { DeploymentForm } from './form';
 import { DeploymentFormComponents } from './index';
 
@@ -316,6 +317,40 @@ describe('deployment activity header', () => {
     expect(screen.getByText(/1 policy finding/)).toBeVisible();
     expect(screen.queryByText('Runtime security check')).not.toBeInTheDocument();
   });
+
+  it.each(['DeploymentApplied', 'DeploymentPolicyEvaluated', 'DeploymentRuntimeFindingsChanged'] as const)(
+    'shares the policy read and clears %s warnings when checks are disabled',
+    async (type) => {
+      let mode = 'Evaluate';
+      const read = vi.fn(() => HttpResponse.json({ policy: { mode, protections: [] }, overrides: {} }));
+      server.use(http.get('http://localhost/api/v1/platforms/p/security/workloads/Deployment/d', read));
+      const message = 'Enable no-new-privileges.';
+      const info: LatestActivityView['info'] =
+        type === 'DeploymentApplied'
+          ? { $type: type, result: { message } }
+          : type === 'DeploymentPolicyEvaluated'
+            ? { $type: type, findings: [message], revision: 1, operation_id: 'start', action: 'Start' }
+            : { $type: type, findings: [message], revision: 1, truncated: false };
+      const resource = {
+        ...deployment(DeploymentStatus.Healthy, { ...failedApply, status: ActivityStatus.Warning, info }),
+        platformId: 'p',
+        id: 'd',
+      };
+      const { queryClient } = renderCitadel(
+        <>
+          <SubHeader resource={resource} />
+          <WorkloadProtectionsIndicator platformId="p" kind="Deployment" resourceId="d" />
+        </>,
+      );
+      const heading = /Last operation warning|Runtime security check/;
+      expect(await screen.findByText(heading)).toBeVisible();
+      expect(read).toHaveBeenCalledOnce();
+      mode = 'Disabled';
+      await queryClient.invalidateQueries({ queryKey: ['getWorkloadProtections', { id: 'p' }] });
+      await waitFor(() => expect(screen.queryByText(heading)).not.toBeInTheDocument());
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('removes a stale degradation warning after runtime recovery', () => {
     const activity: LatestActivityView = {

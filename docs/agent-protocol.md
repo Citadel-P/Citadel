@@ -69,6 +69,11 @@ not wait for application healthchecks. The final `StackApplyResponse` carries
 health is observed separately by Core. Starting or unhealthy containers must not
 replace that command outcome. Command failures and interrupted streams still fail
 the apply, and successful Compose applies retain their mounted secret files.
+An Agent can reject the Stack request before the first response. Core treats
+`InvalidArgument` and `Unimplemented` at that point as a failed request and
+releases the claim. Any response, including queued Edge output, rules out this
+shortcut. Transport loss and timeouts still require recovery.
+
 A validation rejection before rollout ends the stream with `PreflightRejected`
 (event 6), a failed status and a nonzero exit code. Core uses this explicit event
 to reject the Apply without marking file revisions as mixed. An Enforced policy
@@ -446,6 +451,10 @@ existing paths without symlink components. They cannot execute Restic. Data
 helpers mount only the selected validated host path with nested mounts disabled.
 Arbitrary shell commands, script changes, unsafe paths, credential-environment
 injection and mismatched backup/restore mount directions are rejected.
+
+For S3 backup connectivity checks, the Swarm-node Agent allows only the exact
+`restic cat config` command on a validated backup helper with no mounts. The
+normal S3 environment restrictions apply. Core discards the configuration output.
 
 For backup retention, Core and the Swarm-node Agent share the exact Restic
 command check in [backup.rs](../src/infrastructure/docker/src/backup.rs).

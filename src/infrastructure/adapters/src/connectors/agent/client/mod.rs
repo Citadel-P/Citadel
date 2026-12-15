@@ -1232,7 +1232,7 @@ impl AgentClient {
             () = cancellation.cancelled() => return Err(citadel_stacks::StackError::Cancelled),
             result = tokio::time::timeout(self.operation_timeout, client.apply_with_admission(request)) => {
                 result.map_err(|_| workloads::stack_transport_error(timeout_error("opening the Agent Stack Apply stream")))?
-                    .map_err(normalize_status).map_err(workloads::stack_transport_error)?
+                    .map_err(workloads::stack_open_error)?
             }
         };
         workloads::consume_stack_stream(response.into_inner(), cancellation, progress).await

@@ -44,6 +44,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
           />
         );
       },
+      PrimaryAction: GitRepositoryBrowseAction,
       ActionButtons: ({ resource }) => {
         return (
           <GenericActionBarButtons

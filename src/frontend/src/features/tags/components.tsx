@@ -10,7 +10,8 @@ import { byteTransform } from '@/lib/bytes.helper';
 import { cn } from '@/lib/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Plus, Tag, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { CompactHeader } from '@/lib/context/compact-header';
+import { useContext, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { tagTint } from './tag-colors';
 import { toast } from 'sonner';
@@ -423,6 +424,7 @@ export const ResourceHeaderTagsEditor = ({
 }) => {
   const queryClient = useQueryClient();
   const { data, isLoading } = useRead('listTags');
+  const compact = useContext(CompactHeader);
   const replaceTags = useMutate(replaceTagEndpoint[resourceType] as any);
   const allTags = useMemo(() => data?.data.tags ?? [], [data?.data.tags]);
   const initialTagIds = useMemo(() => tags?.map((tag) => tag.id) ?? [], [tags]);
@@ -467,6 +469,7 @@ export const ResourceHeaderTagsEditor = ({
     );
   const isDisabled = disabled || isLoading || replaceTags.isPending;
 
+  if (compact) return selectedTags.length ? <TagChips tags={selectedTags} /> : null;
   if (!isLoading && allTags.length === 0 && selectedTags.length === 0) return null;
 
   return (

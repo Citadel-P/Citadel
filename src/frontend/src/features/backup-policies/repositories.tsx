@@ -47,11 +47,11 @@ import {
   Plus,
   Scissors,
 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { createContext, useContext, useMemo, type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { RepositoryCredentials } from '../backup-repositories/credentials';
 import { BackupRepositoryDropdownActions } from '../backup-repositories/actions';
-import { RepositoryCard } from '../backup-repositories/table';
+import { RepositoryCard, repositoryStorage } from '../backup-repositories/table';
 import { useRepositoryOperations } from '../backup-repositories/operations';
 import {
   bucketLookupOptions,
@@ -61,23 +61,52 @@ import {
   SecretSelector,
 } from '../backup-repositories/form/form';
 import { useBackupRepositorySecrets } from '../backup-repositories/hooks/useBackupRepositorySecrets';
+import { hasCapability } from '@/lib/resource-capabilities';
+import { canShowCachedResource } from '@/lib/request-error';
 import { useBackupRepositoriesGroup } from '../backup-repositories/hooks/useBackupRepositoriesGroup';
 
 const EMPTY_REPOSITORIES: BackupRepositoryView[] = [];
 
-export function BackupRepositoriesSection() {
-  const { repositories: loadedRepositories, isLoading, capabilities } = useBackupRepositoriesGroup();
-  const repositories = loadedRepositories ?? EMPTY_REPOSITORIES;
-  const canWrite = capabilities?.canWrite ?? false;
+const RepositoryContext = createContext<ReturnType<typeof useRepositoryList> | null>(null);
+
+export function BackupRepositoriesProvider({ children }: { children: ReactNode }) {
+  const value = useRepositoryList();
+  return <RepositoryContext.Provider value={value}>{children}</RepositoryContext.Provider>;
+}
+
+export function usePolicyRepositories() {
+  const value = useContext(RepositoryContext);
+  if (!value) throw new Error('BackupRepositoriesProvider is missing');
+  return value;
+}
+
+function useRepositoryList() {
+  const { repositories: loaded, isLoading, capabilities, error } = useBackupRepositoriesGroup();
+  const accessible = canShowCachedResource(error);
+  const repositories = useMemo(
+    () => (accessible && loaded ? loaded.filter((repo) => hasCapability(repo, 'canRead')) : EMPTY_REPOSITORIES),
+    [accessible, loaded],
+  );
+  const byId = useMemo(
+    () => new Map(repositories.map((repository) => [repository.id, { repository, ...repositoryStorage(repository) }])),
+    [repositories],
+  );
+  const canWrite = accessible && !!capabilities?.canWrite;
 
   const [editor, setEditor] = useState<'add' | { id: string; created?: BackupRepositoryView } | null>(null);
   const target = editor === 'add' ? null : editor;
-  const listed = target && repositories.find((repository) => repository.id === target.id);
+  const listed = target && byId.get(target.id)?.repository;
   // Only bridge the gap between a successful create and its first collection update.
   // Once listed, the authorized collection owns the lifetime of the editor.
-  if (target?.created && listed) setEditor({ id: target.id });
-  if (target && !target.created && loadedRepositories && !listed) setEditor(null);
+  if (editor && !accessible) setEditor(null);
+  else if (target?.created && listed) setEditor({ id: target.id });
+  else if (target && !target.created && loaded && !listed) setEditor(null);
   const editing = listed ?? target?.created ?? null;
+  return { repositories, byId, canWrite, isLoading, editor, setEditor, editing };
+}
+
+export function BackupRepositoriesSection() {
+  const { repositories, canWrite, isLoading, editor, setEditor, editing } = usePolicyRepositories();
   const openAdd = () => setEditor('add');
 
   return (

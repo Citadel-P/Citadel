@@ -68,6 +68,7 @@ import { AlertMessage } from './alert-message';
 import { CitadelIcons } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { StateIndicator } from './state-indicator';
+import { useBackupRunCompletion, useBackupRunDetail } from '@/hooks/useBackupRunDetail';
 import { RunCancelButton } from './run-cancel-button';
 import { StepIndicator } from './step-indicator';
 import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
@@ -104,7 +105,7 @@ type BackupRunLogsParams = {
   trigger: string;
   items: BackupRunItemView[];
 };
-type BackupRestoreRunParams = { id: string; name: string; canCancel?: boolean } & RestoreInput;
+type BackupRestoreRunParams = { id: string; policyId: string; name: string; canCancel?: boolean } & RestoreInput;
 type BackupRestoreRunLogsParams = {
   id: string;
   name: string;
@@ -1638,10 +1639,61 @@ function RollbackStackTaskRenderer({ payload, type }: { payload: StackRollbackPa
   return <TaskStreamLayout dockerProgress="rollback" title="Rollback" refName={refName} type={type} state={state} />;
 }
 
+function RecoveredBackupRun({
+  name,
+  id,
+  policyId,
+  restoring = false,
+  trigger,
+  canCancel,
+}: {
+  name: string;
+  id: string;
+  policyId: string;
+  restoring?: boolean;
+  trigger?: string;
+  canCancel?: boolean;
+}) {
+  const { run, unavailable, retrying, loading, logs } = useBackupRunDetail(id, restoring, policyId);
+  const active = !!run && !isFinalRunStatus(run.status) && !unavailable;
+  return (
+    <BackupRunSheet
+      name={name}
+      restoring={restoring}
+      trigger={trigger}
+      backup={run && 'backupPolicyId' in run ? run : undefined}
+      restore={run && 'backupRunId' in run ? run : undefined}
+      actions={
+        active &&
+        canCancel &&
+        (!restoring || run.status !== 'Processing') && (
+          <RunCancelButton kind={restoring ? 'restore' : 'backup'} runId={id} />
+        )
+      }
+      unavailable={unavailable}
+      loading={loading}
+      live={active}
+      followingRun={active || retrying}
+      logs={logs ?? ''}
+    />
+  );
+}
+
 function BackupRunTaskRenderer({ payload }: { payload: BackupRunParams; type: ResourceType }) {
   const { state, event } = useBackupRunProgress(payload);
   const id = isFinalRunStatus(event?.status) ? event?.runId : undefined;
   const run = useRead('getBackupRun', { id }, { enabled: !!id });
+  if (state.error && !id && event?.runId) {
+    return (
+      <RecoveredBackupRun
+        name={payload.name}
+        id={event.runId}
+        policyId={payload.id}
+        trigger={payload.trigger ?? 'Manual'}
+        canCancel
+      />
+    );
+  }
   return (
     <BackupRunSheet
       name={payload.name}
@@ -1685,6 +1737,17 @@ function BackupRestoreRunTaskRenderer({ payload }: { payload: BackupRestoreRunPa
   const { state, event } = useBackupRestoreRunProgress(payload);
   const id = isFinalRunStatus(event?.status) ? event?.restoreRunId : undefined;
   const run = useRead('getBackupRestoreRun', { id }, { enabled: !!id });
+  if (state.error && !id && event?.restoreRunId) {
+    return (
+      <RecoveredBackupRun
+        name={payload.name}
+        id={event.restoreRunId}
+        policyId={payload.policyId}
+        restoring
+        canCancel={payload.canCancel}
+      />
+    );
+  }
   return (
     <BackupRunSheet
       restoring
@@ -2029,6 +2092,7 @@ function isFinalRunStatus(status: BackupStreamItem['status']) {
 function backupStreamOptions(title: 'Backup' | 'Restore') {
   return {
     streamFieldIsMetadata: true,
+    suppressErrorToast: true,
     unconfirmedMessage: 'The stream ended before Citadel confirmed the outcome. Check Runs before retrying.',
     getCompletionMessage: ({ status }: BackupStreamItem) =>
       status === 'Succeeded'
@@ -2048,7 +2112,6 @@ function backupStreamOptions(title: 'Backup' | 'Restore') {
 
 function useBackupRunProgress(params: BackupRunParams) {
   const { id, trigger } = params;
-  const queryClient = useQueryClient();
 
   const request: ServerBackupsHttpQueueInput = useMemo(() => ({ trigger }), [trigger]);
 
@@ -2063,11 +2126,8 @@ function useBackupRunProgress(params: BackupRunParams) {
     onStatus: setEvent,
   });
 
-  useEffect(() => {
-    if (!state.isSuccess && !state.error) return;
-
-    queryClient.invalidateQueries({ queryKey: ['getPlatformBackupSummaries'] });
-  }, [id, queryClient, state.error, state.isSuccess]);
+  const settled = state.error ? !event?.runId || isFinalRunStatus(event.status) : state.isSuccess;
+  useBackupRunCompletion(settled, event?.runId ? id : undefined);
 
   return { state, event };
 }
@@ -2082,7 +2142,6 @@ function useBackupRestoreRunProgress(params: BackupRestoreRunParams) {
     targetDockerNodeId,
     sourceBackupRunItemId,
   } = params;
-  const queryClient = useQueryClient();
 
   const request: RestoreInput = useMemo(
     () => ({
@@ -2107,11 +2166,8 @@ function useBackupRestoreRunProgress(params: BackupRestoreRunParams) {
     onStatus: setEvent,
   });
 
-  useEffect(() => {
-    if (!state.isSuccess && !state.error) return;
-
-    queryClient.invalidateQueries({ queryKey: ['getBackupRun', { id }] });
-  }, [id, queryClient, state.error, state.isSuccess]);
+  const settled = state.error ? !event?.restoreRunId || isFinalRunStatus(event.status) : state.isSuccess;
+  useBackupRunCompletion(settled, event?.restoreRunId ? params.policyId : undefined, id);
 
   return { state, event };
 }

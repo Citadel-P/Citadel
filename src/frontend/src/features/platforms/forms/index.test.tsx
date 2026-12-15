@@ -56,8 +56,8 @@ describe('Platform form summary', () => {
     expect(config.getByText('Node-agent coverage')).toBeVisible();
   });
 
-  it('shows host details after the tags on a standalone platform', () => {
-    renderPlatform('/platforms/edit/docker-1#config');
+  it('collapses host details while keeping tags and the platform tabs visible', async () => {
+    const { user } = renderPlatform('/platforms/edit/docker-1#config');
 
     const tags = screen.getByText('Tags');
     const details = screen.getByLabelText('Host details');
@@ -65,6 +65,12 @@ describe('Platform form summary', () => {
     expect(tags.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(details).getByText('12 cores')).toBeVisible();
     expect(screen.queryByText(/Swarm summary/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
+    expect(details.closest('[inert]')).toBeInTheDocument();
+    expect(tags.closest('[inert]')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Stats' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Expand resource header' }));
+    expect(details.closest('[inert]')).toBeNull();
   });
 });
 
@@ -75,8 +81,12 @@ function PlatformTabs() {
   return (
     <>
       <PlatformSwitcher platformId={platform.id} />
-      <ResourceDetailHeader icon={null} actions={null} footer={Footer && <Footer resource={platform} />}>
-        {Tags && <Tags resource={platform} />}
+      <ResourceDetailHeader
+        icon={null}
+        actions={null}
+        tags={Tags && <Tags resource={platform} />}
+        footer={Footer && <Footer resource={platform} />}>
+        {platform.name}
       </ResourceDetailHeader>
       <ResourceTabs localKey="platform-tab-test" resource={platform} tabs={PlatformFormComponents.EditForm!.Tabs} />
       <output data-testid="location">{createPath(useLocation())}</output>

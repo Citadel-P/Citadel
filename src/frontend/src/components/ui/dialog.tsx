@@ -6,6 +6,9 @@ import { cn } from '@/lib/utils';
 import { Button } from './button';
 import { PortalContainer } from './portal-container';
 
+// A disclosure can hide the original trigger while its dialog is open.
+export const DialogReturnFocus = React.createContext<React.RefObject<HTMLElement | null> | null>(null);
+
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
@@ -46,17 +49,28 @@ function DialogContent({
   showCloseButton?: boolean;
   overlayClassName?: string;
 }) {
+  const returnFocus = React.useContext(DialogReturnFocus);
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        onCloseAutoFocus={
+          returnFocus
+            ? (event) => {
+                if (returnFocus.current) {
+                  event.preventDefault();
+                  returnFocus.current.focus();
+                }
+              }
+            : undefined
+        }
         className={cn(
           'flat-form-controls scrollbar-transparent-track fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-lg border border-border bg-sidebar p-(--surface-padding) text-foreground duration-200 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:max-w-lg',
           className,
         )}
         {...props}>
-        {children}
+        <DialogReturnFocus.Provider value={null}>{children}</DialogReturnFocus.Provider>
         {showCloseButton && (
           <DialogClose asChild>
             <Button

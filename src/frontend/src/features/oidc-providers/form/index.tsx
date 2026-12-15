@@ -24,6 +24,7 @@ export const OidcProviderFormComponents: RequiredFormComponents<OidcProviderForm
       Indicator: ({ resource }) => (
         <StateIndicator variant="badge" value={Boolean((resource as OidcProviderView).enabled)} enableLabel />
       ),
+      PrimaryAction: OidcProviderInfoActions.test,
       ActionButtons: ({ resource }) => {
         const { edit: _edit, ...actions } = OidcProviderInfoActions;
         return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;

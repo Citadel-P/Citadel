@@ -481,6 +481,10 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
   };
   const dashboard = prepareDashboard({ routes, fixture, id, platform: platforms[0], capturedAt });
   const observed = new Date(capturedAt - 180_000).toISOString();
+  const docker = platforms[0];
+  docker.description = "Hosts the Storefront app, API, Redis and PostgreSQL.";
+  docker.tags = routes["/tags"].tags;
+  docker.platformDescriptor.hostUpdates = { queriedAt: observed, refreshedAt: observed, total: 0 };
   const swarm = platforms[1];
   swarm.platformDescriptor.securityObservedAt = observed;
   swarm.platformDescriptor.security = {
@@ -605,7 +609,6 @@ export async function captureReadme({
   expect,
   data,
 }) {
-  await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height: 1000 });
   for (const [name, path, ready] of [
     ["dashboard", "/", data.dashboard],
     ["dashboard-dark", "/", data.dashboard],
@@ -629,13 +632,20 @@ export async function captureReadme({
     ["platform-security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
     ["platform-security-dark", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
   ]) {
+    const dashboard = name.startsWith("dashboard");
+    const containers = name.startsWith("platform-containers");
+    await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height: dashboard ? 860 : containers ? 800 : 1000 });
     data.preferences.theme = name.endsWith("-dark") ? "Dark" : "Light";
     // Changing only the fragment keeps the previous theme and editor state.
     if (new URL(page.url()).pathname === new URL(path, origin).pathname)
       await page.goto("about:blank");
     await page.goto(origin + path, { waitUntil: "networkidle" });
     await expect(page.getByText(ready, { exact: true }).first()).toBeVisible({ timeout: 15000 });
-    if (name.startsWith("dashboard")) await expectDashboardCapture(page, expect);
+    if (dashboard) {
+      await page.getByRole("button", { name: "Collapse resource header" }).click();
+      await expect(page.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+      await expectDashboardCapture(page, expect);
+    }
     if (name === "stacks") {
       await page.getByRole("tab", { name: "Services", exact: true }).click();
       await expect(
@@ -644,7 +654,12 @@ export async function captureReadme({
     }
     if (name.startsWith("stack-files")) await showStackFiles(page, expect);
     if (name.startsWith("platform-security")) await showSecurity(page, expect);
+    if (containers) {
+      await expect(page.getByLabel("Host details")).toContainText("Up to date");
+      await expect(page.getByText("storefront-postgres", { exact: true })).toBeInViewport({ ratio: 1 });
+    }
     await page.mouse.move(0, 0);
+    expect(await page.locator("[data-sonner-toast]").count()).toBe(0);
     await expect(
       page.getByText("Live updates unavailable", { exact: false }),
     ).toHaveCount(0);
@@ -662,6 +677,7 @@ export async function captureReadme({
       await page.getByRole("button", { name: "Remove Production tag filter" }).click();
       await expect(page.getByRole("region", { name: "Recent activity" })).toContainText("checkout-staging");
     }
+    if (dashboard) await page.getByRole("button", { name: "Expand resource header" }).click();
     console.log(`Captured ${name}`);
   }
 }

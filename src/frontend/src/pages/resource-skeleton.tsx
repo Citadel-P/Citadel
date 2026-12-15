@@ -91,15 +91,20 @@ function HeaderSkeleton({
 
   if (bordered) {
     return (
-      <ResourceDetailHeader icon={<Skeleton className="size-4.5 bg-primary/15" />} actions={actions}>
+      <ResourceDetailHeader
+        icon={<Skeleton className="size-4.5 bg-primary/15" />}
+        actions={actions}
+        description={withTags && description}
+        tags={
+          withTags && (
+            <>
+              <Skeleton className="h-(--control-height) w-8" />
+              <Skeleton className="h-(--control-height) w-24" />
+            </>
+          )
+        }>
         {title}
-        {description}
-        {withTags && (
-          <div className="mt-2 flex gap-2">
-            <Skeleton className="h-(--control-height) w-8" />
-            <Skeleton className="h-(--control-height) w-24" />
-          </div>
-        )}
+        {!withTags && description}
       </ResourceDetailHeader>
     );
   }
@@ -243,7 +248,7 @@ export function ResourceSkeleton({
   return (
     <Wrapper role="status" aria-label="Loading resource" className="min-w-0">
       <span className="sr-only">Loading resource…</span>
-      <div aria-hidden="true" className="flex min-w-0 flex-col gap-(--section-gap)">
+      <div inert aria-hidden="true" className="flex min-w-0 flex-col gap-(--section-gap)">
         <HeaderSkeleton
           bordered={variant === 'edit' || variant === 'profile' || variant === 'runtime' || variant === 'detail'}
           withDescription={variant !== 'runtime' && variant !== 'detail'}

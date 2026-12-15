@@ -13,7 +13,15 @@ import { server } from '@/test/server';
 import { useBackupRepositoriesGroup } from '../backup-repositories/hooks/useBackupRepositoriesGroup';
 import { createS3Spec, toUpdateInput } from '../backup-repositories/input';
 import { RepositoryCredentials } from '../backup-repositories/credentials';
-import { BackupRepositoriesSection } from './repositories';
+import { BackupRepositoriesProvider, BackupRepositoriesSection as RepositoryCards } from './repositories';
+
+function BackupRepositoriesSection() {
+  return (
+    <BackupRepositoriesProvider>
+      <RepositoryCards />
+    </BackupRepositoriesProvider>
+  );
+}
 
 vi.mock('../backup-repositories/hooks/useBackupRepositoriesGroup', () => ({ useBackupRepositoriesGroup: vi.fn() }));
 const repository = {

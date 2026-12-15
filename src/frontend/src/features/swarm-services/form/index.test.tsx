@@ -365,7 +365,7 @@ describe('SwarmServiceFormComponents', () => {
   });
 
   it('opens a platform-scoped duplicate draft from the resource header', async () => {
-    const Tags = SwarmServiceFormComponents.EditForm!.Header.Tags!;
+    const SecondaryActions = SwarmServiceFormComponents.EditForm!.Header.SecondaryActions!;
     const resource = managedService();
     server.use(
       http.get('http://localhost/api/v1/tags', () =>
@@ -377,7 +377,7 @@ describe('SwarmServiceFormComponents', () => {
     );
     const { user } = renderCitadel(
       <Routes>
-        <Route path="/swarm-services/edit/:id" element={<Tags resource={resource} />} />
+        <Route path="/swarm-services/edit/:id" element={<SecondaryActions resource={resource} />} />
         <Route path="/platforms/:platformId/services/add" element={<span>Duplicate Service form</span>} />
       </Routes>,
       {

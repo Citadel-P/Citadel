@@ -493,6 +493,7 @@ impl EdgeSession {
             session: self.clone(),
             id,
             receiver,
+            discarded_output: false,
             failed,
             failure,
             deadline: tokio::time::Instant::now() + timeout,
@@ -585,6 +586,7 @@ pub struct EdgeCommandStream {
     session: Arc<EdgeSession>,
     id: Uuid,
     receiver: mpsc::UnboundedReceiver<QueuedOutput>,
+    pub(crate) discarded_output: bool,
     failed: CancellationToken,
     failure: Arc<Mutex<Option<EdgeError>>>,
     deadline: tokio::time::Instant,
@@ -653,7 +655,9 @@ impl EdgeCommandStream {
             self.finished = true;
             self.session.cancel(self.id);
             self.receiver.close();
-            while self.receiver.try_recv().is_ok() {}
+            while self.receiver.try_recv().is_ok() {
+                self.discarded_output = true;
+            }
         }
         result
     }

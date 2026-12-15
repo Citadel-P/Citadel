@@ -55,7 +55,9 @@ it('starts pulling from image details immediately and keeps one stream when navi
     finish = resolve;
   });
   server.use(
-    http.get('*/api/v1/platforms/platform-1/security/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get('*/api/v1/platforms/platform-1/security', () =>
+      HttpResponse.json({ revision: 1, policy: { mode: 'Disabled' } }),
+    ),
     http.get('*/api/v1/platforms/platform-1', () => HttpResponse.json(platform)),
     http.get('*/api/v1/backupPolicies/platform-summaries', () => HttpResponse.json({ platforms: [] })),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),

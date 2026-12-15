@@ -36,6 +36,7 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
           />
         );
       },
+      PrimaryAction: BackupPolicyInfoActions.run,
       ActionButtons: ({ resource }) => {
         const { edit: _edit, ...actions } = BackupPolicyInfoActions;
         return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;

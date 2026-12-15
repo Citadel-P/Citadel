@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/public/screenshots/dashboard.png"><img src="docs/public/screenshots/dashboard.png" alt="Storefront production dashboard with CPU and memory trends, deployment health, workloads needing attention, and recent activity in light mode" width="400"></a>
-  <a href="docs/public/screenshots/dashboard-dark.png"><img src="docs/public/screenshots/dashboard-dark.png" alt="Storefront production dashboard with CPU and memory trends, deployment health, workloads needing attention, and recent activity in dark mode" width="400"></a>
+  <a href="docs/public/screenshots/dashboard.png"><img src="docs/public/screenshots/dashboard.png" alt="Compact Storefront dashboard with production filters, CPU and memory trends, deployment health, alerts and recent activity in light mode" width="400"></a>
+  <a href="docs/public/screenshots/dashboard-dark.png"><img src="docs/public/screenshots/dashboard-dark.png" alt="Compact Storefront dashboard with production filters, CPU and memory trends, deployment health, alerts and recent activity in dark mode" width="400"></a>
 </p>
 
 **Already running Docker?** [Adopt containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/) without restarting them. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
@@ -48,8 +48,8 @@ Preview the files behind each release and [roll back to a previous configuration
 Compare container health and resource usage, then [follow logs or open a terminal](https://docs.citadelplane.com/resources/docker/containers/).
 
 <p align="center">
-  <a href="docs/public/screenshots/platform-containers.png"><img src="docs/public/screenshots/platform-containers.png" alt="Storefront containers with health indicators, resource usage, published ports, and backup coverage in light mode" width="400"></a>
-  <a href="docs/public/screenshots/platform-containers-dark.png"><img src="docs/public/screenshots/platform-containers-dark.png" alt="Storefront containers with health indicators, resource usage, published ports, and backup coverage in dark mode" width="400"></a>
+  <a href="docs/public/screenshots/platform-containers.png"><img src="docs/public/screenshots/platform-containers.png" alt="Production Docker host with CPU, memory and disk meters above five Storefront containers, their health and backup coverage in light mode" width="400"></a>
+  <a href="docs/public/screenshots/platform-containers-dark.png"><img src="docs/public/screenshots/platform-containers-dark.png" alt="Production Docker host with CPU, memory and disk meters above five Storefront containers, their health and backup coverage in dark mode" width="400"></a>
 </p>
 
 [Open the network map](https://docs.citadelplane.com/resources/docker/networks/#explore-connections) to see which containers share your database network.

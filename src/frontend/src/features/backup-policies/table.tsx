@@ -20,16 +20,23 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useRead } from '@/lib/hooks';
 import { ActionData } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { useAtomValue } from 'jotai';
 import { CalendarClock, Database, HardDrive } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { destinationText } from '../backup-repositories/table';
+import { usePolicyRepositories } from './repositories';
+import { backupPolicyColumnsAtom, optionalColumns } from './table-columns';
+
+export type BackupPolicyListItem = BackupPolicyView & { repositoryName?: string | null };
 
 export function BackupPoliciesTable({
   items,
   actions,
   isLoading,
 }: {
-  items: BackupPolicyView[];
+  items: BackupPolicyListItem[];
   isLoading: boolean;
   actions: Record<
     string,
@@ -38,10 +45,15 @@ export function BackupPoliciesTable({
 }) {
   const [, setSelectedResources] = useSelectedResources<BackupPolicyView>('BackupPolicy');
   const formatDateTime = useProfileDateTimeFormatter();
-  const sourceNames = useSourceNames(items);
+  const visible = useAtomValue(backupPolicyColumnsAtom);
+  const sourceNames = useSourceNames(visible.source === false ? [] : items);
   const cols = useMemo(
-    () => columns(actions ?? {}, formatDateTime, sourceNames),
-    [actions, formatDateTime, sourceNames],
+    () =>
+      columns(actions ?? {}, formatDateTime, sourceNames).filter((column) => {
+        const id = column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '');
+        return !Object.hasOwn(optionalColumns, id) || visible[id] !== false;
+      }),
+    [actions, formatDateTime, sourceNames, visible],
   );
 
   return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
@@ -54,7 +66,7 @@ const columns = (
   >,
   formatDateTime: DateTimeFormatter,
   sourceNames: ReturnType<typeof useSourceNames>,
-): ColumnDef<StockFeatures, BackupPolicyView>[] => [
+): ColumnDef<StockFeatures, BackupPolicyListItem>[] => [
   {
     id: 'select',
     header: ({ table }) => (
@@ -86,6 +98,19 @@ const columns = (
     header: 'Source',
     getValue: (policy: BackupPolicyView) => sourceValue(policy.source, sourceNames),
   }),
+  {
+    accessorKey: 'repositoryName',
+    header: ({ column }) => <SortableCell cellName="Repository" column={column} />,
+    cell: ({ row }) =>
+      row.original.repositoryName ? (
+        <RepositoryCell id={row.original.backupRepositoryId} />
+      ) : (
+        <span className="text-sm text-muted-foreground">
+          {row.original.repositoryName === null ? 'Loading…' : 'Repository unavailable'}
+        </span>
+      ),
+    sortFn: (a, b) => (a.original.repositoryName ?? '').localeCompare(b.original.repositoryName ?? ''),
+  },
   {
     accessorKey: 'cron',
     header: ({ column }) => <SortableCell cellName="Schedule" column={column} />,
@@ -179,6 +204,28 @@ const sourceValue = (source: BackupSourceSpec, names: ReturnType<typeof useSourc
     ),
   };
 };
+
+function RepositoryCell({ id }: { id: string }) {
+  const { byId, setEditor } = usePolicyRepositories();
+  const entry = byId.get(id);
+  if (!entry) return null;
+  const { Icon, label, repository } = entry;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        type="button"
+        className="table-link inline-flex max-w-56 items-center gap-2 text-sm"
+        onClick={() => setEditor({ id })}>
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{repository.name}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-80 wrap-anywhere whitespace-normal">
+        <div className="font-medium">{label}</div>
+        <div>{destinationText(repository.spec)}</div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 const ScheduleCell = ({ policy }: { policy: BackupPolicyView }) => {
   if (!policy.cron) return <span className="text-sm text-muted-foreground">Manual</span>;

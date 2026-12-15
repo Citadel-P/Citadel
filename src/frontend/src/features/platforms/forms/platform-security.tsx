@@ -88,10 +88,8 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
 
 type WorkloadKind = 'Deployment' | 'Stack' | 'SwarmService';
 
-const incompleteChecks = (count: number, mode?: PlatformPolicyMode) =>
-  mode === PlatformPolicyMode.Disabled
-    ? 'Configurable checks are disabled. Previously recorded findings can still appear here.'
-    : `${count} ${count === 1 ? 'workload has' : 'workloads have'} no complete check under the current policy. Citadel records findings during actions such as apply or start.`;
+const incompleteChecks = (count: number) =>
+  `${count} ${count === 1 ? 'workload has' : 'workloads have'} no complete check under the current policy. Citadel records findings during actions such as apply or start.`;
 
 export function useWorkloadProtections(platformId: string | null | undefined, kind: WorkloadKind, resourceId?: string) {
   const id = platformId ?? '';
@@ -340,7 +338,13 @@ function Protections({
   const [draft, setDraft] = useState<{ policy: PlatformWorkloadPolicy; revision: number }>();
   const { mutate, error, isPending } = useMutate('replacePlatformPolicy', {
     onSuccess: (response) => {
-      client.setQueryData(['getPlatformSecurity', { id: platformId }], response);
+      const security = ['getPlatformSecurity', { id: platformId }];
+      const workloads = { queryKey: ['getWorkloadProtections', { id: platformId }] };
+      // An initial read without cached data survives invalidation unless cancelled first.
+      void client.cancelQueries({ queryKey: security, exact: true });
+      void client.cancelQueries(workloads);
+      client.setQueryData(security, response);
+      void client.invalidateQueries(workloads);
       setDraft(undefined);
     },
   });
@@ -598,8 +602,8 @@ function PolicyFindings({
   platform: PlatformView;
   canCheck: boolean;
   query: ReturnType<typeof useRead<'getPlatformFindings'>>;
-  revision?: number;
-  mode?: PlatformPolicyMode;
+  revision: number;
+  mode: PlatformPolicyMode;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const findings = query.isError ? undefined : query.data?.data;
@@ -621,7 +625,8 @@ function PolicyFindings({
           <span className="text-xs text-muted-foreground">
             {count}
             {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
-            {mode && ` · Current mode is ${mode}`}
+            {' · Current mode is '}
+            {mode}
           </span>
         )
       }>
@@ -631,8 +636,7 @@ function PolicyFindings({
           issues={runtimeIssues}
           operations={findings.items}
           platformId={platform.id}
-          canCheck={canCheck && mode != null}
-          disabled={mode === PlatformPolicyMode.Disabled}
+          canCheck={canCheck}
           online={platform.status === 'Online'}
         />
       )}
@@ -654,7 +658,7 @@ function PolicyFindings({
             <p className="text-sm">No recorded findings</p>
             <p className="text-xs text-muted-foreground">
               {findings.unevaluated
-                ? incompleteChecks(findings.unevaluated, mode)
+                ? incompleteChecks(findings.unevaluated)
                 : 'These results come from checks run during operations on workloads you can view.'}
             </p>
           </div>
@@ -674,7 +678,7 @@ function PolicyFindings({
                     {row.reasons.length} {row.reasons.length === 1 ? 'finding' : 'findings'}
                     {row.reasons.length === 64 && ' shown (reporting limit)'}
                   </span>
-                  {(row.mixedRevisions || (revision != null && revision !== row.revision)) && (
+                  {(row.mixedRevisions || revision !== row.revision) && (
                     <>
                       <span aria-hidden="true" className="text-xs text-muted-foreground">
                         ·
@@ -725,7 +729,7 @@ function PolicyFindings({
         </ul>
       )}
       {!!findings?.unevaluated && count > 0 && (
-        <p className="text-xs text-muted-foreground">{incompleteChecks(findings.unevaluated, mode)}</p>
+        <p className="text-xs text-muted-foreground">{incompleteChecks(findings.unevaluated)}</p>
       )}
       {findings?.truncated && (
         <p className="text-xs text-muted-foreground">Showing the latest 50 affected workloads.</p>
@@ -734,10 +738,24 @@ function PolicyFindings({
   );
 }
 
+function usePlatformFindings(id: string) {
+  const security = useRead('getPlatformSecurity', { id });
+  const settings = canShowCachedResource(security.error) ? security.data?.data : undefined;
+  const enabled = !!settings && settings.policy.mode !== PlatformPolicyMode.Disabled;
+  const findings = useRead(
+    'getPlatformFindings',
+    { id },
+    {
+      enabled,
+      cacheRevision: settings?.revision?.toString(),
+    },
+  );
+  return { security, settings, findings: enabled ? findings : undefined };
+}
+
 export function PlatformSecurityCount({ resource }: { resource: PlatformView }) {
-  const query = useRead('getPlatformFindings', { id: resource.id });
-  const findings = query.isError ? undefined : query.data?.data;
-  const count = findings?.affected;
+  const { findings } = usePlatformFindings(resource.id);
+  const count = findings?.isSuccess ? findings.data.data.affected : 0;
   if (!count) return null;
   return (
     <Badge variant="secondary" className="tabular-nums">
@@ -752,9 +770,7 @@ const supportTone = (value?: boolean | null) =>
 const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : value ? 'Supported' : 'Unsupported');
 
 export function PlatformSecurityTab({ platform, canCheck }: { platform: PlatformView; canCheck: boolean }) {
-  const query = useRead('getPlatformSecurity', { id: platform.id });
-  const findings = useRead('getPlatformFindings', { id: platform.id });
-  const settings = canShowCachedResource(query.error) ? query.data?.data : undefined;
+  const { security: query, settings, findings } = usePlatformFindings(platform.id);
   const hostUpdates = useHostUpdates(platform);
   const formatDateTime = useProfileDateTimeFormatter();
   const descriptor = platform.platformDescriptor;
@@ -775,13 +791,15 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     <div className="@container space-y-4">
       <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <PolicyFindings
-            platform={platform}
-            canCheck={canCheck}
-            query={findings}
-            revision={settings?.revision}
-            mode={settings?.policy.mode}
-          />
+          {findings && settings && (
+            <PolicyFindings
+              platform={platform}
+              canCheck={canCheck}
+              query={findings}
+              revision={settings.revision}
+              mode={settings.policy.mode}
+            />
+          )}
           {query.isLoading ? (
             <Loader />
           ) : settings ? (

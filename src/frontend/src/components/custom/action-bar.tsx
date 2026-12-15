@@ -5,7 +5,8 @@ import { cn, formatActivityEvent, pluralize } from '@/lib/utils';
 import { ButtonActionComponent, ButtonGroupComponent } from '@/pages/types';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { CheckCheck, Ellipsis, LucideIcon, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { CompactHeader } from '@/lib/context/compact-header';
+import { useContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTableSelectionReset } from '@/components/ui/table-selection';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -252,6 +253,12 @@ export const GenericActionBarButtons = <T,>({
   standaloneActions?: ButtonActionComponent<any>[];
   resource: T;
 }) => {
+  const compact = useContext(CompactHeader);
+  if (compact) {
+    return [...standaloneActions, ...actions]
+      .filter((Action) => Action !== compact.primaryAction?.type)
+      .map((Action, id) => <Action resource={resource} key={id} />);
+  }
   return (
     <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
       {standaloneActions.map((Action, id) => (

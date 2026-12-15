@@ -211,6 +211,10 @@ const routes = {
   "/platforms": { platforms: [platform], capabilities: caps },
   [`/platforms/${id(1)}`]: platform,
   [`/platforms/${id(1)}/node-agent-coverage`]: coverage,
+  [`/platforms/${platform.id}/security`]: {
+    revision: 1, canManage: true,
+    policy: { mode: "Disabled", protections: [], restrictLimits: false },
+  },
   [`/platforms/${platform.id}/security/findings`]: {
     affected: 0, items: [], unevaluated: 0,
   },

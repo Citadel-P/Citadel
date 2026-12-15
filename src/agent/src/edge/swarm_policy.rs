@@ -245,6 +245,9 @@ pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
     {
         return false;
     }
+    if r.cmd[1] == "cat" {
+        return r.cmd[1..] == ["cat", "config"];
+    }
     if r.cmd[1] == "forget" || r.cmd.len() > 256 {
         return citadel_docker::backup::is_retention_command(&r.cmd);
     }
@@ -504,7 +507,7 @@ mod tests {
         bad.mounts[0].target = Some("/source".into());
         bad.mounts[0].read_only = Some(true);
         assert!(!backup_helper(&bad, platform));
-        let mut bad = restore;
+        let mut bad = restore.clone();
         bad.cap_add[2] = "SYS_ADMIN".into();
         assert!(!backup_helper(&bad, platform));
         for lifetime in ["299", "86701", "300; touch /tmp/exploit"] {
@@ -541,6 +544,15 @@ mod tests {
             .env
             .insert("AWS_DEFAULT_REGION".into(), "auto".into());
         assert!(backup_exec(&request));
+        let mut probe = request.clone();
+        probe.cmd = vec!["restic".into(), "cat".into(), "config".into()];
+        assert!(backup_operation(&probe, &helper, platform));
+        assert!(!backup_operation(&probe, &restore, platform));
+        probe.cmd.push("extra".into());
+        assert!(!backup_exec(&probe));
+        probe.cmd.pop();
+        probe.cmd[2] = "key".into();
+        assert!(!backup_exec(&probe));
         let mut retention = request.clone();
         retention.cmd.truncate(1);
         retention.cmd.extend([
@@ -663,6 +675,9 @@ pub(super) fn backup_operation(
 ) -> bool {
     if !backup_helper(helper, platform) {
         return false;
+    }
+    if r.cmd.get(1).is_some_and(|command| command == "cat") {
+        return helper.mounts.is_empty() && backup_exec(r);
     }
     if host_probe(helper) {
         return bind_script_exec(r) && r.cmd[2] == BIND_PATH_PROBE;
