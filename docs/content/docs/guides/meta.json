@@ -6,6 +6,7 @@
     "finding-resources",
     "profile-and-sessions",
     "application-updates",
+    "backblaze-b2",
     "access-control",
     "service-accounts",
     "variables-and-secrets",

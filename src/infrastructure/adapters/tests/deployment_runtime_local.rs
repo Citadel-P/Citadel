@@ -186,7 +186,12 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
         .await;
     let rejected = rejected.unwrap();
     runtime
-        .delete_container(platform_id, &rejected.docker_container_id, &cancellation)
+        .delete_container(
+            platform_id,
+            &rejected.docker_container_id,
+            None,
+            &cancellation,
+        )
         .await
         .unwrap();
     command.spec.ports = Some(vec!["0:80".into(), "53/udp".into()]);
@@ -214,7 +219,7 @@ async fn local_apply_creates_observes_and_deletes_a_real_container() {
     };
     if let Some(container_id) = &container_id {
         runtime
-            .delete_container(platform_id, container_id, &cancellation)
+            .delete_container(platform_id, container_id, None, &cancellation)
             .await
             .unwrap();
     }
@@ -455,7 +460,7 @@ async fn local_replacement_rotates_and_removes_files_and_fences_old_observations
                 .unwrap();
         } else {
             runtime
-                .delete_container(platform_id, &current, &cancel)
+                .delete_container(platform_id, &current, None, &cancel)
                 .await
                 .unwrap();
         }
@@ -539,8 +544,53 @@ async fn local_retry_after_missing_image_leaves_an_unrelated_name_owner_intact()
         command.deployment_id.to_string()
     );
     runtime
-        .delete_container(platform_id, &result.docker_container_id, &cancel)
+        .delete_container(platform_id, &result.docker_container_id, None, &cancel)
         .await
         .unwrap();
     dispose(pool, platform_id, command.deployment_id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Unix socket"]
+async fn local_recreate_checks_even_stopped_name_owners_before_deleting_the_original() {
+    let Fixture {
+        pool,
+        docker,
+        runtime,
+        platform_id,
+        command,
+    } = fixture().await;
+    let cancel = CancellationToken::new();
+    let occupied = format!("{}.next", command.name);
+    let unrelated = docker
+        .create_container(
+            &occupied,
+            &serde_json::json!({"Image": command.image_id, "Cmd": ["sleep", "180"]}),
+        )
+        .await
+        .unwrap();
+    let original = runtime
+        .apply_container(platform_id, &command, &cancel)
+        .await
+        .unwrap();
+    let id = &original.docker_container_id;
+    let conflict = runtime
+        .delete_container(platform_id, id, Some(&occupied), &cancel)
+        .await;
+    let observed = docker.inspect_container_document(id).await;
+    let cleanup = runtime
+        .delete_container(platform_id, id, Some(&command.name), &cancel)
+        .await;
+    docker
+        .delete_container(&unrelated, true, true)
+        .await
+        .unwrap();
+    dispose(pool, platform_id, command.deployment_id).await;
+
+    assert!(matches!(
+        conflict,
+        Err(citadel_deployments::DeploymentError::Conflict(_))
+    ));
+    assert_eq!(observed.unwrap()["State"]["Running"], true);
+    cleanup.unwrap();
 }

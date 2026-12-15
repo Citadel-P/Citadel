@@ -20,8 +20,11 @@ memory from Docker's general `file` counter.
 
 Volume name inventories use the signed or session-scoped Volume List operation with
 `names_only`. The Agent applies the requested filters and returns the matching
-names without collecting disk usage or container attachments. Existence checks use
-a named metadata inspection. Only an explicit NotFound establishes absence.
+names without collecting disk usage or container attachments. For batch deletion,
+Core requests `dangling=true` once if attachment evidence is incomplete. Each
+unverified volume must appear in that response before deletion can proceed.
+Existence checks use a named metadata inspection. Only an explicit NotFound
+establishes absence.
 
 ## Transports
 
@@ -173,6 +176,12 @@ Network list responses include attached endpoints in the additive shared
 container inventory already fetched for usage counts; configured networks without
 an endpoint are not reported as attachments. Core filters relationships and endpoint
 details by actor permissions. Direct and Edge share this mapping.
+
+For manager inventory, Core requests complete node, service, task, config and
+secret lists over Direct and Edge using `max_items = i32::MAX`. Other positive
+limits are capped at 500 items by the Agent. Core counts running tasks before
+retaining up to 500 task projections. An oversized transport response fails
+the refresh so that a partial list cannot be mistaken for resource removal.
 
 Swarm service inventory includes explicit network selections and networks reported
 in Docker's service virtual IPs, including ingress, even with zero running tasks.
@@ -437,6 +446,14 @@ existing paths without symlink components. They cannot execute Restic. Data
 helpers mount only the selected validated host path with nested mounts disabled.
 Arbitrary shell commands, script changes, unsafe paths, credential-environment
 injection and mismatched backup/restore mount directions are rejected.
+
+For backup retention, Core and the Swarm-node Agent share the exact Restic
+command check in [backup.rs](../src/infrastructure/docker/src/backup.rs).
+Only policy-scoped retention can exceed the usual 256 binary execution arguments.
+It accepts one run tag per protected run, up to the policy limit of 1,000.
+The timestamp fallback is allowed only when the policy keeps more runs than
+the number of supplied run tags. The Agent still checks the helper, repository
+and environment.
 
 Current-data workload copying uses a separate exact helper shape: two distinct
 plain local named volumes, read-only `/source` and an owned writable `/target/source`,

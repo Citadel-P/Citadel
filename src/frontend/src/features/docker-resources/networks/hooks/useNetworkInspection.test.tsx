@@ -33,7 +33,7 @@ it.each([true, false])('enables graph detail reads only with Read permission (%s
     expect(read).toHaveBeenLastCalledWith(
       'inspectNetwork',
       { platformId: 'platform-a', networkId: 'network-a', query: { dockerNodeId: undefined } },
-      { enabled: canRead, staleTime: 30_000 },
+      { enabled: canRead, staleTime: 30_000, refetchOnMount: expect.any(Function) },
     );
     act(() => {
       state.listeners?.onNetworkUsageChanged?.('platform-a');
@@ -85,6 +85,76 @@ it('coalesces relevant realtime updates and cancels pending refresh on close', (
     act(() => vi.advanceTimersByTime(300));
     expect(invalidate).toHaveBeenCalledTimes(1);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('rechecks the open network when another network changes its removal eligibility', () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  try {
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { rerender, unmount } = renderHook(
+      (canRemoveOrphan: boolean) =>
+        useNetworkInspection({ id: 'target', capabilities: null, canRemoveOrphan } as NetworkView, 'platform-a'),
+      {
+        initialProps: false,
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    rerender(false);
+    act(() => vi.advanceTimersByTime(300));
+    expect(invalidate).not.toHaveBeenCalled();
+    rerender(true);
+    act(() => vi.advanceTimersByTime(300));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    unmount();
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
+});
+
+it('refreshes changed saved references even when removal stays blocked', () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  try {
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const summary = (reference: string | null, observedAt = 1) =>
+      ({
+        id: 'target',
+        capabilities: null,
+        canRemoveOrphan: false,
+        usage: {
+          entries: [
+            { relationship: 'Attachment', containerId: 'running', observedAt },
+            { relationship: 'SavedReference', workloadKind: 'Stack', workloadId: 'owner', reference },
+          ],
+        },
+      }) as NetworkView;
+    const { rerender, unmount } = renderHook((network: NetworkView) => useNetworkInspection(network, 'p'), {
+      initialProps: summary('db'),
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    rerender(summary('db', 2));
+    act(() => vi.advanceTimersByTime(300));
+    expect(invalidate).not.toHaveBeenCalled();
+
+    // The exact name now belongs to another network. Only a project match remains.
+    rerender(summary(null));
+    rerender(summary(null, 3));
+    act(() => vi.advanceTimersByTime(300));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    rerender(summary('db'));
+    act(() => vi.advanceTimersByTime(300));
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    unmount();
+  } finally {
+    client.clear();
     vi.useRealTimers();
   }
 });

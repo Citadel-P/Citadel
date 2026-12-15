@@ -38,7 +38,7 @@ must provide a usable connection to that Node.
 3. Hover over a file or folder to reveal its download action. Files download
    individually; folders download as `.tar` archives.
 
-![Volume browser with expanded image and document folders, file sizes, and a download action](/screenshots/volume-browser.png)
+![Volume browser with expanded image and document folders, file sizes, and a download action](../../../../public/screenshots/volume-browser.png)
 
 Browsing is read-only: it does not upload, edit, rename, or delete files. You can
 download a selected file or subdirectory, but not the volume root. Symbolic links
@@ -84,9 +84,24 @@ driver options, and labels. Before **Delete**,
 confirm that the data is no longer needed or that you have a usable backup.
 Deleting a volume removes its stored data.
 
-Deletion is unavailable while the volume is in use or when viewing Node-specific
-inventory. A stopped container can still reference a volume; inspect its
-attachments before treating it as unused.
+**Delete** is available on Docker Standalone. Citadel checks the entire selection
+before deleting any volume. A container mount blocks deletion even if the
+container has stopped or Docker reports zero references. When the mount list is
+incomplete, a zero or missing reference count leaves usage **Unknown**. Before
+deleting a batch, Citadel checks those volumes against Docker's list of unused
+volumes. A missing size alone does not block deletion.
+
+Citadel protects volumes marked as system storage even after their containers
+are removed. It also blocks deletion when a volume overlaps a system container's
+bind mount or Docker provides too little information to verify protection.
+
+**Unknown** means the inventory is stale or Citadel could not verify the volume's
+attachments. Open the volume to check its current usage. **Delete** stays
+disabled until Citadel can confirm the volume is unused. Swarm volume deletion
+is unavailable on both managers and workers.
+
+The volume list API excludes **Unknown** volumes from both `Dangling=true`
+(unused) and `Dangling=false` (in use). Omit `Dangling` to include them.
 
 ## If browsing fails
 

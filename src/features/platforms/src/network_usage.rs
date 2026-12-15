@@ -4,8 +4,67 @@ use crate::{
     RuntimeNetworkSummary,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+pub fn system_network(name: &str, ingress: bool) -> bool {
+    ingress
+        || ["bridge", "host", "none", "nat", "docker_gwbridge"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(name))
+}
+
+/// A label alone cannot establish that the former owner is gone.
+#[derive(Debug, Clone)]
+pub struct ComposeNetwork {
+    pub id: String,
+    pub name: String,
+    pub project: String,
+    pub owner: Option<Uuid>,
+}
+
+impl ComposeNetwork {
+    pub fn requires_check(
+        scope: &str,
+        labels: &std::collections::BTreeMap<String, String>,
+    ) -> bool {
+        labels.contains_key("com.citadel.stack-id")
+            || (scope == "local" && labels.contains_key("com.docker.compose.project"))
+    }
+
+    pub fn from_labels(
+        id: &str,
+        name: &str,
+        scope: &str,
+        labels: &std::collections::BTreeMap<String, String>,
+    ) -> Option<Self> {
+        let project = labels.get("com.docker.compose.project")?;
+        let owner = labels
+            .get("com.citadel.stack-id")
+            .map(|value| Uuid::parse_str(value))
+            .transpose()
+            .ok()?;
+        if scope != "local"
+            || owner.is_some_and(|id| id.is_nil())
+            || id.is_empty()
+            || name.is_empty()
+            || project.trim().is_empty()
+            || labels.get("com.docker.compose.network")?.trim().is_empty()
+            || labels.contains_key("com.docker.stack.namespace")
+            || labels.contains_key("com.citadel.system")
+            || labels.contains_key("com.citadel.system-role")
+        {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            name: name.into(),
+            project: project.clone(),
+            owner,
+        })
+    }
+}
 
 /// Inspect omits stopped containers. Check apparently empty Compose networks
 /// against the list's configured usage, sharing one inventory per delete batch.
@@ -20,7 +79,6 @@ pub async fn inspect_with_usage(
         && network.container_count == 0
         && network.containers.is_empty()
         && network.labels.contains_key("com.docker.compose.project")
-        && !network.labels.contains_key("com.citadel.stack-id")
     {
         let networks = match inventory {
             Some(networks) => networks,
@@ -35,6 +93,43 @@ pub async fn inspect_with_usage(
         network.container_count = listed.container_count.max(listed.containers.len());
     }
     Ok(network)
+}
+
+/// Docker resolves an exact local name before trying a short ID. Keep
+/// names from the daemon inventory even when the response or delete batch
+/// contains only a subset. Without that evidence, protect all possible IDs.
+#[derive(Default)]
+pub struct NetworkUsageScope<'a> {
+    pub candidates: &'a [ComposeNetwork],
+    pub local_names: HashSet<String>,
+}
+
+impl NetworkUsageScope<'_> {
+    pub fn matches_id_prefix(&self, value: &str) -> bool {
+        docker_prefix(value) && !self.local_names.contains(value)
+    }
+}
+
+fn docker_prefix(value: &str) -> bool {
+    !value.is_empty() && value.len() < 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn local_network_names(inventory: &[RuntimeNetworkSummary]) -> HashSet<String> {
+    inventory
+        .iter()
+        .filter(|network| {
+            network.scope == "local" && !network.id.is_empty() && docker_prefix(&network.name)
+        })
+        .map(|network| network.name.clone())
+        .collect()
+}
+
+/// Actor-visible relationships and cleanup eligibility computed in one read.
+/// Only the eligibility decision may depend on hidden workload references.
+#[derive(Debug, Default)]
+pub struct NetworkUsageReport {
+    pub usage: Vec<NetworkUsage>,
+    pub removable: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

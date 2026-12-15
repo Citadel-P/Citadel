@@ -55,10 +55,15 @@ function setup(runs = [run], administrator = true, route = '/') {
     http.get('http://localhost/api/v1/actors/:id', actors),
   );
   const fake = new FakeRealtimeConnection();
-  const view = renderCitadel(<ScriptRunsTab resource={{ id: scriptId } as AuthorizedScript} />, {
-    route,
-    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
-  });
+  const view = renderCitadel(
+    <ScriptRunsTab
+      resource={{ id: scriptId, capabilities: { canRead: true, canWrite: true, canExecute: true } } as AuthorizedScript}
+    />,
+    {
+      route,
+      groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+    },
+  );
   return { ...view, fake, list, actors };
 }
 
@@ -169,4 +174,29 @@ it('opens a linked scheduled run outside the current list using its script-scope
   const dialog = await screen.findByRole('dialog');
   expect(await within(dialog).findByText('Prune images logs')).toBeVisible();
   expect(await within(dialog).findByText('Pruned 34 images.')).toBeVisible();
+});
+
+it('loads persisted output once when an open run finishes and hides cancellation without Execute', async () => {
+  const active = { ...run, status: ScriptRunStatus.Running, finishedAt: null, durationMs: null, exitCode: null };
+  const { fake, user, rerender } = setup([active], false);
+  let output = '';
+  const logs = vi.fn(() => HttpResponse.json({ logs: output }));
+  server.use(http.get(`http://localhost/api/v1/scripts/${scriptId}/runs/${run.id}/logs`, logs));
+  expect(await screen.findByRole('button', { name: 'Cancel run' })).toBeVisible();
+  rerender(
+    <ScriptRunsTab
+      resource={
+        { id: scriptId, capabilities: { canRead: true, canWrite: false, canExecute: false } } as AuthorizedScript
+      }
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'View running run details' }));
+  const sheet = await screen.findByRole('dialog');
+  expect(await within(sheet).findByText('No logs available.')).toBeVisible();
+  output = 'Finished pruning.';
+  act(() => fake.emit('ScriptRunInfoUpdated', run, 'update'));
+  expect(await within(sheet).findByText(output)).toBeVisible();
+  act(() => fake.emit('ScriptRunInfoUpdated', run, 'update'));
+  expect(logs).toHaveBeenCalledTimes(2);
 });

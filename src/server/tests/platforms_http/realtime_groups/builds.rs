@@ -24,7 +24,7 @@ async fn watch(
 ) -> Socket {
     let mut socket = connect(f, principal, address).await;
     join(&mut socket, &format!("build-project:{project}"), 1).await;
-    join(&mut socket, &format!("build-runs:{project}"), 10).await;
+    join(&mut socket, &format!("build-runs:{project}"), 11).await; // Window plus 10 rows.
     join(&mut socket, &format!("build-run:{run}"), 1).await;
     socket
 }

@@ -682,16 +682,22 @@ export function BackupPolicyForm({
                 key: 'keepLastSuccessful',
                 label: 'Retention',
                 required: true,
-                description: 'Number of successful snapshots to keep for this policy.',
+                description:
+                  'Number of successful runs to keep in this repository, including all snapshots from each run.',
                 validate: (value) => {
                   const n = Number(value);
-                  if (!Number.isFinite(n) || n < 1) return 'Retention must be at least 1';
+                  if (!Number.isInteger(n) || n < 1 || n > 1000) {
+                    return 'Retention must be a whole number between 1 and 1,000 runs';
+                  }
                   return null;
                 },
                 render: (value, set) => (
                   <FieldInput
                     type="number"
-                    value={value ?? 14}
+                    min={1}
+                    max={1000}
+                    step={1}
+                    value={value ?? ''}
                     disabled={disabled}
                     onChange={(keepLastSuccessful) => set({ keepLastSuccessful })}
                   />
@@ -742,13 +748,18 @@ export function BackupPolicyForm({
                 description: 'Maximum backup duration in seconds.',
                 validate: (value) => {
                   const n = Number(value);
-                  if (!Number.isFinite(n) || n < 1) return 'Timeout must be at least 1 second';
+                  if (!Number.isInteger(n) || n < 60 || n > 86400) {
+                    return 'Timeout must be a whole number between 60 and 86,400 seconds';
+                  }
                   return null;
                 },
                 render: (value, set) => (
                   <FieldInput
                     type="number"
-                    value={value ?? 1800}
+                    min={60}
+                    max={86400}
+                    step={1}
+                    value={value ?? ''}
                     disabled={disabled}
                     onChange={(timeoutSeconds) => set({ timeoutSeconds })}
                   />

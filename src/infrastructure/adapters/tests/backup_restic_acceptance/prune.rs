@@ -42,7 +42,7 @@ citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         let other_tag = format!("citadel-policy-{}", Uuid::now_v7());
         for i in 0..24 {
             let date = format!("2026-01-{:02} 12:00:00", i + 1);
-            restic_command(&restic, &root, &["backup", "--tag", if i < 20 { &tag } else { &other_tag }, "--time", &date, root.join("source").to_str().unwrap()]).await;
+            restic_command(&restic, &root, &["backup", "--host", &format!("helper-{i}"), "--tag", if i < 20 { &tag } else { &other_tag }, "--time", &date, root.join("source").to_str().unwrap()]).await;
         }
         let before = snapshots(&restic, &root).await;
         assert_eq!(before.len(), 24);
@@ -61,6 +61,65 @@ citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         assert!(unrelated.is_subset(&ids(&after)), "Retention must preserve unrelated policy snapshots");
         assert_eq!(after.len(), 21);
         store.finish_backup(&claim, &result).await.unwrap();
+        // A second source from the same run must survive, even when it
+        // predates the keep-last window and shares a path with the new run.
+        input.keep_last_successful = Some(2);
+        let current = store.get_policy(policy.id).await.unwrap();
+        store.update_policy(actor, policy.id, current.row_version, &input).await.unwrap();
+        let first = format!("backup-run:{}", run.id);
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("second"), b"second source").unwrap();
+        restic_command(&restic, &root, &["backup", "--host", "another-helper", "--tag", &tag,
+            "--tag", &first, "--time", "2025-01-01 01:00:00", source.to_str().unwrap()]).await;
+        // A fast clock on a different node must not keep an expired run.
+        restic_command(&restic, &root, &["backup", "--host", "fast-helper", "--tag", &tag,
+            "--tag", &first, "--time", "2099-01-01 01:00:00", source.to_str().unwrap()]).await;
+        for expected in [3, 0] {
+            std::fs::create_dir_all(&source).unwrap();
+            std::fs::write(source.join("payload"), b"next run").unwrap();
+            store.enqueue_backup(actor, policy.id, "Manual", None).await.unwrap();
+            let next = store.claim_backup(Utc::now() - chrono::Duration::hours(1)).await.unwrap().unwrap();
+            assert_eq!(next.retained_run_ids.contains(&run.id), expected == 3);
+            let result = executor.backup(&next, &BackupSourcePlan {
+                display_name: "fixture".into(), items: vec![], warnings: vec![], local_directory: Some(source.clone()),
+            }, &cancel).await;
+            assert!(result.retention_succeeded, "{:?}", result.warnings);
+            store.finish_backup(&next, &result).await.unwrap();
+            let remaining = snapshots(&restic, &root).await;
+            assert!(unrelated.is_subset(&ids(&remaining)));
+            assert_eq!(remaining.iter().filter(|s| s["tags"].as_array().unwrap().contains(&json!(first))).count(), expected);
+            assert_eq!(store.get_run(run.id).await.unwrap().snapshot_availability,
+                if expected == 3 { BackupSnapshotAvailability::Available } else { BackupSnapshotAvailability::Expired });
+        }
+        // A full protection list or invalid stored count must never delete
+        // snapshots or mark their runs expired. Exercise the real executor.
+        for (index, (keep, expected_warning)) in [
+            (2, "1,000 runs"), (0, "between 1 and 1000"), (i32::MIN, "between 1 and 1000"),
+            (1001, "between 1 and 1000"),
+        ].into_iter().enumerate() {
+            let protected = ids(&snapshots(&restic, &root).await);
+            sqlx::query("UPDATE backuppolicies SET keeplastsuccessful=$2 WHERE id=$1")
+                .bind(policy.id).bind(keep).execute(&pool).await.unwrap();
+            store.enqueue_backup(actor, policy.id, "Manual", None).await.unwrap();
+            let mut claim = store.claim_backup(Utc::now() - chrono::Duration::hours(1)).await.unwrap().unwrap();
+            if index == 0 {
+                claim.retained_run_ids = (0..1000).map(|_| Uuid::now_v7()).collect();
+            }
+            std::fs::create_dir_all(&source).unwrap();
+            std::fs::write(source.join("payload"), b"new snapshot").unwrap();
+            let warning = executor.backup(&claim, &BackupSourcePlan {
+                display_name: "fixture".into(), items: vec![], warnings: vec![], local_directory: Some(source.clone()),
+            }, &cancel).await;
+            assert!(protected.is_subset(&ids(&snapshots(&restic, &root).await)), "lost snapshots with keep={keep}");
+            assert_eq!(warning.status, BackupRunStatus::SucceededWithWarnings);
+            assert!(!warning.retention_succeeded);
+            assert!(warning.warnings.iter().any(|message| message.contains(expected_warning)));
+            store.finish_backup(&claim, &warning).await.unwrap();
+            let available: i64 = sqlx::query_scalar("SELECT count(*) FROM backupruns WHERE backuppolicyid=$1 AND snapshotavailability='Available'")
+                .bind(policy.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(available, 3 + index as i64);
+        }
         verify_agent_prune_dispatch(&pool, &repository).await;
     }).catch_unwind().await;
     pool.close().await;

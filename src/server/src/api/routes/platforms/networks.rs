@@ -47,6 +47,7 @@ pub(super) async fn list_networks(
         Ok(values) => values,
         Err(error) => return Ok(runtime_error_response(error, &headers)),
     };
+    let local_names = citadel_platforms::network_usage::local_network_names(&values);
     let mut networks: Vec<_> = api_result(
         values
             .into_iter()
@@ -79,6 +80,8 @@ pub(super) async fn list_networks(
             &principal,
             platform_id,
             &mut networks,
+            local_names,
+            None,
         )
         .await
         .map_err(platform_error),
@@ -109,7 +112,9 @@ pub(crate) async fn lookup_platform_resources(
     let names = async {
         let runtime = state.runtime.inventory(platform_id, &cancellation).await?;
         if kind == citadel_discovery::LookupResourceType::Volume {
-            runtime.list_volume_names(&cancellation).await
+            runtime
+                .list_volume_names(citadel_platforms::VolumeNameFilter::All, &cancellation)
+                .await
         } else {
             runtime
                 .list_networks(&cancellation)
@@ -166,23 +171,25 @@ pub(super) async fn get_network(
     let capabilities = network_capabilities(platform_capabilities);
     let cancellation = CancellationToken::new();
     let _cancel_on_drop = cancellation.clone().drop_guard();
-    let value = async {
-        let runtime = state
-            .runtime
-            .networks(
-                platform_id,
-                selector.docker_node_id.as_deref(),
-                &cancellation,
-            )
-            .await?;
-        citadel_platforms::network_usage::inspect_with_usage(
-            runtime.as_ref(),
-            &network_id,
+    let mut inventory = None;
+    let runtime = match state
+        .runtime
+        .networks(
+            platform_id,
+            selector.docker_node_id.as_deref(),
             &cancellation,
-            &mut None,
         )
         .await
-    }
+    {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(runtime_error_response(error, &headers)),
+    };
+    let value = citadel_platforms::network_usage::inspect_with_usage(
+        runtime.as_ref(),
+        &network_id,
+        &cancellation,
+        &mut inventory,
+    )
     .await;
     let mut network = match value {
         Ok(network) => api_result(
@@ -191,13 +198,19 @@ pub(super) async fn get_network(
         )?,
         Err(error) => return Ok(runtime_error_response(error, &headers)),
     };
-    network.docker_node_id = selector.docker_node_id;
+    network.docker_node_id = selector.docker_node_id.clone();
     api_result(
         crate::api::resources::platforms::network_views::enrich_networks(
             &state.platforms,
             &principal,
             platform_id,
             std::slice::from_mut(&mut network),
+            citadel_platforms::network_usage::local_network_names(
+                inventory.as_deref().unwrap_or_default(),
+            ),
+            inventory
+                .is_none()
+                .then_some((runtime.as_ref(), &cancellation)),
         )
         .await
         .map_err(platform_error),

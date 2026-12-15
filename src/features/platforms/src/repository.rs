@@ -14,6 +14,14 @@ pub trait PlatformReader: Send + Sync {
         container: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<crate::network_usage::NetworkContainer>, AuthorizedReadError>>;
 
+    /// Only IDs eligible for orphan cleanup. Include ownership and references
+    /// that the requesting actor may not be allowed to inspect.
+    fn removable_orphan_networks<'a>(
+        &'a self,
+        platform: Uuid,
+        scope: crate::network_usage::NetworkUsageScope<'a>,
+    ) -> BoxFuture<'a, Result<std::collections::BTreeSet<String>, AuthorizedReadError>>;
+
     /// Bounded actor-filtered relationships, aligned with the supplied network identities.
     fn network_usage<'a>(
         &'a self,
@@ -21,7 +29,8 @@ pub trait PlatformReader: Send + Sync {
         administrator: bool,
         platform: Uuid,
         networks: &'a [crate::network_usage::NetworkUsageQuery],
-    ) -> BoxFuture<'a, Result<Vec<crate::network_usage::NetworkUsage>, AuthorizedReadError>>;
+        scope: crate::network_usage::NetworkUsageScope<'a>,
+    ) -> BoxFuture<'a, Result<crate::network_usage::NetworkUsageReport, AuthorizedReadError>>;
 
     fn container_health_history(
         &self,

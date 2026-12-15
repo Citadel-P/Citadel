@@ -135,7 +135,7 @@ async fn local_swarm_service_port_conflict_can_be_corrected_without_losing_ident
         assert!(failed.has_pending_desired_changes);
         desired.ports[0].published_port = Some(occupied + 1);
         desired.environment = vec![format!("APP_VALUE={value}")];
-        store
+        let corrected = store
             .update(
                 actor,
                 true,
@@ -147,6 +147,7 @@ async fn local_swarm_service_port_conflict_can_be_corrected_without_losing_ident
             )
             .await
             .unwrap();
+        assert!(corrected.has_pending_desired_changes);
         tasks.apply(&service, id).await.unwrap();
         tokio::time::timeout(Duration::from_secs(25), async {
             while service.observe_active_operations(None, 10).await.unwrap().1 > 0 {

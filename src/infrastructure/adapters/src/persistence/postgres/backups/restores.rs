@@ -86,6 +86,29 @@ impl PostgresBackupPersistence {
             }
             let id = Uuid::now_v7();
             let mut tx = self.pool.begin().await.map_err(storage)?;
+            // Serialize the final availability check and enqueue with backup
+            // claims. An active backup can already be expiring its older runs.
+            sqlx::query(
+                "SELECT id FROM backuprepositories WHERE id=$1 AND archivedat IS NULL FOR UPDATE",
+            )
+            .bind(source.backup_repository_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?
+            .ok_or(BackupError::NotFound)?;
+            let available: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM backupruns src
+                    WHERE src.id=$1 AND src.snapshotavailability='Available'
+                      AND NOT EXISTS(SELECT 1 FROM backuprepositoryleases l
+                        JOIN backupruns active ON active.id=l.ownerrunid
+                        WHERE l.backuprepositoryid=src.backuprepositoryid AND l.operationtype='Backup'
+                          AND active.backuppolicyid=src.backuppolicyid))"
+            ).bind(source.id).fetch_one(&mut *tx).await.map_err(storage)?;
+            if !available {
+                return Err(BackupError::Conflict(
+                    "A backup is in progress or this snapshot has expired. Refresh the run list before restoring.".into(),
+                ));
+            }
             sqlx::query("INSERT INTO backuprestoreruns(id,backuprunid,backuprepositoryid,sourcebackuprunitemid,targetplatformid,targetdockernodeid,targetvolumename,overwriteexisting,targetvolumecreatedbycitadel,status,triggeredbyactorid,targethostpath) VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,'Queued',$9,$10)").bind(id).bind(request.backup_run_id).bind(source.backup_repository_id).bind(selected_item.map(|item| item.id)).bind(request.target_platform_id).bind(request.target_docker_node_id).bind(name).bind(request.overwrite_existing).bind(request.actor.value()).bind(&request.target_host_path).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("SELECT pg_notify('citadel_restore_work','')")
                 .execute(&mut *tx)

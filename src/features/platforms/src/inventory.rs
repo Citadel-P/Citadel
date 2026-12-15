@@ -62,6 +62,21 @@ pub struct RuntimeVolumeSummary {
     pub containers: Vec<Value>,
 }
 
+impl RuntimeVolumeSummary {
+    /// Only a verified zero can establish that a volume is unused.
+    pub fn confirmed_in_use(&self) -> Option<bool> {
+        if self.in_use || !self.containers.is_empty() {
+            return Some(true);
+        }
+        let usage = self.usage_data.as_ref()?;
+        let count = usage
+            .get("RefCount")
+            .or_else(|| usage.get("refCount"))?
+            .as_i64()?;
+        (count >= 0).then_some(count > 0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct RuntimeSwarmNode {
     pub id: String,

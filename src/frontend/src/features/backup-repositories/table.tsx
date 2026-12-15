@@ -16,6 +16,7 @@ import { type FC, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useRepositoryOperations, type RepositoryOperation } from './operations';
+import { storageProviderLabel } from './presets';
 import { categoryColors } from '@/components/custom/category-colors';
 
 type BackupRepositoryActions = Record<
@@ -63,7 +64,9 @@ export function RepositoryCard({
   const navigate = useNavigate();
   const { canRun, run, pending: pendingOperation } = useRepositoryOperations(repository);
   const Icon = repository.type === BackupRepositoryType.S3Compatible ? Cloud : FolderLock;
-  const label = repository.type === BackupRepositoryType.S3Compatible ? 'S3-compatible' : 'Filesystem';
+  const label = isS3Spec(repository.spec)
+    ? storageProviderLabel(repository.spec.endpoint, 'S3-compatible')
+    : 'Filesystem';
   const {
     edit: _routeEdit,
     validate: _validateAction,

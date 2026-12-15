@@ -12,7 +12,18 @@ impl DeploymentService {
             .await
     }
 
-    pub async fn apply_versioned(
+    pub async fn redeploy_versioned(
+        &self,
+        actor_id: ActorId,
+        administrator: bool,
+        id: Uuid,
+        expected_version: i64,
+    ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
+        self.apply_versioned(actor_id, administrator, id, true, Some(expected_version))
+            .await
+    }
+
+    async fn apply_versioned(
         &self,
         actor_id: ActorId,
         administrator: bool,
@@ -196,6 +207,7 @@ impl ApplyOperation {
         &mut self,
         cancellation: &CancellationToken,
     ) -> Result<(), DeploymentError> {
+        super::mutations::validate_name(&self.claim.name)?;
         match &self.claim.spec.image {
             DeploymentImageInfo::External { image_tag, .. } => {
                 self.send(DeploymentProgress::info(format!(
@@ -215,9 +227,10 @@ impl ApplyOperation {
         };
         apply_resolved_build(&mut self.claim.spec.image, &image)?;
 
-        self.send(DeploymentProgress::info(
-            "Resolving deployment variables and secrets...",
-        ));
+        self.send(DeploymentProgress {
+            status: Some("Configuring".into()),
+            ..DeploymentProgress::info("Resolving deployment variables and secrets...")
+        });
         let configured_environment = self
             .claim
             .spec
@@ -252,10 +265,13 @@ impl ApplyOperation {
             }
         };
         self.send(DeploymentProgress::info(binding_message(&resolved)));
-        self.send(DeploymentProgress::info(format!(
-            "Applying deployment to {}...",
-            self.claim.platform_address
-        )));
+        self.send(DeploymentProgress {
+            status: Some("Applying".into()),
+            ..DeploymentProgress::info(format!(
+                "Applying deployment to {}...",
+                self.claim.platform_address
+            ))
+        });
 
         if let Some(files) = &self.claim.spec.config_files {
             citadel_primitives::config_file::validate(files, self.claim.spec.volume_targets()?)
@@ -298,7 +314,12 @@ impl ApplyOperation {
             && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
         {
             self.runtime
-                .delete_container(self.claim.platform_id, container_id, cancellation)
+                .delete_container(
+                    self.claim.platform_id,
+                    container_id,
+                    Some(&command.name),
+                    cancellation,
+                )
                 .await?;
             self.send(DeploymentProgress::info(format!(
                 "Container deleted: {container_id}"
@@ -366,6 +387,10 @@ impl ApplyOperation {
             return Ok(());
         }
         self.runtime_applied = true;
+        self.send(DeploymentProgress {
+            status: Some("Saving".into()),
+            ..DeploymentProgress::info("Saving deployment result...")
+        });
         // Retry only the database transaction, with the original result, digest
         // and binding snapshots. Docker has already succeeded.
         for attempt in 0..3 {

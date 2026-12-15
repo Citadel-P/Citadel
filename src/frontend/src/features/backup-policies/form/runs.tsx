@@ -30,14 +30,30 @@ import { useTaskSheet } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useReconcileBackupPolicy } from '../cache';
-import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
+import { useRunHistoryGroup } from '@/hooks/useRunHistoryGroup';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { RealtimeConnection } from '@/lib/realtime-connection';
 import { Ban, FileText, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+
+// The history stream carries the same row as the detail GET. Only refresh
+// logs for a run that finishes while its sheet is open.
+function updateRunDetails(client: QueryClient, run: BackupRunView | BackupRestoreRunView) {
+  const operation = 'backupPolicyId' in run ? 'getBackupRun' : 'getBackupRestoreRun';
+  const queryKey = [operation, { id: run.id }];
+  const current = client.getQueryState<{ data: typeof run }>(queryKey);
+  if (!current) return;
+  if (current.fetchStatus === 'fetching') void client.cancelQueries({ queryKey, exact: true });
+  client.setQueryData(queryKey, { data: run });
+  if (run.completedAt && !current.data?.data.completedAt) {
+    const logs = { queryKey: [operation + 'Logs', { id: run.id }], exact: true };
+    void client.cancelQueries(logs);
+    void client.invalidateQueries(logs);
+  }
+}
 
 export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }) {
   const [search] = useSearchParams();
@@ -49,7 +65,11 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
   const reconcile = useQueryReconciliation();
   const policy = useReconcileBackupPolicy();
   const policyId = resource.id;
-  const cancelRun = useMutate('cancelBackupRun', {
+  const {
+    mutateAsync: cancelBackup,
+    isPending: cancelBackupPending,
+    validationErrors: cancelBackupErrors,
+  } = useMutate('cancelBackupRun', {
     onSuccess: (_, { id }) =>
       Promise.all([
         policy(policyId),
@@ -57,7 +77,11 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
         reconcile(`backup-run:${id}`, 'getBackupRun', { id }),
       ]),
   });
-  const cancelRestoreRun = useMutate('cancelBackupRestoreRun', {
+  const {
+    mutateAsync: cancelRestore,
+    isPending: cancelRestorePending,
+    validationErrors: cancelRestoreErrors,
+  } = useMutate('cancelBackupRestoreRun', {
     onSuccess: (_, { id }) =>
       Promise.all([
         reconcile(`backup-restore-runs:${policyId}`, 'listBackupRestoreRuns', { query: { policyId } }),
@@ -67,138 +91,57 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
   const { open: openSheet } = useTaskSheet('BackupPolicy');
   const readArgs = useMemo(() => ({ query: { policyId: resource.id, limit: 50 } }), [resource.id]);
   const { data, isLoading } = useRead('listBackupRuns', readArgs);
-  const restoreReadArgs = useMemo(() => ({ query: { policyId: resource.id, limit: 50 } }), [resource.id]);
-  const { data: restoreData, isLoading: isRestoreLoading } = useRead('listBackupRestoreRuns', restoreReadArgs);
-  const [runs, setRuns] = useState<BackupRunView[] | undefined>();
-  const [restoreRuns, setRestoreRuns] = useState<BackupRestoreRunView[] | undefined>();
-  const lastFetchedRef = useRef<BackupRunView[]>([]);
-  const lastFetchedRestoreRef = useRef<BackupRestoreRunView[]>([]);
+  const { data: restoreData, isLoading: isRestoreLoading } = useRead('listBackupRestoreRuns', readArgs);
+  const runs = data?.data.runs;
+  const restoreRuns = restoreData?.data.runs;
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    if (!data) return;
-
-    const newBase = data.data.runs;
-    if (newBase !== lastFetchedRef.current) {
-      lastFetchedRef.current = newBase;
-      setRuns(newBase);
-    }
-  }, [data]);
-
-  useEffect(() => {
-    if (!restoreData) return;
-
-    const newBase = restoreData.data.runs;
-    if (newBase !== lastFetchedRestoreRef.current) {
-      lastFetchedRestoreRef.current = newBase;
-      setRestoreRuns(newBase);
-    }
-  }, [restoreData]);
-
-  const visibleRestoreRuns = useMemo(() => restoreRuns ?? [], [restoreRuns]);
-
-  const handleBackupRunInfoUpdated = useCallback(
-    (run: BackupRunView, action: string) => {
-      if (run.backupPolicyId !== resource.id) return;
-
-      setRuns((prev) => {
-        const current = prev ?? [];
-        if (action === 'delete') {
-          return current.filter((item) => item.id !== run.id);
-        }
-
-        const index = current.findIndex((item) => item.id === run.id);
-        if (index === -1) {
-          return sortRuns([run, ...current]);
-        }
-
-        const updated = [...current];
-        updated[index] = run;
-        return sortRuns(updated);
-      });
+  const updateDetails = useCallback(
+    (run: BackupRunView | BackupRestoreRunView, action: string) => {
+      if (action !== 'delete') updateRunDetails(queryClient, run);
     },
-    [resource.id],
+    [queryClient],
   );
+  const matchesPolicy = useCallback((run: BackupRunView) => run.backupPolicyId === policyId, [policyId]);
 
-  const handleBackupRestoreRunInfoUpdated = useCallback((run: BackupRestoreRunView, action: string) => {
-    setRestoreRuns((prev) => {
-      const current = prev ?? [];
-      if (action === 'delete') {
-        return current.filter((item) => item.id !== run.id);
-      }
-
-      const index = current.findIndex((item) => item.id === run.id);
-      if (index === -1) {
-        return sortRestoreRuns([run, ...current]);
-      }
-
-      const updated = [...current];
-      updated[index] = run;
-      return sortRestoreRuns(updated);
-    });
-  }, []);
-
-  const setupEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.on('BackupRunInfoUpdated', handleBackupRunInfoUpdated);
-    },
-    [handleBackupRunInfoUpdated],
-  );
-
-  const removeEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.off('BackupRunInfoUpdated', handleBackupRunInfoUpdated);
-    },
-    [handleBackupRunInfoUpdated],
-  );
-
-  const setupRestoreEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.on('BackupRestoreRunInfoUpdated', handleBackupRestoreRunInfoUpdated);
-    },
-    [handleBackupRestoreRunInfoUpdated],
-  );
-
-  const removeRestoreEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.off('BackupRestoreRunInfoUpdated', handleBackupRestoreRunInfoUpdated);
-    },
-    [handleBackupRestoreRunInfoUpdated],
-  );
-
-  useRealtimeGroup({
-    groupName: `backup-runs:${resource.id}`,
-    setupEventListeners,
-    removeEventListeners,
+  useRunHistoryGroup<BackupRunView>({
+    groupName: `backup-runs:${policyId}`,
+    operation: 'listBackupRuns',
+    readArgs,
+    eventName: 'BackupRunInfoUpdated',
+    matches: matchesPolicy,
+    onUpdate: updateDetails,
   });
-
-  useRealtimeGroup({
-    groupName: `backup-restore-runs:${resource.id}`,
-    setupEventListeners: setupRestoreEventListeners,
-    removeEventListeners: removeRestoreEventListeners,
+  useRunHistoryGroup<BackupRestoreRunView>({
+    groupName: `backup-restore-runs:${policyId}`,
+    operation: 'listBackupRestoreRuns',
+    readArgs,
+    eventName: 'BackupRestoreRunInfoUpdated',
+    onUpdate: updateDetails,
   });
 
   const handleCancel = useCallback(
     async (run: BackupRunView) => {
       try {
-        await cancelRun.mutateAsync({ id: run.id } as any);
+        await cancelBackup({ id: run.id });
         toast.success('Backup run cancellation requested');
       } catch {
-        toast.error(cancelRun.validationErrors ?? 'Failed to cancel backup run');
+        toast.error(cancelBackupErrors ?? 'Failed to cancel backup run');
       }
     },
-    [cancelRun],
+    [cancelBackup, cancelBackupErrors],
   );
 
   const handleCancelRestore = useCallback(
     async (run: BackupRestoreRunView) => {
       try {
-        await cancelRestoreRun.mutateAsync({ id: run.id } as any);
+        await cancelRestore({ id: run.id });
         toast.success('Restore run cancellation requested');
       } catch {
-        toast.error(cancelRestoreRun.validationErrors ?? 'Failed to cancel restore run');
+        toast.error(cancelRestoreErrors ?? 'Failed to cancel restore run');
       }
     },
-    [cancelRestoreRun],
+    [cancelRestore, cancelRestoreErrors],
   );
 
   const handleOpenLogs = useCallback(
@@ -246,20 +189,20 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
         handleOpenLogs,
         allowRestore ? setRestoreRun : undefined,
         allowCancel ? handleCancel : undefined,
-        cancelRun.isPending,
+        cancelBackupPending,
         formatDateTime,
       ),
-    [allowRestore, allowCancel, cancelRun.isPending, formatDateTime, handleCancel, handleOpenLogs],
+    [allowRestore, allowCancel, cancelBackupPending, formatDateTime, handleCancel, handleOpenLogs],
   );
   const restoreColumns = useMemo(
     () =>
       restoreRunColumns(
         handleOpenRestoreLogs,
         allowCancel ? handleCancelRestore : undefined,
-        cancelRestoreRun.isPending,
+        cancelRestorePending,
         formatDateTime,
       ),
-    [allowCancel, cancelRestoreRun.isPending, formatDateTime, handleCancelRestore, handleOpenRestoreLogs],
+    [allowCancel, cancelRestorePending, formatDateTime, handleCancelRestore, handleOpenRestoreLogs],
   );
 
   return (
@@ -274,18 +217,23 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-sm font-medium">Restore runs</h3>
-          <span className="text-xs text-muted-foreground">{visibleRestoreRuns.length} recent</span>
+          <span className="text-xs text-muted-foreground">{restoreRuns?.length ?? 0} recent</span>
         </div>
         <DataTable
           columns={restoreColumns}
-          data={visibleRestoreRuns}
+          data={restoreRuns ?? []}
           isLoading={isRestoreLoading && !restoreRuns}
           emptyState={{ title: 'No restore runs yet' }}
         />
       </div>
 
       {allowRestore && restoreRun && (
-        <BackupRestoreDialog key={restoreRun.id} run={restoreRun} onClose={() => setRestoreRun(undefined)} />
+        <BackupRestoreDialog
+          canCancel={allowCancel}
+          key={restoreRun.id}
+          run={restoreRun}
+          onClose={() => setRestoreRun(undefined)}
+        />
       )}
     </div>
   );
@@ -457,7 +405,15 @@ const restoreRunColumns = (
   },
 ];
 
-export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onClose: () => void }) {
+export function BackupRestoreDialog({
+  run,
+  onClose,
+  canCancel = false,
+}: {
+  canCancel?: boolean;
+  run: BackupRunView;
+  onClose: () => void;
+}) {
   const source = run.sourceSnapshot;
   const directBindSource = source.$type === 'BindMount' ? source : undefined;
   const successfulItems = useMemo(
@@ -512,6 +468,7 @@ export function BackupRestoreDialog({ run, onClose }: { run: BackupRunView; onCl
     openSheet({
       kind: 'backupRestoreRun',
       payload: {
+        ...(canCancel && { canCancel }),
         id: run.id,
         name: targetName,
         targetPlatformId,
@@ -706,12 +663,4 @@ function formatBackupRunItem(item: BackupRunItemView) {
   const node = item.nodeHostname ?? item.dockerNodeId;
   const name = item.hostPath ?? item.volumeName;
   return node ? `${name} on ${node}` : name;
-}
-
-function sortRuns(runs: BackupRunView[]) {
-  return [...runs].sort((left, right) => String(right.queuedAt).localeCompare(String(left.queuedAt)));
-}
-
-function sortRestoreRuns(runs: BackupRestoreRunView[]) {
-  return [...runs].sort((left, right) => String(right.queuedAt).localeCompare(String(left.queuedAt)));
 }

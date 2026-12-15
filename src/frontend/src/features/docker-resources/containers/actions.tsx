@@ -60,7 +60,7 @@ type ContainerVariablesFactory<T extends BaseContainerResource> = (
 ) => any;
 
 const isProcessing = (r: BaseContainerResource) => r.controlState === ResourceControlState.Processing;
-const isStale = (r: BaseContainerResource) => Boolean(r.projectionStaleSince);
+const isStale = (r: BaseContainerResource) => r.projectionStaleSince != null;
 
 const canStart = (x: BaseContainerResource) =>
   !x.isSystem &&
@@ -223,9 +223,21 @@ const getStackImportKind = (resources: ContainerActionResource | ContainerAction
     : StackImportKind.ComposeProject;
 };
 
-export const containsSystemContainer = (resources: { isSystem: boolean } | { isSystem: boolean }[]) => {
+export const canDeleteContainers = (resources: BaseContainerResource | BaseContainerResource[]) => {
   const selected = Array.isArray(resources) ? resources : [resources];
-  return selected.some((resource) => resource.isSystem);
+  return (
+    selected.length > 0 &&
+    selected.every(
+      (container) =>
+        !container.isSystem &&
+        !isStale(container) &&
+        container.controlState === ResourceControlState.Idle &&
+        container.state !== ContainerStateStatus.Offline &&
+        (!container.isSwarmTask ||
+          container.state === ContainerStateStatus.Exited ||
+          container.state === ContainerStateStatus.Dead),
+    )
+  );
 };
 
 const eligibleFor = (action: ContainerActionKey) =>
@@ -355,27 +367,13 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
       type: 'command',
       icon: Trash,
       mutateKey: 'deleteContainers',
-      canExecute: (r) => {
-        const can = (x: ContainerView) =>
-          !x.isSwarmTask && x.state !== ContainerStateStatus.Offline && !isProcessing(x);
-        const containers = getContainers(r);
-        if (containsSystemContainer(containers)) return false;
-        return containers.some(can);
-      },
+      canExecute: (resources) => canDeleteContainers(getContainers(resources)),
       separatorBefore: true,
       confirm: true,
       destructive: true,
       resourceType: 'Container',
       useVariables: (resources) => {
-        const can = (x: ContainerView) =>
-          !x.isSwarmTask && x.state !== ContainerStateStatus.Offline && !isProcessing(x);
-        const containerIds = Array.from(
-          new Set(
-            getContainers(resources)
-              .filter(can)
-              .map((r) => r.id),
-          ),
-        );
+        const containerIds = Array.from(new Set(getContainers(resources).map((r) => r.id)));
         return { data: { force: true, containerIds } };
       },
     })
@@ -420,8 +418,8 @@ export const ContainerDropdownActions = {
   importStack: ContainerImportStackDropdownAction,
 } satisfies typeof baseContainerDropdownActions;
 
-export const ContainerGroupActions = {
+export const ContainerGroupActions: typeof baseContainerGroupActions = {
   ...baseContainerGroupActions,
   adopt: ContainerAdoptGroupAction,
   importStack: ContainerImportStackGroupAction,
-} satisfies typeof baseContainerGroupActions;
+};

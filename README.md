@@ -1,87 +1,82 @@
 <p align="center">
-  <img src="docs/public/logo.svg" alt="Citadel logo" width="64" height="64">
+  <img src="docs/public/logo.svg" alt="" width="72" height="72">
 </p>
 
 <h1 align="center">Citadel</h1>
 
 <p align="center">
-  <strong>A self-hosted management platform for Docker and Swarm.</strong>
+  <strong>Manage your Docker hosts and Swarm clusters from one self-hosted dashboard.</strong>
 </p>
 
-Build images from Git, deploy containers and Compose stacks, and manage Docker Standalone and Swarm across multiple hosts through one web interface.
+<p align="center">
+  <a href="https://demo.citadelplane.com/"><strong>Try the live demo</strong></a> ·
+  <a href="https://docs.citadelplane.com/getting-started/quick-start/"><strong>Install Citadel</strong></a> ·
+  <a href="https://docs.citadelplane.com/">Documentation</a>
+</p>
 
-**[Live demo](https://demo.citadelplane.com/)** · [Documentation](https://docs.citadelplane.com/) · [Report an issue](https://github.com/Citadel-P/Citadel/issues)
+<p align="center">
+  Read-only demo · Username <code>demo</code> · Password <code>citadel-demo</code>
+</p>
 
-> **Demo login** (read-only) · Username `demo` · Password `citadel-demo`
+<p align="center">
+  <a href="docs/public/screenshots/dashboard.png"><img src="docs/public/screenshots/dashboard.png" alt="Storefront production dashboard with CPU and memory trends, deployment health, workloads needing attention, and recent activity in light mode" width="400"></a>
+  <a href="docs/public/screenshots/dashboard-dark.png"><img src="docs/public/screenshots/dashboard-dark.png" alt="Storefront production dashboard with CPU and memory trends, deployment health, workloads needing attention, and recent activity in dark mode" width="400"></a>
+</p>
 
-![Example Citadel dashboard filtered to Production and Storefront, showing fleet totals, CPU and memory trends, deployment health, and recent activity](docs/public/screenshots/dashboard.png)
+**Already running Docker?** [Adopt containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/) without restarting them. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
 
-## What Citadel does
+**Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison) · [Community commitment](https://docs.citadelplane.com/overview/community-commitment/)
 
-- **Deploy applications** — build images from Git, publish to registries, deploy containers and Compose stacks, and roll back releases.
-- **Manage hosts and Swarm** — connect local Docker, remote Agents, and outbound Edge Agents; manage nodes, services, tasks, configs, and secrets.
-- **Inspect workloads** — follow logs, open terminals, and track resource usage.
-- **Build custom dashboards** — arrange widgets for resource health, metrics, alerts, and activity in [private or shared views](docs/content/docs/resources/dashboards.md).
-- **Back up and restore** — protect the control plane, Docker volumes, and supported bind mounts with scheduled backups, retention policies, and restore workflows.
-- **Automate operations** — run TypeScript actions, schedule work, respond to webhooks, and check configuration drift.
-- **Control access** — manage users, teams, roles, and resource permissions, with MFA, OIDC sign-in, and activity history.
+## Deploy from Git or the web editor
 
-Capabilities vary by edition; see the [Community and Team comparison](docs/content/docs/overview/licensing.md#edition-comparison).
+Bring your Compose files and [link variables and secrets](https://docs.citadelplane.com/guides/variables-and-secrets/) to keep credentials out of Git.
 
-<details>
-<summary>Explore Storefront in Citadel · 6 more screenshots</summary>
+<p align="center">
+  <a href="docs/public/screenshots/stack-files.png"><img src="docs/public/screenshots/stack-files.png" alt="Storefront API environment file with the database host, password, and Redis URL linked to Citadel variables and secrets in light mode" width="400"></a>
+  <a href="docs/public/screenshots/stack-files-dark.png"><img src="docs/public/screenshots/stack-files-dark.png" alt="Storefront API environment file with the database host, password, and Redis URL linked to Citadel variables and secrets in dark mode" width="400"></a>
+</p>
 
-**Stack files** · [Link environment variables and secrets](docs/content/docs/resources/stacks/web-editor.md#attach-project-files) without putting credentials in Compose.
+Preview the files behind each release and [roll back to a previous configuration](https://docs.citadelplane.com/resources/stacks/git/#rollback).
 
-![Storefront API environment file with variable and secret references highlighted beside the linked bindings](docs/public/screenshots/stack-files-dark.png)
+<p align="center">
+  <a href="docs/public/screenshots/stack-releases.png"><img src="docs/public/screenshots/stack-releases.png" alt="Storefront releases v3 and v2 with their Git commits, configuration previews, and rollback controls in light mode" width="400"></a>
+  <a href="docs/public/screenshots/stack-releases-dark.png"><img src="docs/public/screenshots/stack-releases-dark.png" alt="Storefront releases v3 and v2 with their Git commits, configuration previews, and rollback controls in dark mode" width="400"></a>
+</p>
 
-**Network map** · [Trace connections](docs/content/docs/resources/docker/networks.md#explore-connections) from the reverse proxy to the web app, API, cache and database.
+## Troubleshoot running applications
 
-![Five Storefront containers on three networks, with the API, Redis and PostgreSQL attached to the internal backend network](docs/public/screenshots/network-map.png)
+Compare container health and resource usage, then [follow logs or open a terminal](https://docs.citadelplane.com/resources/docker/containers/).
 
-**Platform security** · [Review a runtime finding](docs/content/docs/resources/platforms/security.mdx#check-deployed-workloads) alongside the protection settings and host updates.
+<p align="center">
+  <a href="docs/public/screenshots/platform-containers.png"><img src="docs/public/screenshots/platform-containers.png" alt="Storefront containers with health indicators, resource usage, published ports, and backup coverage in light mode" width="400"></a>
+  <a href="docs/public/screenshots/platform-containers-dark.png"><img src="docs/public/screenshots/platform-containers-dark.png" alt="Storefront containers with health indicators, resource usage, published ports, and backup coverage in dark mode" width="400"></a>
+</p>
 
-![Storefront API security finding, container privilege rules and update status for three Swarm nodes](docs/public/screenshots/platform-security-dark.png)
+[Open the network map](https://docs.citadelplane.com/resources/docker/networks/#explore-connections) to see which containers share your database network.
 
-**Stack releases** · [Review Git releases](docs/content/docs/resources/stacks/git.md#rollback), preview a release and roll back to an earlier version.
+<p align="center">
+  <a href="docs/public/screenshots/network-map.png"><img src="docs/public/screenshots/network-map.png" alt="Storefront network map showing five containers across three networks, with the API, Redis, and PostgreSQL on the backend network in light mode" width="400"></a>
+  <a href="docs/public/screenshots/network-map-dark.png"><img src="docs/public/screenshots/network-map-dark.png" alt="Storefront network map showing five containers across three networks, with the API, Redis, and PostgreSQL on the backend network in dark mode" width="400"></a>
+</p>
 
-![Storefront releases v3 and v2 with commit IDs, configuration previews and rollback controls](docs/public/screenshots/stack-releases.png)
+## Protect your workloads
 
-**Containers** · [Check running containers](docs/content/docs/resources/docker/containers.md) for health, resource usage and published ports.
+Check running services against security policies before enforcing new rules on a [Docker host or Swarm cluster](https://docs.citadelplane.com/resources/platforms/#choose-a-platform-type).
 
-![Storefront containers with health indicators, CPU and memory usage, ports and backup coverage](docs/public/screenshots/platform-containers-dark.png)
+<p align="center">
+  <a href="docs/public/screenshots/platform-security.png"><img src="docs/public/screenshots/platform-security.png" alt="Storefront API privilege finding alongside the platform protection settings and update status for three Swarm nodes in light mode" width="400"></a>
+  <a href="docs/public/screenshots/platform-security-dark.png"><img src="docs/public/screenshots/platform-security-dark.png" alt="Storefront API privilege finding alongside the platform protection settings and update status for three Swarm nodes in dark mode" width="400"></a>
+</p>
 
-**Backup policies** · [Protect a Stack volume](docs/content/docs/resources/backups.md#backup-policies) and choose where to store snapshots and how many to retain.
+[Back up Docker volumes](https://docs.citadelplane.com/resources/backups/#backup-policies) to local or S3-compatible storage. [Try Backblaze B2 and test a restore](https://docs.citadelplane.com/guides/backblaze-b2/) while your app keeps using the original volume.
 
-![Storefront data volume selected for backup to the Operations backups repository with retention set to fourteen snapshots](docs/public/screenshots/backup-policy-source-destination.png)
+<p align="center">
+  <a href="docs/public/screenshots/backup-policy-source-destination.png"><img src="docs/public/screenshots/backup-policy-source-destination.png" alt="Backup policy for the Storefront data volume with the Operations backups repository selected and retention set to 14 snapshots in light mode" width="400"></a>
+  <a href="docs/public/screenshots/backup-policy-source-destination-dark.png"><img src="docs/public/screenshots/backup-policy-source-destination-dark.png" alt="Backup policy for the Storefront data volume with the Operations backups repository selected and retention set to 14 snapshots in dark mode" width="400"></a>
+</p>
 
-</details>
+---
 
-## Try Citadel
-
-Follow the [demo walkthrough](docs/content/docs/guides/demo.mdx) to explore example applications, Git stacks, and a completed backup and restore.
-
-## Install Citadel
-
-Follow the [Quick start](docs/content/docs/getting-started/quick-start.mdx)
-to use the [installer](deploy/install/install.sh) or set up Docker Compose manually.
-For HTTPS or custom settings, see [Advanced installation](docs/content/docs/getting-started/install.mdx).
-
-## Documentation and contributing
-
-Start with the [quick start](docs/content/docs/getting-started/quick-start.mdx)
-for first-run setup and connecting a host. Use the [public API reference](https://docs.citadelplane.com/reference/api/)
-to integrate Citadel with scripts and developer tools. Choose
-[documentation and API schemas matching your installed version](https://docs.citadelplane.com/reference/releases/#documentation-and-api).
-
-For development and contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License and editions
+[Quick start](https://docs.citadelplane.com/getting-started/quick-start/) · [Demo walkthrough](https://docs.citadelplane.com/guides/demo/) · [API reference](https://docs.citadelplane.com/reference/api/) · [Report an issue](https://github.com/Citadel-P/Citadel/issues) · [Contribute](CONTRIBUTING.md)
 
 Citadel is source-available under the [Elastic License 2.0](LICENSE).
-
-Community is free for personal and internal business production use under these
-terms. Team adds paid operational capabilities.
-
-See [editions and licensing](docs/content/docs/overview/licensing.md)
-and our [Community commitment](docs/content/docs/overview/community-commitment.md).

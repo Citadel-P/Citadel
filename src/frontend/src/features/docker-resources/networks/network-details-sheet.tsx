@@ -1,6 +1,8 @@
 import { lazy, Suspense } from 'react';
+import { Network } from 'lucide-react';
 import type { NetworkView } from '@/api/generated/api.types';
 import { ConnectionsSheet } from './connections-sheet';
+import { networkUsageLabel } from './network-presentation';
 import { NetworkUsageIcon } from './network-usage-icon';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { canShowCachedResource } from '@/lib/request-error';
@@ -29,7 +31,8 @@ export function NetworkDetailsSheet({
   context?: 'list' | 'details';
 }) {
   const inspection = useNetworkInspection(summary, platformId);
-  const inspected = inspection.data?.data ?? summary;
+  const inspected =
+    inspection.isFetching && !inspection.isFetchedAfterMount ? summary : (inspection.data?.data ?? summary);
   const network = {
     ...inspected,
     isStale: inspected.isStale || summary.isStale,
@@ -40,7 +43,18 @@ export function NetworkDetailsSheet({
     <ConnectionsSheet
       title={summary.name}
       description={[summary.driver, summary.scope, summary.nodeHostname].filter(Boolean).join(' · ')}
-      icon={<NetworkUsageIcon inUse={summary.inUse} isStale={summary.isStale} className="size-5" />}
+      icon={
+        denied ? (
+          <Network aria-hidden="true" className="size-5 text-muted-foreground" />
+        ) : (
+          <NetworkUsageIcon
+            inUse={network.inUse}
+            isStale={network.isStale}
+            usageLabel={networkUsageLabel(network)}
+            className="size-5"
+          />
+        )
+      }
       onClose={onClose}
       onCloseAutoFocus={onCloseAutoFocus}>
       {(maximized) =>

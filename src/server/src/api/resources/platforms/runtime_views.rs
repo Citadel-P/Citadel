@@ -8,6 +8,7 @@ pub(crate) fn map_network(
     let is_system = runtime_mapping::system_network(&network.name, network.ingress);
     Ok(NetworkView {
         usage: None,
+        can_remove_orphan: None,
         name: network.name,
         id: network.id,
         created: network.created,
@@ -93,9 +94,20 @@ pub(crate) fn map_volume(
         mountpoint: volume.mountpoint,
         created_at: volume.created_at,
         cluster_volume: volume.cluster_volume.map(runtime_mapping::cluster_volume),
-        usage_data: volume
-            .usage_data
-            .and_then(|usage| serde_json::from_value(usage).ok()),
+        // Docker can omit either field independently. Match the Agent's
+        // unknown sentinel without dropping the other measurement.
+        usage_data: volume.usage_data.map(|usage| VolumeUsageDataView {
+            size: usage
+                .get("Size")
+                .or_else(|| usage.get("size"))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(-1),
+            ref_count: usage
+                .get("RefCount")
+                .or_else(|| usage.get("refCount"))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(-1),
+        }),
         containers: volume
             .containers
             .into_iter()

@@ -1,9 +1,11 @@
 import {
   ManagedSwarmServiceView,
+  PlatformStatus,
   ResourceControlState,
   SwarmServiceHealth,
   SwarmServiceOperationState,
   SwarmServiceOperationKind,
+  SwarmServiceSynchronizationState,
   SchedulingMode,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
@@ -64,6 +66,156 @@ describe('SwarmServiceFormComponents', () => {
     );
     expect(button()).toBeDisabled();
     expect(button()).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('opens Scale with the latest saved replicas and discards cancelled edits', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const service = managedService();
+    const { user, rerender } = renderCitadel(<Actions resource={service} />);
+    const open = screen.getByRole('button', { name: 'Scale' });
+    await user.click(open);
+    const input = await screen.findByRole('spinbutton');
+    await user.type(input, '0');
+    expect(input).toHaveValue(10);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(open);
+    expect(await screen.findByRole('spinbutton')).toHaveValue(1);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    rerender(<Actions resource={{ ...service, spec: { ...service.spec, replicas: 0 } }} />);
+    await user.click(open);
+    expect(await screen.findByRole('spinbutton')).toHaveValue(0);
+    rerender(<Actions resource={{ ...service, id: 'another-service' }} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('only accepts an explicit nonnegative integer for Scale, including zero', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const { user } = renderCitadel(<Actions resource={managedService()} />);
+    await user.click(screen.getByRole('button', { name: 'Scale' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const input = dialog.getByRole('spinbutton');
+    const confirm = dialog.getByRole('button', { name: 'Scale' });
+    for (const value of ['-1', '1.5', '2147483648']) {
+      await user.clear(input);
+      expect(confirm).toBeDisabled();
+      await user.type(input, value);
+      expect(confirm).toBeDisabled();
+    }
+    await user.clear(input);
+    await user.type(input, '0');
+    expect(confirm).toBeEnabled();
+  });
+
+  it('requires Write and Apply for Scale and disables confirmation when the Service becomes busy', async () => {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const service = managedService();
+    const readApply = { ...service, capabilities: { ...service.capabilities!, canWrite: false, canExecute: false } };
+    const { user, rerender } = renderCitadel(<Actions resource={readApply} />);
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeDisabled();
+    rerender(<Actions resource={{ ...service, capabilities: { ...service.capabilities!, canApply: false } }} />);
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeDisabled();
+    rerender(<Actions resource={service} />);
+    await user.click(screen.getByRole('button', { name: 'Scale' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Scale' });
+    expect(confirm).toBeEnabled();
+    rerender(<Actions resource={readApply} />);
+    expect(confirm).toBeDisabled();
+    rerender(<Actions resource={{ ...service, controlState: ResourceControlState.Processing }} />);
+    expect(confirm).toBeDisabled();
+  });
+
+  function serviceHeader(resource: ManagedSwarmServiceView) {
+    const Actions = SwarmServiceFormComponents.EditForm!.Header.ActionButtons;
+    const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
+    return (
+      <>
+        <Actions resource={resource} />
+        <SubHeader resource={resource} />
+      </>
+    );
+  }
+
+  it('pulses for the first Apply and a corrected draft after Docker rejects creation', async () => {
+    const draft = managedService({
+      health: SwarmServiceHealth.Created,
+      dockerServiceId: null,
+      hasPendingDesiredChanges: true,
+      synchronizationState: SwarmServiceSynchronizationState.NeverApplied,
+    });
+    const { user, rerender } = renderCitadel(serviceHeader(draft));
+    const button = () => screen.getByRole('button', { name: 'Apply' });
+    const pulse = 'motion-safe:animate-pending-action';
+    expect(button()).toHaveClass(pulse);
+
+    const corrected = managedService({
+      ...draft,
+      health: SwarmServiceHealth.Failed,
+      synchronizationState: SwarmServiceSynchronizationState.DesiredChangesPending,
+      spec: { ...draft.spec, environment: ['PORT=8086'] },
+      currentOperation: {
+        kind: SwarmServiceOperationKind.Apply,
+        state: SwarmServiceOperationState.Rejected,
+        resultMessage: 'The published port is in use.',
+      } as ManagedSwarmServiceView['currentOperation'],
+    });
+    rerender(serviceHeader(corrected));
+    expect(screen.getByText('The published port is in use.')).toBeVisible();
+    expect(button()).toHaveClass(pulse);
+    await user.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Apply the saved configuration');
+    await user.unhover(button());
+    rerender(serviceHeader({ ...corrected, controlState: ResourceControlState.Processing }));
+    expect(button()).toBeDisabled();
+    expect(button()).not.toHaveClass(pulse);
+
+    rerender(serviceHeader(managedService({ hasPendingDesiredChanges: false })));
+    expect(button()).not.toHaveClass(pulse);
+    expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [SwarmServiceOperationState.OutcomeUnknown, 'Service operation outcome unknown'],
+    [SwarmServiceOperationState.OwnershipConflict, 'Service ownership conflict'],
+  ])('does not suggest creating a Service while its state is %s', (state, title) => {
+    const resource = managedService({
+      dockerServiceId: null,
+      health: SwarmServiceHealth.Unknown,
+      hasPendingDesiredChanges: true,
+      currentOperation: { state } as ManagedSwarmServiceView['currentOperation'],
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.queryByText(/Select Apply to create/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
+  });
+
+  it('keeps a runtime ownership conflict visible even without a failed operation', () => {
+    const resource = managedService({
+      synchronizationState: SwarmServiceSynchronizationState.OwnershipConflict,
+      updateMessage: 'Update completed',
+      hasPendingDesiredChanges: true,
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText('Service ownership conflict')).toBeVisible();
+    expect(screen.queryByText(/service is currently healthy/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Update completed')).not.toBeInTheDocument();
+    expect(screen.getByText(/review Activities before retrying/)).toBeVisible();
+    expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
+  });
+
+  it('points to Activities when Docker rejected creation without a diagnostic', () => {
+    const resource = managedService({
+      dockerServiceId: null,
+      health: SwarmServiceHealth.Failed,
+      currentOperation: { state: SwarmServiceOperationState.Rejected } as ManagedSwarmServiceView['currentOperation'],
+    });
+    renderCitadel(serviceHeader(resource));
+    expect(screen.getByText(/Review the last operation in Activities/)).toBeVisible();
+    expect(screen.queryByText(/Check the Runtime tasks/)).not.toBeInTheDocument();
   });
 
   it('shows the persisted Docker rollout failure above the Service tabs', () => {
@@ -545,7 +697,11 @@ const managedService = (overrides: Partial<ManagedSwarmServiceView> = {}) =>
 
 it('directs a service with changed bindings to Apply without a duplicate pending banner', () => {
   const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
-  renderCitadel(<SubHeader resource={managedService({ bindingStatus: 'Changed', hasPendingDesiredChanges: true })} />);
+  const resource = managedService({ bindingStatus: 'Changed', hasPendingDesiredChanges: true });
+  const { rerender } = renderCitadel(<SubHeader resource={{ ...resource, platformStatus: PlatformStatus.Offline }} />);
+  expect(screen.getByText(/Wait for the platform to reconnect/)).toBeVisible();
+  expect(screen.queryByText(/Apply to use the new values/)).not.toBeInTheDocument();
+  rerender(<SubHeader resource={{ ...resource, platformStatus: PlatformStatus.Online }} />);
   expect(screen.getByText(/Apply to use the new values/)).toBeVisible();
   expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
 });

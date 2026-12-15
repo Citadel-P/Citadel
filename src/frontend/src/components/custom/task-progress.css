@@ -1,0 +1,66 @@
+.task-progress-track {
+  background-color: color-mix(in oklab, currentColor 9%, var(--muted));
+  box-shadow: inset 0 1px 2px color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+
+.task-progress-fill {
+  transform: translateX(var(--task-offset));
+  background-image: linear-gradient(90deg, transparent 55%, color-mix(in oklab, currentColor 74%, white));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 28%, transparent);
+}
+
+/* A patterned track has no leading edge that could be mistaken for a percentage. */
+.task-progress-activity {
+  background: repeating-linear-gradient(
+    -55deg,
+    color-mix(in oklab, currentColor 25%, transparent) 0 5px,
+    transparent 5px 10px
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .task-progress-fill {
+    transition: transform 450ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+
+  /* Move one tile at a time inside the fill without shifting the measured edge. */
+  .task-progress-track:not([aria-valuenow='0'], [aria-valuenow='100']) .task-progress-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 -20px;
+    background: linear-gradient(-45deg, transparent 30%, white 30% 50%, transparent 50% 80%, white 80%) 0 0 / 20px 20px;
+    opacity: 0.2;
+    animation: task-progress-flow 750ms linear infinite;
+  }
+
+  /* The first measured frame can already be at 100% on small transfers. */
+  @starting-style {
+    .task-progress-fill {
+      transform: translateX(-100%);
+    }
+  }
+
+  .task-progress-activity::after {
+    content: '';
+    display: block;
+    width: 55%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, currentColor 65%, transparent);
+    animation: task-progress-sweep 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes task-progress-flow {
+  to {
+    transform: translateX(20px);
+  }
+}
+
+@keyframes task-progress-sweep {
+  from {
+    transform: translateX(-36%);
+  }
+  to {
+    transform: translateX(118%);
+  }
+}

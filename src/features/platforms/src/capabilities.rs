@@ -109,12 +109,26 @@ pub trait NetworkObservationPort: Send + Sync {
     ) -> BoxFuture<'a, Result<RuntimeNetworkSummary, RuntimeCapabilityError>>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeNameFilter {
+    All,
+    Unused,
+}
+
 pub trait VolumeInventoryPort: Send + Sync {
     fn list_volume_names<'a>(
         &'a self,
+        filter: VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
+            if filter == VolumeNameFilter::Unused {
+                return Err(RuntimeCapabilityError::new(
+                    RuntimeErrorKind::Unavailable,
+                    "Cannot verify unused volumes on this runtime.",
+                    false,
+                ));
+            }
             Ok(self
                 .list_volumes(cancellation)
                 .await?

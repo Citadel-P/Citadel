@@ -38,7 +38,7 @@ impl BackupService {
         let token = shutdown.child_token();
         self.progress(
             claim.run.id,
-            "Running",
+            "Preparing",
             "Checking Backup permissions and resolving source storage...",
         );
         self.active_backups
@@ -97,7 +97,7 @@ impl BackupService {
                             self.progress(
                                 claim.run.id,
                                 "Running",
-                                "Source storage reserved. Running Backup and retention...",
+                                "Source storage reserved. Creating snapshots...",
                             );
                             if token.is_cancelled() {
                                 return failed_before_execution(
@@ -111,6 +111,13 @@ impl BackupService {
                                     &plan,
                                     &token,
                                     self.log_progress(claim.run.id),
+                                    &|| {
+                                        self.progress(
+                                            claim.run.id,
+                                            "ApplyingRetention",
+                                            "Applying snapshot retention...",
+                                        )
+                                    },
                                 )
                                 .await
                         }
@@ -159,6 +166,11 @@ impl BackupService {
             )
             && self.store.defer_backup(&claim).await?
         {
+            self.progress(
+                claim.run.id,
+                "Queued",
+                "Waiting for the backup source or host to become available...",
+            );
             self.changed(BackupChange::Run {
                 policy: claim.policy.id,
                 run: claim.run.id,
@@ -195,10 +207,11 @@ impl BackupService {
             self.changed(BackupChange::Run {
                 policy: claim.policy.id,
                 run: claim.run.id,
-                retention: matches!(
-                    status,
-                    BackupRunStatus::Succeeded | BackupRunStatus::SucceededWithWarnings
-                ),
+                retention: result.retention_succeeded
+                    && matches!(
+                        status,
+                        BackupRunStatus::Succeeded | BackupRunStatus::SucceededWithWarnings
+                    ),
             });
         }
         Ok(true)

@@ -52,7 +52,11 @@ as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
-When you save changes to a deployed Service, the save notification reminds you to select **Apply**. The header button pulses while the saved configuration differs from the last applied configuration. An available image update also highlights **Apply**.
+**Apply** pulses before the first deployment and while saved changes are pending. When you save a configuration change that needs to be applied, the save notification reminds you to select **Apply**. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding).
+
+If Docker rejects the first attempt, save your correction and select **Apply** again. If Citadel reports an unknown outcome or an ownership conflict, the button stops pulsing. Check the Service in Docker Swarm and review **Activities** before retrying.
+
+Renaming a Service changes its display name in Citadel. The Docker name stays the same, so a rename alone does not require **Apply**. An available image update also highlights **Apply**.
 
 Under **Environment**, enter one assignment per line. Use a literal like
 `LOG_LEVEL=info` for non-sensitive values. **Variable references** lists the

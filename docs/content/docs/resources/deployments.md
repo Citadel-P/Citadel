@@ -34,7 +34,7 @@ Use the **Health** filter to find failures or missing coverage. Hiding **Health*
 
 You need an online Docker Standalone Platform and an image name.
 
-1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform.
+1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform. Start the name with a letter or digit.
 2. Choose **External** and a Registry, then enter the image and tag.
 3. Select at least one existing **Network**, then add the application's required ports and persistent storage.
 4. Select **Save**, then **Deploy**. Wait for the operation to finish.
@@ -42,6 +42,11 @@ You need an online Docker Standalone Platform and an image name.
 
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).
 The sections below explain the other settings. Saving alone does not update the running container.
+
+After a rename, select **Redeploy** to replace the container. Citadel first checks
+the name on the target Docker daemon. If another container already owns it, even
+a stopped one, Citadel leaves the linked container in place. Choose a free name
+and redeploy.
 
 ## Security
 
@@ -83,15 +88,15 @@ Use this when the deployment should run images produced by a build:
 
 - Image Source: `Build`
 - Build: the build project that produces the image
-- Redeploy On Build: automatically redeploy this deployment after the selected build succeeds
+- Redeploy On Build: automatically redeploy this deployment after the selected build publishes an image
 
 `Redeploy On Build` requires Team's `Automated Operations` capability. Without
-it, a successful build advances the desired artifact, but an operator must
+it, a published image advances the desired artifact, but an operator must
 deploy it manually.
 
-You can save a deployment before the selected build has a successful run. The form shows latest, desired, and applied artifacts. A successful build advances desired state; a successful deploy advances applied state. Deploy or redeploy succeeds only after the build has produced an image reference.
+You can save the deployment before the first build. The form shows the latest, desired, and applied images. Enable **Push to registry** on the Build Project and publish an image before deploying.
 
-Citadel deploys the stored desired artifact and pins it to its digest when available. It falls back to the latest successful build only when the deployment has not resolved an artifact yet.
+Citadel deploys the stored desired artifact and pins it to its digest when available. If the deployment has no saved artifact, Citadel uses the most recent image the project published.
 
 For build setup and webhook-triggered builds, see [Builds](/resources/builds).
 
@@ -124,7 +129,7 @@ and the second is the container port.
 If a host port is already in use, open **Config → Networks → Ports** and change
 the first number to a free port, for example from `8085:80` to `8086:80`.
 Save and select **Redeploy**. The container still listens on port `80`.
-Docker can leave the failed container in `Created` with its name reserved.
+Docker can leave the failed container in `Created` with its name reserved. If the first start failed, **Redeploy** keeps pulsing after you save the corrected port mapping.
 Redeploy replaces the container linked to this Deployment using the saved port mapping.
 
 A container port alone, such as `80/tcp`, does not publish a host port.
@@ -162,8 +167,8 @@ Choose **Load .env** to [load assignments into the editor](/guides/variables-and
 
 In this example, `API_URL` uses the global variable `API_HOST`. You can save now and add the missing `LOG_LEVEL` binding before deploying.
 
-![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import.png)
-![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](/screenshots/deployment-env-import-dark.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](../../../public/screenshots/deployment-env-import.png)
+![Environment editor with three literal assignments, a global API_HOST variable and a missing LOG_LEVEL binding](../../../public/screenshots/deployment-env-import-dark.png)
 
 Use the same name on both sides or map a binding to a different container variable.
 
@@ -185,8 +190,8 @@ When adopting a container, finish adoption before adding files or loading a new 
 
 To use an existing `API_HOST` variable in `settings.toml`, enter `host = "${API_HOST}"`. Expand **Variable references** below the editor and select **Link variable**. The green highlight confirms the [variable link](/guides/variables-and-secrets#environment-and-configuration-files).
 
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file.png)
-![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](/screenshots/deployment-config-file-dark.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](../../../public/screenshots/deployment-config-file.png)
+![settings.toml mounted at /etc/app/settings.toml with API_HOST linked to a global variable on line 2](../../../public/screenshots/deployment-config-file-dark.png)
 
 Config files cannot link secrets. A full redeploy uses current variable values and mounts a new volume if the rendered text changes.
 
@@ -287,9 +292,11 @@ Do not use labels reserved by Citadel.
 
 Use **Deploy** for the first apply of a created deployment.
 
+Docker uses the Deployment name for the container. If Docker reports that another container already uses the name, choose an unused name and select **Redeploy**. Renaming saves the new name without changing any running container. The previous failure stays visible until another operation replaces it.
+
 Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
 
-When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. An available image update also highlights **Redeploy**.
+When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding). An available image update also highlights **Redeploy**.
 
 Runtime actions:
 
@@ -387,8 +394,11 @@ protection is active.
 
 ## Diagnose a Failed Deployment
 
-During **Deploy** or **Redeploy**, read the progress sheet for the operation's
-output and error. If you have closed it, open the Deployment's **Activities** tab
+During **Deploy** or **Redeploy**, the sheet follows **Image → Configure → Deploy → Save**.
+Citadel prepares the image, resolves configuration, applies the container changes
+and saves the result. Policy warnings remain visible throughout the operation.
+When the operation finishes, the result appears above the stages. Expand
+**Technical logs** for the full output. If you have closed the sheet, open the Deployment's **Activities** tab
 or the main **Activities** page and select the failed **Deployment Applied** event.
 The event details show the recorded configuration and failure message.
 
@@ -398,7 +408,7 @@ these do not appear as log entries. Closing the sheet or losing the browser
 connection does not cancel an accepted deployment. If the connection fails,
 check the Deployment's status and **Activities** before retrying.
 
-![Deployment Applied activity details showing the configured image and a manifest unknown failure for a missing image tag](/screenshots/deployment-failure-details.png)
+![Deployment Applied activity details showing the configured image and a manifest unknown failure for a missing image tag](../../../public/screenshots/deployment-failure-details.png)
 
 This demo failure refers to `nginx:demo-missing`. Compare the image reference in
 **Applied configuration** with the failure message, correct the image tag under

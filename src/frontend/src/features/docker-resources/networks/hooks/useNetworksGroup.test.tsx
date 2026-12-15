@@ -30,6 +30,62 @@ const response = (id: string) => ({
   },
 });
 
+const prefix = { id: 'db' + 'a'.repeat(62), name: 'counter_default', scope: 'local' } as NetworkView;
+const named = { id: 'b'.repeat(64), name: 'db', scope: 'local' } as NetworkView;
+
+it.each([
+  { existing: prefix, incoming: named },
+  { existing: named, incoming: prefix },
+])('rechecks short-ID usage when $incoming.name arrives and db is removed', ({ existing, incoming }) => {
+  vi.useFakeTimers();
+  try {
+    state.refetch.mockClear();
+    state.data = response(existing.id);
+    state.data.data.networks = [existing];
+    const { result, rerender, unmount } = renderHook(() => useNetworksGroup('p'));
+    act(() => {
+      state.listeners?.onNetworkEvent?.({ network: incoming, eventType: 'create', actorId: incoming.id });
+      state.listeners?.onNetworkEvent?.({ network: incoming, eventType: 'create', actorId: incoming.id });
+    });
+    act(() => vi.advanceTimersByTime(300));
+    expect(state.refetch).toHaveBeenCalledTimes(1);
+    state.data = response(prefix.id);
+    state.data.data.networks = [{ ...prefix, canRemoveOrphan: true }, named];
+    rerender();
+    expect(result.current.networks?.networks[0].canRemoveOrphan).toBe(true);
+
+    // Docker sends only the ID on removal. Use the previous row's name.
+    act(() => state.listeners?.onNetworkEvent?.({ network: null!, eventType: 'destroy', actorId: named.id }));
+    act(() => vi.advanceTimersByTime(300));
+    expect(state.refetch).toHaveBeenCalledTimes(2);
+    expect(result.current.networks?.networks.map((row) => row.id)).toEqual([prefix.id]);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps ordinary patches local and ignores name matches on other nodes and Swarm', () => {
+  vi.useFakeTimers();
+  try {
+    state.refetch.mockClear();
+    state.data = response(prefix.id);
+    state.data.data.networks = [prefix, { ...named, dockerNodeId: 'worker' }];
+    const { result, unmount } = renderHook(() => useNetworksGroup('p'));
+    act(() => {
+      for (const network of [prefix, { ...named, scope: 'swarm' }, { ...named, name: 'shared' }]) {
+        state.listeners?.onNetworkEvent?.({ network, eventType: 'create', actorId: network.id });
+      }
+    });
+    act(() => vi.advanceTimersByTime(300));
+    expect(state.refetch).not.toHaveBeenCalled();
+    expect(result.current.networks?.networks.map((row) => row.name)).toEqual(['shared', 'counter_default', 'db']);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('coalesces usage changes for an open workload map and cancels refreshes on close', () => {
   vi.useFakeTimers();
   state.refetch.mockClear();

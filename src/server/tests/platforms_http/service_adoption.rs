@@ -456,6 +456,9 @@ async fn policy_denied_operations_release_an_adopted_swarm_service() {
     )
     .await;
     let path = format!("/api/v1/swarmServices/{}", adopted["id"].as_str().unwrap());
+    // Scale and force-update require the live ownership labels written by Apply.
+    runtime.lock().await.services.get_mut("service-1").unwrap()["Spec"]["Labels"] =
+        json!({"com.citadel.managed": "true", "com.citadel.service-id": adopted["id"]});
     sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{protections}',workloadpolicy->'protections' || '\"NonRoot\"'::jsonb) WHERE id=$1")
         .bind(f.platform_id).execute(&f.pool).await.unwrap();
     for (action, body) in [

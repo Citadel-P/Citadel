@@ -782,11 +782,22 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         &'a self,
         platform_id: Uuid,
         docker_container_id: &'a str,
+        replacement_name: Option<&'a str>,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async move {
             let target = self.platform(platform_id).await?;
-            if target.connector == citadel_platforms::ConnectorKind::Local  {
+            if target.connector == citadel_platforms::ConnectorKind::Local {
+                if let Some(name) = replacement_name {
+                    let filters = serde_json::json!({"name": [name_filter(name)]}).to_string();
+                    let containers = tokio::select! {
+                        biased;
+                        () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
+                        result = self.docker.list_containers_filtered(true, Some(&filters)) => result,
+                    }
+                    .map_err(runtime)?;
+                    verify_name_owner(docker_container_id, containers.iter().map(|c| c.id.as_str()))?;
+                }
                 let result = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
@@ -802,8 +813,15 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 };
             }
             if matches!(target.connector, citadel_platforms::ConnectorKind::Agent | citadel_platforms::ConnectorKind::EdgeAgent) {
-                return match self
-                    .agent_for(&target, cancellation).await?
+                let agent = self.agent_for(&target, cancellation).await?;
+                if let Some(name) = replacement_name {
+                    let containers = agent
+                        .list_containers_filtered("name", &name_filter(name), None, cancellation)
+                        .await
+                        .map_err(agent_runtime)?;
+                    verify_name_owner(docker_container_id, containers.iter().map(|c| c.id.as_str()))?;
+                }
+                return match agent
                     .delete_container(docker_container_id, cancellation)
                     .await
                 {
@@ -822,6 +840,25 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
 }
 
 use crate::persistence::postgres::platforms::connection::PlatformConnection as PlatformTarget;
+
+// Docker matches names as regexes, with or without a leading slash.
+// Dots are the only regex metacharacter allowed by Deployment name validation.
+fn name_filter(name: &str) -> String {
+    format!("^/?{}$", name.replace('.', r"\."))
+}
+
+fn verify_name_owner<'a>(
+    existing_id: &str,
+    mut owners: impl Iterator<Item = &'a str>,
+) -> Result<(), DeploymentError> {
+    if owners.any(|id| id != existing_id) {
+        return Err(DeploymentError::Conflict(
+            "Another container already uses this name. Choose a different name and redeploy."
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 struct RegistryPull {
     image: String,

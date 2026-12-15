@@ -67,11 +67,12 @@ export function AlertRow({
         </>
       }
       context={
-        safe &&
-        resource && (
+        safe && resource ? (
           <Link className="table-link truncate" to={resource}>
             {row.resourceName || 'Resource'}
           </Link>
+        ) : (
+          row.resourceName
         )
       }
       actions={

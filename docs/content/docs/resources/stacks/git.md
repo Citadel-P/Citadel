@@ -44,8 +44,8 @@ policy is enabled. Start with manual deployment while you check the configuratio
 Storefront loads its base Compose file before the production override.
 Both Compose paths and the environment file path start at the repository root.
 
-![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source.png)
-![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](/screenshots/git-stack-source-dark.png)
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](../../../../public/screenshots/git-stack-source.png)
+![Git Stack configuration showing repository, branch, ordered Compose paths, and an environment file](../../../../public/screenshots/git-stack-source-dark.png)
 
 ## Review and deploy an update
 
@@ -222,8 +222,8 @@ stacks/demo-app/compose.yml
 stacks/demo-app/compose.override.yml
 ```
 
-![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths.png)
-![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](/screenshots/git-stack-watch-paths-dark.png)
+![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](../../../../public/screenshots/git-stack-watch-paths.png)
+![Git Source Paths with the Storefront working directory and watch paths for the application and shared files](../../../../public/screenshots/git-stack-watch-paths-dark.png)
 
 This demo Stack explicitly watches its application folder and `shared/**`.
 Add shared paths only when changes there should mark the Stack outdated; leave
@@ -282,15 +282,15 @@ For each service binding:
 
 - Compose Service: exact service name from the Compose files
 - Build: build project that produces the service image
-- Redeploy On Build: automatically reapply that service after the selected build succeeds
+- Redeploy On Build: automatically reapply that service after the selected build publishes an image
 
 `Redeploy On Build` requires `Automated Operations`.
 
-When the stack is applied, Citadel uses the desired artifact stored on each binding and writes a generated Compose override file. A binding without a resolved artifact falls back to the latest successful build. The override is added after the repository Compose files so the build image replaces the service image from Git without changing the repository.
+When the stack is applied, Citadel uses the desired artifact stored on each binding and writes a generated Compose override file. A binding without a resolved artifact falls back to the latest successful build that published an image. The override is added after the repository Compose files so the build image replaces the service image from Git without changing the repository.
 
-You can save bindings before the first successful build, but apply fails until each selected build has a successful image.
+You can save bindings before the first build. Each mapped project must publish an image before you apply the stack.
 
-When a mapped build succeeds later, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
+When a mapped build publishes an image, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
 
 Service-scoped deployment is supported only for Docker Standalone Stacks.
 For a Swarm Stack, leave **Redeploy On Build** disabled and deploy the complete
@@ -341,15 +341,15 @@ Open **Releases** to compare previous healthy configurations. Each Git release
 shows its branch and a shortened commit SHA. Use the eye icon (**Preview Config**)
 beside a release to check its source files before choosing **Rollback**.
 
-![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases.png)
-![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](/screenshots/stack-releases-dark.png)
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases.png)
+![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases-dark.png)
 
 **Rollback** restores the saved configuration. If **Pin Commit SHA** was empty,
 the branch may now point to a newer commit. To recover the exact code from v3,
 check its commit in the preview and pin that revision explicitly.
 
-![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source.png)
-![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](/screenshots/stack-release-source-dark.png)
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source.png)
+![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source-dark.png)
 
 1. Hover over the short commit in the release details to see the full SHA.
    Match it to the commit in your repository and copy the full SHA.

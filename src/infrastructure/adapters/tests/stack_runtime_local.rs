@@ -1364,7 +1364,12 @@ impl Fixture {
             .connect(&database_url)
             .await
             .unwrap();
-        Self::with_pool(platform_type, pool).await
+        let fixture = Self::with_pool(platform_type, pool).await;
+        fixture.enforce_policy().await;
+        if platform_type == "DockerSwarm" {
+            fixture.refresh_manager().await;
+        }
+        fixture
     }
 
     async fn with_pool(platform_type: &'static str, pool: sqlx::PgPool) -> Self {
@@ -1376,21 +1381,13 @@ impl Fixture {
         sqlx::query(
             r#"INSERT INTO platforms(
                    id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,
-                   platformdescriptor,status,volumecount,workloadpolicy)
+                   platformdescriptor,status,volumecount)
                VALUES($1,'unix:///var/run/docker.sock','Local',1,0,1048576,$2,0,
-                      json_build_object('$type',$3),'Online',0,$4)"#,
+                      json_build_object('$type',$3),'Online',0)"#,
         )
         .bind(platform_id)
         .bind(format!("workload-stack-{}", platform_id.simple()))
         .bind(platform_type)
-        .bind(sqlx::types::Json(
-            citadel_platforms::security::WorkloadPolicy {
-                mode: citadel_platforms::security::PolicyMode::Enforced,
-                ..citadel_platforms::security::WorkloadPolicy::for_new_platform(
-                    platform_type == "DockerSwarm",
-                )
-            },
-        ))
         .execute(&pool)
         .await
         .unwrap();
@@ -1401,23 +1398,6 @@ impl Fixture {
         )
         .unwrap();
         let runtime = StackRuntimeRouter::new(pool.clone(), docker.clone(), None);
-        if platform_type == "DockerSwarm" {
-            let snapshot = citadel_platforms::jobs::collect_swarm_snapshot(
-                &docker,
-                &citadel_platforms::jobs::InventoryCollectionTarget {
-                    platform_id,
-                    platform_type:
-                        citadel_adapters::persistence::postgres::platforms::classification::platform_kind(
-                            platform_type,
-                        )
-                        .unwrap(),
-                },
-                &CancellationToken::new(),
-            )
-            .await
-            .unwrap();
-            persist_manager_snapshot(&pool, &snapshot).await;
-        }
         let release_id = Uuid::now_v7();
         let fixture = Self {
             pool,
@@ -1440,6 +1420,36 @@ impl Fixture {
         sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,$5,$4,'Applying','1')")
             .bind(release_id).bind(Uuid::from_u128(1)).bind(platform_id).bind(stack_id).bind(spec.to_storage_value().unwrap()).execute(&fixture.pool).await.unwrap();
         fixture
+    }
+
+    async fn enforce_policy(&self) {
+        sqlx::query("UPDATE platforms SET workloadpolicy=$2 WHERE id=$1")
+            .bind(self.platform_id)
+            .bind(sqlx::types::Json(
+                citadel_platforms::security::WorkloadPolicy {
+                    mode: citadel_platforms::security::PolicyMode::Enforced,
+                    ..citadel_platforms::security::WorkloadPolicy::for_new_platform(
+                        self.platform_type == "DockerSwarm",
+                    )
+                },
+            ))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    async fn refresh_manager(&self) {
+        let snapshot = citadel_platforms::jobs::collect_swarm_snapshot(
+            &self.docker,
+            &citadel_platforms::jobs::InventoryCollectionTarget {
+                platform_id: self.platform_id,
+                platform_type: citadel_platforms::PlatformKind::DockerSwarm,
+            },
+            &self.cancellation,
+        )
+        .await
+        .unwrap();
+        persist_manager_snapshot(&self.pool, &snapshot).await;
     }
 
     fn spec(&self) -> StackSpec {

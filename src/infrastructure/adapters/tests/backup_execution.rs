@@ -604,17 +604,18 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
         .unwrap();
     assert_eq!(change.platform_id, platform);
 
+    let restore_request = citadel_backups::BackupRestoreRequest {
+        actor,
+        backup_run_id: first_claim.run.id,
+        target_platform_id: platform,
+        target_volume_name: "configured-lease-restore".into(),
+        target_host_path: None,
+        overwrite_existing: false,
+        target_docker_node_id: None,
+        source_backup_run_item_id: Some(completed.items[0].id),
+    };
     store
-        .enqueue_restore(citadel_backups::BackupRestoreRequest {
-            actor,
-            backup_run_id: first_claim.run.id,
-            target_platform_id: platform,
-            target_volume_name: "configured-lease-restore".into(),
-            target_host_path: None,
-            overwrite_existing: false,
-            target_docker_node_id: None,
-            source_backup_run_item_id: Some(completed.items[0].id),
-        })
+        .enqueue_restore(restore_request.clone())
         .await
         .unwrap();
     let restore = store
@@ -763,6 +764,51 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
             .is_empty()
     );
     release_interrupted_fixture(&pool, &late_claim, false).await;
+
+    // A restore waiting for its target must survive a competing retention pass.
+    let waiting = store
+        .enqueue_restore(restore_request.clone())
+        .await
+        .unwrap();
+    for marker in ["b", "c", "d"] {
+        store
+            .enqueue_backup(actor, first_claim.policy.id, "Manual", None)
+            .await
+            .unwrap();
+        let active = store
+            .claim_backup(Utc::now() - Duration::minutes(5))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            active.retained_run_ids.contains(&first_claim.run.id),
+            marker != "d"
+        );
+        if marker == "d" {
+            assert!(matches!(
+                store.enqueue_restore(restore_request.clone()).await,
+                Err(citadel_backups::BackupError::Conflict(_))
+            ));
+        }
+        assert!(
+            store
+                .finish_backup(&active, &success_result(marker, None))
+                .await
+                .unwrap()
+        );
+        let source = store.get_run(first_claim.run.id).await.unwrap();
+        assert_eq!(
+            source.snapshot_availability,
+            if marker == "d" {
+                citadel_backups::BackupSnapshotAvailability::Expired
+            } else {
+                citadel_backups::BackupSnapshotAvailability::Available
+            }
+        );
+        if marker == "c" {
+            assert!(store.cancel_restore(waiting.id).await.unwrap());
+        }
+    }
 
     sqlx::query("UPDATE backuppolicies SET cron='* * * * *',timezone='UTC',controlstate='Idle',currentrunid=NULL WHERE id=$1")
         .bind(policies[0].id)
@@ -1080,8 +1126,9 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM backuprestoreruns WHERE id=$1")
+    sqlx::query("DELETE FROM backuprestoreruns WHERE id IN ($1,$2)")
         .bind(restore.run.id)
+        .bind(waiting.id)
         .execute(&pool)
         .await
         .unwrap();
@@ -1600,6 +1647,7 @@ async fn edge_restore_uses_the_saved_snapshot_root(
 fn success_result(marker: &str, item_id: Option<Uuid>) -> BackupExecutionResult {
     let snapshot = marker.repeat(64);
     BackupExecutionResult {
+        retention_succeeded: true,
         status: citadel_backups::BackupRunStatus::Succeeded,
         snapshot_availability: citadel_backups::BackupSnapshotAvailability::Available,
         restic_snapshot_id: Some(snapshot.clone()),

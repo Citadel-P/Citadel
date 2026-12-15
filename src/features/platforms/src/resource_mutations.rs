@@ -2,7 +2,8 @@
 //! each confirmed removal; adapters own transport selection.
 use crate::{
     AuthorizedReadError, NetworkInventoryPort, NetworkMutationPort, NetworkObservationPort,
-    PlatformReadService, RuntimeCapabilityError, RuntimeErrorKind, VolumeMutationPort,
+    PlatformReadService, RuntimeCapabilityError, RuntimeErrorKind, RuntimeVolumeSummary,
+    VolumeNameFilter, VolumeObservation, runtime_provider::VolumeRuntimePort,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -26,11 +27,13 @@ pub async fn delete_networks(
 ) -> Result<(), NetworkDeletionError> {
     // Finish every preflight before sending the first irreversible operation.
     let mut inventory = None;
+    let mut candidates = Vec::new();
     let mut targets = Vec::with_capacity(ids.len());
     for id in ids {
         let network =
             crate::network_usage::inspect_with_usage(runtime, id, cancel, &mut inventory).await?;
-        if network.labels.contains_key("com.citadel.system")
+        if crate::network_usage::system_network(&network.name, network.ingress)
+            || network.labels.contains_key("com.citadel.system")
             || network.labels.contains_key("com.citadel.system-role")
         {
             return Err(conflict(format!(
@@ -47,13 +50,22 @@ pub async fn delete_networks(
             .into());
         }
         if network.labels.contains_key("com.docker.stack.namespace")
-            || network.labels.contains_key("com.citadel.stack-id")
+            || crate::network_usage::ComposeNetwork::requires_check(&network.scope, &network.labels)
         {
-            return Err(conflict(format!(
-                "Stack-owned network '{}' cannot be deleted independently.",
-                network.name
-            ))
-            .into());
+            let candidate = crate::network_usage::ComposeNetwork::from_labels(
+                &network.id,
+                &network.name,
+                &network.scope,
+                &network.labels,
+            )
+            .filter(|_| !is_swarm)
+            .ok_or_else(|| {
+                conflict(format!(
+                    "Network '{}' has protected or incomplete ownership labels.",
+                    network.name
+                ))
+            })?;
+            candidates.push(candidate);
         }
         if network.id.is_empty() {
             return Err(
@@ -70,9 +82,23 @@ pub async fn delete_networks(
         }
         targets.push(network.id);
     }
-    for (deleted, id) in targets.iter().enumerate() {
+    let scope = crate::network_usage::NetworkUsageScope {
+        candidates: &candidates,
+        local_names: crate::network_usage::local_network_names(
+            inventory.as_deref().unwrap_or_default(),
+        ),
+    };
+    let removable = reads.removable_orphan_networks(platform, scope).await?;
+    if let Some(blocked) = candidates.iter().find(|n| !removable.contains(&n.id)) {
+        return Err(conflict(format!(
+            "Network '{}' is protected. Citadel could not confirm that its Stack owner and workload references are gone.",
+            blocked.name
+        )).into());
+    }
+    let mut deleted = 0;
+    for id in &targets {
         match runtime.delete_network(id, cancel).await {
-            Ok(()) => {}
+            Ok(()) => deleted += 1,
             Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
             Err(error) => return Err(partial(error, deleted, ids.len(), "Networks").into()),
         }
@@ -82,19 +108,113 @@ pub async fn delete_networks(
 }
 
 pub async fn delete_volumes(
-    runtime: &(impl VolumeMutationPort + ?Sized),
+    runtime: &(impl VolumeRuntimePort + ?Sized),
     names: &[String],
     force: bool,
     cancel: &CancellationToken,
     removed: impl Fn(&str) + Send + Sync,
 ) -> Result<(), RuntimeCapabilityError> {
-    for (deleted, name) in names.iter().enumerate() {
-        match runtime.delete_volume(name, force, cancel).await {
-            Ok(()) => {}
-            Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
-            Err(error) => return Err(partial(error, deleted, names.len(), "Volumes")),
+    // Share the daemon's usage and system-storage checks across a batch.
+    // A missing list entry alone cannot confirm a removal.
+    let mut inventory = std::collections::HashMap::new();
+    if names.len() > 1 {
+        for volume in runtime.list_volumes(cancel).await? {
+            inventory.insert(volume.name.clone(), volume);
+        }
+    }
+    let mut missing = std::collections::HashSet::new();
+    let mut uncertain = Vec::new();
+    for name in names {
+        if let Some(volume) = inventory.remove(name) {
+            check_volume_removal(name, &volume)?;
+            if volume.confirmed_in_use().is_none() {
+                uncertain.push(name);
+            }
+            continue;
+        }
+        // Details starts a container inventory even for an absent volume.
+        if names.len() > 1 && volume_is_missing(runtime, name, cancel).await? {
+            missing.insert(name);
+            continue;
+        }
+        match runtime.inspect_volume(name, cancel).await {
+            Ok(volume) => check_volume_removal(name, &volume)?,
+            Err(error) if error.kind == RuntimeErrorKind::NotFound => {
+                // Details also reads disk usage and containers. Only a missing
+                // volume on the metadata endpoint confirms an absent target.
+                if !volume_is_missing(runtime, name, cancel).await? {
+                    return Err(conflict(format!(
+                        "Could not verify usage for volume '{name}'. Refresh and retry."
+                    )));
+                }
+                missing.insert(name);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !uncertain.is_empty() {
+        // One names-only lookup verifies the whole uncertain subset without
+        // repeating disk usage and container inventory for each volume.
+        let unused: std::collections::HashSet<_> = runtime
+            .list_volume_names(VolumeNameFilter::Unused, cancel)
+            .await?
+            .into_iter()
+            .collect();
+        if let Some(name) = uncertain.into_iter().find(|name| !unused.contains(*name)) {
+            return Err(conflict(format!(
+                "Volume '{name}' is in use or its usage could not be verified."
+            )));
+        }
+    }
+    // Absent names still need inventory invalidation, but only successful
+    // Docker deletes count toward a partial failure report.
+    let mut deleted = 0;
+    for name in names {
+        if !missing.contains(name) {
+            match runtime.delete_volume(name, force, cancel).await {
+                Ok(()) => deleted += 1,
+                Err(error) if error.kind == RuntimeErrorKind::NotFound => {}
+                Err(error) => return Err(partial(error, deleted, names.len(), "Volumes")),
+            }
         }
         removed(name);
+    }
+    Ok(())
+}
+
+async fn volume_is_missing(
+    runtime: &(impl VolumeRuntimePort + ?Sized),
+    name: &str,
+    cancel: &CancellationToken,
+) -> Result<bool, RuntimeCapabilityError> {
+    match runtime
+        .observe_volume(name, VolumeObservation::Metadata, cancel)
+        .await
+    {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind == RuntimeErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+fn check_volume_removal(
+    name: &str,
+    volume: &RuntimeVolumeSummary,
+) -> Result<(), RuntimeCapabilityError> {
+    if volume.name != name || volume.content_access_allowed.is_none() {
+        return Err(conflict(format!(
+            "Could not verify protection for volume '{name}'."
+        )));
+    }
+    if volume.is_system {
+        return Err(conflict(format!(
+            "System volume '{name}' cannot be deleted."
+        )));
+    }
+    if volume.confirmed_in_use() == Some(true) {
+        return Err(conflict(format!(
+            "Volume '{name}' is in use and cannot be deleted."
+        )));
     }
     Ok(())
 }

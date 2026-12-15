@@ -76,6 +76,7 @@ pub trait BackupExecutor: Send + Sync {
         plan: &'a BackupSourcePlan,
         cancellation: &'a CancellationToken,
         _progress: Arc<dyn Fn(BackupLog) + Send + Sync>,
+        _on_retention: &'a (dyn Fn() + Sync),
     ) -> BoxFuture<'a, BackupExecutionResult> {
         self.backup(claim, plan, cancellation)
     }

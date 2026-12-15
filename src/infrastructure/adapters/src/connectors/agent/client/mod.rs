@@ -17,6 +17,7 @@ mod node_agents;
 mod swarm_inventory;
 mod terminal;
 mod volumes;
+pub(crate) use volumes::volume_names_request;
 pub(crate) mod workloads;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -941,7 +942,8 @@ impl AgentClient {
         if request.container_id.trim().is_empty()
             || request.container_id.len() > 256
             || request.cmd.is_empty()
-            || request.cmd.len() > 256
+            || (request.cmd.len() > 256
+                && !citadel_docker::backup::is_retention_command(&request.cmd))
             || maximum_output_bytes == 0
         {
             return Err(RuntimeCapabilityError::new(
@@ -2115,7 +2117,7 @@ impl citadel_platforms::SwarmInventoryPort for AgentClient {
                 .retry_unary(cancellation, || async {
                     let request = self.signer.sign(
                         ListSwarmNodesRequest {
-                            max_items: 10_000,
+                            max_items: i32::MAX,
                             include_task_counts: false,
                         },
                         LIST_SWARM_NODES_METHOD,
@@ -2139,7 +2141,7 @@ impl citadel_platforms::SwarmInventoryPort for AgentClient {
     ) -> BoxFuture<'a, Result<Vec<RuntimeSwarmService>, RuntimeCapabilityError>> {
         self.list_service_summaries(
             ListSwarmServicesRequest {
-                max_items: 10_000,
+                max_items: i32::MAX,
                 ..Default::default()
             },
             cancellation,
@@ -2181,7 +2183,9 @@ impl citadel_platforms::SwarmInventoryPort for AgentClient {
             let response = self
                 .retry_unary(cancellation, || async {
                     let request = self.signer.sign(
-                        ListSwarmConfigsRequest { max_items: 10_000 },
+                        ListSwarmConfigsRequest {
+                            max_items: i32::MAX,
+                        },
                         LIST_SWARM_CONFIGS_METHOD,
                         Some(self.operation_timeout),
                     )?;
@@ -2205,7 +2209,9 @@ impl citadel_platforms::SwarmInventoryPort for AgentClient {
             let response = self
                 .retry_unary(cancellation, || async {
                     let request = self.signer.sign(
-                        ListSwarmSecretsRequest { max_items: 10_000 },
+                        ListSwarmSecretsRequest {
+                            max_items: i32::MAX,
+                        },
                         LIST_SWARM_SECRETS_METHOD,
                         Some(self.operation_timeout),
                     )?;

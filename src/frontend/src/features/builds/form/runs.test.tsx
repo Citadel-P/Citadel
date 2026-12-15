@@ -6,6 +6,7 @@ import {
   BuildProjectBuilderKind,
   ResourceControlState,
 } from '@/api/generated/api.types';
+import { createQueryClient } from '@/query-client-wrapper';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { BuildRunsTab } from './runs';
@@ -49,7 +50,7 @@ describe('BuildRunsTab', () => {
     act(() => fake.emit('BuildRunInfoUpdated', { ...run, status: 'Running' }, 'update'));
     expect(await screen.findByText('Running')).toBeVisible();
     act(() => fake.emit('BuildRunInfoUpdated', { id: runId }, 'delete'));
-    expect(screen.queryByText('Webhook')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Webhook')).toBeNull());
     expect(read).toHaveBeenCalledTimes(1);
   });
 
@@ -86,16 +87,20 @@ describe('BuildRunsTab', () => {
       http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ logs: [] })),
     );
     const fake = new FakeRealtimeConnection();
-    renderCitadel(<BuildRunsTab resource={{ id: projectId } as AuthorizedProject} />, {
-      route: `/builds/edit/${projectId}?runId=${runId}#runs`,
-      groups: {
-        connectionFactory: () => fake.asRealtimeConnection(),
-        startConnection: (connection) => connection.start(),
+    renderCitadel(
+      <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
+      {
+        route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+        groups: {
+          connectionFactory: () => fake.asRealtimeConnection(),
+          startConnection: (connection) => connection.start(),
+        },
       },
-    });
+    );
     const sheet = await screen.findByRole('dialog');
     expect(await within(sheet).findByText('Application image run')).toBeVisible();
     expect(within(sheet).getByText(String(label))).toBeVisible();
+    expect(within(sheet).getByRole('button', { name: 'Cancel' })).toBeEnabled();
     expect(within(sheet).getByText('Application source')).toBeVisible();
     act(() => fake.emit('BuildRunInfoUpdated', { id: runId }, 'delete'));
     expect(sheet).toBeVisible();
@@ -221,6 +226,11 @@ it('streams build logs without fetching them on status changes and catches up af
   await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', `build-run:${runId}`));
   await waitFor(() => expect(readLogs).toHaveBeenCalled());
   await waitFor(() => expect(queryClient.isFetching({ queryKey: ['getBuildRunLogs'] })).toBe(0));
+  expect(screen.getByRole('progressbar', { name: 'Waiting for a build worker' })).not.toHaveAttribute('aria-valuenow');
+  expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+  const stages = screen.getByRole('navigation', { name: 'Build stages' });
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Queue');
+  expect(stages).toHaveTextContent('Skipped');
   const readsBefore = readLogs.mock.calls.length;
   await act(async () => {
     fake.emit('BuildRunInfoUpdated', { ...run, status: 'Running' }, 'update');
@@ -230,12 +240,14 @@ it('streams build logs without fetching them on status changes and catches up af
         buildRunId: runId,
         createdAt: '2026-10-04T12:00:01Z',
         stream: 'stdout',
-        message: 'Live build output',
+        message: '#7 [builder 3/5] RUN make\nLive build output',
       },
     ]);
   });
   expect(await screen.findByText(/Live build output/)).toBeVisible();
+  expect(screen.getByRole('progressbar', { name: 'builder · Step 3 of 5' })).not.toHaveAttribute('aria-valuenow');
   expect(readLogs).toHaveBeenCalledTimes(readsBefore);
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Build');
   savedLogs = [
     {
       id: 'log-2',
@@ -256,4 +268,135 @@ it('streams build logs without fetching them on status changes and catches up af
   await waitFor(() => expect(readLogs).toHaveBeenCalledTimes(readsBefore + 2));
   await waitFor(() => expect(queryClient.isFetching({ queryKey: ['getBuildRunLogs'] })).toBe(0));
   expect(readLogs).toHaveBeenCalledTimes(readsBefore + 2);
+});
+
+it('waits for a build outcome after cancellation is accepted and allows completion to win the race', async () => {
+  const run = {
+    id: runId,
+    buildProjectId: projectId,
+    projectNameSnapshot: 'Application',
+    status: 'Running',
+    registryId: 'registry-id',
+    trigger: 'Manual',
+    queuedAt: '2026-10-04T12:00:00Z',
+    imageReferences: [],
+  };
+  const cancel = vi.fn(() => new HttpResponse(null, { status: 204 }));
+  server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('http://localhost/api/v1/profile', () => HttpResponse.json({ authorization: { isAdministrator: false } })),
+    http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [run] })),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}`, () => HttpResponse.json(run)),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ logs: [] })),
+    http.post(`http://localhost/api/v1/buildRuns/${runId}/cancel`, cancel),
+  );
+  const fake = new FakeRealtimeConnection();
+  const { user } = renderCitadel(
+    <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
+    {
+      route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
+      },
+    },
+  );
+  const sheet = within(await screen.findByRole('dialog'));
+  const cancelButton = await sheet.findByRole('button', { name: 'Cancel' });
+  const stages = sheet.getByRole('navigation', { name: 'Build stages' });
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Build');
+  const log = {
+    id: 'push',
+    buildRunId: runId,
+    createdAt: '2026-10-04T12:00:02Z',
+    stream: 'stdout',
+    message: 'The push refers to repository [registry/project]',
+  };
+  act(() => fake.emit('BuildRunLogsAppended', runId, [log]));
+  expect(await sheet.findByRole('progressbar', { name: 'Pushing image' })).toBeVisible();
+  act(() =>
+    fake.emit('BuildRunLogsAppended', runId, [{ ...log, id: 'layers', message: 'Layer already exists\n'.repeat(100) }]),
+  );
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Publish');
+  await user.click(cancelButton);
+  expect(await sheet.findByRole('button', { name: 'Cancellation requested' })).toBeDisabled();
+  expect(sheet.getByRole('progressbar')).toBeVisible();
+  expect(cancel).toHaveBeenCalledOnce();
+  act(() => fake.emit('BuildRunInfoUpdated', { ...run, status: 'Succeeded' }, 'update'));
+  expect(await sheet.findByText('Succeeded')).toBeVisible();
+  expect(sheet.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(sheet.queryByRole('button', { name: /Cancel/ })).not.toBeInTheDocument();
+});
+
+it('does not open or subscribe to logs from another project through a deep link', async () => {
+  const logs = vi.fn(() => HttpResponse.json({ logs: [] }));
+  server.use(
+    http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [] })),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}`, () =>
+      HttpResponse.json({ id: runId, buildProjectId: 'other' }),
+    ),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, logs),
+  );
+  const fake = new FakeRealtimeConnection();
+  renderCitadel(<BuildRunsTab resource={{ id: projectId } as AuthorizedProject} />, {
+    route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
+    },
+  });
+  expect(await screen.findByText('This run is unavailable for this build project.')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fake.invoke).not.toHaveBeenCalledWith('JoinGroup', `build-run:${runId}`);
+  expect(logs).not.toHaveBeenCalled();
+});
+
+it('keeps a completed build when the older history request finishes late', async () => {
+  const run = {
+    id: runId,
+    buildProjectId: projectId,
+    status: 'Running',
+    trigger: 'Webhook',
+    imageReferences: [],
+    queuedAt: '2026-09-22T10:00:00Z',
+  };
+  let release!: () => void;
+  const response = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.fn(async () => {
+    await response;
+    return HttpResponse.json({ runs: [run] });
+  });
+  server.use(http.get('http://localhost/api/v1/buildRuns', list));
+  const fake = new FakeRealtimeConnection();
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(['listBuildRuns', { query: { projectId, limit: 50 } }], {
+    data: { runs: [run, { ...run, id: 'expired', trigger: 'Manual' }] },
+  });
+  renderCitadel(
+    <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
+    {
+      queryClient,
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
+      },
+    },
+  );
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', `build-runs:${projectId}`));
+  expect(screen.getByText('Manual')).toBeVisible();
+  act(() => fake.emit('RunHistoryWindow', { group: 'build-runs:another', ids: [] }));
+  expect(screen.getByText('Manual')).toBeVisible();
+  act(() => fake.emit('RunHistoryWindow', { group: `build-runs:${projectId}`, ids: [runId] }));
+  act(() =>
+    fake.emit('BuildRunInfoUpdated', { ...run, status: 'Succeeded', completedAt: '2026-09-22T10:01:00Z' }, 'update'),
+  );
+  release();
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ['listBuildRuns'] })).toBe(0));
+  expect(await screen.findByText('Succeeded')).toBeVisible();
+  expect(screen.queryByText('Manual')).toBeNull();
+  expect(screen.queryByTitle('Cancel build')).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
 });

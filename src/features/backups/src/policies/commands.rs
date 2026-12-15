@@ -38,6 +38,16 @@ impl BackupPolicyConfiguration {
         self.validate_fields(actor)
     }
 
+    /// Recheck persisted counts before allowing a destructive retention pass.
+    pub fn validate_retention(keep: i32) -> Result<(), BackupError> {
+        if !(1..=1000).contains(&keep) {
+            return Err(BackupError::Validation(
+                "Backup retention must be between 1 and 1000 successful runs.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_fields(&mut self, actor: ActorId) -> Result<(), BackupError> {
         validate_name(&mut self.name, "Backup Policy")?;
         if self.backup_repository_id.is_nil() {
@@ -61,11 +71,7 @@ impl BackupPolicyConfiguration {
             }
         }
         let keep = self.keep_last_successful.unwrap_or(14);
-        if !(1..=1000).contains(&keep) {
-            return Err(BackupError::Validation(
-                "Backup retention must be between 1 and 1000 snapshots.".into(),
-            ));
-        }
+        Self::validate_retention(keep)?;
         let timeout = self.timeout_seconds.unwrap_or(14400);
         if !(60..=86400).contains(&timeout) {
             return Err(BackupError::Validation(

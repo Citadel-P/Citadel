@@ -136,18 +136,24 @@ const NUMERIC_COLUMNS = { CPU: NUMERIC, memory: NUMERIC };
 const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '-');
 
 const getSelectionSignature = (resource: ContainerActionResource): string => {
-  if (isContainerStackGroup(resource)) {
-    return `${resource.id}:${resource.containers.map(getSelectionSignature).sort().join(',')}`;
-  }
-
   return [
+    resource.id,
+    resource.platformId,
     resource.containerId,
+    resource.name,
+    resource.stack,
+    resource.stackId,
+    resource.deploymentId,
     resource.state,
     resource.controlState,
     resource.isSystem,
+    resource.isSwarmTask,
+    resource.projectionStaleSince,
     resource.capabilities?.canRead,
     resource.capabilities?.canWrite,
     resource.capabilities?.canExecute,
+    resource.capabilities?.canInspect,
+    isContainerStackGroup(resource) ? resource.containers.map(getSelectionSignature).sort().join(',') : '',
   ].join(':');
 };
 

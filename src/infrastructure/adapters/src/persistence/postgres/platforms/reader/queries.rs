@@ -58,15 +58,29 @@ impl PlatformReader for PostgresPlatformReader {
         ))
     }
 
+    fn removable_orphan_networks<'a>(
+        &'a self,
+        platform: Uuid,
+        scope: citadel_platforms::network_usage::NetworkUsageScope<'a>,
+    ) -> BoxFuture<'a, Result<std::collections::BTreeSet<String>, AuthorizedReadError>> {
+        Box::pin(network_usage::removable_orphans(
+            &self.pool,
+            &self.compose_networks,
+            platform,
+            scope,
+        ))
+    }
+
     fn network_usage<'a>(
         &'a self,
         actor: ActorId,
         administrator: bool,
         platform: Uuid,
         networks: &'a [citadel_platforms::network_usage::NetworkUsageQuery],
+        scope: citadel_platforms::network_usage::NetworkUsageScope<'a>,
     ) -> BoxFuture<
         'a,
-        Result<Vec<citadel_platforms::network_usage::NetworkUsage>, AuthorizedReadError>,
+        Result<citadel_platforms::network_usage::NetworkUsageReport, AuthorizedReadError>,
     > {
         Box::pin(network_usage::read(
             &self.pool,
@@ -75,6 +89,7 @@ impl PlatformReader for PostgresPlatformReader {
             administrator,
             platform,
             networks,
+            scope,
         ))
     }
 

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
+import { firstDeployHint } from '@/lib/workload-apply';
 import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
@@ -60,7 +61,7 @@ export const deployAction: ToggleAction<StackView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    pendingHint: () => 'Deploy to apply the saved configuration.',
+    pendingHint: firstDeployHint,
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],

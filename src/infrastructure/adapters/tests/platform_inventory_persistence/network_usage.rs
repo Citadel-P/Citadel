@@ -58,14 +58,28 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         },
     ];
     let denied = reader
-        .network_usage(ActorId::new(actor), false, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            false,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert!(denied.iter().all(|usage| usage.entries.is_empty()));
     let admin = reader
-        .network_usage(ActorId::new(actor), true, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            true,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert_eq!(
         admin[0].entries.len(),
         1,
@@ -111,9 +125,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         .await
         .unwrap();
     let stale = reader
-        .network_usage(ActorId::new(actor), true, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            true,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert_eq!(
         stale[0].entries[0].container_state.as_deref(),
         Some("Paused")
@@ -141,9 +162,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,1,$3,1,0)")
         .bind(grant).bind(actor).bind(owner).execute(&pool).await.unwrap();
     let allowed = reader
-        .network_usage(ActorId::new(actor), false, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            false,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert_eq!(
         reader
             .network_containers(ActorId::new(actor), false, platform, Some(container))
@@ -162,9 +190,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         .unwrap();
     assert!(
         reader
-            .network_usage(ActorId::new(actor), false, platform, &inputs)
+            .network_usage(
+                ActorId::new(actor),
+                false,
+                platform,
+                &inputs,
+                Default::default()
+            )
             .await
             .unwrap()
+            .usage
             .iter()
             .all(|usage| usage.entries.is_empty())
     );
@@ -206,9 +241,11 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
                 administrator,
                 platform,
                 &orphan_network,
+                Default::default(),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .usage;
         assert_eq!(usage[0].entries.len(), usize::from(administrator));
         if administrator {
             assert_eq!(usage[0].entries[0].container_id, Some(orphan));
@@ -226,9 +263,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
     );
     assert!(
         reader
-            .network_usage(ActorId::new(actor), true, other_platform, &orphan_network)
+            .network_usage(
+                ActorId::new(actor),
+                true,
+                other_platform,
+                &orphan_network,
+                Default::default()
+            )
             .await
-            .unwrap()[0]
+            .unwrap()
+            .usage[0]
             .entries
             .is_empty()
     );
@@ -244,17 +288,31 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         stack_project: None,
     }];
     let limited = reader
-        .network_usage(ActorId::new(actor), false, platform, &many)
+        .network_usage(
+            ActorId::new(actor),
+            false,
+            platform,
+            &many,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert_eq!(limited[0].entries.len(), 50);
     assert!(limited[0].truncated);
     sqlx::query("INSERT INTO swarmserviceprojections(platformid,dockerserviceid,configids,desiredtaskcount,image,labels,mode,name,networkids,observedat,ports,runningtaskcount,secretids,updatestate,versionindex,ownership,stackid) VALUES($1,'service-full-id','[]',2,'nginx','{}','Replicated','private-service','[\"cluster\"]',now(),'[]',0,'[]','',1,'StackOwned',$2)")
         .bind(platform).bind(stack).execute(&pool).await.unwrap();
     let hidden = reader
-        .network_usage(ActorId::new(actor), false, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            false,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     assert!(
         hidden[1]
             .entries
@@ -262,9 +320,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
             .all(|entry| entry.docker_service_id.is_none())
     );
     let services = reader
-        .network_usage(ActorId::new(actor), true, platform, &inputs)
+        .network_usage(
+            ActorId::new(actor),
+            true,
+            platform,
+            &inputs,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     let service = services[1]
         .entries
         .iter()
@@ -297,9 +362,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         sqlx::query("UPDATE swarmserviceprojections SET isstale=$1 WHERE platformid=$2 AND dockerserviceid='service-full-id'")
             .bind(stale).bind(platform).execute(&pool).await.unwrap();
         let usage = reader
-            .network_usage(ActorId::new(actor), true, platform, &inputs)
+            .network_usage(
+                ActorId::new(actor),
+                true,
+                platform,
+                &inputs,
+                Default::default(),
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .usage;
         let entry = usage[1]
             .entries
             .iter()
@@ -308,9 +380,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         assert_eq!(entry.workload_kind, Some(NetworkWorkloadKind::SwarmService));
         assert_eq!(entry.workload_status.as_deref(), Some(status));
         let hidden = reader
-            .network_usage(ActorId::new(actor), false, platform, &inputs)
+            .network_usage(
+                ActorId::new(actor),
+                false,
+                platform,
+                &inputs,
+                Default::default(),
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .usage;
         assert!(hidden.iter().all(|usage| {
             usage
                 .entries
@@ -359,9 +438,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
     }
     assert!(
         reader
-            .network_usage(ActorId::new(actor), false, platform, &task_networks)
+            .network_usage(
+                ActorId::new(actor),
+                false,
+                platform,
+                &task_networks,
+                Default::default()
+            )
             .await
             .unwrap()
+            .usage
             .iter()
             .all(|usage| usage.entries.is_empty())
     );
@@ -385,9 +471,16 @@ async fn network_usage_filters_owners_and_saved_references_by_actor_and_node() {
         |item| item.container_id != manager_container && item.container_id != worker_container
     ));
     let usage = reader
-        .network_usage(ActorId::new(actor), false, platform, &task_networks)
+        .network_usage(
+            ActorId::new(actor),
+            false,
+            platform,
+            &task_networks,
+            Default::default(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .usage;
     for (index, (id, state)) in [(manager_container, "Running"), (worker_container, "Paused")]
         .into_iter()
         .enumerate()

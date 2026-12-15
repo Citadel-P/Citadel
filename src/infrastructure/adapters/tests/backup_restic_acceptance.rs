@@ -28,6 +28,8 @@ mod cross_platform_copy;
 mod multinode;
 #[path = "backup_restic_acceptance/prune.rs"]
 mod prune;
+#[path = "backup_restic_acceptance/region.rs"]
+mod region;
 #[path = "backup_restic_acceptance/resource_copy.rs"]
 mod resource_copy;
 #[path = "backup_restic_acceptance/restore_ownership.rs"]
@@ -283,7 +285,7 @@ use citadel_adapters::connectors::routing::volumes::content::VolumeContentAdapte
             spec: serde_json::from_value(json!({"$type":"FileSystem","location":"Platform","platformId":platform,"path":repository_path})).unwrap() };
         if let Some(endpoint) = &s3_endpoint {
             input.spec = serde_json::from_value(json!({"$type":"S3Compatible","endpoint":endpoint,"bucket":"citadel-backups","allowInsecureHttp":true,
-                "prefix":suffix,"accessKeySecretId":ACCESS_KEY_ID,"secretKeySecretId":SECRET_KEY_ID})).unwrap();
+                "prefix":suffix,"region":"us-east-1","accessKeySecretId":ACCESS_KEY_ID,"secretKeySecretId":SECRET_KEY_ID})).unwrap();
         }
         input.validate().unwrap();
         let repository = store.create_repository(actor, &input).await.unwrap();
@@ -334,6 +336,9 @@ if use_agent {"/no-core-docker-allowed"} else {"docker"}, helper_image, Arc::new
         assert_eq!(persisted.status, citadel_backups::BackupRunStatus::Succeeded);
         assert_eq!(persisted.items[0].restic_snapshot_id, completed.items[0].restic_snapshot_id);
         assert!(persisted.bytes_processed.unwrap() >= PAYLOAD.len() as i64);
+        if transport == Transport::Local && s3_endpoint.is_some() {
+            region::recover(&pool, &store, &executor, &policy, platform, &cancellation).await;
+        }
         let queued = store.enqueue_restore(BackupRestoreRequest { actor, backup_run_id: run.id, target_platform_id: platform,
             target_volume_name: target.clone(), target_host_path: None, overwrite_existing: false, target_docker_node_id: None, source_backup_run_item_id: None }).await.unwrap();
         let restore = store.claim_restore(Utc::now() - chrono::Duration::hours(1), citadel_backups::RestoreClaimScope::All).await.unwrap().unwrap();
@@ -359,6 +364,15 @@ if use_agent {"/no-core-docker-allowed"} else {"docker"}, helper_image, Arc::new
         assert_eq!(store.get_restore(queued.id).await.unwrap().status, citadel_backups::BackupRestoreStatus::Succeeded);
         let bytes = docker(&["run", "--rm", "--volume", &format!("{target}:/fixture:ro"), "--entrypoint", "cat", &fixture_image, "/fixture/payload.txt"], None).await;
         assert_eq!(bytes, PAYLOAD);
+        if transport == Transport::Local && s3_endpoint.is_some() {
+            let checksum = |volume: &str| {
+                let mount = format!("{volume}:/fixture:ro");
+                async move {
+                    docker(&["run", "--rm", "--volume", &mount, "--entrypoint", "sha256sum", IMAGE, "/fixture/payload.txt"], None).await
+                }
+            };
+            assert_eq!(checksum(&source).await, checksum(&target).await);
+        }
         let metadata = docker(&["run", "--rm", "--volume", &format!("{target}:/fixture:ro"), "--entrypoint", "sh", &fixture_image, "-ec", "stat -c '%u:%g:%a' /fixture /fixture/payload.txt /fixture/private /fixture/private/nested /fixture/private/nested/item /fixture/link; readlink /fixture/link; cmp /fixture/payload.txt /fixture/private/nested/item"], None).await;
         assert_eq!(String::from_utf8(metadata).unwrap(), "1000:1001:751\n1000:1001:640\n1000:1001:750\n1000:1001:750\n1000:1001:640\n1000:1001:777\npayload.txt\n", "Restores must preserve ownership, permissions and symlinks");
         // A second restore cannot overwrite an existing volume without consent.

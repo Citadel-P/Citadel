@@ -7,7 +7,13 @@ import { Badge } from '@/components/ui/badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { WorkloadLink } from './workload-link';
 import { ContainerConnectionDetails } from './container-connection-details';
-import { networkAddresses, networkProperties, networkUsageLabel } from './network-presentation';
+import {
+  isProjectMatch,
+  isStackOwner,
+  networkAddresses,
+  networkProperties,
+  networkUsageLabel,
+} from './network-presentation';
 
 // Pure presentation shared by the sheet and graph selections; the caller owns inspection.
 export function NetworkDetailsBody({
@@ -22,6 +28,9 @@ export function NetworkDetailsBody({
   const [detailsId, setDetailsId] = useState<string>();
   const attachments = network.usage?.entries.filter((entry) => entry.relationship === 'Attachment') ?? [];
   const references = network.usage?.entries.filter((entry) => entry.relationship === 'SavedReference') ?? [];
+  const owner = references.find((entry) => isStackOwner(network, entry));
+  const configured = references.filter((entry) => entry !== owner && !isProjectMatch(network, entry));
+  const projects = references.filter((entry) => isProjectMatch(network, entry));
   const properties = networkProperties(network);
   const facts = [
     { label: 'Subnets', value: networkAddresses(network, 'subnet').join(', ') || '-' },
@@ -145,23 +154,51 @@ export function NetworkDetailsBody({
             ))}
         </section>
       )}
-      {references.length > 0 && (
+      {owner && (
+        <section className="space-y-2 text-sm">
+          <h2 className="font-semibold">Owning stack</h2>
+          <WorkloadLink entry={owner} />
+          <p className="text-xs text-muted-foreground">Manage this network through its stack.</p>
+        </section>
+      )}
+      {configured.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold">Configured workloads</h2>
           <ul className="divide-y rounded-md border px-3">
-            {references.map((entry) => (
+            {configured.map((entry) => (
               <li key={`${entry.workloadKind}:${entry.workloadId}:${entry.reference}`} className="space-y-1 py-3">
                 <WorkloadLink entry={entry} />
                 <p className="text-xs text-muted-foreground">
-                  {entry.workloadKind} · {entry.reference ?? 'Matching project label'}
+                  {entry.workloadKind} · {entry.reference}
                 </p>
               </li>
             ))}
           </ul>
           <p className="text-xs text-muted-foreground">
-            These workloads reference this network or its Compose project. Active connections are listed separately.
+            These workloads reference this network. Active connections are listed separately.
           </p>
         </section>
+      )}
+      {projects.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold">Matching Compose projects</h2>
+          <ul className="divide-y rounded-md border px-3">
+            {projects.map((entry) => (
+              <li key={entry.workloadId} className="py-3 text-sm">
+                <WorkloadLink entry={entry} />
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            These stacks share the Compose project name. The name alone does not establish ownership or use.
+          </p>
+        </section>
+      )}
+      {network.canRemoveOrphan === false && !network.inUse && !network.isStale && !owner && !configured.length && (
+        <p className="text-xs text-muted-foreground">
+          Citadel could not verify that this network is safe to remove. Check the ownership labels, saved workload
+          references and network names that depend on variables.
+        </p>
       )}
       <p className="text-xs text-muted-foreground">
         {network.usage?.truncated ? 'Some results are omitted. ' : ''}

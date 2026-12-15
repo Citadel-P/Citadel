@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { useAppContext } from '@/lib/context/app-context';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import {
-  containsSystemContainer,
+  canDeleteContainers,
   createContainerActions,
   isContainerAdoptionAvailable,
   isImportableStack,
@@ -86,13 +86,10 @@ export const { info: ContainerInfoActions } = createActionsBuilder<ContainerDeta
     confirm: true,
     destructive: true,
     resourceType: 'Container',
-    canExecute: (resource) => {
-      const selected = Array.isArray(resource) ? resource : [resource];
-      return !containsSystemContainer(selected);
-    },
+    canExecute: canDeleteContainers,
     useVariables: (resource) => {
       const selected = Array.isArray(resource) ? resource : [resource];
-      return { data: { force: true, containerIds: selected.map((r) => r.id) } };
+      return { data: { force: true, containerIds: selected.map((r) => r.resourceId) } };
     },
     useSuccessHandler: () => {
       const navigate = useNavigate();

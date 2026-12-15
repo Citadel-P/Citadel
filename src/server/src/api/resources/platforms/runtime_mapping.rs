@@ -164,12 +164,7 @@ pub(crate) fn cluster_volume(value: Value) -> Value {
     v
 }
 
-pub(crate) fn system_network(name: &str, ingress: bool) -> bool {
-    ingress
-        || ["bridge", "host", "none", "nat", "docker_gwbridge"]
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(name))
-}
+pub(crate) use citadel_platforms::network_usage::system_network;
 
 #[cfg(test)]
 mod tests {

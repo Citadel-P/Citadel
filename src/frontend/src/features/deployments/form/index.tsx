@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { DeploymentForm } from './form';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { DeploymentActions } from './actions';
+import { DeploymentActions, hasUnlinkedApplyFailure } from './actions';
 import { StateBadge } from '@/components/custom/state-badge';
 import { useDeploymentGroup } from './hooks/useDeploymentGroup';
 import {
@@ -211,7 +211,8 @@ const DeploymentHealthNotice = ({
   deployment: DeploymentView;
   latestActivity: LatestActivityView | null;
 }) => {
-  if (deployment.status !== DeploymentStatus.Degraded) return null;
+  const failedWithoutContainer = hasUnlinkedApplyFailure(deployment);
+  if (deployment.status !== DeploymentStatus.Degraded && !failedWithoutContainer) return null;
 
   if (deployment.platformStatus === PlatformStatus.Offline) {
     return (
@@ -221,11 +222,13 @@ const DeploymentHealthNotice = ({
     );
   }
 
+  if (failedWithoutContainer) return null;
+
   if (!deployment.dockerContainerId) {
     return (
       <AlertMessage type="error" title="Container missing">
-        No container is currently linked to this deployment. Its previous container may have been removed or replaced
-        outside Citadel. Redeploy this configuration, or adopt the replacement container as a deployment.
+        No container is currently linked to this deployment. Redeploy the saved configuration, or adopt a replacement
+        container if one already exists.
       </AlertMessage>
     );
   }

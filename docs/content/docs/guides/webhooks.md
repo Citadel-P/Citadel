@@ -203,8 +203,8 @@ Open the Git Stack’s **Config → Webhook** section. This example accepts GitH
 pushes to `main`. Save the settings and copy **Listener URL** from your own
 instance. The loopback address in the example only works on the same host.
 
-![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](/screenshots/stack-webhook.png)
-![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](/screenshots/stack-webhook-dark.png)
+![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](../../../public/screenshots/stack-webhook.png)
+![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](../../../public/screenshots/stack-webhook-dark.png)
 
 Deploying from a Git stack webhook requires `Automated Operations`. Community
 can still receive the webhook, synchronize the repository, and report a pending
@@ -326,8 +326,8 @@ For a Git Stack, open **Stack Webhook Received** and match `deliveryId` to the
 provider’s delivery. **Webhook accepted and queued** means Citadel received
 the push. Look for a separate **Stack Applied** event to verify deployment.
 
-![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](/screenshots/webhook-activity.png)
-![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](/screenshots/webhook-activity-dark.png)
+![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](../../../public/screenshots/webhook-activity.png)
+![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](../../../public/screenshots/webhook-activity-dark.png)
 
 Routine no-ops do not create activities: unchanged commits or images, unrelated
 paths, filtered branches, and unsupported provider events. Their HTTP response

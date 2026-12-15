@@ -6,6 +6,7 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { DeploymentStatus, DeploymentView, ResourceControlState } from '@/api/generated/api.types';
 import { Ban, Pause, Play, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
+import { firstDeployHint } from '@/lib/workload-apply';
 import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
 
 export const useVariables = (resources: DeploymentView | DeploymentView[]) => ({
@@ -21,7 +22,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    pendingHint: () => 'Deploy to apply the saved configuration.',
+    pendingHint: firstDeployHint,
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],

@@ -1,11 +1,13 @@
 mod admission;
 mod local_helpers;
 mod process;
+mod progress;
 use super::restore_storage::RestoreVolumeOwner;
 use crate::persistence::postgres::backups::data_admission::PostgresBackupDataAdmission;
 use citadel_backups::spec::{BackupExecutionLocation, BackupRepositorySpec};
 use citadel_docker::bind_mount::{BIND_BACKUP_SCRIPT, BIND_PATH_PROBE, BIND_RESTORE_SCRIPT};
 use citadel_platforms::PlatformInfoPort;
+use progress::ProgressFilter;
 use std::ffi::OsString;
 
 use std::sync::Arc;
@@ -59,6 +61,16 @@ pub struct DockerResticBackupExecutor {
     targets: LocalDockerTargetGuard,
     agent: Option<AgentClient>,
     edge: EdgeRegistry,
+}
+
+fn s3_region(spec: &BackupRepositorySpec) -> Option<&str> {
+    match spec {
+        BackupRepositorySpec::S3Compatible { region, .. } => region
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+        BackupRepositorySpec::FileSystem { .. } => None,
+    }
 }
 
 enum BackupExecutionTarget {
@@ -399,6 +411,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
         plan: &'a BackupSourcePlan,
         cancellation: &'a CancellationToken,
         progress: Arc<dyn Fn(BackupLog) + Send + Sync>,
+        on_retention: &'a (dyn Fn() + Sync),
     ) -> BoxFuture<'a, BackupExecutionResult> {
         Box::pin(async move {
             ResticOperation::new(
@@ -407,7 +420,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
                 plan.local_directory.is_none(),
                 Some(progress),
             )
-            .backup(claim, plan, cancellation)
+            .backup(claim, plan, cancellation, on_retention)
             .await
         })
     }
@@ -475,7 +488,7 @@ impl BackupExecutor for DockerResticBackupExecutor {
                 plan.local_directory.is_none(),
                 None,
             )
-            .backup(claim, plan, cancellation)
+            .backup(claim, plan, cancellation, &|| {})
             .await
         })
     }
@@ -498,10 +511,13 @@ impl ResticOperation<'_> {
         claim: &BackupClaim,
         plan: &BackupSourcePlan,
         cancellation: &CancellationToken,
+        on_retention: &(dyn Fn() + Sync),
     ) -> BackupExecutionResult {
         let mut result = match self.run_backup(claim, plan, cancellation).await {
             Ok((snapshot, mut logs, items, summary, mut warnings)) => {
+                on_retention();
                 let retention = self.run_retention(claim, plan, cancellation).await;
+                let retention_succeeded = retention.is_ok();
                 let status = match retention {
                     Ok(retention_logs) => {
                         logs.extend(retention_logs);
@@ -519,6 +535,7 @@ impl ResticOperation<'_> {
                     }
                 };
                 BackupExecutionResult {
+                    retention_succeeded,
                     status,
                     snapshot_availability: citadel_backups::BackupSnapshotAvailability::Available,
                     restic_snapshot_id: snapshot,
@@ -1271,6 +1288,11 @@ impl ResticOperation<'_> {
         plan: &BackupSourcePlan,
         cancellation: &CancellationToken,
     ) -> Result<Vec<BackupLog>, String> {
+        BackupPolicyConfiguration::validate_retention(claim.policy.keep_last_successful)
+            .map_err(|error| error.to_string())?;
+        if claim.retained_run_ids.len() >= 1000 {
+            return Err("Queued restores would require protecting more than 1,000 runs. Retention will retry after the next successful backup.".into());
+        }
         if plan.local_directory.is_some() {
             return self.run_direct_retention(claim, cancellation).await;
         }
@@ -1291,15 +1313,7 @@ impl ResticOperation<'_> {
                     &agent,
                     (item.platform_id, item.docker_node_id.as_deref()),
                     &claim.repository,
-                    vec![
-                        "forget".into(),
-                        "--json".into(),
-                        "--tag".into(),
-                        policy_tag(claim.policy.id),
-                        "--keep-last".into(),
-                        claim.policy.keep_last_successful.to_string(),
-                        "--prune".into(),
-                    ],
+                    retention_arguments(claim),
                     Duration::from_secs(
                         u64::try_from(claim.policy.timeout_seconds).unwrap_or(14_400),
                     ),
@@ -1317,16 +1331,8 @@ impl ResticOperation<'_> {
         let result = async {
             let name = format!("citadel-retention-{}", claim.run.id.simple());
             let (mut args, env) = self.base_args(&name, &claim.repository).await?;
-            args.extend([
-                self.executor.image.clone().into(),
-                "forget".into(),
-                "--json".into(),
-                "--tag".into(),
-                policy_tag(claim.policy.id).into(),
-                "--keep-last".into(),
-                claim.policy.keep_last_successful.to_string().into(),
-                "--prune".into(),
-            ]);
+            args.push(self.executor.image.clone().into());
+            args.extend(retention_arguments(claim).into_iter().map(OsString::from));
             let output = self
                 .execute(
                     args,
@@ -1360,17 +1366,8 @@ impl ResticOperation<'_> {
         let (repository, environment) = self
             .direct_repository_environment(&claim.repository)
             .await?;
-        let arguments = vec![
-            "-r".into(),
-            repository,
-            "forget".into(),
-            "--json".into(),
-            "--tag".into(),
-            policy_tag(claim.policy.id).into(),
-            "--keep-last".into(),
-            claim.policy.keep_last_successful.to_string().into(),
-            "--prune".into(),
-        ];
+        let mut arguments = vec!["-r".into(), repository];
+        arguments.extend(retention_arguments(claim).into_iter().map(OsString::from));
         let mut request = ProcessRequest::new(self.executor.restic.clone())
             .args(arguments)
             .limits(ProcessLimits {
@@ -2333,6 +2330,9 @@ impl ResticOperation<'_> {
             ),
             ("RESTIC_REPOSITORY".to_owned(), location),
         ]);
+        if let Some(region) = s3_region(&repository.spec) {
+            environment.insert("AWS_DEFAULT_REGION".into(), region.into());
+        }
         let BackupRepositorySpec::S3Compatible {
             access_key_secret_id,
             secret_key_secret_id,
@@ -2395,6 +2395,10 @@ impl ResticOperation<'_> {
             "RESTIC_REPOSITORY".into(),
         ];
         let mut env = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
+        if let Some(region) = s3_region(&repo.spec) {
+            args.extend(["--env".into(), "AWS_DEFAULT_REGION".into()]);
+            env.push(("AWS_DEFAULT_REGION".into(), region.into()));
+        }
         match &repo.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 let path = if *location == BackupExecutionLocation::Core {
@@ -2464,6 +2468,9 @@ impl ResticOperation<'_> {
             .await
             .map_err(|error| error.to_string())?;
         let mut environment = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
+        if let Some(region) = s3_region(&repository.spec) {
+            environment.push(("AWS_DEFAULT_REGION".into(), region.into()));
+        }
         let location = match &repository.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 if *location != BackupExecutionLocation::Core {
@@ -2754,7 +2761,11 @@ async fn observe_output(
     maximum_log_bytes: usize,
 ) {
     let mut budget = maximum_log_bytes;
+    let mut filter = ProgressFilter::default();
     let mut emit = |log: BackupLog| {
+        if !filter.keep(&log.stream, &log.message) {
+            return;
+        }
         let cost = log.message.len() + log.stream.len();
         if let Some(remaining) = budget.checked_sub(cost) {
             budget = remaining;
@@ -2810,12 +2821,15 @@ fn inspected_volume_exists(
         if output.succeeded() && output.stdout.trim_ascii() == name.as_bytes() {
             return Ok(true);
         }
-        if output.exit_code == Some(1)
-            && output.stdout.trim_ascii().is_empty()
-            && output.stderr.trim_ascii()
-                == format!("Error response from daemon: get {name}: no such volume").as_bytes()
-        {
-            return Ok(false);
+        if output.exit_code == Some(1) && output.stdout.trim_ascii().is_empty() {
+            // Swarm managers use a different diagnostic for an absent volume.
+            let error = output.stderr.trim_ascii();
+            if error == format!("Error response from daemon: get {name}: no such volume").as_bytes()
+                || error
+                    == format!("Error response from daemon: volume {name} not found").as_bytes()
+            {
+                return Ok(false);
+            }
         }
         if !output.succeeded() && !output.stderr.trim_ascii().is_empty() {
             return Err(redact(&String::from_utf8_lossy(output.stderr.trim_ascii())));
@@ -2915,6 +2929,7 @@ fn failed_backup(
     items: Vec<BackupRunItemResult>,
 ) -> BackupExecutionResult {
     BackupExecutionResult {
+        retention_succeeded: false,
         status: if cancelled {
             citadel_backups::BackupRunStatus::Cancelled
         } else {
@@ -2957,12 +2972,19 @@ fn agent_output_logs(
 ) -> Vec<BackupLog> {
     let mut logs = Vec::new();
     for (stream, data) in [("stdout", stdout), ("stderr", stderr)] {
-        for line in String::from_utf8_lossy(data).lines().take(10_000) {
-            let message = if line.len() > line_limit {
-                "[oversized output line omitted]".into()
-            } else {
-                redact(line)
-            };
+        let mut filter = ProgressFilter::default();
+        let text = String::from_utf8_lossy(data);
+        let messages = text
+            .lines()
+            .map(|line| {
+                if line.len() > line_limit {
+                    "[oversized output line omitted]".into()
+                } else {
+                    redact(line)
+                }
+            })
+            .filter(|message| filter.keep(stream, message));
+        for message in messages.take(10_000) {
             let cost = message.len() + stream.len();
             if cost > budget {
                 return logs;
@@ -2991,6 +3013,35 @@ fn redact(value: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn retention_arguments(claim: &BackupClaim) -> Vec<String> {
+    // Helpers have ephemeral hostnames. Group only by the policy filter and
+    // protect whole runs, including every source of a multi-volume workload.
+    let mut args = vec![
+        "forget".into(),
+        "--json".into(),
+        "--tag".into(),
+        policy_tag(claim.policy.id),
+        "--group-by=".into(),
+    ];
+    // Fall back to timestamps only while the recorded history is incomplete.
+    // Once all slots are known, a fast helper clock must not retain an expired run.
+    if usize::try_from(claim.policy.keep_last_successful)
+        .is_ok_and(|keep| claim.retained_run_ids.len() + 1 < keep)
+    {
+        args.extend([
+            "--keep-last".into(),
+            claim.policy.keep_last_successful.to_string(),
+        ]);
+    }
+    args.push("--prune".into());
+    args.extend(
+        std::iter::once(&claim.run.id)
+            .chain(&claim.retained_run_ids)
+            .map(|id| format!("--keep-tag=backup-run:{id}")),
+    );
+    args
 }
 
 fn policy_tag(id: Uuid) -> String {
@@ -3237,6 +3288,149 @@ mod tests {
         );
     }
 
+    fn test_repository() -> BackupRepository {
+        let now = chrono::Utc::now();
+        BackupRepository {
+            id: Uuid::now_v7(),
+            name: "test".into(),
+            normalized_name: "test".into(),
+            repository_type: "FileSystem".into(),
+            spec: serde_json::from_value(
+                serde_json::json!({"$type":"FileSystem","location":"Core","path":"../outside"}),
+            )
+            .unwrap(),
+            password_secret_id: Uuid::now_v7(),
+            status: citadel_backups::BackupRepositoryStatus::Unknown,
+            control_state: citadel_primitives::ResourceControlState::Idle,
+            current_run_id: None,
+            control_started_at: None,
+            last_pruned_at: None,
+            last_checked_at: None,
+
+            updated_at: now,
+            archived_at: None,
+            row_version: 1,
+
+            audit: citadel_primitives::AuditMetadata {
+                created_at: now,
+                created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
+            },
+        }
+    }
+
+    struct FixtureSecrets;
+    impl BackupSecretResolver for FixtureSecrets {
+        fn resolve(
+            &self,
+            id: Uuid,
+            _: Uuid,
+        ) -> BoxFuture<'_, Result<zeroize::Zeroizing<String>, BackupError>> {
+            Box::pin(async move { Ok(zeroize::Zeroizing::new(format!("fixture-{id}"))) })
+        }
+    }
+
+    #[tokio::test]
+    async fn repository_environments_scope_region_and_credentials_to_each_invocation() {
+        let executor = DockerResticBackupExecutor::new(
+            citadel_runtime::DynamicTasks::new(CancellationToken::new()),
+            "must-not-run",
+            "unused",
+            Arc::new(FixtureSecrets),
+            4096,
+            sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://unused@127.0.0.1/unused")
+                .unwrap(),
+        );
+        let mut repo = test_repository();
+        let operation = ResticOperation::new(
+            &executor,
+            OperationOwner {
+                repository: repo.id,
+                run: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+            },
+            false,
+            None,
+        );
+        let access = Uuid::now_v7();
+        let secret = Uuid::now_v7();
+        let token = Uuid::now_v7();
+        for region in [Some("us-west-002"), Some("auto"), Some("  "), None] {
+            repo.spec = serde_json::from_value(serde_json::json!({
+                "$type": "S3Compatible", "endpoint": "https://s3.us-west-002.backblazeb2.com/",
+                "bucket": "team-backups", "prefix": "prod", "region": region,
+                "accessKeySecretId": access, "secretKeySecretId": secret, "sessionTokenSecretId": token,
+            })).unwrap();
+            let location = "s3:https://s3.us-west-002.backblazeb2.com/team-backups/prod";
+            let mut expected = std::collections::HashMap::from([
+                (
+                    "RESTIC_PASSWORD".to_owned(),
+                    format!("fixture-{}", repo.password_secret_id),
+                ),
+                ("AWS_ACCESS_KEY_ID".into(), format!("fixture-{access}")),
+                ("AWS_SECRET_ACCESS_KEY".into(), format!("fixture-{secret}")),
+                ("AWS_SESSION_TOKEN".into(), format!("fixture-{token}")),
+            ]);
+            if let Some(value) = region.filter(|r| !r.trim().is_empty()) {
+                expected.insert("AWS_DEFAULT_REGION".into(), value.into());
+            }
+            let (path, direct) = operation
+                .direct_repository_environment(&repo)
+                .await
+                .unwrap();
+            assert_eq!(path, location);
+            assert_eq!(environment_map(direct), expected);
+            expected.insert("RESTIC_REPOSITORY".into(), location.into());
+            assert_eq!(
+                operation.agent_repository_environment(&repo).await.unwrap(),
+                expected
+            );
+            let (args, docker) = operation.base_args("helper", &repo).await.unwrap();
+            assert_eq!(environment_map(docker), expected);
+            let forwarded: std::collections::HashSet<_> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--env")
+                .map(|pair| pair[1].to_str().unwrap())
+                .collect();
+            assert_eq!(forwarded, expected.keys().map(String::as_str).collect());
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.to_string_lossy().contains("fixture-"))
+            );
+        }
+        repo.spec = BackupRepositorySpec::FileSystem {
+            location: BackupExecutionLocation::Core,
+            path: "backups".into(),
+            platform_id: None,
+        };
+        let (_, direct) = operation
+            .direct_repository_environment(&repo)
+            .await
+            .unwrap();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].0, "RESTIC_PASSWORD");
+        repo.spec = BackupRepositorySpec::FileSystem {
+            location: BackupExecutionLocation::Platform,
+            path: "backups".into(),
+            platform_id: Some(Uuid::now_v7()),
+        };
+        let (args, docker) = operation.base_args("helper", &repo).await.unwrap();
+        assert!(!args.iter().any(|arg| arg == "AWS_DEFAULT_REGION"));
+        let agent = operation.agent_repository_environment(&repo).await.unwrap();
+        assert_eq!(environment_map(docker), agent);
+        assert!(!agent.contains_key("AWS_DEFAULT_REGION"));
+    }
+
+    fn environment_map(
+        values: Vec<(OsString, OsString)>,
+    ) -> std::collections::HashMap<String, String> {
+        values
+            .into_iter()
+            .map(|(key, value)| (key.into_string().unwrap(), value.into_string().unwrap()))
+            .collect()
+    }
+
     struct NoSecrets;
     impl BackupSecretResolver for NoSecrets {
         fn resolve(
@@ -3348,33 +3542,7 @@ mod tests {
             default_timeout: Duration::from_secs(120),
             maximum_log_line_bytes: 8192,
         });
-        let now = chrono::Utc::now();
-        let repository = BackupRepository {
-            id: Uuid::now_v7(),
-            name: "test".into(),
-            normalized_name: "test".into(),
-            repository_type: "FileSystem".into(),
-            spec: serde_json::from_value(
-                serde_json::json!({"$type":"FileSystem","location":"Core","path":"../outside"}),
-            )
-            .unwrap(),
-            password_secret_id: Uuid::now_v7(),
-            status: citadel_backups::BackupRepositoryStatus::Unknown,
-            control_state: citadel_primitives::ResourceControlState::Idle,
-            current_run_id: None,
-            control_started_at: None,
-            last_pruned_at: None,
-            last_checked_at: None,
-
-            updated_at: now,
-            archived_at: None,
-            row_version: 1,
-
-            audit: citadel_primitives::AuditMetadata {
-                created_at: now,
-                created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
-            },
-        };
+        let repository = test_repository();
         let error = executor
             .repository(
                 &repository,
@@ -3469,12 +3637,22 @@ mod tests {
         output.stdout.clear();
         assert!(inspected_volume_exists(&output, "target").is_err());
         output.exit_code = Some(1);
-        output.stderr = b"Error response from daemon: get target: no such volume\n".to_vec();
-        assert_eq!(inspected_volume_exists(&output, "target"), Ok(false));
-        assert!(inspected_volume_exists(&output, "other").is_err());
-        output.stderr_truncated = true;
-        assert!(inspected_volume_exists(&output, "target").is_err());
-        output.stderr_truncated = false;
+        for diagnostic in [
+            "Error response from daemon: get target: no such volume\n",
+            "Error response from daemon: volume target not found\n",
+        ] {
+            output.stderr = diagnostic.as_bytes().to_vec();
+            assert_eq!(inspected_volume_exists(&output, "target"), Ok(false));
+            assert!(inspected_volume_exists(&output, "other").is_err());
+            output.stderr_truncated = true;
+            assert!(inspected_volume_exists(&output, "target").is_err());
+            output.stderr_truncated = false;
+            output.stdout = b"unexpected output".to_vec();
+            assert!(inspected_volume_exists(&output, "target").is_err());
+            output.stdout.clear();
+            output.stderr.extend_from_slice(b"driver unavailable\n");
+            assert!(inspected_volume_exists(&output, "target").is_err());
+        }
         output.stderr = b"driver unavailable".to_vec();
         assert_eq!(
             inspected_volume_exists(&output, "target"),

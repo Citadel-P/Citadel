@@ -436,7 +436,20 @@ type StreamLogEntry = {
 const MAX_STREAM_HISTORY_ENTRIES = 2000;
 const MAX_STREAM_BUFFERED_CHARACTERS = 1024 * 1024;
 
+export type PullLayer = {
+  id: string;
+  status: string;
+  progress?: { current?: number; total?: number; units?: string };
+};
+
+const pullLayerStatus =
+  /^(?:Pulling fs layer|Waiting|Downloading|Verifying Checksum|Download complete|Extracting|Pull complete|Already exists)$/i;
+
 interface StreamProgressState {
+  stage?: string;
+  reportedFailure: boolean;
+  layers?: PullLayer[];
+  completionMessage?: string;
   logs: StreamLogEntry[];
   isPending: boolean;
   isSuccess: boolean;
@@ -454,7 +467,11 @@ interface UseStreamProgressOptions<TRequest, TItem> {
   errorMessageDefault: string;
   pendingMessage?: string;
   compactDockerComposeOutput?: boolean;
+  compactImagePullOutput?: boolean;
   streamFieldIsMetadata?: boolean;
+  onStatus?: (item: TItem) => void;
+  getStage?: (item: TItem) => string | undefined;
+  unconfirmedMessage?: string;
   // A predicate to check if an item in the stream represents an error
   getError?: (item: TItem) => string | undefined | null;
   getMessageSeverity?: (item: TItem) => StreamLogSeverity | undefined | null;
@@ -649,7 +666,11 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   errorMessageDefault,
   pendingMessage,
   compactDockerComposeOutput,
+  compactImagePullOutput,
   streamFieldIsMetadata,
+  onStatus,
+  getStage,
+  unconfirmedMessage,
   getError,
   getMessageSeverity,
   getIsComplete,
@@ -660,6 +681,11 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   const [activeItems, setActiveItems] = useState<Map<string, string>>(new Map());
   const [internalError, setInternalError] = useState<string | undefined>();
 
+  const layerUpdates = useRef(new Map<string, PullLayer>());
+  const layersChanged = useRef(false);
+  const [layers, setLayers] = useState<PullLayer[]>();
+  const [stage, setStage] = useState<string>();
+  const [reportedFailure, setReportedFailure] = useState(false);
   const [terminalMessage, setTerminalMessage] = useState<string>();
   const bufferRef = useRef('');
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -681,6 +707,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
       const activePrefixesToDelete = new Set<string>();
       let clearComposeActiveItems = false;
       let isComplete = false;
+      let nextStage: string | undefined;
       const addText = (value: string | undefined | null, severity?: StreamLogSeverity | null) => {
         if (!value) return false;
         if (!compactDockerComposeOutput) {
@@ -778,6 +805,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
                 severity?: string | null;
               };
               const { id, status, progress, progressMessage, stream, message, type } = item;
+              if (status) onStatus?.(item);
               const errorMessage = getError?.(item);
               const messageSeverity = normalizeStreamLogSeverity(item.severity) ?? getMessageSeverity?.(item);
               const completion = getCompletionMessage?.(item);
@@ -796,14 +824,34 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
                 }
                 newHistory.push({ message: errorMessage, severity: 'error' });
                 setInternalError(errorMessage);
+                setReportedFailure(true);
                 continue;
               }
 
+              nextStage = getStage?.(item) ?? nextStage;
               if (compactDockerComposeOutput && type === 'CommandCompleted') {
                 activePrefixesToDelete.add('compose:');
                 for (const key of updatedActive.keys()) {
                   if (key.startsWith('compose:')) updatedActive.delete(key);
                 }
+              }
+
+              // Docker also sends a text bar per frame. Keep one log entry per phase
+              // and sample the latest counters on the sheet's existing clock.
+              if (
+                compactImagePullOutput &&
+                id &&
+                status &&
+                pullLayerStatus.test(status) &&
+                messageSeverity !== 'error' &&
+                messageSeverity !== 'warning'
+              ) {
+                const updates = layerUpdates.current;
+                if (updates.get(id)?.status !== status) newHistory.push({ message: `${id}: ${status}` });
+                updates.set(id, { id, status, progress });
+                if (updates.size > MAX_STREAM_HISTORY_ENTRIES) updates.delete(updates.keys().next().value!);
+                layersChanged.current = true;
+                continue;
               }
 
               // Handle simple log messages
@@ -872,6 +920,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
         return false;
       }
 
+      // Stage changes survive bounded history eviction and do not depend on log ordering.
+      if (nextStage) setStage(nextStage);
       if (newHistory.length > 0) {
         setHistory((previous) => {
           const next = [...previous];
@@ -912,16 +962,24 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     },
     [
       compactDockerComposeOutput,
+      compactImagePullOutput,
       getError,
       getIsComplete,
+      getStage,
       getCompletionMessage,
       getMessageSeverity,
+      onStatus,
       streamFieldIsMetadata,
     ],
   );
 
   const resetTimer = useCallback(() => {
     startRef.current = null;
+    layerUpdates.current.clear();
+    layersChanged.current = false;
+    setLayers(undefined);
+    setStage(undefined);
+    setReportedFailure(false);
     setTerminalMessage(undefined);
     setElapsedMs(0);
   }, []);
@@ -937,7 +995,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     internalError ||
     (streamError ? (streamError as Error).message || errorMessageDefault : undefined) ||
     (isSuccess && getCompletionMessage && !terminalMessage
-      ? 'The stream ended before Citadel confirmed the outcome. Check the workload’s Activities for the result.'
+      ? (unconfirmedMessage ??
+        'The stream ended before Citadel confirmed the outcome. Check the workload’s Activities for the result.')
       : undefined);
   const logs = useMemo<StreamLogEntry[]>(() => {
     const activeLogs = Array.from(activeItems.values()).map((message) => ({ message }));
@@ -969,6 +1028,10 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
       if (startRef.current == null) startRef.current = performance.now();
 
       intervalId = window.setInterval(() => {
+        if (layersChanged.current) {
+          setLayers([...layerUpdates.current.values()]);
+          layersChanged.current = false;
+        }
         setElapsedMs(Math.max(0, performance.now() - (startRef.current ?? 0)));
       }, 100);
     }
@@ -997,6 +1060,10 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
 
   return {
     logs,
+    layers,
+    stage,
+    reportedFailure,
+    completionMessage: isSuccess && !outcomeError ? (terminalMessage ?? successMessage) : undefined,
     isPending,
     isSuccess,
     status,

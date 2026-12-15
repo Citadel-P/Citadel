@@ -301,6 +301,15 @@ impl TryFrom<wire::HistoryResponseItem> for ImageHistoryItem {
 impl TryFrom<wire::Volume> for DockerVolume {
     type Error = DockerError;
     fn try_from(v: wire::Volume) -> Result<Self, Self::Error> {
+        let mut usage_data = v.usage_data.flatten().map(json).transpose()?;
+        // The generated model preserves camelCase fields as additional properties.
+        if let Some(Value::Object(fields)) = &mut usage_data {
+            for (alias, key) in [("refCount", "RefCount"), ("size", "Size")] {
+                if let Some(value) = fields.remove(alias) {
+                    fields.entry(key).or_insert(value);
+                }
+            }
+        }
         Ok(Self {
             is_system: false,
             content_access_allowed: None,
@@ -322,7 +331,7 @@ impl TryFrom<wire::Volume> for DockerVolume {
                 .unwrap_or_default(),
             cluster_volume: v.cluster_volume.map(json).transpose()?,
             options: v.options.unwrap_or_default(),
-            usage_data: v.usage_data.flatten().map(json).transpose()?,
+            usage_data,
         })
     }
 }

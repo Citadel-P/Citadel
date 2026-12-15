@@ -214,9 +214,9 @@ impl DockerClient {
     pub(super) async fn apply_volume_content_policy(
         &self,
         volumes: &mut [DockerVolume],
-    ) -> Result<(), DockerError> {
+    ) -> Result<Vec<ContainerSummary>, DockerError> {
         if volumes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         // One metadata-only request for the batch; no filesystem scans or
         // per-volume container inspections. all=true also protects stopped Core.
@@ -224,7 +224,7 @@ impl DockerClient {
             .list_container_models(Some(true), None, Some(false), None)
             .await?;
         Self::apply_volume_mounts(volumes, &containers);
-        Ok(())
+        Ok(containers)
     }
 
     pub(super) fn apply_volume_mounts(
@@ -270,7 +270,18 @@ pub(super) struct StorageProtection {
 impl StorageProtection {
     pub(super) fn apply(&self, volume: &mut DockerVolume) {
         volume.is_system = self.is_system(volume);
-        volume.content_access_allowed = Some(self.allows(volume));
+        // Deletion also relies on this distinction. A custom driver can deny
+        // browsing even when the system mount check completed successfully.
+        volume.content_access_allowed = if volume.is_system {
+            Some(false)
+        } else if self.incomplete
+            || (!self.bind_sources.is_empty()
+                && !std::path::Path::new(&volume.mountpoint).is_absolute())
+        {
+            None
+        } else {
+            Some(volume.driver == "local" && volume.options.is_empty())
+        };
     }
     pub(super) fn from_containers(containers: &[ContainerSummary]) -> Self {
         let mut policy = Self::default();
@@ -338,6 +349,7 @@ impl StorageProtection {
     }
 
     fn is_system(&self, volume: &DockerVolume) -> bool {
+        let location = std::path::Path::new(&volume.mountpoint);
         volume
             .labels
             .get("com.citadel.system")
@@ -347,22 +359,18 @@ impl StorageProtection {
                 .get("com.citadel.system-role")
                 .is_some_and(|v| !v.is_empty())
             || self.volumes.contains(&volume.name)
+            || (location.is_absolute()
+                && self
+                    .bind_sources
+                    .iter()
+                    .any(|source| location.starts_with(source) || source.starts_with(location)))
     }
 
+    #[cfg(test)]
     fn allows(&self, volume: &DockerVolume) -> bool {
-        // Driver options can alias any host directory (including '/', Docker's
-        // data root or Core's bind-mounted keys). Plugin backing stores cannot be
-        // verified here either. Keep generic browsing to plain local volumes.
-        !self.incomplete
-            && volume.driver == "local"
-            && volume.options.is_empty()
-            && !self.is_system(volume)
-            && (self.bind_sources.is_empty()
-                || (std::path::Path::new(&volume.mountpoint).is_absolute()
-                    && !self.bind_sources.iter().any(|source| {
-                        let location = std::path::Path::new(&volume.mountpoint);
-                        location.starts_with(source) || source.starts_with(location)
-                    })))
+        let mut volume = volume.clone();
+        self.apply(&mut volume);
+        volume.content_access_allowed == Some(true)
     }
 }
 
@@ -455,14 +463,18 @@ mod tests {
             }))
             .unwrap();
             let policy = StorageProtection::from_containers(&[container]);
-            assert!(!policy.allows(&volume("private")));
+            let mut private = volume("private");
+            policy.apply(&mut private);
+            assert!(private.is_system);
+            assert_eq!(private.content_access_allowed, Some(false));
             assert!(
                 policy.allows(&volume("private-other")),
                 "compare path components, not prefixes"
             );
             let mut unknown = volume("unknown");
             unknown.mountpoint.clear();
-            assert!(!policy.allows(&unknown));
+            policy.apply(&mut unknown);
+            assert_eq!(unknown.content_access_allowed, None);
         }
     }
 
@@ -482,7 +494,10 @@ mod tests {
                 "Labels":{"com.citadel.system-role":"core"}, "Mounts":mounts
             }))
             .unwrap();
-            assert!(!StorageProtection::from_containers(&[container]).allows(&volume("workload")));
+            let mut workload = volume("workload");
+            StorageProtection::from_containers(&[container]).apply(&mut workload);
+            assert!(!workload.is_system);
+            assert_eq!(workload.content_access_allowed, None);
         }
     }
 

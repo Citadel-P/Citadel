@@ -1,5 +1,8 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
+use citadel_primitives::file_binding::FileBinding;
+use sqlx::types::Json;
+
 impl PostgresDeploymentRepository {
     pub(super) fn list_authorized_impl<'a>(
         &'a self,
@@ -145,7 +148,8 @@ SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactori
        d.status, d.controlstate, d.rowversion, d.spec,
        workload_binding_status('Deployment',d.id,d.lastappliedbindings) AS binding_status,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
-       (d.lastappliedspec IS NOT NULL AND
+       -- A failed first Start can leave a linked container without an applied definition.
+       (d.lastappliedspec IS NULL OR (c.id IS NOT NULL AND c.name <> d.name) OR
          (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>
          (d.lastappliedspec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}')) AS spec_pending,
        CASE WHEN d.autoupdatestate_lastcheckedat = '-infinity'::timestamptz
@@ -204,30 +208,45 @@ pub(super) async fn get_authorized(
     administrator: bool,
     id: Uuid,
 ) -> Result<AuthorizedResource<citadel_deployments::Deployment>, DeploymentError> {
+    // Read the authorized spec and its immutable revisions in one statement snapshot.
+    // List projections must never fetch file contents.
     let query = format!(
-        r#"{AUTHORIZED_CTES}{PROJECTION}
-WHERE d.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) = ANY($4))
-LIMIT 1 FOR SHARE OF d"#
+        r#"{AUTHORIZED_CTES}
+SELECT item.*, ARRAY(
+    SELECT ROW(f.content, f.bindings)
+    FROM jsonb_array_elements(item.spec->'ConfigFiles') WITH ORDINALITY AS file(entry, position)
+    JOIN workloadconfigfiles f ON f.deploymentid=item.id AND f.id=(file.entry->>'revision')::uuid
+    ORDER BY file.position
+) AS revisions
+FROM (
+    {PROJECTION}
+    WHERE d.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) = ANY($4))
+    LIMIT 1
+) item"#
     );
-    let mut conn = pool.begin().await.map_err(storage)?;
-    let mut result = sqlx::query(AssertSqlSafe(query.as_str()))
+    let row = sqlx::query(AssertSqlSafe(query.as_str()))
         .bind(actor_id.value())
         .bind(administrator)
         .bind(id)
         .bind(ReadDeployment::REQUIREMENT.level.accepted_database_levels())
-        .fetch_optional(&mut *conn)
+        .fetch_optional(pool)
         .await
         .map_err(storage)?
-        .map(map_deployment)
-        .transpose()?
         .ok_or(DeploymentError::NotFound)?;
-    if result.resource.spec.config_files.is_some() {
-        super::super::config_files::Owner::Deployment(id)
-            .load(&mut conn, &mut result.resource.spec.config_files)
-            .await
-            .map_err(DeploymentError::Storage)?;
+    let revisions: Vec<(String, Json<Vec<FileBinding>>)> =
+        row.try_get("revisions").map_err(storage)?;
+    let mut result = map_deployment(row)?;
+    if let Some(files) = &mut result.resource.spec.config_files {
+        if revisions.len() != files.len() {
+            return Err(storage(
+                "Unknown configuration file revision for this workload.",
+            ));
+        }
+        for (file, (content, Json(bindings))) in files.iter_mut().zip(revisions) {
+            file.content = Some(content);
+            file.bindings = (!bindings.is_empty()).then_some(bindings);
+        }
     }
-    conn.commit().await.map_err(storage)?;
     Ok(result)
 }
 

@@ -5,40 +5,45 @@ use serde_json::json;
 
 use super::projection::DockerNetwork;
 
-/// Carry actual endpoint evidence from the container list already fetched for
-/// usage counts. A configured network without an endpoint is not an attachment.
+/// Return configured container counts in network order, including stopped
+/// containers. Only attach endpoint details when both IDs are present.
 pub fn populate_network_attachments(
     networks: &mut [DockerNetwork],
     containers: &[ContainerSummary],
-) {
+) -> Vec<usize> {
+    let mut counts = vec![0; networks.len()];
+    let mut by_name = HashMap::<&str, usize>::new();
     let indices: HashMap<_, _> = networks
         .iter()
         .enumerate()
         .map(|(i, n)| (n.id.clone(), i))
         .collect();
     for container in containers {
-        let Some(id) = container.id.as_deref().filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        for endpoint in container
+        for (name, endpoint) in container
             .network_settings
             .as_ref()
             .and_then(|n| n.networks.as_ref())
             .into_iter()
-            .flat_map(|n| n.values())
+            .flatten()
         {
             let Some(network_id) = endpoint.network_id.as_deref().filter(|id| !id.is_empty())
             else {
+                // A stopped container may only retain its configured network name.
+                *by_name.entry(name.as_str()).or_default() += 1;
+                continue;
+            };
+            let Some(&index) = indices.get(network_id) else {
+                continue;
+            };
+            counts[index] += 1;
+            let Some(id) = container.id.as_deref().filter(|id| !id.is_empty()) else {
                 continue;
             };
             let Some(endpoint_id) = endpoint.endpoint_id.as_deref().filter(|id| !id.is_empty())
             else {
                 continue;
             };
-            let Some(index) = indices.get(network_id) else {
-                continue;
-            };
-            networks[*index].containers.entry(id.to_owned()).or_insert_with(|| json!({
+            networks[index].containers.entry(id.to_owned()).or_insert_with(|| json!({
                 "Name": container.names.as_ref().and_then(|names| names.first()).map(|name| name.trim_start_matches('/')).unwrap_or(id),
                 "EndpointID": endpoint_id,
                 "MacAddress": endpoint.mac_address.as_deref().unwrap_or_default(),
@@ -47,6 +52,13 @@ pub fn populate_network_attachments(
             }));
         }
     }
+    for (count, network) in counts.iter_mut().zip(networks) {
+        *count += by_name
+            .get(network.name.as_str())
+            .copied()
+            .unwrap_or_default();
+    }
+    counts
 }
 
 fn address(ip: Option<&str>, prefix: Option<i64>) -> String {
@@ -74,9 +86,13 @@ mod tests {
                 "GlobalIPv6Address":"fd00::2", "GlobalIPv6PrefixLen":64
             }}}},
             {"Id":"stopped", "NetworkSettings":{"Networks":{"backend":{"NetworkID":"network-id","EndpointID":""}}}},
+            {"Id":"blank-id", "NetworkSettings":{"Networks":{"backend":{"NetworkID":"","EndpointID":""}}}},
+            {"Id":"different-id", "NetworkSettings":{"Networks":{"backend":{"NetworkID":"different"}}}},
             {"Id":"missing-id", "NetworkSettings":{"Networks":{"backend":{"EndpointID":"endpoint"}}}}
         ])).unwrap();
-        populate_network_attachments(&mut networks, &containers);
+        let counts = populate_network_attachments(&mut networks, &containers);
+        // Only missing and empty network IDs fall back to both same-name networks.
+        assert_eq!(counts, [4, 2]);
         assert_eq!(networks[0].containers.len(), 1);
         assert!(networks[1].containers.is_empty());
         let endpoint = &networks[0].containers["running"];

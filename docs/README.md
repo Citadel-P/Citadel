@@ -149,6 +149,7 @@ node docs/scripts/capture-guide-screenshots.mjs restore access failure
 node docs/scripts/capture-guide-screenshots.mjs network health volume
 node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security deployment
 node docs/scripts/capture-guide-screenshots.mjs git backup restore
+node docs/scripts/capture-guide-screenshots.mjs backblaze
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
 ```
 
@@ -157,14 +158,21 @@ a fresh browser context, fixed clock, Blue accent and intercepted API/realtime
 fixtures; no backend or login is needed. Writes and unknown API requests are
 blocked. Refresh the public capability fixture when permissions change.
 
-The last three commands capture both themes. The `stack-tutorial` group reads
+The last four commands capture both themes. The `stack-tutorial` group reads
 the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
 Stack files, network map, security and containers. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.
-For theme-aware zoom, put two Markdown images with the same alt text on
+
+Link screenshots relative to the Markdown file. GitHub and Fumadocs both resolve
+`../../../public/screenshots/stack-tutorial-stage.png` from `content/docs/guides/`.
+Pages one directory deeper, such as `content/docs/resources/stacks/`, need
+`../../../../public/screenshots/`. A leading `/screenshots/` points to the
+repository root on GitHub and breaks the preview.
+
+For theme-aware zoom on the docs site, put two Markdown images with the same alt text on
 consecutive lines in one paragraph, `name.png` first and `name-dark.png` second.
 
 Inspect the resulting `docs/public/screenshots` images and captions at desktop

@@ -82,13 +82,28 @@ async fn lookup(f: &Fixture, principal: &ActorPrincipal, query: &str) -> Value {
     );
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     for row in value.as_array().expect("lookup returns a bare array") {
-        assert_eq!(
-            row.as_object().unwrap().len(),
-            3,
-            "only id/name/group are exposed"
-        );
+        let mut expected = json!({"id": row["id"], "name": row["name"], "group": row["group"]});
+        if query.starts_with("TargetResourceType=ResourceBinding") {
+            // These fixtures expose variable source metadata, never resolved values.
+            expected["binding"] = json!({
+                "bindingId": row["id"], "name": row["name"],
+                "scope": row["binding"]["scope"], "kind": "Variable", "secretRef": null
+            });
+        }
+        assert_eq!(row, &expected, "unexpected lookup fields for {query}");
     }
     value
+}
+
+fn assert_binding_scope(rows: &Value, id: Uuid, scope: &str) {
+    let id = id.to_string();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(row["binding"]["scope"], scope);
 }
 
 fn ids(rows: &Value) -> Vec<Uuid> {
@@ -469,18 +484,16 @@ async fn lookup_stack_links_and_effective_bindings_match_dotnet_without_secret_v
         ),
     )
     .await;
-    assert!(ids(&rows).contains(&local));
+    assert_binding_scope(&rows, local, "Stack");
     assert!(!ids(&rows).contains(&global));
     assert!(!rows.to_string().contains("never-send-this-value"));
-    assert!(
-        ids(&lookup(
-            &f,
-            &reader,
-            "TargetResourceType=ResourceBinding&SourceResourceType=Stack"
-        )
-        .await)
-        .contains(&global)
-    );
+    let globals = lookup(
+        &f,
+        &reader,
+        "TargetResourceType=ResourceBinding&SourceResourceType=Stack",
+    )
+    .await;
+    assert_binding_scope(&globals, global, "Global");
     close(f).await;
 }
 
@@ -703,6 +716,7 @@ async fn lookup_deployment_and_swarm_service_bindings_are_scoped_and_read_author
             .collect();
         assert_eq!(matching.len(), 1);
         assert_eq!(matching[0]["id"], local.to_string());
+        assert_binding_scope(&rows, local, source);
         assert!(!ids(&rows).contains(&global));
         assert!(!rows.to_string().contains("private"));
     }

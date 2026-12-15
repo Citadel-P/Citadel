@@ -597,7 +597,8 @@ impl DockerClient {
                 .unwrap_or_default(),
         )?;
         self.fill_volume_usage(&mut volumes, false).await?;
-        self.apply_volume_content_policy(&mut volumes).await?;
+        let containers = self.apply_volume_content_policy(&mut volumes).await?;
+        Self::fill_volume_references(&mut volumes, &containers);
         Ok(volumes)
     }
     /// Only explicit volume inspection needs its attached containers.
@@ -628,8 +629,12 @@ impl DockerClient {
             self.fill_volume_usage(std::iter::once(&mut volume), false)
                 .await?;
         }
-        self.apply_volume_content_policy(std::slice::from_mut(&mut volume))
+        let containers = self
+            .apply_volume_content_policy(std::slice::from_mut(&mut volume))
             .await?;
+        if observation == VolumeObservation::Details {
+            Self::fill_volume_references(std::iter::once(&mut volume), &containers);
+        }
         Ok(volume)
     }
     pub(super) async fn volume_metadata(&self, name: &str) -> Result<DockerVolume, DockerError> {

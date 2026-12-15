@@ -87,7 +87,7 @@ async fn delete_claimed(
     for claim in claims {
         for container_id in &claim.docker_container_ids {
             runtime
-                .delete_container(claim.platform_id, container_id, cancellation)
+                .delete_container(claim.platform_id, container_id, None, cancellation)
                 .await?;
         }
     }

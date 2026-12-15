@@ -323,16 +323,14 @@ impl citadel_platforms::NetworkInventoryPort for EdgeRuntime {
 impl citadel_platforms::VolumeInventoryPort for EdgeRuntime {
     fn list_volume_names<'a>(
         &'a self,
+        filter: citadel_platforms::VolumeNameFilter,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, RuntimeCapabilityError>> {
         Box::pin(async move {
             let response: ListVolumesResponse = unary(
                 &self.session,
                 EdgeCommandKind::VolumeList,
-                ListVolumesRequest {
-                    names_only: true,
-                    ..Default::default()
-                },
+                agent::volume_names_request(filter),
                 cancellation,
             )
             .await?;
@@ -357,7 +355,7 @@ impl citadel_platforms::SwarmInventoryPort for EdgeRuntime {
         RuntimeSwarmNode,
         SwarmNodeList,
         ListSwarmNodesRequest {
-            max_items: 10000,
+            max_items: i32::MAX,
             include_task_counts: false
         },
         ListSwarmNodesResponse,
@@ -369,7 +367,7 @@ impl citadel_platforms::SwarmInventoryPort for EdgeRuntime {
         RuntimeSwarmService,
         SwarmServiceList,
         ListSwarmServicesRequest {
-            max_items: 10000,
+            max_items: i32::MAX,
             ..Default::default()
         },
         ListSwarmServicesResponse,
@@ -391,7 +389,9 @@ impl citadel_platforms::SwarmInventoryPort for EdgeRuntime {
         list_swarm_configs,
         RuntimeSwarmConfig,
         SwarmConfigList,
-        ListSwarmConfigsRequest { max_items: 10000 },
+        ListSwarmConfigsRequest {
+            max_items: i32::MAX
+        },
         ListSwarmConfigsResponse,
         configs,
         map_swarm_config
@@ -400,7 +400,9 @@ impl citadel_platforms::SwarmInventoryPort for EdgeRuntime {
         list_swarm_secrets,
         RuntimeSwarmSecret,
         SwarmSecretList,
-        ListSwarmSecretsRequest { max_items: 10000 },
+        ListSwarmSecretsRequest {
+            max_items: i32::MAX
+        },
         ListSwarmSecretsResponse,
         secrets,
         map_swarm_secret

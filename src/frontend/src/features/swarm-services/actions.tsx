@@ -11,7 +11,9 @@ import {
 } from '@/api/generated/api.types';
 import { createActionsBuilder, ActionConfig } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
+import { canSuggestApply } from '@/lib/workload-apply';
 import { toast } from 'sonner';
+import { serviceReviewState } from './failure-alert';
 
 const ids = (value: ManagedSwarmServiceView | ManagedSwarmServiceView[]) =>
   Array.isArray(value) ? value.map((item) => item.id) : [value.id];
@@ -23,10 +25,10 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
   icon: Rocket,
   title: 'Apply',
   emphasized: (service) =>
-    !service.dockerServiceId || service.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable,
+    !serviceReviewState(service) && service.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable,
   pendingHint: (service) =>
-    service.dockerServiceId && service.hasPendingDesiredChanges
-      ? 'Configuration has changed since the last deployment. Apply to update the service.'
+    service.hasPendingDesiredChanges && canSuggestApply(service) && !serviceReviewState(service)
+      ? 'Apply the saved configuration to this Service.'
       : undefined,
   confirm: true,
   resourceType: 'SwarmService',

@@ -120,7 +120,9 @@ export function AlertBell() {
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="Open alert notifications"
+          aria-label={
+            unresolvedAlertCount > 0 ? `Open alert notifications, ${badge} unresolved` : 'Open alert notifications'
+          }
           className={cn('relative', quietIconButtonClass)}>
           <Bell className="size-4" />
           {unresolvedAlertCount > 0 ? (

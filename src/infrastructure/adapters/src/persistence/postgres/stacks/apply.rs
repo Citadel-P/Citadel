@@ -65,7 +65,7 @@ impl PostgresStackRepository {
                 .await
             }
             .map_err(storage)?;
-            let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query("SELECT s.*,r.platformid,r.version,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
             if !platforms.contains(&row.try_get::<Uuid, _>("platformid").map_err(storage)?) {
                 return Err(StackError::Conflict(
@@ -118,16 +118,6 @@ impl PostgresStackRepository {
             let mut platform_id = current_platform;
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
-            let status = row
-                .try_get::<&str, _>("release_status")
-                .map_err(storage)?
-                .parse::<StackReleaseStatus>()
-                .map_err(storage)?;
-            let create_next = has_snapshot
-                && !matches!(
-                    status,
-                    StackReleaseStatus::Created | StackReleaseStatus::Failed
-                );
             let operation = if let Some(selected) = rollback_release_id {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
@@ -162,7 +152,7 @@ impl PostgresStackRepository {
                 .unwrap_or_else(|| actor.into())
                 .authorize_commands(&spec)?;
             authorize_host_commands(&mut tx, actor, administrator, &spec).await?;
-            if rollback_release_id.is_some() || create_next {
+            if rollback_release_id.is_some() || has_snapshot {
                 // The preserved snapshot is the deployed definition. The edited
                 // row must never become a healthy historical release itself.
                 if has_snapshot {

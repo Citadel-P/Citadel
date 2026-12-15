@@ -76,6 +76,7 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
 
   const {
     data,
+    dataUpdatedAt,
     isLoading,
     error: queryError,
     refetch,
@@ -92,6 +93,9 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
     containerData?.resourceId,
     containerData?.dockerNodeId,
   ]);
+  // A destroy invalidates both the live overlay and the underlying HTTP snapshot.
+  const [destroyed, setDestroyed] = useState<{ identity: string; dataUpdatedAt: number }>();
+  const removed = destroyed?.identity === identity && destroyed.dataUpdatedAt === dataUpdatedAt;
   const currentIdentity = useRef(identity);
   useLayoutEffect(() => {
     currentIdentity.current = identity;
@@ -105,14 +109,14 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
         | undefined
         | ((current: Partial<ContainerDetailsView> | undefined) => Partial<ContainerDetailsView>),
     ) => {
-      if (currentIdentity.current !== identity) return;
+      if (removed || currentIdentity.current !== identity) return;
       setLive((previous) => ({
         identity,
         value:
           typeof update === 'function' ? update(previous?.identity === identity ? previous.value : undefined) : update,
       }));
     },
-    [identity],
+    [identity, removed],
   );
 
   const containerInfo = useMemo(
@@ -145,19 +149,23 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
 
   const onContainerEvent = useCallback(
     (event: ContainerEvent) => {
-      if (!dockerContainerId) return;
+      if (!dockerContainerId || removed) return;
 
       const { container, eventType } = event;
 
-      if (!container.containerId.toLowerCase().startsWith(dockerContainerId)) {
-        return;
-      }
-      if (containerData?.dockerNodeId !== container.dockerNodeId) {
+      if (
+        currentIdentity.current !== identity ||
+        containerData?.resourceId !== container.id ||
+        !container.containerId.toLowerCase().startsWith(dockerContainerId) ||
+        (containerData?.dockerNodeId ?? undefined) !== (container.dockerNodeId ?? undefined)
+      ) {
         return;
       }
 
       if (eventType === 'destroy') {
         setLiveContainerInfo(undefined);
+        setDestroyed({ identity, dataUpdatedAt });
+        void refetch();
         return;
       }
 
@@ -184,7 +192,16 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
         // don't map capabilities here
       }));
     },
-    [containerData?.dockerNodeId, dockerContainerId, setLiveContainerInfo],
+    [
+      containerData?.dockerNodeId,
+      containerData?.resourceId,
+      dockerContainerId,
+      setLiveContainerInfo,
+      identity,
+      dataUpdatedAt,
+      removed,
+      refetch,
+    ],
   );
 
   const onContainerStateChange = useCallback(
@@ -192,6 +209,7 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
       if (!dockerContainerId) return;
       const patch = patches.find(
         (item) =>
+          item.id === containerData?.resourceId &&
           item.containerId.toLowerCase().startsWith(dockerContainerId.toLowerCase()) &&
           (item.dockerNodeId ?? undefined) === (containerData?.dockerNodeId ?? undefined),
       );
@@ -203,7 +221,7 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
         ...(patch.updated !== undefined ? { updated: patch.updated } : {}),
       }));
     },
-    [containerData?.dockerNodeId, dockerContainerId, setLiveContainerInfo],
+    [containerData?.dockerNodeId, containerData?.resourceId, dockerContainerId, setLiveContainerInfo],
   );
 
   useDockerDaemonGroup(platformId, { onContainerEvent, onContainerStateChange });
@@ -254,8 +272,14 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
     groupName: containerData?.resourceId ? `container-info:${containerData.resourceId}` : undefined,
     setupEventListeners,
     removeEventListeners,
-    skip: !containerData?.resourceId,
+    skip: removed || !containerData?.resourceId,
   });
 
-  return { refetch, isFetching, containerInfo, isLoading, error: queryError ?? error };
+  return {
+    refetch,
+    isFetching,
+    containerInfo: removed ? undefined : containerInfo,
+    isLoading,
+    error: queryError ?? error,
+  };
 };

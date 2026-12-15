@@ -25,6 +25,7 @@ pub(super) async fn verify(app: &Router, pool: &sqlx::PgPool, admin: &ActorPrinc
         "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"fixture-secret","branchFilter":"main"}
     }))).await).await;
     assert_eq!(created["controlState"], "Queued");
+    assert_eq!(created["url"], "https://example.com/repo.git");
     assert_eq!(created["syncStatus"]["status"], "Pending");
     assert!(created["syncStatus"]["lastSyncedAt"].is_string());
     let id = created["id"].as_str().unwrap();

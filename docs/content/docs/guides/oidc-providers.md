@@ -86,8 +86,8 @@ Create a provider with:
 - `Scopes`: usually `openid profile email`
 - `Enabled`: whether users can see and use this provider on the login page
 
-![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](/screenshots/oidc-provider.png)
-![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](/screenshots/oidc-provider-dark.png)
+![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](../../../public/screenshots/oidc-provider.png)
+![Company SSO provider with its issuer URL, Test button, Citadel client ID and a saved client secret](../../../public/screenshots/oidc-provider-dark.png)
 
 Select **Test** beside **Issuer** before enabling the provider. It fetches issuer metadata
 and checks the required authorization, token, and JWKS endpoints. It does not
@@ -202,8 +202,8 @@ Under **Claims**, set **Required Claim Name** to `groups` and **Required Claim V
 to `citadel-users`. With **Allowed Email Domains** set to `example.com`, the user
 must meet both conditions. This check restricts sign-in. It does not assign a Citadel role.
 
-![Claims settings requiring an example.com email address and membership in the citadel-users group](/screenshots/oidc-claims.png)
-![Claims settings requiring an example.com email address and membership in the citadel-users group](/screenshots/oidc-claims-dark.png)
+![Claims settings requiring an example.com email address and membership in the citadel-users group](../../../public/screenshots/oidc-claims.png)
+![Claims settings requiring an example.com email address and membership in the citadel-users group](../../../public/screenshots/oidc-claims-dark.png)
 
 For Keycloak, configure a protocol mapper to emit a **top-level** string or
 string-array claim in the **ID token**, for example:

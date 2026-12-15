@@ -3,7 +3,7 @@ use sqlx::PgPool;
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL cluster with CREATEDB and a Docker daemon"]
-async fn compose_orphan_imported_before_0017_can_apply_and_delete_after_upgrade() {
+async fn compose_orphan_imported_on_v0_1_6_can_apply_and_delete_after_upgrade() {
     check_upgraded_import(false).await;
 }
 
@@ -13,7 +13,7 @@ async fn compose_orphan_replaced_after_upgrade_is_rejected() {
     check_upgraded_import(true).await;
 }
 
-async fn database_at(version: &str) -> (String, PgPool, String, PgPool) {
+async fn database_at_v0_1_6() -> (String, PgPool, String, PgPool) {
     let mut url =
         url::Url::parse(&std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap()).unwrap();
     let admin = PgPool::connect(url.as_str()).await.unwrap();
@@ -35,12 +35,7 @@ async fn database_at(version: &str) -> (String, PgPool, String, PgPool) {
     let catalog: serde_json::Value =
         serde_json::from_str(citadel_database::MIGRATION_MANIFEST_JSON).unwrap();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../database/generated");
-    for migration in catalog["migrations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take_while(|m| m["id"].as_str().unwrap() <= version)
-    {
+    for migration in &catalog["migrations"].as_array().unwrap()[..12] {
         let sql =
             std::fs::read_to_string(directory.join(migration["file"].as_str().unwrap())).unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
@@ -59,8 +54,22 @@ async fn database_at(version: &str) -> (String, PgPool, String, PgPool) {
     (url.to_string(), pool, database, admin)
 }
 
+async fn upgrade(f: &Fixture, url: &str) {
+    let result = MigrationRunner::migrate(url).await.unwrap();
+    assert_eq!(result.already_applied, 12);
+    let mode: String =
+        sqlx::query_scalar("SELECT workloadpolicy->>'mode' FROM platforms WHERE id=$1")
+            .bind(f.platform_id)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(mode, "Evaluate");
+    // Run the same ownership checks under enforcement as a fresh installation.
+    f.enforce_policy().await;
+}
+
 async fn check_upgraded_import(replace_container: bool) {
-    let (url, pool, database, admin) = database_at("0016").await;
+    let (url, pool, database, admin) = database_at_v0_1_6().await;
     let f = Fixture::with_pool("Docker", pool).await;
     let former = Uuid::now_v7();
     let directory = tempfile::tempdir().unwrap();
@@ -104,7 +113,7 @@ async fn check_upgraded_import(replace_container: bool) {
         .execute(&f.pool)
         .await
         .unwrap();
-    MigrationRunner::migrate(url.as_str()).await.unwrap();
+    upgrade(&f, &url).await;
     let (restored, applied): (serde_json::Value, serde_json::Value) = sqlx::query_as(
         "SELECT r.spec,s.healthappliedspec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1",
     )
@@ -212,7 +221,7 @@ async fn check_upgraded_import(replace_container: bool) {
 #[ignore = "requires disposable PostgreSQL with CREATEDB and a Swarm manager"]
 async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgrade() {
     for replace in [false, true] {
-        let (url, pool, database, admin) = database_at("0017").await;
+        let (url, pool, database, admin) = database_at_v0_1_6().await;
         let f = Fixture::with_pool("DockerSwarm", pool).await;
         let name = format!("{}_web", f.project_name);
         let namespace = format!("com.docker.stack.namespace={}", f.project_name);
@@ -259,34 +268,36 @@ async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgra
                 );
             }
         };
-        let refresh = || async {
-            let snapshot = citadel_platforms::jobs::collect_swarm_snapshot(
-                &f.docker,
-                &citadel_platforms::jobs::InventoryCollectionTarget {
-                    platform_id: f.platform_id,
-                    platform_type: citadel_platforms::PlatformKind::DockerSwarm,
-                },
-                &f.cancellation,
-            )
-            .await
-            .unwrap();
-            persist_manager_snapshot(&f.pool, &snapshot).await;
-        };
         let original = create().await;
-        refresh().await;
         sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now())")
             .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).execute(&f.pool).await.unwrap();
-        let associated = sqlx::query("UPDATE swarmserviceprojections SET ownership='CitadelStack',stackid=$1,isstale=true WHERE platformid=$2 AND dockerstacknamespace=$3 AND dockerserviceid=$4")
-            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).bind(&original).execute(&f.pool).await.unwrap();
-        assert_eq!(associated.rows_affected(), 1);
-        MigrationRunner::migrate(&url).await.unwrap();
+        // Seed the last observation directly. The current inventory writer needs
+        // host update functions that do not exist on v0.1.6.
+        sqlx::query(
+            "INSERT INTO swarmserviceprojections(
+                platformid,dockerserviceid,name,image,mode,desiredtaskcount,runningtaskcount,
+                ports,networkids,secretids,configids,labels,updatestate,versionindex,observedat,
+                stackid,dockerstacknamespace,ownership,isstale)
+             VALUES($1,$2,$3,$4,'Replicated',0,0,'[]','[]','[]','[]','{}','',1,now(),
+                    $5,$6,'CitadelStack',true)",
+        )
+        .bind(f.platform_id)
+        .bind(&original)
+        .bind(&name)
+        .bind(&f.image)
+        .bind(f.stack_id)
+        .bind(&f.project_name)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        upgrade(&f, &url).await;
         let replacement = if replace {
             remove(original.clone()).await;
             Some(create().await)
         } else {
             None
         };
-        refresh().await;
+        f.refresh_manager().await;
         let frozen: Vec<String> = sqlx::query_scalar(
             "SELECT importedservices FROM stackswarmnamespacereservations WHERE stackid=$1",
         )

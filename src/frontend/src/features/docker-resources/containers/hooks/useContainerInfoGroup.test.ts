@@ -10,14 +10,15 @@ import {
 } from '@/api/generated/api.types';
 import { mergeContainerRuntimeUpdate, toContainerDetailsView, useContainerInfoGroup } from './useContainerInfoGroup';
 
-const { useReadMock, useRealtimeGroupMock } = vi.hoisted(() => ({
+const { useReadMock, useRealtimeGroupMock, daemonMock } = vi.hoisted(() => ({
   useReadMock: vi.fn(),
+  daemonMock: vi.fn(),
   useRealtimeGroupMock: vi.fn(),
 }));
 
 vi.mock('@/lib/hooks', () => ({ useRead: useReadMock }));
 vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: undefined }) }));
-vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: vi.fn() }));
+vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: daemonMock }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: useRealtimeGroupMock }));
 
 beforeEach(() => {
@@ -161,6 +162,37 @@ describe('useContainerInfoGroup', () => {
 
     expect(useReadMock).toHaveBeenCalledWith('getContainer', { id: persistedId });
   });
+});
+
+it('hides destroyed details until a fresh read and ignores unrelated removal events', () => {
+  const container = {
+    id: '019f0000-0000-7000-8000-000000000001',
+    platformId: 'platform',
+    dockerNodeId: 'node',
+    containerId: 'docker-id',
+    state: ContainerStateStatus.Running,
+  };
+  const query = { data: { data: container }, dataUpdatedAt: 1, refetch: vi.fn() };
+  useReadMock.mockReturnValue(query);
+  const { result, rerender } = renderHook(() => useContainerInfoGroup(container.id, 'platform'));
+  const { onContainerEvent, onContainerStateChange } = daemonMock.mock.lastCall![1];
+  act(() => {
+    onContainerEvent({ container: { ...container, state: ContainerStateStatus.Exited }, eventType: 'update' });
+    onContainerEvent({ container: { ...container, id: 'replacement' }, eventType: 'destroy' });
+    onContainerEvent({ container: { ...container, dockerNodeId: 'other' }, eventType: 'destroy' });
+    onContainerStateChange([{ ...container, id: 'replacement' }]);
+  });
+  expect(result.current.containerInfo?.state).toBe(ContainerStateStatus.Exited);
+  expect(query.refetch).not.toHaveBeenCalled();
+  act(() => onContainerEvent({ container, eventType: 'destroy' }));
+  expect(query.refetch).toHaveBeenCalledTimes(1);
+  expect(result.current.containerInfo).toBeUndefined();
+  expect(useRealtimeGroupMock.mock.lastCall![0].skip).toBe(true);
+  act(() => daemonMock.mock.lastCall![1].onContainerEvent({ container, eventType: 'destroy' }));
+  expect(query.refetch).toHaveBeenCalledTimes(1);
+  useReadMock.mockReturnValue({ ...query, dataUpdatedAt: 2 });
+  rerender();
+  expect(result.current.containerInfo?.state).toBe(ContainerStateStatus.Running);
 });
 
 it('merges detail patches without clearing metadata or accepting another resource', () => {

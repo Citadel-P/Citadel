@@ -3,6 +3,7 @@ import { collectionEventKey } from '@/lib/collection-scope';
 import { focusManager } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
+import { createQueryClient } from '@/query-client-wrapper';
 import { AppProvider } from '@/lib/context/app-provider';
 import * as transport from '@/lib/createRealtimeConnection';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
@@ -103,11 +104,14 @@ it('shares reads and realtime listeners across the activity and alert widgets of
     live.emit('AlertEventReceived', {
       id: 'alert',
       message: 'Disk nearly full',
+      resourceName: 'Node pair',
       status: 'Active',
       severity: 'Warning',
     }),
   );
   expect(await screen.findAllByRole('button', { name: 'Disk nearly full' })).toHaveLength(2);
+  expect(screen.getAllByText('Node pair')).toHaveLength(2);
+  expect(screen.queryByRole('link', { name: 'Node pair' })).toBeNull();
   expect(alerts).toHaveBeenCalledTimes(1);
   expect(platforms).toHaveBeenCalledTimes(1);
   expect(recent).toHaveBeenCalledTimes(2);
@@ -124,7 +128,7 @@ it('shares reads and realtime listeners across the activity and alert widgets of
         id: 'changed',
         eventType: 'StackApplied',
         resourceName: 'Updated stack',
-        status: 'Success',
+        status: 'Failure',
         createdAt: '2026-11-01T10:01:00Z',
       },
     ]),
@@ -133,6 +137,10 @@ it('shares reads and realtime listeners across the activity and alert widgets of
   expect(screen.getByRole('button', { name: 'Nightly volumes' })).toBeVisible();
   expect(recent).toHaveBeenCalledTimes(2);
   const timeline = screen.getByRole('region', { name: 'Recent activity' });
+  expect(within(timeline).getByText('Failure')).toBeVisible();
+  expect(within(timeline).getByRole('button', { name: 'Stack Applied · Updated stack' })).toHaveAccessibleDescription(
+    'Failure',
+  );
   const liveEvent = collectionEventKey(scope, 'DashboardSnapshot');
   const groupCalls = () => live.invoke.mock.calls.filter(([, group]) => group === scope);
   const initialGroupCalls = groupCalls();
@@ -309,7 +317,16 @@ it('shows scheduled work and authoritative update status on the Maintenance boar
     ),
     http.get('*/api/v1/instance/schedules/upcoming', () =>
       HttpResponse.json({
-        items: [{ purpose: 'Backup', ownerId: 'backup-id', name: 'Nightly volumes', nextAt: '2026-11-29T00:00:00Z' }],
+        items: [
+          {
+            purpose: 'Backup',
+            ownerId: 'backup-id',
+            name: 'Nightly volumes',
+            cron: '0 2 * * *',
+            timeZone: 'Europe/Paris',
+            nextAt: '2026-11-29T00:00:00Z',
+          },
+        ],
       }),
     ),
     http.get('*/api/v1/updates', () =>
@@ -317,6 +334,7 @@ it('shows scheduled work and authoritative update status on the Maintenance boar
         installedVersion: '0.1.4',
         available: null,
         checkError: 'Release feed unavailable',
+        lastAttempt: '2026-11-23T09:00:00Z',
         lastSuccess: '2026-11-22T08:00:00Z',
         checksEnabled: true,
         databaseVersion: '17.1',
@@ -335,13 +353,49 @@ it('shows scheduled work and authoritative update status on the Maintenance boar
   const schedule = await schedules.findByRole('link', { name: 'Run backup · Nightly volumes' });
   expect(schedule).toHaveAttribute('href', '/backup-policies/edit/backup-id');
   expect(schedule.closest('li')?.querySelector('time')).toHaveAttribute('datetime', '2026-11-29T00:00:00.000Z');
+  expect(schedules.getByText('Daily at 02:00 · Europe/Paris')).toBeVisible();
   expect(schedules.getByRole('link', { name: 'View schedules' })).toHaveAttribute('href', '/instance/schedules');
   const updates = within(screen.getByRole('region', { name: 'Instance updates' }));
   expect(await updates.findByText('Check failed')).toBeVisible();
+  expect(updates.getByText('Release feed unavailable')).toBeVisible();
+  expect(updates.getByText('Last attempt').querySelector('time')).toHaveAttribute(
+    'datetime',
+    '2026-11-23T09:00:00.000Z',
+  );
   expect(updates.getByText('0.1.4')).toBeVisible();
   expect(updates.getByText('Available 17.2')).toBeVisible();
   expect(updates.getByText('Last successful Core check')).toBeVisible();
   expect(updates.getByRole('link', { name: 'View updates' })).toHaveAttribute('href', '/updates');
+});
+
+it('explains why database updates are blocked using the shared status read', async () => {
+  const config = fromTemplate('Blank');
+  config.widgets = [makeWidget('Updates'), makeWidget('Updates')];
+  const status = vi.fn(() =>
+    HttpResponse.json({
+      installedVersion: '0.1.4',
+      databaseVersion: '17.1',
+      databaseInstallation: 'Bundled',
+      databaseManaged: false,
+      databaseUpdateReason: 'Database version could not be verified.',
+    }),
+  );
+  server.use(
+    http.get('*/api/v1/application/info', () => HttpResponse.json({})),
+    http.get('*/api/v1/profile', () => HttpResponse.json({ authorization: { isAdministrator: true } })),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
+    http.get('*/api/v1/updates', status),
+  );
+  renderCitadel(
+    <AppProvider>
+      <DashboardGrid configuration={config} />
+    </AppProvider>,
+  );
+  expect(await screen.findAllByText('Database version could not be verified.')).toHaveLength(2);
+  expect(screen.getAllByText('Update blocked')).toHaveLength(2);
+  expect(status).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -454,6 +508,62 @@ it('searches across the paginated resource state sheet and opens the matching co
   ]);
 });
 
+it.each([
+  [null, 'No Docker service is linked yet. Check the service’s deployment status.'],
+  ['docker-id', 'Service statistics require access to the hosting platform.'],
+])('explains unavailable Swarm charts without fetching history for %s', async (dockerServiceId, reason) => {
+  const id = '10000000-0000-4000-8000-000000000001';
+  const config = fromTemplate('Blank');
+  config.widgets = [
+    {
+      ...makeWidget('Metrics'),
+      settings: { ...metricSettings(), source: { kind: DashboardSourceKind.SwarmService, id } },
+    },
+  ];
+  const history = vi.fn(() => HttpResponse.json({ stats: [] }));
+  server.use(
+    http.get('*/api/v1/dashboards/sources', () =>
+      HttpResponse.json([
+        { id, name: 'Web', platformId: 'host', matchesTags: true, status: 'Failed', dockerServiceId },
+      ]),
+    ),
+    http.get('*/api/v1/platforms/:platformId/swarm/services/:resourceId/stats', history),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/application/info', () => HttpResponse.json({})),
+    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
+  );
+  const queryClient = createQueryClient();
+  // A platform grant may disappear while an earlier chart read is still cached.
+  const key = ['getSwarmServiceStats', { platformId: 'host', resourceId: 'docker-id', query: { minutes: 60 } }];
+  queryClient.setQueryData(key, { data: { complete: false, observedTasks: 2, expectedTasks: 3, stats: [] } });
+  renderCitadel(
+    <AppProvider>
+      <DashboardGrid configuration={config} />
+    </AppProvider>,
+    { queryClient },
+  );
+  expect(await screen.findByText(reason)).toBeVisible();
+  expect(screen.queryByText(/Partial coverage/)).toBeNull();
+  expect(queryClient.getQueryCache().find({ queryKey: key })?.getObserversCount()).toBe(0);
+  expect(screen.getByRole('link', { name: 'Web' })).toHaveAttribute('href', '/swarm-services/edit/' + id);
+  if (dockerServiceId) {
+    const setPlatforms = (platforms: { id: string; name: string }[]) =>
+      act(() => {
+        queryClient.setQueryData(['listPlatforms', {}], { data: { platforms } });
+      });
+    setPlatforms([{ id: 'host', name: 'Paris' }]);
+    expect(await screen.findByText('Partial coverage · 2 of 3 tasks')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Web · Paris' })).toBeVisible();
+    setPlatforms([]);
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(screen.queryByText(/Partial coverage/)).toBeNull();
+    expect(screen.queryByText('Web · Paris')).toBeNull();
+    expect(queryClient.getQueryCache().find({ queryKey: key })?.getObserversCount()).toBe(0);
+  }
+  expect(history).not.toHaveBeenCalled();
+});
+
 it.each([DashboardSourceKind.Platform, DashboardSourceKind.Deployment])(
   'shares pinned %s chart history and its live owner across widget layout changes',
   async (kind) => {
@@ -478,7 +588,9 @@ it.each([DashboardSourceKind.Platform, DashboardSourceKind.Deployment])(
       http.get(`*/api/v1/${kind === 'Platform' ? 'platforms' : 'deployments'}/:id/stats`, history),
       http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
       http.get('*/api/v1/application/info', () => HttpResponse.json({ realtimeTransport: 'WebSocketV1' })),
-      http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+      http.get('*/api/v1/platforms', () =>
+        HttpResponse.json({ platforms: kind === 'Deployment' ? [{ id, name: 'Paris' }] : [] }),
+      ),
       http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
     );
     const board = () => (
@@ -501,6 +613,7 @@ it.each([DashboardSourceKind.Platform, DashboardSourceKind.Deployment])(
     expect(history).toHaveBeenCalledTimes(1);
     expect(metadata).toHaveBeenCalledTimes(1);
     if (kind === DashboardSourceKind.Deployment) {
+      expect(screen.getAllByRole('link', { name: 'Host · Paris' })).toHaveLength(3);
       await waitFor(() =>
         expect(
           live.invoke.mock.calls.filter(([op, group]) => op === 'JoinGroup' && group === 'deployment-stats:' + id),
@@ -655,6 +768,7 @@ it('details each image update with its workload and platform', async () => {
   expect(sheet.getByText('Stack · demo-host')).toBeVisible();
   expect(sheet.getByRole('link', { name: 'Open stack' })).toHaveAttribute('href', '/stacks/edit/stack-1');
   expect(sheet.getByText('Image updates')).toBeVisible();
+  expect(sheet.getByText('Image updates').closest('section')).toHaveClass('bg-sidebar');
   expect(sheet.getByText('2 images')).toBeVisible();
   expect(sheet.getByText('redis:7')).toBeVisible();
   expect(sheet.getByText('voting/vote:latest')).toBeVisible();
@@ -684,13 +798,24 @@ it('resolves shared watchlist pins once, preserves order, and hides unavailable 
       { id: ids[3], name: 'Hidden by filter', status: 'Failed', matchesTags: false },
     ]),
   );
-  const details = vi.fn(() => HttpResponse.json({ id: ids[0], name: 'Zulu app', status: 'Degraded' }));
+  const details = vi.fn(() =>
+    HttpResponse.json({
+      id: ids[0],
+      name: 'Zulu app',
+      status: 'Degraded',
+      latestActivityView: {
+        status: 'Failure',
+        createdAt: '2026-11-01T10:00:00Z',
+        info: { $type: 'DeploymentApplied', result: { message: 'Container name is already in use.' } },
+      },
+    }),
+  );
   server.use(
     http.get('*/api/v1/deployments/:id', details),
     http.get('*/api/v1/dashboards/sources', metadata),
     http.get('*/api/v1/application/info', () => HttpResponse.json({})),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
-    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [] })),
+    http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [{ id: 'platform-a', name: 'Paris' }] })),
     http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
   );
   const { user } = renderCitadel(
@@ -700,6 +825,7 @@ it('resolves shared watchlist pins once, preserves order, and hides unavailable 
   );
   const widget = within(await screen.findByRole('region', { name: 'My watchlist' }));
   await widget.findByText('Zulu app');
+  expect(await widget.findByText('Paris')).toBeVisible();
   expect(widget.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
     expect.stringContaining('Zulu app'),
     expect.stringContaining('Beta app'),
@@ -720,7 +846,8 @@ it('resolves shared watchlist pins once, preserves order, and hides unavailable 
   expect(details).not.toHaveBeenCalled();
   await user.click(reopened.getByRole('button', { name: 'View details' }));
   expect(await screen.findByRole('dialog', { name: 'Health details' })).toBeVisible();
-  await waitFor(() => expect(details).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText('Container name is already in use.')).toBeVisible();
+  expect(details).toHaveBeenCalledTimes(1);
 });
 
 it.each([false, true])(
@@ -765,7 +892,7 @@ const securityScope = JSON.stringify({
 });
 const securitySnapshot = collectionEventKey(securityScope, 'DashboardSnapshot');
 
-function renderSecurity(page: Record<string, unknown>, live = false, onRead = vi.fn()) {
+function renderAttention(page: Record<string, unknown>, live = false, onRead = vi.fn()) {
   const board = fromTemplate('Overview');
   board.widgets = board.widgets.filter((w) => w.settings.kind === 'NeedsAttention');
   if (live) {
@@ -798,7 +925,7 @@ it.each([
   ['NoWorkloads', 'No deployed workloads to check.'],
   ['Checked', 'No security findings.'],
 ])('distinguishes %s security coverage from a clean check', async (securityState, message) => {
-  const { user } = renderSecurity({ securityState });
+  const { user } = renderAttention({ securityState });
   await user.click(await screen.findByRole('radio', { name: securityState === 'Checked' ? 'Security 0' : 'Security' }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull();
@@ -806,7 +933,7 @@ it.each([
 });
 
 it('links directly to a configurable disabled platform', async () => {
-  const { user } = renderSecurity({
+  const { user } = renderAttention({
     securityState: 'Disabled',
     canConfigureSecurity: true,
     securityPlatformId: 'host',
@@ -818,8 +945,67 @@ it('links directly to a configurable disabled platform', async () => {
   );
 });
 
+it.each([
+  ['Stack', 'Failed', 'Host port already allocated.', 'review the last operation in Activities'],
+  ['Deployment', 'Degraded', 'Container name in use.', 'check the linked container'],
+  ['SwarmService', 'Degraded', '2 of 3 tasks are running.', 'check the service tasks'],
+  ['Platform', 'Offline', 'Connection refused.', 'check its connection'],
+] as const)('shows the recorded %s diagnostic in the problem drawer', async (kind, state, evidence, nextStep) => {
+  const { user } = renderAttention({
+    total: 1,
+    problems: 1,
+    rows: [
+      {
+        id: 'resource-1',
+        name: 'counter-2',
+        kind,
+        state,
+        reasons: [{ code: state, occurrences: 1, evidence, observedAt: '2026-12-01T10:00:00Z' }],
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('button', { name: /counter-2/ }));
+  const drawer = within(await screen.findByRole('dialog', { name: 'counter-2' }));
+  expect(drawer.getByText(evidence)).toBeVisible();
+  expect(drawer.getByText(evidence).closest('section')).toHaveClass(
+    state === 'Degraded' ? 'bg-status-warning-subtle' : 'bg-status-danger-subtle',
+  );
+  expect(drawer.getByText(nextStep, { exact: false })).toBeVisible();
+  expect(drawer.getByText(/Observed/)).toBeVisible();
+});
+
+it('explains a failed backup from the attention page without another request', async () => {
+  const onRead = vi.fn();
+  const { user } = renderAttention(
+    {
+      total: 1,
+      problems: 1,
+      rows: [
+        {
+          kind: 'BackupPolicy',
+          id: 'policy',
+          name: 'Nightly',
+          state: 'Unknown',
+          reasons: [{ code: 'Backup Failed', target: 'run-1', occurrences: 1, evidence: 'Repository unavailable.' }],
+        },
+      ],
+    },
+    false,
+    onRead,
+  );
+  await user.click(await screen.findByRole('button', { name: /Nightly/ }));
+  const drawer = within(await screen.findByRole('dialog', { name: 'Nightly' }));
+  expect(drawer.getByText('Repository unavailable.')).toBeVisible();
+  expect(drawer.getByText('Repository unavailable.').closest('section')).toHaveClass('bg-status-danger-subtle');
+  expect(drawer.getByRole('link', { name: 'Open backup run' })).toHaveAttribute(
+    'href',
+    '/backup-policies/edit/policy?runId=run-1#runs',
+  );
+  expect(onRead).toHaveBeenCalledTimes(1);
+});
+
 it('shows the security reason for a failed stack and groups findings by service', async () => {
-  const { user } = renderSecurity({
+  const { user } = renderAttention({
     total: 2,
     problems: 1,
     security: 2,
@@ -852,6 +1038,8 @@ it('shows the security reason for a failed stack and groups findings by service'
   expect(screen.getByText('Security check unverified')).toBeVisible();
   await user.click(counter);
   const sheet = within(await screen.findByRole('dialog', { name: 'Counter' }));
+  expect(sheet.getByText('No diagnostic message is available for this status.')).toBeVisible();
+  expect(sheet.getByText(/review the last operation in Activities/)).toBeVisible();
   expect(sheet.getByText('redis')).toBeVisible();
   expect(sheet.getByText('Set a limit.')).toBeVisible();
   expect(sheet.getByText('Private namespace required.')).toBeVisible();
@@ -860,7 +1048,7 @@ it('shows the security reason for a failed stack and groups findings by service'
 it('clears a finding on the saved Security tab when the dashboard receives a clean snapshot', async () => {
   const live = new FakeRealtimeConnection();
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
-  renderSecurity(
+  renderAttention(
     {
       rows: [
         {
@@ -900,7 +1088,7 @@ it.each([
     state: 'Running',
     reasons: [{ code: 'Policy findings', occurrences: 1, findings: ['Missing limit.'] }],
   };
-  const { user } = renderSecurity({ rows: [row], security: initial, total: initial }, true, onRead);
+  const { user } = renderAttention({ rows: [row], security: initial, total: initial }, true, onRead);
   await user.click(await screen.findByRole('button', { name: `View all ${initial} resources` }));
   const sheet = within(await screen.findByRole('dialog', { name: 'Needs attention' }));
   await user.click(await sheet.findByRole('link', { name: String(page) }));
@@ -944,7 +1132,7 @@ it('replaces the display deadline and waits for the server snapshot without fetc
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
   const onRead = vi.fn();
   const page = { securityState: 'Checked' };
-  const { unmount } = renderSecurity(page, true, onRead);
+  const { unmount } = renderAttention(page, true, onRead);
   await screen.findByText('No security findings.');
   await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
   onRead.mockClear();
@@ -983,7 +1171,7 @@ it('refreshes the configuration link when a delegated user loses the license ent
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
   const page = { securityState: 'Disabled', canConfigureSecurity: true };
   const onRead = vi.fn();
-  renderSecurity(page, true, onRead);
+  renderAttention(page, true, onRead);
   await screen.findByRole('link', { name: 'Configure security' });
   await waitFor(() => expect(live.listenerCount('LicenseStateChanged')).toBeGreaterThan(0));
   onRead.mockClear();
@@ -998,7 +1186,7 @@ it('keeps the existing minute fallback while the dashboard subscription is disco
   vi.spyOn(transport, 'createRealtimeConnection').mockReturnValue(live);
   const onRead = vi.fn();
   const page = { securityState: 'Checked' };
-  const { unmount } = renderSecurity(page, true, onRead);
+  const { unmount } = renderAttention(page, true, onRead);
   await screen.findByText('No security findings.');
   await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
   vi.useFakeTimers();

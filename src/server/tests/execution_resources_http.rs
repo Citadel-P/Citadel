@@ -1609,6 +1609,7 @@ impl BackupExecutor for FakeBackupExecutor {
     ) -> BoxFuture<'a, BackupExecutionResult> {
         Box::pin(async move {
             BackupExecutionResult {
+                retention_succeeded: true,
                 status: citadel_backups::BackupRunStatus::Succeeded,
                 snapshot_availability: citadel_backups::BackupSnapshotAvailability::Available,
                 restic_snapshot_id: None,

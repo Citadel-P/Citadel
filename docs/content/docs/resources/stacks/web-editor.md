@@ -54,7 +54,9 @@ Saving changes does not update the running application. Select **Deploy** or
 **Redeploy** in the header to apply them. Use [volume browsing](/resources/docker/volumes#browse-and-download-files)
 to inspect the named volume's contents.
 
-**Redeploy** pulses while saved changes to the Compose definition or attached files are pending. It stops after a successful full deployment or when you revert the changes. If a partial rollout left services using different file revisions, redeploy the whole Stack.
+If the first deployment fails, **Redeploy** keeps pulsing after you save a correction. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding). Deploy the whole Stack successfully to clear the reminder. Updating just one service can leave other services on an earlier configuration.
+
+After the first successful full deployment, **Redeploy** pulses when the saved Compose definition or attached files differ from the applied configuration. Applying or reverting those changes clears the reminder, unless a partial rollout left services using different file revisions.
 
 ## Files
 
@@ -93,8 +95,8 @@ services:
 4. Choose **Add file → Configuration file** and add `Caddyfile` with your server configuration. You can also use **Upload files** for existing files.
 5. Return to `compose.yml` and check **Variable references**. Choose **Save**, then deploy.
 
-![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references.png)
-![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](/screenshots/compose-references-dark.png)
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references.png)
+![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references-dark.png)
 
 The service runs `caddy:2-alpine` with `APP_MODE=production`. Only `env/web.env` is passed to the container through `env_file`.
 
@@ -216,14 +218,14 @@ For each service binding:
 
 - Compose Service: exact service name from the Compose file
 - Build: build project that produces the service image
-- Redeploy On Build: automatically reapply that service after the selected build succeeds
+- Redeploy On Build: automatically reapply that service after the selected build publishes an image
 
 `Redeploy On Build` requires Team's `Automated Operations` capability. Without
 it, Citadel records the desired artifact and waits for a manual stack apply.
 
-When the stack is applied, Citadel uses the desired artifact stored on each binding and injects that image into the generated Compose content. A binding without a resolved artifact falls back to the latest successful build. You can save bindings before the first successful build, but apply fails until each selected build has a successful image.
+When the stack is applied, Citadel uses the desired artifact stored on each binding and injects that image into the generated Compose content. A binding without a resolved artifact falls back to the latest successful build that published an image. You can save bindings before the first build. Each mapped project must publish an image before you apply the stack.
 
-When a mapped build succeeds later, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
+When a mapped build publishes an image, Citadel updates the binding's desired image reference and digest. If `Redeploy On Build` is enabled, Citadel reapplies only the mapped service. Applied state changes only after that apply succeeds.
 
 Service-scoped deployment is supported only for Docker Standalone Stacks.
 For a Swarm Stack, leave **Redeploy On Build** disabled and deploy the complete
@@ -318,7 +320,10 @@ container should not be restarted merely to clear a warning. See
 
 Rollback uses a previously healthy release snapshot. For web editor stacks, the rollback snapshot includes the Compose content and stack settings from that release.
 
-If the current Compose editor has newer changes, rollback does not deploy those edits. It deploys the selected release snapshot.
+When you edit a stopped Stack, **Start** runs its existing containers. Use
+**Redeploy** to apply your edits. The previous working configuration stays
+available for rollback, even if you saved several drafts before redeploying.
+Rollback applies the selected snapshot and replaces the current editor contents.
 
 Rollback does not restore application volumes or historical secret values.
 Bindings are resolved again, and mutable image tags can point to newer images.

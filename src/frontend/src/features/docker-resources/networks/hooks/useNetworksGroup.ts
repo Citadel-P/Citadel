@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, useRef, type SetStateAction } from 'react';
-import { NetworksResponse } from '@/api/generated/api.types';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import type { NetworkView } from '@/api/generated/api.types';
 import {
   useDockerDaemonGroup,
   NetworkEvent,
@@ -7,19 +7,27 @@ import {
 } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { useRead } from '@/lib/hooks';
 
+// A one-network event cannot resolve an exact name against another row's
+// short Docker ID. Only those collisions need a fresh list from the daemon.
+function matchesShortId(id: string, name: string) {
+  return id.length === 64 && !!name && name.length < 64 && id.startsWith(name);
+}
+
+function overlapsShortId(changed: NetworkView, others: NetworkView[]) {
+  if (changed.scope !== 'local' || changed.dockerNodeId) return false;
+  return others.some(
+    (other) =>
+      other.scope === 'local' &&
+      !other.dockerNodeId &&
+      other.id !== changed.id &&
+      (matchesShortId(other.id, changed.name) || matchesShortId(changed.id, other.name)),
+  );
+}
+
 export const useNetworksGroup = (platformId?: string, refreshUsage = false) => {
   const { data, isLoading, error, refetch, isFetching, dataUpdatedAt } = useRead('listNetworks', { platformId });
-  const [scoped, setScoped] = useState({ platformId, value: data?.data });
+  const [scoped, setScoped] = useState({ platformId, value: data?.data, recheckUsage: 0 });
   const networks = scoped.platformId === platformId ? scoped.value : data?.data;
-  const setNetworks = useCallback(
-    (update: SetStateAction<NetworksResponse | undefined>) => {
-      setScoped((current) => {
-        const previous = current.platformId === platformId ? current.value : undefined;
-        return { platformId, value: typeof update === 'function' ? update(previous) : update };
-      });
-    },
-    [platformId],
-  );
   const lastDataRef = useRef({ platformId, value: data?.data, dataUpdatedAt });
   const nodeSnapshotRef = useRef<SwarmNodeLocalResourcesUpdate>(undefined);
   const requestSnapshot = useRef<SwarmNodeLocalResourcesUpdate>(undefined);
@@ -48,50 +56,36 @@ export const useNetworksGroup = (platformId?: string, refreshUsage = false) => {
           : undefined;
       if (!snapshot) nodeSnapshotRef.current = undefined;
       const clusterNetworks = snapshot ? data.data.networks.filter((network) => !network.dockerNodeId) : [];
-      setNetworks(
-        snapshot ? { ...data.data, networks: [...clusterNetworks, ...(snapshot.networks ?? [])] } : data.data,
-      );
+      setScoped({
+        platformId,
+        value: snapshot ? { ...data.data, networks: [...clusterNetworks, ...(snapshot.networks ?? [])] } : data.data,
+        recheckUsage: 0,
+      });
     }
-  }, [data?.data, dataUpdatedAt, platformId, setNetworks]);
+  }, [data?.data, dataUpdatedAt, platformId]);
 
   const onNetworkEvent = useCallback(
     (event: NetworkEvent) => {
-      setNetworks((prev) => {
-        if (!prev?.networks) return prev;
-
+      setScoped((current) => {
+        if (current.platformId !== platformId || !current.value) return current;
         const { network, eventType, actorId } = event;
-        const existingIndex = prev.networks.findIndex((n) => n.id === actorId && !n.dockerNodeId);
+        const rows = current.value.networks;
+        const index = rows.findIndex((n) => n.id === actorId && !n.dockerNodeId);
+        const changed = eventType === 'destroy' ? rows[index] : network;
+        if (!changed || (eventType !== 'create' && eventType !== 'destroy')) return current;
+        const next = [...rows];
+        if (eventType === 'destroy') next.splice(index, 1);
+        else if (index === -1) next.unshift(network);
+        else next[index] = network;
 
-        switch (eventType) {
-          case 'create':
-            if (existingIndex === -1) {
-              return {
-                ...prev,
-                networks: [network, ...prev.networks],
-              };
-            }
-            return {
-              ...prev,
-              networks: prev.networks.map((value, index) => (index === existingIndex ? network : value)),
-            };
-
-          case 'destroy':
-            if (existingIndex !== -1) {
-              return {
-                ...prev,
-                networks: prev.networks.filter((n) => n.id !== actorId || !!n.dockerNodeId),
-              };
-            }
-            break;
-
-          default:
-            break;
-        }
-
-        return prev;
+        return {
+          platformId,
+          value: { ...current.value, networks: next },
+          recheckUsage: overlapsShortId(changed, rows) ? current.recheckUsage + 1 : current.recheckUsage,
+        };
       });
     },
-    [setNetworks],
+    [platformId],
   );
 
   const onSwarmNodeLocalResourcesUpdated = useCallback(
@@ -99,25 +93,28 @@ export const useNetworksGroup = (platformId?: string, refreshUsage = false) => {
       if (snapshot.platformId !== platformId || !snapshot.networks) return;
       const values = snapshot.networks;
       nodeSnapshotRef.current = snapshot;
-      setNetworks((current) => {
-        if (!current) return current;
-        const clusterNetworks = current.networks.filter((network) => !network.dockerNodeId);
-        return { ...current, networks: [...clusterNetworks, ...values] };
+      setScoped((current) => {
+        if (current.platformId !== platformId || !current.value) return current;
+        const clusterNetworks = current.value.networks.filter((network) => !network.dockerNodeId);
+        return { ...current, value: { ...current.value, networks: [...clusterNetworks, ...values] } };
       });
     },
-    [platformId, setNetworks],
+    [platformId],
   );
 
   // A workload map depends on relationships across networks. Refresh one shared
   // list on invalidation, never inspect every network/container in the graph.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const refresh = useCallback(() => {
-    if (!refreshUsage || refreshTimer.current) return;
-    refreshTimer.current = setTimeout(() => {
-      refreshTimer.current = undefined;
-      void refetch();
-    }, 250);
-  }, [refreshUsage, refetch]);
+  const refresh = useCallback(
+    (force = false) => {
+      if ((!refreshUsage && !force) || refreshTimer.current) return;
+      refreshTimer.current = setTimeout(() => {
+        refreshTimer.current = undefined;
+        void refetch();
+      }, 250);
+    },
+    [refreshUsage, refetch],
+  );
   useEffect(
     () => () => {
       clearTimeout(refreshTimer.current);
@@ -125,6 +122,10 @@ export const useNetworksGroup = (platformId?: string, refreshUsage = false) => {
     },
     [platformId, refresh],
   );
+
+  useEffect(() => {
+    if (scoped.platformId === platformId && scoped.recheckUsage) refresh(true);
+  }, [platformId, scoped.recheckUsage, scoped.platformId, refresh]);
 
   useDockerDaemonGroup(platformId, {
     onNetworkEvent: (event) => {

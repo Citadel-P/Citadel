@@ -5,6 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { truncate } from '@/lib/truncate';
 import { cn } from '@/lib/utils';
 import { CopyToClipboard } from './copy-to-clipboard';
+import { statusBadgeClass, statusIconClass, type StatusTone } from './status-tone';
 
 const SectionTitle = ({
   title,
@@ -30,6 +31,7 @@ export function DetailSection({
   title,
   description,
   icon: Icon,
+  tone,
   children,
   collapse,
   actions,
@@ -38,13 +40,19 @@ export function DetailSection({
   title: string;
   description?: string;
   icon: ComponentType<{ className?: string }>;
+  tone?: StatusTone;
   children: ReactNode;
   collapse?: { open: boolean; onOpenChange: (open: boolean) => void };
   actions?: ReactNode;
   footer?: ReactNode;
 }) {
   const descriptionId = useId();
-  const sectionClassName = 'min-w-0 overflow-hidden rounded-lg border bg-sidebar';
+  const sectionClassName = cn(
+    'min-w-0 overflow-hidden rounded-lg border',
+    tone ? statusBadgeClass[tone] : 'bg-sidebar',
+  );
+  const iconClassName = cn('size-4 shrink-0', tone ? statusIconClass[tone] : 'text-muted-foreground');
+  const bodyClassName = cn('min-w-0 space-y-4 p-(--surface-padding)', tone && 'text-foreground');
   if (collapse) {
     return (
       <Collapsible asChild open={collapse.open} onOpenChange={collapse.onOpenChange}>
@@ -53,7 +61,7 @@ export function DetailSection({
             <CollapsibleTrigger
               aria-describedby={description ? descriptionId : undefined}
               className="group flex min-w-0 flex-1 items-center gap-2.5 px-(--surface-padding) py-3 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-              <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <Icon aria-hidden="true" className={iconClassName} />
               <SectionTitle title={title} description={description} descriptionId={descriptionId} />
               <ChevronDown
                 aria-hidden="true"
@@ -62,8 +70,8 @@ export function DetailSection({
             </CollapsibleTrigger>
             {actions && <span className="shrink-0 pr-(--surface-padding)">{actions}</span>}
           </h2>
-          <CollapsibleContent className="border-t">
-            <div className="min-w-0 space-y-4 p-(--surface-padding)">{children}</div>
+          <CollapsibleContent className="border-t border-inherit">
+            <div className={bodyClassName}>{children}</div>
             {footer && <div className="border-t bg-muted/30 p-(--surface-padding)">{footer}</div>}
           </CollapsibleContent>
         </section>
@@ -72,15 +80,15 @@ export function DetailSection({
   }
   return (
     <section data-slot="detail-section" className={sectionClassName}>
-      <div className="flex items-center gap-2.5 border-b px-(--surface-padding) py-3">
-        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <div className="flex items-center gap-2.5 border-b border-inherit px-(--surface-padding) py-3">
+        <Icon aria-hidden="true" className={iconClassName} />
         <div className="min-w-0 flex-1 text-sm">
           <h2 className="inline font-semibold">{title}</h2>
           {description && <span className="text-muted-foreground"> — {description}</span>}
         </div>
         {actions && <div className="shrink-0">{actions}</div>}
       </div>
-      <div className="min-w-0 space-y-4 p-(--surface-padding)">{children}</div>
+      <div className={bodyClassName}>{children}</div>
       {footer && <div className="border-t bg-muted/30 p-(--surface-padding)">{footer}</div>}
     </section>
   );

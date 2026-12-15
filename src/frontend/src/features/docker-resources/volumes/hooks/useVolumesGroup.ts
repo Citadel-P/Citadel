@@ -6,7 +6,7 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
 
-type VolumeUpdate = { platformId: string; volumes: VolumesResponse['volumes'] } & (
+export type VolumeUpdate = { platformId: string; volumes: VolumesResponse['volumes'] } & (
   | { scope: 'all'; capabilities: VolumesResponse['capabilities'] }
   | { scope: 'manager' | 'nodes' }
   | { scope: 'one'; id: string }
@@ -75,6 +75,11 @@ export const useVolumesGroup = (platformId?: string) => {
     },
     [platformId, key, pending, queryClient],
   );
+  useVolumeUpdates(platformId, onUpdate);
+  return { error, refetch, isFetching, volumes: data?.data, isLoading, capabilities: data?.data.capabilities };
+};
+
+export function useVolumeUpdates(platformId: string | undefined, onUpdate: (update: VolumeUpdate) => void) {
   const setupEventListeners = useCallback(
     (connection: RealtimeConnection) => connection.on('VolumesUpdated', onUpdate),
     [onUpdate],
@@ -89,5 +94,4 @@ export const useVolumesGroup = (platformId?: string) => {
     removeEventListeners,
     skip: !platformId,
   });
-  return { error, refetch, isFetching, volumes: data?.data, isLoading, capabilities: data?.data.capabilities };
-};
+}

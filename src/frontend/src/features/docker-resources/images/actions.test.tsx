@@ -267,6 +267,22 @@ it('shows a dependency conflict from deletion and keeps the dialog open', async 
   expect(deleted).toHaveBeenCalledTimes(1);
 });
 
+it('shows the confirmed deletion count when a later image conflicts', async () => {
+  const detail = 'Deleted 1 of 2 images. A container references this image.';
+  server.use(
+    http.delete('http://localhost/api/v1/images', () =>
+      HttpResponse.json({ title: 'Conflict', status: 409, detail }, { status: 409 }),
+    ),
+  );
+  const other = { ...deletableImage, name: 'other', dockerImageId: `sha256:${'b'.repeat(64)}` };
+  const { user } = renderCitadel(<ImageGroupActions.delete resources={[deletableImage, other]} />);
+  await user.click(screen.getByRole('button', { name: 'Delete' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByRole('textbox'), 'Delete');
+  await user.click(dialog.getByRole('button', { name: 'Delete' }));
+  expect(await dialog.findByText(detail)).toBeVisible();
+});
+
 it('blocks deletion when the selection changes while the dialog is open', async () => {
   const { user, rerender } = renderCitadel(<ImageGroupActions.delete resources={[deletableImage]} />);
   await user.click(screen.getByRole('button', { name: 'Delete' }));

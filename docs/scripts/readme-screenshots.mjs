@@ -624,14 +624,16 @@ export async function captureReadme({
     ["stacks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
     ["platforms-dark", "/platforms", "Production Docker"],
     ["platform-containers-dark", `/platforms/${data.platforms[0].id}/containers`, "storefront-postgres"],
+    ["stack-files", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
     ["stack-files-dark", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
+    ["platform-security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
     ["platform-security-dark", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
   ]) {
     data.preferences.theme = name.endsWith("-dark") ? "Dark" : "Light";
-    if (page.url() === origin + path)
-      await page.reload({ waitUntil: "networkidle" });
-    else
-      await page.goto(origin + path, { waitUntil: "networkidle" });
+    // Changing only the fragment keeps the previous theme and editor state.
+    if (new URL(page.url()).pathname === new URL(path, origin).pathname)
+      await page.goto("about:blank");
+    await page.goto(origin + path, { waitUntil: "networkidle" });
     await expect(page.getByText(ready, { exact: true }).first()).toBeVisible({ timeout: 15000 });
     if (name.startsWith("dashboard")) await expectDashboardCapture(page, expect);
     if (name === "stacks") {
@@ -640,8 +642,8 @@ export async function captureReadme({
         page.getByText("Ready to accept connections tcp", { exact: false }),
       ).toBeVisible();
     }
-    if (name === "stack-files-dark") await showStackFiles(page, expect);
-    if (name === "platform-security-dark") await showSecurity(page, expect);
+    if (name.startsWith("stack-files")) await showStackFiles(page, expect);
+    if (name.startsWith("platform-security")) await showSecurity(page, expect);
     await page.mouse.move(0, 0);
     await expect(
       page.getByText("Live updates unavailable", { exact: false }),

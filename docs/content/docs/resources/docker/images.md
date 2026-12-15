@@ -21,6 +21,12 @@ selected Registry.
 3. Select **Pull image** and follow the operation's progress.
 4. When it finishes, find the image in the Platform's image list.
 
+The sheet follows **Prepare → Pull → Register**. During **Pull**, Docker can
+download and extract different layers at the same time. The sheet shows up to
+four active layers, with a percentage for each transfer that has a known size.
+During **Register**, Citadel checks Docker's inventory and saves the image record.
+Wait for confirmation before using the image. Expand **Technical logs** for details.
+
 Closing the pull sheet or losing its connection cancels the manual pull request. Docker may already have downloaded
 some or all of the image, so refresh inventory before retrying.
 
@@ -127,9 +133,10 @@ contextual pulls are unavailable under the current Agent restrictions.
 
 The **Used by** column summarizes known containers and managed workloads you can
 read. **None found** means no known references were found; partial coverage is
-marked. Open **Workloads using this image** in image details for the references,
-and use its reload action to refresh them. On Swarm, observed containers belong
-to the selected Node.
+marked. Open **Workloads using this image** in image details to see the references.
+With realtime enabled, the open view refreshes when a workload changes. You can
+also select **Refresh references**. On Swarm, observed containers belong to the
+selected Node.
 
 Use **More references** in image details to continue through large inventories.
 A page without matches can still offer more references to check;
@@ -156,12 +163,17 @@ the action. Refresh stale inventory before deleting. Docker can still reject
 removal if usage changes or the image has multiple tags; Citadel does not retry
 with force or automatically remove all tags.
 
-The backend checks live container usage when deletion is submitted.
+**Unknown** usage means the image inventory is stale. Wait for the Platform
+or Node to reconnect and refresh inventory before deleting.
+
+Citadel checks live container usage for the entire selection before removing
+the first image. It checks each remaining image again just before removal.
 Saved Local image Deployment dependencies also block non-forced deletion, even
 when you cannot read the owning Deployment; hidden workload names are not exposed.
 
-Deletion can still be rejected if image usage or permissions have changed.
-Resolve the reported error before retrying. Pulling a newer image moves its tags in the
+If Docker rejects a later removal or permissions change, earlier removals
+still apply. Check the reported count and refresh inventory before retrying.
+Pulling a newer image moves its tags in the
 inventory while preserving the old local image and its saved dependencies.
 
 If a pull fails, read the operation error and check the image name, tag, Registry

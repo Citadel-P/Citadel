@@ -124,24 +124,83 @@
     WHERE $4='All' OR ($4='Problems' AND c.problem) OR ($4='Security' AND c.security) OR ($4='Updates' AND c.update)
     ORDER BY priority,rank,at NULLS LAST,kind,id LIMIT $5 OFFSET $6
 ), preview_reasons AS (
-    SELECT DISTINCT ON (r.kind,r.id,r.code,r.service,r.image) r.*,count(*) OVER (PARTITION BY r.kind,r.id,r.code,r.service,r.image) AS occurrences
-    FROM page JOIN reasons r USING(kind,id)
+    SELECT DISTINCT ON (r.kind,r.id,r.code,r.service,r.image) r.*,
+        p.priority AS page_priority,p.rank AS page_rank,p.at AS page_at,
+        count(*) OVER (PARTITION BY r.kind,r.id,r.code,r.service,r.image) AS occurrences
+    FROM page p JOIN reasons r USING(kind,id)
     ORDER BY r.kind,r.id,r.code,r.service,r.image,r.at NULLS LAST,r.target,r.evidence
+), update_targets AS (
+    -- Resolve one alert per update type, even if a Stack has many images.
+    SELECT DISTINCT ON (e.kind,e.id,e.type) e.kind,e.id,e.type,e.target
+    FROM events e JOIN page USING(kind,id)
+    WHERE e.type IN ('DeploymentImageUpdateAvailable','StackImageUpdateAvailable','StackGitUpdateAvailable')
+    ORDER BY e.kind,e.id,e.type,e.createdat,e.target
 ), detail AS (
-    SELECT p.kind,p.id,o.platform_id AS "platformId",pl.name AS "platformName",o.name,o.state,p.priority,p.rank,p.at,
-        (SELECT jsonb_agg(jsonb_build_object('code',r.code,'target',coalesce(r.target,(SELECT target FROM events e WHERE e.kind=r.kind AND e.id=r.id AND
-              e.type=CASE WHEN r.code='New Git commit' THEN 'StackGitUpdateAvailable' WHEN r.code='Image update' AND r.kind='Deployment' THEN 'DeploymentImageUpdateAvailable' WHEN r.code='Image update' AND r.kind='Stack' THEN 'StackImageUpdateAvailable' END ORDER BY createdat,target LIMIT 1)),'occurrences',r.occurrences,'observedAt',r.at,'evidence',r.evidence,
+    -- Group the page in one pass so each resource does not rescan all fleet reasons.
+    SELECT r.kind,r.id,o.platform_id AS "platformId",pl.name AS "platformName",o.name,o.state,
+        r.page_priority AS priority,r.page_rank AS rank,r.page_at AS at,
+        jsonb_agg(jsonb_build_object('code',r.code,'target',coalesce(r.target,u.target),'occurrences',r.occurrences,
+              'observedAt',coalesce(r.at,problem.at),
+              'evidence',coalesce(r.evidence, CASE WHEN length(problem.message)>2048 THEN left(problem.message,2047)||'…' ELSE problem.message END),
               'currentEvidence',r.current,'image',r.image,'service',r.service,
               'findings',CASE WHEN r.code='Policy findings' THEN sc.findings WHEN r.code='Security check unverified' THEN array_remove(ARRAY[sc.attemptissue],NULL) END,
-              'truncated',CASE WHEN r.code='Policy findings' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence)
-         FROM preview_reasons r LEFT JOIN LATERAL (
-             SELECT findings,truncated,attemptissue FROM workloadsecuritychecks
-             WHERE r.priority=2 AND id=r.id LIMIT 1
-         ) sc ON true
-         WHERE r.kind=p.kind AND r.id=p.id) AS reasons
-    FROM page p JOIN owners o USING(kind,id)
+              'truncated',CASE WHEN r.code='Policy findings' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence) AS reasons
+    FROM preview_reasons r JOIN owners o USING(kind,id)
     LEFT JOIN platforms pl ON pl.id=o.platform_id AND o.kind<>'Platform'
         AND ($2 OR $7::integer IN (SELECT permission FROM global_grants) OR ($7,pl.id) IN (SELECT permission,id FROM grants))
+    LEFT JOIN update_targets u ON u.kind=r.kind AND u.id=r.id AND u.type=CASE
+        WHEN r.code='New Git commit' THEN 'StackGitUpdateAvailable'
+        WHEN r.code='Image update' AND r.kind='Deployment' THEN 'DeploymentImageUpdateAvailable'
+        WHEN r.code='Image update' AND r.kind='Stack' THEN 'StackImageUpdateAvailable'
+    END
+    LEFT JOIN LATERAL (
+        SELECT findings,truncated,attemptissue FROM workloadsecuritychecks
+        WHERE r.priority=2 AND id=r.id LIMIT 1
+    ) sc ON true
+    -- Enrich only the authorized page. Do not rank by diagnostic time or
+    -- include configuration snapshots in the dashboard response.
+    LEFT JOIN LATERAL (
+        SELECT a.createdat AS at, a.message #>> '{}' AS message
+        FROM (
+            -- Select the latest lifecycle event before testing its outcome.
+            -- A successful retry supersedes an error, a rename or edit does not.
+            SELECT createdat,CASE
+                WHEN status NOT IN ('Failure','Warning') THEN NULL
+                WHEN NOT pg_input_is_valid(info,'jsonb') THEN NULL
+                WHEN eventtype IN ('DeploymentApplied','StackApplied','StackRollback')
+                    THEN info::jsonb #> '{Result,Message}'
+                WHEN eventtype IN ('DeploymentDegraded','StackDegraded','StackDriftDetected',
+                                   'DeploymentOperationRejected','StackOperationRejected','StackOperationUnconfirmed')
+                    THEN info::jsonb->'Reason'
+            END AS message
+            FROM activityevents
+            WHERE r.code IN ('Failed','Degraded') AND r.kind IN ('Deployment','Stack')
+              AND resourceid=r.id AND resourcetype=r.kind AND platformid=o.platform_id
+              AND eventtype IN ('DeploymentApplied','DeploymentStarted','DeploymentStopped','DeploymentPaused',
+                                'DeploymentDegraded','DeploymentOperationRejected',
+                                'StackApplied','StackRollback','StackStarted','StackStopped','StackPaused',
+                                'StackDegraded','StackDriftDetected','StackDriftResolved',
+                                'StackOperationRejected','StackOperationUnconfirmed')
+            ORDER BY createdat DESC,id DESC LIMIT 1
+        ) a
+        WHERE jsonb_typeof(a.message)='string'
+        UNION ALL
+        SELECT CASE WHEN s.dockerserviceid IS NULL THEN s.completedat ELSE live.observedat END,
+            CASE WHEN s.dockerserviceid IS NULL THEN s.resultmessage
+                 WHEN r.code='Degraded' THEN format('%s of %s tasks are running.',live.runningtaskcount,live.desiredtaskcount)
+                 ELSE live.updatemessage END
+        FROM swarmservices s
+        LEFT JOIN swarmserviceprojections live ON live.platformid=s.platformid AND live.dockerserviceid=s.dockerserviceid
+        WHERE r.kind='SwarmService' AND r.code IN ('Failed','Degraded') AND s.id=r.id
+          AND ((s.dockerserviceid IS NULL AND s.operationstate IN ('Rejected','NotAccepted','Canceled','OwnershipConflict'))
+               OR (live.swarmserviceid=s.id AND live.ownership<>'OwnershipConflict' AND NOT live.isstale))
+        UNION ALL
+        -- Keep the latest-run search index-only. Fetch text by run ID only for displayed policies.
+        SELECT b.completedat,coalesce(nullif(btrim(b.errormessage),''),b.warnings->>0)
+        FROM backupruns b
+        WHERE r.kind='BackupPolicy' AND r.code LIKE 'Backup %' AND b.id=r.target AND b.backuppolicyid=r.id
+    ) problem ON true
+    GROUP BY r.kind,r.id,o.platform_id,pl.name,o.name,o.state,r.page_priority,r.page_rank,r.page_at
 )
 SELECT jsonb_build_object('states','[]'::jsonb,'alerts',0,
     'security',count(*) FILTER(WHERE security),'securityState',(SELECT state FROM coverage),

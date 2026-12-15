@@ -54,6 +54,10 @@ minutes. If the connection or progress stream is interrupted after dispatch,
 the release remains **Unknown** or **Timed out** and background Swarm
 reconciliation can recover it after Docker's state becomes observable.
 
+If all Services disappear from a healthy Stack, Citadel marks it **Degraded**
+on the next successful Swarm manager refresh. Review the **Services** tab
+before redeploying the Stack.
+
 Stack-owned Services remain visible from the Swarm Platform's **Services** and
 **Tasks** pages. After the first deployment, the Stack's **Services** tab also shows
 only the Services owned by that Stack, with their current Tasks as expandable

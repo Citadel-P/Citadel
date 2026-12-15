@@ -789,6 +789,19 @@ impl GroupSubscription {
                 })
                 .collect();
             let initial = !self.known.contains_key(batch.target);
+            // On a fresh join, there is no previous membership to diff against.
+            // Retention may have deleted cached runs while the client was away.
+            if initial
+                && matches!(
+                    self.group.topic(),
+                    Topic::BuildRuns(_) | Topic::BackupRuns(_) | Topic::BackupRestoreRuns(_)
+                )
+            {
+                events.push(ClientEvent::new(
+                    "RunHistoryWindow",
+                    vec![json!({"group": self.group.name, "ids": ids})],
+                ));
+            }
             if initial
                 && self.group.subscription_id.is_some()
                 && matches!(batch.style, RowStyle::Platforms | RowStyle::Update)
@@ -1129,6 +1142,32 @@ mod tests {
                     .unwrap()
                     .affected_by(&receiver.try_recv().unwrap())
             );
+        }
+    }
+
+    #[test]
+    fn run_history_joins_reconcile_cached_membership_before_the_first_row() {
+        for prefix in ["build-runs", "backup-runs", "backup-restore-runs"] {
+            let group = format!("{prefix}:{}", Uuid::now_v7());
+            let snapshot = |rows| GroupSnapshot {
+                scope: None,
+                rows: vec![GroupRows {
+                    target: "RunInfoUpdated",
+                    rows,
+                    style: RowStyle::Update,
+                }],
+                events: vec![],
+            };
+            for ids in [vec![], vec!["run"]] {
+                let mut subscription = GroupSubscription::new(Group::parse(&group).unwrap());
+                let rows = ids.iter().map(|id| json!({"id": id})).collect();
+                let events = subscription.apply(snapshot(rows), 10).unwrap();
+                assert_eq!(events[0].target, "RunHistoryWindow");
+                assert_eq!(events[0].arguments[0], json!({"group": group, "ids": ids}));
+                assert_eq!(events.len(), ids.len() + 1);
+                let next = subscription.apply(snapshot(vec![]), 10).unwrap();
+                assert_eq!(next.len(), ids.len());
+            }
         }
     }
 

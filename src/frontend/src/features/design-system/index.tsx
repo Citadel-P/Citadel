@@ -5,6 +5,8 @@ import { AppContent } from '@/components/custom/app-content';
 import { AppearanceCustomizer } from '@/components/custom/appearance-customizer';
 import { categoryColors, resourceTypeHue, type CategoryHue } from '@/components/custom/category-colors';
 import { PageHeader } from '@/components/custom/page-header';
+import { StepIndicator } from '@/components/custom/step-indicator';
+import { TaskProgress } from '@/components/custom/task-progress';
 import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import {
@@ -206,6 +208,24 @@ function Foundations() {
             ))}
           </div>
         </div>
+      </Section>
+
+      <Section title="Task progress">
+        <StepIndicator
+          label="Build stages"
+          progress="active"
+          currentStep="prepare"
+          steps={[
+            { id: 'queue', title: 'Queue' },
+            { id: 'prepare', title: 'Prepare' },
+            { id: 'build', title: 'Build' },
+            { id: 'publish', title: 'Publish', skipped: true },
+          ]}
+        />
+        <TaskProgress label="Preparing build" />
+        <TaskProgress label="Current transfer" percent={64}>
+          128 MB / 200 MB
+        </TaskProgress>
       </Section>
 
       <Section title="Alerts">

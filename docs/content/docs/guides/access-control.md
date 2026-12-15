@@ -36,7 +36,7 @@ Open **Access → Roles** and select a Role to inspect its **Permissions Matrix*
 Choose a permission **Level** for each resource type and review its optional
 **Capabilities** separately. Assign the Role to the Users or Teams that need it.
 
-![Excerpt of the Operations reader role matrix with Read access to Platforms, Deployments, and Stacks and no Swarm Service access](/screenshots/role-permissions.png)
+![Excerpt of the Operations reader role matrix with Read access to Platforms, Deployments, and Stacks and no Swarm Service access](../../../public/screenshots/role-permissions.png)
 
 This excerpt uses a demo Role with **Read** access to Platforms, Deployments,
 and Stacks. No additional capabilities are selected. **None** means this Role
@@ -58,7 +58,7 @@ a Role. A Write override lets the user edit that existing resource; it does not
 grant permission to create another one.
 
 For example, a user with Write overrides on the `Forgejo daily` policy and the
-`daily` repository can edit those resources while **Add Policy** remains disabled.
+`daily` repository can edit those resources while **Add Backup Policy** remains disabled.
 To let the user create policies, assign a Role with **Backup Policy → Write**.
 Creating repositories separately requires **Backup Repository → Write**.
 These Role permissions apply across the resource type, so review the intended
@@ -86,7 +86,7 @@ Do not add a Role with Read access to all Stacks just to make this one Stack
 visible. For several teammates with the same responsibilities, review Team
 assignments so their access stays consistent.
 
-![Resource Overrides dialog granting Write access to the Storefront Stack while leaving Internal tools without a direct grant](/screenshots/resource-access-grant.png)
+![Resource Overrides dialog granting Write access to the Storefront Stack while leaving Internal tools without a direct grant](../../../public/screenshots/resource-access-grant.png)
 
 This screenshot shows a different, additive example: an **Operations reader**
 receives **Write** on `Storefront`. That user retains inherited Read access to

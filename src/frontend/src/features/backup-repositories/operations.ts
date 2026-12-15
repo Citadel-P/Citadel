@@ -1,5 +1,10 @@
 import { useActionMutation } from '@/lib/hooks';
-import { BackupRepositoryStatus, ResourceControlState, type BackupRepositoryView } from '@/api/generated/api.types';
+import {
+  BackupRepositoryValidationStatus,
+  BackupRepositoryStatus,
+  ResourceControlState,
+  type BackupRepositoryView,
+} from '@/api/generated/api.types';
 import { useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useReconcileBackupRepository } from './cache';
 import { toast } from 'sonner';
@@ -64,10 +69,29 @@ export function useRepositoryOperations(repository: BackupRepositoryView | null 
   const run = async (operation: RepositoryOperation, locked = false) => {
     if (!repository || !canRun(operation, locked) || client.isMutating({ mutationKey: key })) return;
     try {
-      await { validate, initialize, check, prune }[operation].mutateAsync({
+      const request = {
         id: repository.id,
         data: getRepositoryOperationContext(repository),
-      });
+      };
+      if (operation === 'validate') {
+        const response = await validate.mutateAsync(request);
+        const status = response?.data?.status;
+        if (status === BackupRepositoryValidationStatus.Ready) toast.success(messages.validate);
+        else if (status === BackupRepositoryValidationStatus.Unavailable) {
+          // The API uses the same error code for missing repositories and connection failures.
+          const missingConfig = response.data.lastErrorMessage?.includes(
+            'Fatal: repository does not exist: unable to open config file',
+          );
+          const destination = repository.spec.$type === 'S3Compatible' ? 'bucket and prefix' : 'repository path';
+          toast.error(
+            missingConfig
+              ? `No Restic repository found. Check the ${destination}. Use Initialize only for a new, empty destination.`
+              : 'Citadel couldn’t validate this repository. Check the endpoint, region and credentials.',
+          );
+        } else toast.warning('Citadel couldn’t confirm repository readiness.');
+        return;
+      }
+      await { initialize, check, prune }[operation].mutateAsync(request);
       toast.success(messages[operation]);
     } catch {
       return;

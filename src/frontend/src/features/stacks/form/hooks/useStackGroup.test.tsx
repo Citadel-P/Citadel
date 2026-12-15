@@ -5,6 +5,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { createStack } from '@/test/factories/resources';
+import { StackFormComponents } from '..';
 import { useStackGroup } from './useStackGroup';
 import { useRead } from '@/lib/hooks';
 
@@ -57,6 +58,47 @@ describe('useStackGroup activity updates', () => {
 });
 
 describe('useStackGroup recovery', () => {
+  it('keeps Redeploy pulsing across a failed first apply and a saved edit until full success', async () => {
+    const fake = new FakeRealtimeConnection();
+    const failed = createStack({ status: StackReleaseStatus.Failed, hasPendingDesiredChanges: true });
+    server.use(http.get('http://localhost/api/v1/stacks/:id', () => HttpResponse.json(failed)));
+    const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+    function Redeploy() {
+      const { stack } = useStackGroup(failed.id);
+      return stack && <Actions resource={stack} />;
+    }
+    const { user } = renderCitadel(<Redeploy />, {
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
+      },
+    });
+    const button = () => screen.getByRole('button', { name: 'Redeploy' });
+    const pulse = 'motion-safe:animate-pending-action';
+    await waitFor(() => expect(button()).toHaveClass(pulse));
+    await waitFor(() => expect(fake.listenerCount('StackInfoUpdated')).toBe(1));
+
+    const edited = { ...failed, rowVersion: 2, status: StackReleaseStatus.Degraded };
+    act(() => fake.emit('StackInfoUpdated', edited, 'update'));
+    await user.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Redeploy to apply the saved stack configuration');
+    await user.unhover(button());
+    expect(button()).toHaveClass(pulse);
+
+    act(() =>
+      fake.emit('StackInfoUpdated', { ...edited, rowVersion: 3, status: StackReleaseStatus.Applying }, 'update'),
+    );
+    await waitFor(() => expect(button()).toBeDisabled());
+    expect(button()).not.toHaveClass(pulse);
+    const healthy = { ...edited, rowVersion: 4, status: StackReleaseStatus.Healthy };
+    act(() => fake.emit('StackInfoUpdated', healthy, 'update'));
+    await waitFor(() => expect(button()).toHaveClass(pulse));
+    act(() => fake.emit('StackInfoUpdated', { ...healthy, rowVersion: 5, hasPendingDesiredChanges: false }, 'update'));
+    await waitFor(() => expect(button()).not.toHaveClass(pulse));
+    act(() => fake.emit('StackInfoUpdated', edited, 'update'));
+    expect(button()).not.toHaveClass(pulse);
+  });
+
   it.each(['HTTP refresh', 'realtime update'])('clears stale failures after a successful %s', async (source) => {
     let response = initial;
     server.use(http.get('http://localhost/api/v1/stacks/:id', () => HttpResponse.json(response)));

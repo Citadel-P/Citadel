@@ -403,6 +403,7 @@ it('updates progress over realtime without polling and clears the completed link
     },
   );
   await screen.findByText('Restoring data');
+  expect(screen.getByText('Copy data').closest('li')).toHaveAttribute('aria-current', 'step');
   expect(screen.getByText('Restoring').querySelector('.animate-spin')).toBeInTheDocument();
   expect(screen.getByText('Running').querySelector('.animate-spin')).toBeInTheDocument();
   await waitFor(() => expect(fake.listenerCount('ResourceCopyInfoUpdated')).toBe(1));
@@ -424,6 +425,7 @@ it('updates progress over realtime without polling and clears the completed link
     }),
   );
   const link = await screen.findByRole('link', { name: 'Open stack' });
+  expect(screen.getByRole('navigation', { name: 'Copy stages' }).querySelector('[aria-current]')).toBeNull();
   expect(screen.getAllByText('Succeeded').every((badge) => !badge.querySelector('.animate-spin'))).toBe(true);
   expect(read).toHaveBeenCalledTimes(1);
   await user.click(link);

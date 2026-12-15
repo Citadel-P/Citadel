@@ -83,7 +83,10 @@ export const Sidebar = () => {
         )}
       </SidebarHeader>
 
-      <SidebarContent role="navigation" aria-label="Main" className="sidebar-scroll-area relative scroll-pt-2 scroll-pb-4">
+      <SidebarContent
+        role="navigation"
+        aria-label="Main"
+        className="sidebar-scroll-area relative scroll-pt-2 scroll-pb-4">
         <SidebarMenu />
       </SidebarContent>
 

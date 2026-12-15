@@ -45,6 +45,7 @@ fn rejected_backup(message: String) -> BackupExecutionResult {
 
 fn failed_before_execution(code: &str, message: String) -> BackupExecutionResult {
     BackupExecutionResult {
+        retention_succeeded: false,
         status: crate::BackupRunStatus::Failed,
         snapshot_availability: crate::BackupSnapshotAvailability::NotCreated,
         restic_snapshot_id: None,

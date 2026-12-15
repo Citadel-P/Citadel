@@ -365,8 +365,8 @@ pub async fn reconcile_deployments(
     let deployments: Vec<Uuid> = if ids.is_none() && !activities {
         // Catch-up also runs on unchanged inventory. Acquire parent locks only for
         // possible transitions, then re-read the winning container under that lock.
-        let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-            "SELECT d.id, d.status, latest.state FROM deployments d
+        let rows: Vec<(Uuid, String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT d.id, d.status, latest.state, d.lastappliedspec IS NOT NULL FROM deployments d
              LEFT JOIN LATERAL (SELECT state FROM containers WHERE deploymentid=d.id
                                 ORDER BY updated DESC,id DESC LIMIT 1) latest ON TRUE
              WHERE d.platformid=$1 AND d.controlstate='Idle' AND d.status <> 'Applying'
@@ -376,8 +376,8 @@ pub async fn reconcile_deployments(
         .fetch_all(pool)
         .await?;
         rows.into_iter()
-            .filter_map(|(id, old, state)| {
-                let next = observed_deployment_status(state.as_deref(), &old, false);
+            .filter_map(|(id, old, state, has_applied)| {
+                let next = observed_deployment_status(state.as_deref(), &old, false, has_applied);
                 (next.as_str() != old).then_some(id)
             })
             .collect()
@@ -409,9 +409,9 @@ async fn reconcile_deployment(
 ) -> Result<bool> {
     let mut tx = pool.begin().await?;
     let query = if activities {
-        "SELECT id,name,status,controlstate,controltriggeredby FROM deployments WHERE id=$1 FOR NO KEY UPDATE"
+        "SELECT id,name,status,controlstate,controltriggeredby,lastappliedspec IS NOT NULL AS has_applied FROM deployments WHERE id=$1 FOR NO KEY UPDATE"
     } else {
-        "SELECT id,name,status,controlstate,controltriggeredby FROM deployments WHERE id=$1 FOR NO KEY UPDATE SKIP LOCKED"
+        "SELECT id,name,status,controlstate,controltriggeredby,lastappliedspec IS NOT NULL AS has_applied FROM deployments WHERE id=$1 FOR NO KEY UPDATE SKIP LOCKED"
     };
     let row = sqlx::query(query).bind(id).fetch_optional(&mut *tx).await?;
     let Some(row) = row else { return Ok(false) };
@@ -432,6 +432,7 @@ async fn reconcile_deployment(
         container.as_ref().map(|(state, _)| state.as_str()),
         old.as_str(),
         activities,
+        row.try_get("has_applied")?,
     );
     if next == old {
         return Ok(false);
@@ -609,6 +610,7 @@ fn observed_deployment_status(
     state: Option<&str>,
     old: &str,
     activities: bool,
+    has_applied: bool,
 ) -> DeploymentStatus {
     match state {
         // A rejected Docker Start leaves the container in Created.
@@ -621,6 +623,11 @@ fn observed_deployment_status(
         Some(state) => deployment_status(state),
         None if !activities && old == DeploymentStatus::Created.as_str() => {
             DeploymentStatus::Created
+        }
+        // Docker can reject the first Apply before creating any container.
+        // An empty inventory then confirms the failure, not a lost runtime.
+        None if !has_applied && old == DeploymentStatus::Failed.as_str() => {
+            DeploymentStatus::Failed
         }
         None => DeploymentStatus::Degraded,
     }

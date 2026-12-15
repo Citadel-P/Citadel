@@ -1,7 +1,8 @@
-import { access, readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const contentRoot = path.resolve(process.argv[2] ?? 'content/docs');
+const screenshots = path.resolve(contentRoot, '../../public/screenshots');
 const pages = new Map();
 const errors = [];
 
@@ -32,10 +33,13 @@ for (const [route, page] of pages) {
   for (const match of links) {
     const target = match[1].trim().replace(/^<|>$/g, '');
     if (/^(?:https?:|mailto:)/i.test(target)) continue;
-    if (target.startsWith('/screenshots/')) {
-      try {
-        await access(path.resolve('public', target.slice(1)));
-      } catch {
+    if (/(^|[\\/])screenshots[\\/]/.test(target)) {
+      // GitHub resolves a leading slash from the repository root, while
+      // Fumadocs resolves it from public/. Relative paths work in both.
+      const image = path.resolve(path.dirname(file), target);
+      if (path.isAbsolute(target) || target.includes('\\') || !image.startsWith(screenshots + path.sep)) {
+        errors.push(`${page.relative}: use a file-relative path to public/screenshots for ${target}`);
+      } else if (!(await stat(image).catch(() => undefined))?.isFile()) {
         errors.push(`${page.relative}: missing screenshot ${target}`);
       }
       continue;

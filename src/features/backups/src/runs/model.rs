@@ -57,6 +57,8 @@ pub struct BackupLog {
 
 #[derive(Debug, Clone)]
 pub struct BackupClaim {
+    /// Earlier successful runs protected alongside the new run by this repository lease.
+    pub retained_run_ids: Vec<Uuid>,
     pub attempt_id: Uuid,
     pub source_plan: Option<BackupSourcePlan>,
     pub policy: BackupPolicy,
@@ -80,6 +82,7 @@ pub struct BackupRunItemResult {
 
 #[derive(Debug, Clone)]
 pub struct BackupExecutionResult {
+    pub retention_succeeded: bool,
     pub status: BackupRunStatus,
     pub snapshot_availability: BackupSnapshotAvailability,
     pub restic_snapshot_id: Option<String>,

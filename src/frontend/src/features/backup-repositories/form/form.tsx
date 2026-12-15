@@ -1,3 +1,7 @@
+import { statusTextClass } from '@/components/custom/status-tone';
+import { useBackupRepositoryDraft } from '../hooks/useBackupRepositoryDraft';
+import { storageProviderLabel, type S3Spec } from '../presets';
+import { useS3Preset } from './provider';
 import { type RepositorySecretTarget, useBackupRepositorySecrets } from '../hooks/useBackupRepositorySecrets';
 import { useReconcileBackupRepository } from '../cache';
 import {
@@ -12,7 +16,6 @@ import {
 import {
   BackupRepositorySpec,
   BackupExecutionLocation,
-  BackupRepositoryStatus,
   BackupRepositoryType,
   BackupRepositoryView,
   PlatformView,
@@ -31,7 +34,7 @@ import {
 import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { Cloud, FolderLock } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useParams } from 'react-router';
 
 export const repositoryTypes = {
@@ -54,11 +57,11 @@ export const bucketLookupOptions = {
   },
   Path: {
     label: 'Path',
-    description: 'Use path-style bucket lookup.',
+    description: 'Saved preference. Restic currently uses Auto.',
   },
   Dns: {
     label: 'DNS',
-    description: 'Use DNS-style bucket lookup.',
+    description: 'Saved preference. Restic currently uses Auto.',
   },
 } as const;
 
@@ -83,7 +86,7 @@ export function BackupRepositoryForm({
   disabled?: boolean;
 }) {
   const id = useParams().id;
-  const [update, setUpdate] = useState<Partial<BackupRepositoryFormInput>>({});
+  const { draft, setDraft, ready } = useBackupRepositoryDraft(resource);
   const reconcile = useReconcileBackupRepository();
   const { mutateAsync: createBackupRepository } = useMutate('createBackupRepository', { onSuccess: () => reconcile() });
   const { mutateAsync: updateBackupRepository } = useMutate('updateBackupRepository', {
@@ -102,11 +105,13 @@ export function BackupRepositoryForm({
   });
 
   const original = resource ?? createDefaultInput();
-  const currentSpec = mergeSpec(original.spec, update.spec);
+  const currentSpec = mergeSpec(original.spec, draft.spec);
   const selectedType = currentSpec?.$type ?? BackupRepositoryType.FileSystem;
   const fileSystemSpec = currentSpec as Extract<BackupRepositorySpec, { $type: 'FileSystem' }>;
   const selectedLocation = fileSystemSpec.location ?? BackupExecutionLocation.Core;
-  const specDisabled = disabled || (mode === 'edit' && resource?.status === BackupRepositoryStatus.Ready);
+  const specDisabled = disabled || ready || isPending;
+
+  const setup = useS3Preset(currentSpec.$type === 'S3Compatible' ? currentSpec : createS3Spec(), mode === 'add');
 
   const schema = useMemo(
     () => ({
@@ -136,10 +141,9 @@ export function BackupRepositoryForm({
           defineGroupField<BackupRepositoryFormInput>({
             id: 'destination',
             label: 'Destination',
-            description:
-              mode === 'edit' && resource?.status === BackupRepositoryStatus.Ready
-                ? 'Ready repository destinations are locked. Create a new repository to change the destination.'
-                : undefined,
+            description: ready
+              ? 'Ready repository destinations are locked. Create a new repository to change the destination.'
+              : undefined,
             items: [
               defineField<BackupRepositoryFormInput, 'spec.$type'>({
                 key: 'spec.$type',
@@ -150,11 +154,12 @@ export function BackupRepositoryForm({
                   <RepositoryTypeSelector
                     value={(value as BackupRepositoryType) ?? BackupRepositoryType.FileSystem}
                     disabled={specDisabled}
-                    onChange={(nextType) =>
+                    onChange={(nextType) => {
+                      setup.reset();
                       set({
                         spec: nextType === BackupRepositoryType.S3Compatible ? createS3Spec() : createFileSystemSpec(),
-                      })
-                    }
+                      });
+                    }}
                   />
                 ),
               }),
@@ -167,7 +172,7 @@ export function BackupRepositoryForm({
                 render: (value, set) => (
                   <SecretSelector
                     value={value ?? undefined}
-                    disabled={mode === 'edit'}
+                    disabled={disabled || mode === 'edit'}
                     repository={resource}
                     onChange={(passwordSecretId) => set({ passwordSecretId: passwordSecretId ?? '' })}
                   />
@@ -255,18 +260,31 @@ export function BackupRepositoryForm({
                   id: 's3',
                   label: 'S3',
                   items: [
+                    defineField<BackupRepositoryFormInput, 'spec'>({
+                      key: 'spec',
+                      label: 'Storage provider',
+                      description: mode === 'add' ? setup.preset.guidance : undefined,
+                      disabled: mode === 'edit' || specDisabled,
+                      render: (spec, set) =>
+                        mode === 'edit' && spec?.$type === 'S3Compatible' ? (
+                          <span className="text-sm">{storageProviderLabel(spec.endpoint)}</span>
+                        ) : (
+                          setup.selector((spec) => set({ spec }), specDisabled)
+                        ),
+                    }),
                     defineField<BackupRepositoryFormInput, 'spec.endpoint'>({
                       key: 'spec.endpoint',
                       label: 'Endpoint',
                       required: true,
                       disabled: specDisabled,
-                      description: 'S3-compatible endpoint URL.',
+                      description: mode === 'edit' ? 'S3-compatible endpoint URL.' : setup.preset.description,
+                      validate: () => setup.endpointError,
                       render: (value, set) => (
                         <FieldInput
                           value={value ?? ''}
                           disabled={specDisabled}
-                          placeholder="https://s3.example.com"
-                          onChange={(endpoint) => set({ spec: { endpoint } as any })}
+                          placeholder={setup.preset.example}
+                          onChange={(endpoint) => set({ spec: setup.changeEndpoint(endpoint) as S3Spec })}
                         />
                       ),
                     }),
@@ -301,30 +319,41 @@ export function BackupRepositoryForm({
                     defineField<BackupRepositoryFormInput, 'spec.region'>({
                       key: 'spec.region',
                       label: 'Region',
-                      required: false,
+                      required: setup.regionRequired,
+                      validate: () => setup.regionError,
+                      description: setup.warning ? (
+                        <span role="alert" className={statusTextClass.warning}>
+                          {setup.warning}
+                        </span>
+                      ) : undefined,
                       disabled: specDisabled,
                       render: (value, set) => (
                         <FieldInput
                           value={value ?? ''}
                           disabled={specDisabled}
-                          placeholder="us-east-1"
-                          onChange={(region) => set({ spec: { region: region || null } as any })}
+                          placeholder={setup.preset.region ?? 'us-east-1'}
+                          onChange={(region) => set({ spec: setup.changeRegion(region) as S3Spec })}
                         />
                       ),
                     }),
-                    defineField<BackupRepositoryFormInput, 'spec.bucketLookup'>({
-                      key: 'spec.bucketLookup',
-                      label: 'Bucket Lookup',
-                      required: true,
-                      disabled: specDisabled,
-                      render: (value, set) => (
-                        <ItemSelector
-                          collection={bucketLookupOptions}
-                          value={value ?? S3BucketLookup.Auto}
-                          onChange={(bucketLookup: S3BucketLookup) => set({ spec: { bucketLookup } as any })}
-                        />
-                      ),
-                    }),
+                    ...(setup.showLookup
+                      ? [
+                          defineField<BackupRepositoryFormInput, 'spec.bucketLookup'>({
+                            key: 'spec.bucketLookup',
+                            label: 'Bucket Lookup',
+                            required: true,
+                            disabled: specDisabled,
+                            render: (value, set) => (
+                              <ItemSelector
+                                collection={bucketLookupOptions}
+                                disabled={specDisabled}
+                                value={value ?? S3BucketLookup.Auto}
+                                onChange={(bucketLookup: S3BucketLookup) => set({ spec: { bucketLookup } as any })}
+                              />
+                            ),
+                          }),
+                        ]
+                      : []),
                     defineField<BackupRepositoryFormInput, 'spec.accessKeySecretId'>({
                       key: 'spec.accessKeySecretId',
                       label: 'Access Key Secret',
@@ -368,20 +397,25 @@ export function BackupRepositoryForm({
                         />
                       ),
                     }),
-                    defineField<BackupRepositoryFormInput, 'spec.allowInsecureHttp'>({
-                      key: 'spec.allowInsecureHttp',
-                      label: 'Allow Insecure HTTP',
-                      required: false,
-                      disabled: specDisabled,
-                      description: 'Allow plain HTTP endpoints for local object-store testing.',
-                      render: (value, set) => (
-                        <FieldSwitch
-                          id="backup-repository-allow-insecure-http"
-                          checked={value ?? false}
-                          onChange={(allowInsecureHttp) => set({ spec: { allowInsecureHttp } as any })}
-                        />
-                      ),
-                    }),
+                    ...(setup.showHttp
+                      ? [
+                          defineField<BackupRepositoryFormInput, 'spec.allowInsecureHttp'>({
+                            key: 'spec.allowInsecureHttp',
+                            label: 'Allow Insecure HTTP',
+                            required: false,
+                            disabled: specDisabled,
+                            description: 'Allow plain HTTP endpoints for local object-store testing.',
+                            render: (value, set) => (
+                              <FieldSwitch
+                                id="backup-repository-allow-insecure-http"
+                                disabled={specDisabled}
+                                checked={value ?? false}
+                                onChange={(allowInsecureHttp) => set({ spec: { allowInsecureHttp } as any })}
+                              />
+                            ),
+                          }),
+                        ]
+                      : []),
                   ],
                 }),
               ]
@@ -389,7 +423,7 @@ export function BackupRepositoryForm({
         ],
       }),
     }),
-    [disabled, fileSystemSpec.platformId, mode, resource, selectedLocation, selectedType, specDisabled],
+    [disabled, fileSystemSpec.platformId, mode, ready, resource, selectedLocation, selectedType, specDisabled, setup],
   );
 
   return (
@@ -397,8 +431,12 @@ export function BackupRepositoryForm({
       mode={mode}
       schema={schema}
       original={original}
-      update={update}
-      setUpdate={setUpdate}
+      update={draft}
+      setUpdate={setDraft}
+      onReset={() => {
+        setup.reset();
+        setDraft({});
+      }}
       onSave={handleSave}
       pending={isPending}
       disabled={disabled}
@@ -426,6 +464,7 @@ export function RepositoryTypeSelector({
     <DescribedSelect
       value={value}
       onValueChange={onChange}
+      aria-label="Type"
       options={repositoryTypeOptions}
       placeholder="Select repository type"
       disabled={disabled}

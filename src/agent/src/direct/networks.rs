@@ -29,23 +29,14 @@ impl network_service_server::NetworkService for Runtime {
             .list_container_models(Some(true), None, None, None)
             .await
             .map_err(docker_error)?;
-        citadel_docker::client::populate_network_attachments(&mut networks, &containers);
-        let used: std::collections::HashSet<_> = containers
-            .iter()
-            .flat_map(|c| {
-                c.network_settings
-                    .as_ref()
-                    .and_then(|n| n.networks.as_ref())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(_, n)| n.network_id.clone())
-            })
-            .collect();
+        let counts =
+            citadel_docker::client::populate_network_attachments(&mut networks, &containers);
         Ok(Response::new(ListNetworksResponse {
             networks: networks
                 .into_iter()
-                .map(|value| {
-                    let in_use = !value.containers.is_empty() || used.contains(&value.id);
+                .zip(counts)
+                .map(|(value, count)| {
+                    let in_use = !value.containers.is_empty() || count > 0;
                     network(value, in_use)
                 })
                 .collect(),

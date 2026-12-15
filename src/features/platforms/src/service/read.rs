@@ -92,9 +92,62 @@ impl PlatformReadService {
         administrator: bool,
         platform: Uuid,
         networks: &[crate::network_usage::NetworkUsageQuery],
-    ) -> Result<Vec<crate::network_usage::NetworkUsage>, AuthorizedReadError> {
+        scope: crate::network_usage::NetworkUsageScope<'_>,
+        inspection: Option<(
+            &dyn NetworkInventoryPort,
+            &tokio_util::sync::CancellationToken,
+        )>,
+    ) -> Result<crate::network_usage::NetworkUsageReport, AuthorizedReadError> {
+        use crate::network_usage::{NetworkRelationship, NetworkUsageScope, local_network_names};
+
+        let candidates = scope.candidates;
+        let report = self
+            .store
+            .network_usage(actor, administrator, platform, networks, scope)
+            .await?;
+        // Active and non-Compose inspections usually have no inventory. Only
+        // a visible short-ID match can require another daemon read.
+        let (Some((runtime, cancel)), [network], [usage]) =
+            (inspection, networks, report.usage.as_slice())
+        else {
+            return Ok(report);
+        };
+        if network.scope != "local" || network.docker_node_id.is_some() {
+            return Ok(report);
+        }
+        let prefixes: Vec<_> = usage
+            .entries
+            .iter()
+            .filter(|entry| entry.relationship == NetworkRelationship::SavedReference)
+            .filter_map(|entry| entry.reference.as_deref())
+            .filter(|&name| {
+                name != network.name && name != network.id && network.id.starts_with(name)
+            })
+            .collect();
+        if prefixes.is_empty() {
+            return Ok(report);
+        }
+        let inventory = runtime
+            .list_network_topology(cancel)
+            .await
+            .map_err(AuthorizedReadError::Runtime)?;
+        let local_names = local_network_names(&inventory);
+        if !prefixes.into_iter().any(|name| local_names.contains(name)) {
+            return Ok(report);
+        }
+        // Re-evaluate the original queries before redacting endpoints. The
+        // same workload may have another matching ID or project reference.
         self.store
-            .network_usage(actor, administrator, platform, networks)
+            .network_usage(
+                actor,
+                administrator,
+                platform,
+                networks,
+                NetworkUsageScope {
+                    candidates,
+                    local_names,
+                },
+            )
             .await
     }
 

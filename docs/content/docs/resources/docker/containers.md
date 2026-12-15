@@ -107,7 +107,7 @@ chart marker for its state, time, and available exit or OOM information. Older o
 closely spaced observations may be grouped; choose a shorter range for more detail.
 Gaps and grouped results do not establish continuous health or uptime.
 
-![Container health details showing a healthy current result and a recent failure followed by recovery](/screenshots/container-health-details.png)
+![Container health details showing a healthy current result and a recent failure followed by recovery](../../../../public/screenshots/container-health-details.png)
 
 This example shows a recovered container: the current check is healthy, while
 the history preserves the earlier unhealthy observations.
@@ -192,6 +192,10 @@ actions depend on current state, ownership, permissions, and connectivity.
 | **Restart** | Restart the existing container; does not apply a new image or saved workload configuration |
 | **Pause** / **Resume** | Suspend or resume its processes |
 | **Delete** | Remove the container, including data stored only in its writable layer |
+
+**Delete** requires every selected container to be eligible, including all
+members of a selected group. If a container is busy, offline, or has stale
+inventory, wait for a fresh observation or deselect it.
 
 For configuration or image changes, use **Deploy** or **Redeploy** on the owning
 Deployment or Stack. Citadel system containers are protected from ordinary

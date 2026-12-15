@@ -2,11 +2,19 @@ import { useActionMutation } from '@/lib/hooks';
 import { RefreshCw, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { DeploymentView } from '@/api/generated/api.types';
+import { ActivityStatus, DeploymentStatus, DeploymentView } from '@/api/generated/api.types';
+import { canSuggestApply } from '@/lib/workload-apply';
 import { deployAction, pauseAction, startAction, stopAction, useVariables } from '../actions';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { getDeploymentUpdateCheckDisabledReason, hasDeploymentUpdateAvailable } from '../update-status';
+
+export const hasUnlinkedApplyFailure = (deployment: DeploymentView) =>
+  !deployment.dockerContainerId &&
+  (deployment.status === DeploymentStatus.Failed ||
+    (deployment.status === DeploymentStatus.Degraded &&
+      deployment.latestActivityView?.status === ActivityStatus.Failure &&
+      deployment.latestActivityView.info.$type === 'DeploymentApplied'));
 
 export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>()
   .addAction({
@@ -14,10 +22,13 @@ export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>(
     secondary: {
       ...deployAction.secondary,
       emphasized: hasDeploymentUpdateAvailable,
-      pendingHint: (resource) =>
-        resource.hasPendingDesiredChanges
-          ? 'Configuration has changed since the last deployment. Redeploy to apply changes.'
-          : undefined,
+      pendingHint: (resource) => {
+        if (!canSuggestApply(resource)) return undefined;
+        if (hasUnlinkedApplyFailure(resource)) {
+          return 'Redeploy to retry with the saved name and configuration.';
+        }
+        return resource.hasPendingDesiredChanges ? 'Redeploy to apply changes.' : undefined;
+      },
     },
   })
   .addAction(startAction)

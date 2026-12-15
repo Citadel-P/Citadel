@@ -7,8 +7,8 @@ Open **Dashboard** for a live view of your resources. On a new instance, the **O
 
 Use the dashboard name above the widgets to switch views. Open **Configuration → Dashboards** to browse all the dashboards you can read or create your own.
 
-![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](/screenshots/dashboard.png)
-![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](/screenshots/dashboard-dark.png)
+![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](../../../public/screenshots/dashboard.png)
+![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](../../../public/screenshots/dashboard-dark.png)
 
 ## Create an application dashboard
 
@@ -25,15 +25,15 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 
 | When you want to… | Start here |
 | --- | --- |
-| Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource to inspect the observations behind its status. A resource can also appear under **Updates** if a new image or revision is available. |
+| Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource. For a failed or degraded workload, the panel shows the recorded diagnostic and observation time when available. For deployments and stacks, edits, renames, and security checks leave the last operation message in place. A successful retry clears it. A resource can also appear under **Updates** if a new image or revision is available. |
 | Investigate a security finding | Open **Needs attention → Security**. Select a workload to see its runtime findings by service or why its check could not finish. |
 | Review an available update | In **Needs attention**, select **Updates**, then a resource. Each image is listed with its stack service, the running and available digests, and when Citadel last checked the registry. For a Git stack, the deployed and latest commits are shown. To go to the resource, use the button at the top of the panel, such as **Open stack**. |
 | See which resources make up a count | In **Resource state**, choose a resource type and select a state count. Search the resulting list by name, image, or platform, then open a resource for details. |
-| Understand an alert | Select **Open alerts** in **Fleet summary**, then an alert in the timeline. This also lets you investigate open alerts when **Needs attention** has no matching resource issues. |
-| Track specific workloads | In **Watchlist**, pin up to eight platforms, deployments, stacks, or managed Swarm services. Hover over a health icon for its current state or select **View details** for health checks. |
+| Understand an alert | Select **Open alerts** in **Fleet summary**, review each alert’s severity, then select an alert in the timeline. This also lets you investigate open alerts when **Needs attention** has no matching resource issues. |
+| Track specific workloads | In **Watchlist**, pin up to eight platforms, deployments, stacks, or managed Swarm services. Hover over a health icon for its current state or select **View details** for health checks and any recorded operation failure. |
 | Compare measurements over time | Use **Chart range** to choose a window from 15 minutes to seven days. Workload memory charts offer **Working set** and **Breakdown** when measurements are available. For a stack, select a service. If it has more than eight service series, open **Full statistics**. |
 
-**Tag Filter** and **Chart range** change the current view. To make either choice the default for everyone who opens the dashboard, change it in **Edit dashboard** and save. Widgets update automatically while the dashboard is open.
+**Tag Filter** and **Chart range** change the current view. To make either choice the default for everyone who opens the dashboard, change it in **Edit dashboard** and save. Watchlist and chart labels include the hosting platform for workloads when you can view that platform. Widgets update automatically while the dashboard is open.
 
 ### Review workload security
 
@@ -45,15 +45,18 @@ Disabled platforms are excluded. If all matching platforms have checks disabled,
 
 ### Read a maintenance dashboard
 
-Use **Upcoming schedules** to see when enabled work is due. To check whether a backup actually finished, look in **Backup activity** for its result or open the policy’s **Runs** tab for details. [Backup policies and runs](/resources/backups)
+**Upcoming schedules** shows when enabled work is due, how often it repeats, and the time zone for cron schedules when available.
 
-**Instance updates** shows the installed and available versions of Citadel Core and PostgreSQL. Check the time of the last successful Core check or look for **Automatic Core checks disabled** before drawing conclusions about available releases. **View updates** opens the update page. [Upgrade and rollback](/operations/upgrade-and-rollback)
+**Recent activity** highlights failures and warnings. Select an event to read its details. **Backup activity** shows completed backups. If the latest run has a problem, select the policy in **Needs attention** to read the recorded error or first warning, then choose **Open backup run** for the full result. [Backup policies and runs](/resources/backups)
+
+**Instance updates** shows the installed and available versions of Citadel Core and PostgreSQL. If a Core check fails, compare the error and last attempt time with the last successful check. If PostgreSQL updates are blocked, look for the reported reason. **View updates** opens the update page. [Upgrade and rollback](/operations/upgrade-and-rollback)
 
 ### When a widget looks empty
 
 - **Outside current filter.** The pinned resource is still selected. Clear **Tag Filter** to see it again, or choose tags it carries.
 - **Resource unavailable.** Check whether you can open the pinned resource directly. If it was removed, select a new target in **Widget settings**.
 - **No measurements in this range.** Widen **Chart range** or open **Full statistics** on the chart. An empty interval has no samples from which to infer zero usage.
+- Swarm service charts require a linked Docker service and access to its hosting platform. Check the service’s deployment status if no service is linked. If you lose platform access, the chart hides previous measurements and task counts.
 - **Partial live coverage** on a Swarm service means some current tasks have yet to report measurements. Check the latest sample time before comparing it with another service.
 
 Tag filters also affect which events and counts appear.
@@ -65,8 +68,8 @@ Tag filters also affect which events and counts appear.
 
 Choose **Edit dashboard**. Search for **Metric chart** in the **Widget library** and select **+** to add it, or drag it to an open spot on the canvas.
 
-![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](/screenshots/dashboard-library.png)
-![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](/screenshots/dashboard-library-dark.png)
+![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](../../../public/screenshots/dashboard-library.png)
+![Dashboard editor with Metric chart in the filtered widget library beside the 12-column canvas](../../../public/screenshots/dashboard-library-dark.png)
 
 Select a widget on the canvas to change its settings. The back arrow beside **Widget settings** returns to the library.
 
@@ -78,8 +81,8 @@ On a wide screen, drag a widget to the highlighted grid cells or resize it by it
 
 Here the CPU chart takes up half the row. Expand **Advanced position & size** to set its width to six columns and place a second chart beside it.
 
-![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](/screenshots/dashboard-layout.png)
-![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](/screenshots/dashboard-layout-dark.png)
+![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](../../../public/screenshots/dashboard-layout.png)
+![CPU usage chart selected next to Memory usage with the Platform target and layout settings in the right panel](../../../public/screenshots/dashboard-layout-dark.png)
 
 **Preview** lets you try the draft. **Save changes** saves the entire layout. If another editor saves first, **Save as private copy** keeps your draft. To start from an existing board, choose **Duplicate** beneath its name.
 

@@ -14,6 +14,8 @@ const requiredFiles = [
   'out/resources/swarm-services/index.html',
   'out/resources/build-pools/index.html',
   'out/guides/access-control/index.html',
+  'out/guides/advanced-stack-configuration/index.html',
+  'out/guides/backblaze-b2/index.html',
   'out/overview/licensing/index.html',
   'out/overview/community-commitment/index.html',
   'out/operations/control-plane-recovery/index.html',
@@ -62,6 +64,29 @@ const canonicalRoutes = canonicalUrls.map((url) => {
   assert(route !== '/docs' && !route.startsWith('/docs/'), `Legacy URL in sitemap: ${url}`);
   return route;
 });
+// Fumadocs imports relative Markdown images as hashed assets. Check the
+// published URLs, including any project prefix, against the static export.
+for (const route of canonicalRoutes) {
+  const html = await readFile(path.join('out', route, 'index.html'), 'utf8');
+  const images = [...html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]);
+  for (const src of images) {
+    if (/^https?:|^data:/.test(src)) continue;
+    assert(src.startsWith(`${basePath}/`), `${route}: invalid image URL ${src}`);
+    await access(path.join('out', src.slice(basePath.length)));
+  }
+  if (route === '/guides/advanced-stack-configuration') {
+    assert(images.some((src) => src.includes('/stack-tutorial-stage.')), 'Missing light Stack screenshot.');
+    assert(images.some((src) => src.includes('/stack-tutorial-stage-dark.')), 'Missing dark Stack screenshot.');
+  }
+  if (route === '/guides/backblaze-b2') {
+    for (const step of ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']) {
+      for (const suffix of ['', '-dark']) {
+        const name = `backblaze-${step}${suffix}`;
+        assert(images.some((src) => src.includes(`/${name}.`)), `Missing ${name} screenshot.`);
+      }
+    }
+  }
+}
 const redirects = legacyDocRedirects(canonicalRoutes, JSON.parse(await readFile('redirects.json', 'utf8')));
 for (const [legacy, rule] of Object.entries(redirects)) {
   const html = await readFile(path.join('out', legacy, 'index.html'), 'utf8');

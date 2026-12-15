@@ -42,9 +42,7 @@ import {
   BuildProjectActivitySnapshot,
   ApplyStackInput,
   ScriptProgress,
-  BackupRunItemStatus,
   BackupRunItemView,
-  BackupRunStatus,
   BackupRunStreamItem,
   BackupRestoreRunStreamItem,
   BackupRestoreStatus,
@@ -70,7 +68,10 @@ import { AlertMessage } from './alert-message';
 import { CitadelIcons } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { StateIndicator } from './state-indicator';
-import { byteTransform } from '@/lib/bytes.helper';
+import { RunCancelButton } from './run-cancel-button';
+import { StepIndicator } from './step-indicator';
+import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
+import { BackupRunSheet } from './backup-run-sheet';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { LogViewer } from '@/components/custom/log-viewer';
@@ -103,11 +104,11 @@ type BackupRunLogsParams = {
   trigger: string;
   items: BackupRunItemView[];
 };
-type BackupRestoreRunParams = { id: string; name: string } & RestoreInput;
+type BackupRestoreRunParams = { id: string; name: string; canCancel?: boolean } & RestoreInput;
 type BackupRestoreRunLogsParams = {
   id: string;
   name: string;
-  status: string;
+  status: BackupRestoreStatus;
 };
 type ScriptRunParams = {
   id: string;
@@ -141,9 +142,12 @@ interface TaskStreamLayoutProps {
   refName: string;
   type: ResourceType;
   state: ReturnType<typeof useStreamProgress>;
+  dockerProgress?: DockerOperation;
+  stages?: ReactNode;
+  actions?: ReactNode;
 }
 
-function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps) {
+function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages, actions }: TaskStreamLayoutProps) {
   const { status, elapsedLabel } = state;
   const Icon = CitadelIcons[type] ?? CitadelIcons.Platform;
   const iconClassName = getTaskStreamIconClassName(state);
@@ -151,15 +155,20 @@ function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps
   return (
     <>
       <SheetHeader>
-        <SheetTitle>{title}</SheetTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SheetTitle>{title}</SheetTitle>
+          {actions}
+        </div>
         <SheetDescription>
           <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
             <span className="inline-flex flex-row gap-2 items-center">
-              {status === 'pending' && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
+              {status === 'pending' && !dockerProgress && !stages && (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              )}
               <span className={iconClassName}>
                 <Icon className="w-3.5 h-3.5" />
               </span>
-              <span>{refName}</span>
+              <span className="wrap-anywhere">{refName}</span>
             </span>
 
             <span className="inline-flex flex-row gap-2 items-center">
@@ -169,9 +178,23 @@ function TaskStreamLayout({ title, refName, type, state }: TaskStreamLayoutProps
           </span>
         </SheetDescription>
       </SheetHeader>
-      <div className="pt-0 pb-4 px-4">
-        <LogViewer logs={state.logs} autoScroll={true} enableSearch={type !== 'Deployment' && type !== 'Stack'} />
-      </div>
+      {stages}
+      {dockerProgress ? (
+        <DockerTaskProgress
+          operation={dockerProgress}
+          stage={state.stage}
+          reportedFailure={state.reportedFailure}
+          logs={state.logs}
+          layers={state.layers}
+          error={state.error}
+          completionMessage={state.completionMessage}
+          isPending={state.isPending}
+        />
+      ) : (
+        <div className="pt-0 pb-4 px-4">
+          <LogViewer logs={state.logs} autoScroll enableSearch={false} />
+        </div>
+      )}
     </>
   );
 }
@@ -1535,7 +1558,7 @@ function PullImageAttempt({
   }, [state.isSuccess, state.error, queryClient, platformId]);
   return (
     <>
-      <TaskStreamLayout title="Pull Image" refName={payload.imageTag} type={type} state={state as any} />
+      <TaskStreamLayout dockerProgress="pull" title="Pull Image" refName={payload.imageTag} type={type} state={state} />
       {state.error && payload.sourceImageId && (
         <div className="px-4 pb-4">
           <DetailSection
@@ -1590,7 +1613,7 @@ function PullImageAttempt({
 
 function ApplyDeployTaskRenderer({ payload, type }: { payload: DeployParams; type: ResourceType }) {
   const state = useApplyDeploymentProgress(payload);
-  return <TaskStreamLayout title="Deploy" refName={payload.name} type={type} state={state as any} />;
+  return <TaskStreamLayout dockerProgress="deploy" title="Deploy" refName={payload.name} type={type} state={state} />;
 }
 
 function SwarmServiceTaskRenderer({ payload, type }: { payload: SwarmServiceMutationParams; type: ResourceType }) {
@@ -1601,141 +1624,144 @@ function SwarmServiceTaskRenderer({ payload, type }: { payload: SwarmServiceMuta
       : payload.action === 'force-update'
         ? 'Restart Tasks'
         : 'Apply Service';
-  return <TaskStreamLayout title={title} refName={payload.name} type={type} state={state as any} />;
+  return <TaskStreamLayout title={title} refName={payload.name} type={type} state={state} />;
 }
 
 function ApplyStackTaskRenderer({ payload, type }: { payload: StackDeployParams; type: ResourceType }) {
   const state = useApplyStackProgress(payload);
-  return <TaskStreamLayout title="Stack" refName={payload.name} type={type} state={state as any} />;
+  return <TaskStreamLayout dockerProgress="stack" title="Stack" refName={payload.name} type={type} state={state} />;
 }
 
 function RollbackStackTaskRenderer({ payload, type }: { payload: StackRollbackParams; type: ResourceType }) {
   const state = useRollbackStackProgress(payload);
   const refName = payload.version ? `${payload.name} -> ${payload.version}` : payload.name;
-  return <TaskStreamLayout title="Rollback" refName={refName} type={type} state={state as any} />;
+  return <TaskStreamLayout dockerProgress="rollback" title="Rollback" refName={refName} type={type} state={state} />;
 }
 
 function BackupRunTaskRenderer({ payload }: { payload: BackupRunParams; type: ResourceType }) {
-  const state = useBackupRunProgress(payload);
-  return <TaskStreamLayout title="Backup" refName={payload.name} type="BackupPolicy" state={state as any} />;
+  const { state, event } = useBackupRunProgress(payload);
+  const id = isFinalRunStatus(event?.status) ? event?.runId : undefined;
+  const run = useRead('getBackupRun', { id }, { enabled: !!id });
+  return (
+    <BackupRunSheet
+      name={payload.name}
+      actions={
+        state.isPending &&
+        !state.error &&
+        !id &&
+        event?.runId && <RunCancelButton key={event.runId} kind="backup" runId={event.runId} />
+      }
+      trigger={payload.trigger ?? 'Manual'}
+      status={state.error && !id ? undefined : (event?.status ?? undefined)}
+      backup={run.data?.data}
+      unavailable={run.isError}
+      live={!id && !state.error}
+      elapsedMs={state.elapsedMs}
+      streamError={state.error}
+      logs={state.logs}
+    />
+  );
 }
 
 function BackupRunLogsTaskRenderer({ payload }: { payload: BackupRunLogsParams; type: ResourceType }) {
   const run = useRead('getBackupRun', { id: payload.id }, { enabled: Boolean(payload.id) });
-  const { data, isLoading, isError } = useRead(
-    'getBackupRunLogs',
-    { id: payload.id },
-    { enabled: Boolean(payload.id) },
-  );
-  const logs = data?.data.logs ?? '';
-
+  const logs = useRead('getBackupRunLogs', { id: payload.id }, { enabled: Boolean(payload.id) });
   return (
-    <div className="p-2">
-      <SheetHeader>
-        <SheetTitle>{payload.name} logs</SheetTitle>
-        <SheetDescription>{isLoading ? 'Loading backup logs...' : `${payload.trigger} backup run`}</SheetDescription>
-      </SheetHeader>
-
-      <div className="p-4 pt-0 pb-2">
-        <BackupRunLogOutput
-          loading={isLoading || run.isLoading}
-          unavailable={isError || run.isError}
-          logs={logs}
-          status={run.data?.data.status}
-          errorMessage={run.data?.data.errorMessage}
-          errorCode={run.data?.data.errorCode}
-          items={run.data?.data.items ?? payload.items}
-        />
-      </div>
-    </div>
+    <BackupRunSheet
+      key={payload.id}
+      enableLogSearch
+      name={payload.name}
+      trigger={payload.trigger}
+      loading={logs.isLoading || run.isLoading}
+      unavailable={logs.isError || run.isError}
+      logs={logs.data?.data.logs ?? ''}
+      backup={run.data?.data}
+      items={payload.items}
+    />
   );
 }
 
 function BackupRestoreRunTaskRenderer({ payload }: { payload: BackupRestoreRunParams; type: ResourceType }) {
-  const state = useBackupRestoreRunProgress(payload);
-  return <TaskStreamLayout title="Restore" refName={payload.name} type="BackupPolicy" state={state as any} />;
+  const { state, event } = useBackupRestoreRunProgress(payload);
+  const id = isFinalRunStatus(event?.status) ? event?.restoreRunId : undefined;
+  const run = useRead('getBackupRestoreRun', { id }, { enabled: !!id });
+  return (
+    <BackupRunSheet
+      restoring
+      actions={
+        payload.canCancel &&
+        event?.status !== 'Processing' &&
+        state.isPending &&
+        !state.error &&
+        !id &&
+        event?.restoreRunId && <RunCancelButton key={event.restoreRunId} kind="restore" runId={event.restoreRunId} />
+      }
+      name={payload.name}
+      status={state.error && !id ? undefined : (event?.status ?? undefined)}
+      restore={run.data?.data}
+      unavailable={run.isError}
+      live={!id && !state.error}
+      elapsedMs={state.elapsedMs}
+      streamError={state.error}
+      logs={state.logs}
+    />
+  );
 }
 
 function BackupRestoreRunLogsTaskRenderer({ payload }: { payload: BackupRestoreRunLogsParams; type: ResourceType }) {
   const run = useRead('getBackupRestoreRun', { id: payload.id }, { enabled: Boolean(payload.id) });
-  const { data, isLoading, isError } = useRead(
-    'getBackupRestoreRunLogs',
-    { id: payload.id },
-    { enabled: Boolean(payload.id) },
-  );
-  const logs = data?.data.logs ?? '';
-
+  const logs = useRead('getBackupRestoreRunLogs', { id: payload.id }, { enabled: Boolean(payload.id) });
   return (
-    <div className="p-2">
-      <SheetHeader>
-        <SheetTitle>{payload.name} restore logs</SheetTitle>
-        <SheetDescription>{isLoading ? 'Loading restore logs...' : `${payload.status} restore run`}</SheetDescription>
-      </SheetHeader>
-
-      <div className="p-4 pt-0 pb-2">
-        <BackupRunLogOutput
-          loading={isLoading || run.isLoading}
-          unavailable={isError || run.isError}
-          logs={logs}
-          status={run.data?.data.status ?? payload.status}
-          errorMessage={run.data?.data.errorMessage}
-          errorCode={run.data?.data.errorCode}
-        />
-      </div>
-    </div>
-  );
-}
-
-function BackupRunLogOutput({
-  loading,
-  unavailable,
-  logs,
-  status,
-  errorMessage,
-  errorCode,
-  items = [],
-}: {
-  loading: boolean;
-  unavailable: boolean;
-  logs: string;
-  status?: string;
-  errorMessage?: string | null;
-  errorCode?: string | null;
-  items?: BackupRunItemView[];
-}) {
-  const failed = isFailedRunStatus(status);
-  const failure =
-    errorMessage || errorCode || (failed ? 'The run failed without a recorded error message.' : undefined);
-  return (
-    <>
-      {failure && (
-        <AlertMessage
-          type={failed ? 'error' : 'warning'}
-          title={status === 'Cancelled' ? 'Run cancelled' : failed ? 'Run failed' : 'Run warning'}>
-          {failure}
-        </AlertMessage>
-      )}
-      {unavailable && (
-        <AlertMessage type="error">
-          Unable to load complete run details and logs. Close and reopen this sheet to retry.
-        </AlertMessage>
-      )}
-      {items.length > 0 && <BackupRunItemsList items={items} />}
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Loading run details and logs...</p>
-      ) : logs ? (
-        logs.trim() !== failure?.trim() && <LogViewer logs={logs} autoScroll={false} />
-      ) : (
-        !unavailable && <p className="text-sm text-muted-foreground">No execution logs were recorded for this run.</p>
-      )}
-    </>
+    <BackupRunSheet
+      key={payload.id}
+      enableLogSearch
+      restoring
+      name={payload.name}
+      status={payload.status}
+      loading={logs.isLoading || run.isLoading}
+      unavailable={logs.isError || run.isError}
+      logs={logs.data?.data.logs ?? ''}
+      restore={run.data?.data}
+    />
   );
 }
 
 function ScriptRunTaskRenderer({ payload }: { payload: ScriptRunParams; type: ResourceType }) {
-  const state = useScriptRunProgress(payload);
+  const { state, event } = useScriptRunProgress(payload);
+  const status = event?.status;
+  const active = status === 'Queued' || status === 'Running';
   const title = payload.mode === 'test' ? 'Test Action' : 'Run Action';
-  return <TaskStreamLayout title={title} refName={payload.name} type="Script" state={state as any} />;
+  return (
+    <TaskStreamLayout
+      title={title}
+      refName={payload.name}
+      type="Script"
+      state={state}
+      stages={
+        state.isPending &&
+        !state.error &&
+        active && (
+          <div className="mx-4 mb-3 rounded-lg border bg-background px-4 py-3">
+            <StepIndicator
+              label="Script stages"
+              progress="active"
+              currentStep={status}
+              steps={[
+                { id: 'Queued', title: 'Queue' },
+                { id: 'Running', title: 'Execute' },
+              ]}
+            />
+          </div>
+        )
+      }
+      actions={
+        state.isPending &&
+        !state.error &&
+        active &&
+        event?.runId && <RunCancelButton key={event.runId} kind="script" runId={event.runId} scriptId={payload.id} />
+      }
+    />
+  );
 }
 
 function SwarmNodeAgentsTaskRenderer({ payload }: { payload: SwarmNodeAgentParams; type: ResourceType }) {
@@ -1795,8 +1821,10 @@ export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: Reso
   return (
     <Sheet open={state.open} onOpenChange={handleOpenChange}>
       <SheetContent
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
+        onOpenAutoFocus={(event) => {
+          // Give the focus trap a target before the closing confirmation restores its trigger.
+          event.preventDefault();
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
         }}
         side={side}
         className={`mx-auto w-300 max-w-[100vw] ${side === 'top' ? 'rounded-b-md' : 'rounded-t-md'}`}>
@@ -1813,25 +1841,6 @@ export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: Reso
 });
 
 export default TaskSheet;
-
-function BackupRunItemsList({ items }: { items: BackupRunItemView[] }) {
-  return (
-    <div className="mb-3 grid gap-1 rounded-md border p-2">
-      {items.map((item) => (
-        <div key={item.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs">
-          <span className="truncate font-medium">{item.volumeName}</span>
-          <span className="text-muted-foreground tabular-nums">
-            {Number(item.bytesAdded ?? 0) > 0 ? byteTransform(item.bytesAdded, 2) : <EmptyValue />}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <StateIndicator value={item.status} isProcessing={item.status === BackupRunItemStatus.Running} />
-            {item.status}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function useImagePullProgress(params: PullImageParams) {
   const { currentPlatform } = useAppContext();
@@ -1851,12 +1860,18 @@ function useImagePullProgress(params: PullImageParams) {
     [registryId, platformId, imageTag, params.sourceImageId],
   );
 
+  const successMessage = 'Image downloaded. This operation did not redeploy workloads.';
   return useStreamProgress<PullImageInput, PullImageStreamItem>({
     endpoint: 'api/v1/images/pull',
     request,
-    successMessage: 'Image downloaded. This operation did not redeploy workloads.',
+    successMessage,
     errorMessageDefault: 'Failed to pull',
-    getError: (item) => item.errorMessage,
+    compactImagePullOutput: true,
+    getStage: (item) =>
+      item.status === 'Registering' || item.dockerImageId ? 'register' : item.status || item.id ? 'pull' : undefined,
+    getCompletionMessage: (item) => (item.dockerImageId ? successMessage : undefined),
+    unconfirmedMessage: 'The pull ended without a confirmed image. Refresh Images before retrying.',
+    getError: (item) => item.errorMessage ?? item.error?.message,
   });
 }
 
@@ -1870,6 +1885,17 @@ function useApplyDeploymentProgress(params: DeployParams) {
     request,
     successMessage: 'Deployment applied successfully',
     errorMessageDefault: 'Failed to deploy',
+    pendingMessage: 'Preparing deployment image...',
+    getStage: (item) => {
+      switch (item.status) {
+        case 'Configuring':
+          return 'configure';
+        case 'Applying':
+          return 'apply';
+        case 'Saving':
+          return 'save';
+      }
+    },
     getCompletionMessage: (item) => (item.status === 'Completed' ? (item.progressMessage ?? undefined) : undefined),
     getMessageSeverity: (item) => (item.policyViolation ? 'warning' : undefined),
     getError: (item) => item.errorMessage,
@@ -1915,6 +1941,14 @@ function useSwarmNodeAgentProgress(params: SwarmNodeAgentParams) {
   });
 }
 
+// Only Citadel's system messages delimit Compose work. Its service output can interleave.
+function getStackStage(item: StackStreamItem) {
+  if (item.type === 'StdOut' || item.type === 'StdErr') return 'apply';
+  if (item.type !== 'SystemMessage') return;
+  if (item.progressMessage === 'Submitting Stack deployment to Docker...') return 'apply';
+  if (item.progressMessage === 'Saving Stack release...') return 'save';
+}
+
 function useApplyStackProgress(params: StackDeployParams) {
   const { id, recreate } = params;
 
@@ -1925,8 +1959,10 @@ function useApplyStackProgress(params: StackDeployParams) {
     request,
     successMessage: 'Stack applied successfully',
     errorMessageDefault: 'Failed to deploy',
+    pendingMessage: 'Preparing stack operation...',
     compactDockerComposeOutput: true,
-    getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
+    getStage: getStackStage,
+    getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),
     getCompletionMessage: (item) =>
       item.type === 'CommandCompleted' && item.stackStatus === 'Healthy'
         ? (item.progressMessage ?? undefined)
@@ -1970,11 +2006,44 @@ function useRollbackStackProgress(params: StackRollbackParams) {
         ? (item.progressMessage ?? undefined)
         : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
+    pendingMessage: 'Preparing stack operation...',
     compactDockerComposeOutput: true,
-    getError: (item) => (item.exitCode !== 0 ? item.message : undefined),
+    getStage: getStackStage,
+    getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),
   });
 
   return state;
+}
+
+type BackupStreamItem = BackupRunStreamItem | BackupRestoreRunStreamItem;
+
+function isFinalRunStatus(status: BackupStreamItem['status']) {
+  return (
+    status === 'Succeeded' ||
+    status === 'SucceededWithWarnings' ||
+    status === 'Cancelled' ||
+    isFailedRunStatus(status ?? undefined)
+  );
+}
+
+function backupStreamOptions(title: 'Backup' | 'Restore') {
+  return {
+    streamFieldIsMetadata: true,
+    unconfirmedMessage: 'The stream ended before Citadel confirmed the outcome. Check Runs before retrying.',
+    getCompletionMessage: ({ status }: BackupStreamItem) =>
+      status === 'Succeeded'
+        ? title + ' run finished'
+        : status === 'SucceededWithWarnings'
+          ? title + ' finished with warnings'
+          : undefined,
+    getMessageSeverity: ({ status }: BackupStreamItem) =>
+      status === 'SucceededWithWarnings' ? ('warning' as const) : undefined,
+    getError: ({ status, message }: BackupStreamItem) => {
+      if (status === 'Cancelled') return message || title + ' cancelled.';
+      if (isFailedRunStatus(status ?? undefined)) return message || 'The run failed without a recorded error message.';
+      return null;
+    },
+  };
 }
 
 function useBackupRunProgress(params: BackupRunParams) {
@@ -1983,25 +2052,15 @@ function useBackupRunProgress(params: BackupRunParams) {
 
   const request: ServerBackupsHttpQueueInput = useMemo(() => ({ trigger }), [trigger]);
 
+  const [event, setEvent] = useState<BackupRunStreamItem>();
   const state = useStreamProgress<ServerBackupsHttpQueueInput, BackupRunStreamItem>({
     endpoint: `api/v1/backupPolicies/${encodeURIComponent(id)}/run`,
     request,
     successMessage: 'Backup run finished',
     errorMessageDefault: 'Failed to run backup',
     pendingMessage: 'Starting backup run...',
-    streamFieldIsMetadata: true,
-    getError: (item) => {
-      if (
-        item.status === BackupRunStatus.Failed ||
-        item.status === BackupRunStatus.Rejected ||
-        item.status === BackupRunStatus.TimedOut ||
-        item.status === BackupRunStatus.Interrupted
-      ) {
-        return item.message;
-      }
-
-      return null;
-    },
+    ...backupStreamOptions('Backup'),
+    onStatus: setEvent,
   });
 
   useEffect(() => {
@@ -2010,7 +2069,7 @@ function useBackupRunProgress(params: BackupRunParams) {
     queryClient.invalidateQueries({ queryKey: ['getPlatformBackupSummaries'] });
   }, [id, queryClient, state.error, state.isSuccess]);
 
-  return state;
+  return { state, event };
 }
 
 function useBackupRestoreRunProgress(params: BackupRestoreRunParams) {
@@ -2037,25 +2096,15 @@ function useBackupRestoreRunProgress(params: BackupRestoreRunParams) {
     [overwriteExisting, sourceBackupRunItemId, targetDockerNodeId, targetPlatformId, targetVolumeName, targetHostPath],
   );
 
+  const [event, setEvent] = useState<BackupRestoreRunStreamItem>();
   const state = useStreamProgress<RestoreInput, BackupRestoreRunStreamItem>({
     endpoint: `api/v1/backupRuns/${encodeURIComponent(id)}/restoreVolume/run`,
     request,
     successMessage: 'Restore run finished',
     errorMessageDefault: 'Failed to restore backup',
     pendingMessage: 'Starting restore run...',
-    streamFieldIsMetadata: true,
-    getError: (item) => {
-      if (
-        item.status === BackupRestoreStatus.Failed ||
-        item.status === BackupRestoreStatus.Rejected ||
-        item.status === BackupRestoreStatus.TimedOut ||
-        item.status === BackupRestoreStatus.Cancelled
-      ) {
-        return item.message;
-      }
-
-      return null;
-    },
+    ...backupStreamOptions('Restore'),
+    onStatus: setEvent,
   });
 
   useEffect(() => {
@@ -2064,7 +2113,7 @@ function useBackupRestoreRunProgress(params: BackupRestoreRunParams) {
     queryClient.invalidateQueries({ queryKey: ['getBackupRun', { id }] });
   }, [id, queryClient, state.error, state.isSuccess]);
 
-  return state;
+  return { state, event };
 }
 
 function useScriptRunProgress(params: ScriptRunParams) {
@@ -2078,14 +2127,24 @@ function useScriptRunProgress(params: ScriptRunParams) {
     return { argsJson: params.argsJson, code: params.code };
   }, [params]);
 
+  const [event, setEvent] = useState<ScriptProgress>();
+  const successMessage = mode === 'test' ? 'Script test run finished' : 'Script finished';
   const state = useStreamProgress<RunInput, ScriptProgress>({
     endpoint: `api/v1/scripts/${encodeURIComponent(id)}/${mode}`,
     request,
-    successMessage: mode === 'test' ? 'Script test run finished' : 'Script finished',
+    successMessage,
+    onStatus: setEvent,
+    getCompletionMessage: (item) => (item.status === 'Succeeded' ? successMessage : undefined),
+    unconfirmedMessage: 'The stream ended before Citadel confirmed the outcome. Check Runs before retrying.',
     errorMessageDefault: mode === 'test' ? 'Failed to run script test' : 'Failed to run script',
     pendingMessage: mode === 'test' ? 'Starting script test...' : 'Starting script...',
-    getError: (item) => item.errorMessage ?? item.error?.message,
+    getError: (item) =>
+      item.errorMessage ||
+      item.error?.message ||
+      (item.status && ['Failed', 'Cancelled', 'TimedOut', 'Rejected'].includes(item.status)
+        ? item.progressMessage || `Script run ended with status ${item.status}.`
+        : undefined),
   });
 
-  return state;
+  return { state, event };
 }

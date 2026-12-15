@@ -272,7 +272,9 @@ export function FocusedMap({
               {(references || graph.edges.some((edge) => edge.saved)) && (
                 <span className="inline-flex items-center gap-2">
                   <span className="w-4 border-t border-dashed border-muted-foreground/60" />
-                  Configured use
+                  {graph.nodes.some((node) => node.entries.some((entry) => entry.projectMatch))
+                    ? 'Configuration or project match'
+                    : 'Configured use'}
                 </span>
               )}
               <span className="ml-auto">
@@ -393,7 +395,13 @@ function MemberDetails({
         <ContainerConnectionDetails entry={node.entries[0]} platformId={platformId} />
       )}
       {node.kind === 'reference' && (
-        <p className="text-xs text-muted-foreground">Configured to use this network; connection not confirmed.</p>
+        <p className="text-xs text-muted-foreground">
+          {node.entries.every((entry) => entry.stackOwner)
+            ? 'This stack owns the network.'
+            : node.entries.every((entry) => entry.projectMatch)
+              ? 'The Compose project name matches.'
+              : 'Configured to use this network. Connection unconfirmed.'}
+        </p>
       )}
       <ul className="divide-y">
         {node.entries.map((entry, index) => {
@@ -464,10 +472,16 @@ function OwnerMemberDetails({ node, platformId }: { node: MapNode; platformId: s
               {entry.serviceName || 'Open service'}
             </Link>
           ) : (
-            <span>{entry.reference ?? 'Matching project label'}</span>
+            <span>{entry.reference ?? 'Matching Compose project'}</span>
           )}
           {entry.relationship === 'SavedReference' && (
-            <p className="text-xs text-muted-foreground">Configured use; connection not confirmed.</p>
+            <p className="text-xs text-muted-foreground">
+              {entry.stackOwner
+                ? 'This stack owns the network.'
+                : entry.projectMatch
+                  ? 'The Compose project name matches.'
+                  : 'Configured use. Connection unconfirmed.'}
+            </p>
           )}
           {entry.relationship === 'ServiceNetwork' && (
             <p className="text-xs text-muted-foreground">

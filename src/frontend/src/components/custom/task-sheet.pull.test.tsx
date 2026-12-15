@@ -76,3 +76,69 @@ it.each(['access-denied', 'ambiguous'])(
     expect(screen.queryByRole('link', { name: 'Review workload usage' })).not.toBeInTheDocument();
   },
 );
+
+it('samples measured layers, keeps phase logs compact and waits for the persisted image', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const frames = [
+    { id: 'cached', status: 'Already exists' },
+    ...[1, 2, 3].map((current) => ({
+      id: 'layer1',
+      status: 'Downloading',
+      progress: { current, total: 4 },
+      progressMessage: '[====>]',
+    })),
+    { id: 'layer2', status: 'Extracting', progress: { current: 12, total: 0 } },
+  ];
+  const pull = vi.fn(
+    () =>
+      new HttpResponse(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(encoder.encode(JSON.stringify(frames).slice(0, -1)));
+          },
+        }),
+      ),
+  );
+  server.use(http.post('http://localhost/api/v1/images/pull', pull));
+  const { user } = renderCitadel(<TaskSheet type="Image" />);
+  expect(await screen.findByRole('progressbar', { name: 'Downloading · layer1' })).toHaveAttribute(
+    'aria-valuenow',
+    '75',
+  );
+  expect(screen.getByRole('progressbar', { name: 'Extracting · layer2' })).not.toHaveAttribute('aria-valuenow');
+  const stages = screen.getByRole('navigation', { name: 'Image pull stages' });
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Pull');
+  expect(screen.getByText('1 of 3 known layers ready')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Technical logs' }));
+  expect(screen.getByText(/layer1: Downloading/).textContent?.match(/layer1: Downloading/g)).toHaveLength(1);
+  expect(screen.queryByText(/====>/)).not.toBeInTheDocument();
+  stream.enqueue(encoder.encode(',{"id":"layer1","status":"Pull complete"},{"id":"layer2","status":"Pull complete"}'));
+  expect(await screen.findByRole('progressbar', { name: 'Finishing image pull' })).toBeVisible();
+  stream.enqueue(
+    encoder.encode(',{"status":"Registering","progressMessage":"Checking the image in Docker inventory..."}'),
+  );
+  expect(await screen.findByRole('progressbar', { name: /Checking the image/ })).toBeVisible();
+  expect(stages.querySelector('[aria-current]')).toHaveTextContent('Register');
+  expect(screen.queryByText(/Image downloaded/)).not.toBeInTheDocument();
+  stream.enqueue(encoder.encode(',{"dockerImageId":"image"}]'));
+  stream.close();
+  expect(await screen.findByText(/Image downloaded/)).toAppearBefore(stages);
+  expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(pull).toHaveBeenCalledOnce();
+});
+
+it('does not report success when the stream ends with only a completed layer', async () => {
+  server.use(
+    http.post('http://localhost/api/v1/images/pull', () =>
+      HttpResponse.json([{ id: 'layer', status: 'Pull complete' }]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Image" />);
+  expect((await screen.findAllByText(/Refresh Images before retrying/))[0]).toBeVisible();
+  expect(screen.queryByRole('navigation', { name: 'Image pull stages' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Image downloaded/)).not.toBeInTheDocument();
+});

@@ -224,9 +224,11 @@ Manual runs require the script to be enabled.
 
 If the same script is already running, Citadel rejects the new run instead of running the same script twice.
 
-Manual and test runs wait in the queue when execution slots are full. They show
-live output in the progress sheet, but continue if that sheet or connection closes.
-Use Cancel to stop a queued or running script. Cancellation does not undo operations
+For manual and test runs, **Queue** means the script is waiting for an execution
+slot. **Execute** shows when it starts running. The sheet streams live output.
+Runs continue if the sheet or connection closes.
+Use **Cancel** in the progress sheet or **Runs** to stop a queued or running script.
+Wait for the final status after requesting cancellation. Cancellation does not undo operations
 the script has already completed. Check the Runs tab before retrying.
 
 ## Schedule
@@ -251,7 +253,7 @@ Example cron values:
 0 2 * * 1        Mondays at 02:00
 ```
 
-![Script runtime and schedule with an Operations runner identity, a 120 second timeout, failure alerts, and a weekday UTC schedule](/screenshots/scripts-runtime-schedule.png)
+![Script runtime and schedule with an Operations runner identity, a 120 second timeout, failure alerts, and a weekday UTC schedule](../../../public/screenshots/scripts-runtime-schedule.png)
 
 This demo Script uses the `Operations runner` identity, a 120-second timeout,
 and `0 8 * * 1-5` to run at 08:00 UTC on weekdays. Review **Run as** and its
@@ -305,9 +307,11 @@ console.log(`Triggered by ${args.repository?.full_name} on ${branch}`);
 The Runs tab shows recent script runs.
 
 Select a run to see its result, trigger, execution identity, duration, and logs.
+If you open an active run, the saved output appears when it finishes while
+realtime is connected.
 Failures and **Cleanup pending** notices appear above the logs. Scheduled and
 webhook triggers are separate from the account whose permissions the run uses.
-Use the cancellation action to stop an active run.
+With Execute access, select **Cancel** to stop a queued or running script.
 
 Run statuses:
 

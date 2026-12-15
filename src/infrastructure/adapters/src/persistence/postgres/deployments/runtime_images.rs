@@ -31,7 +31,7 @@ pub(crate) async fn build_image(
     let row = sqlx::query(
             r#"SELECT (run.registrysnapshot->>'id')::uuid AS registryid,run.id,run.imagereferences,run.imagedigest
 FROM buildprojects project
-JOIN LATERAL (
+LEFT JOIN LATERAL (
     SELECT candidate.id,candidate.imagereferences,candidate.imagedigest,candidate.registrysnapshot
     FROM buildruns candidate
     WHERE candidate.buildprojectid=project.id
@@ -50,8 +50,19 @@ WHERE project.id=$1 AND project.enabled AND project.archivedat IS NULL"#,
         .map_err(storage)?
         .ok_or_else(|| {
             DeploymentError::Validation(
-                "The selected Build Project has no successful Build Run to deploy.".to_owned(),
+                "The selected Build Project was not found or is disabled.".to_owned(),
             )
+        })?;
+    let build_run_id = row
+        .try_get::<Option<Uuid>, _>("id")
+        .map_err(storage)?
+        .ok_or_else(|| {
+            DeploymentError::Validation(match resolved_build_run_id {
+                Some(id) => format!(
+                    "Build Run {id} has no available published image. Check the saved build or publish a new image from this project."
+                ),
+                None => "No published image is available for this deployment. Enable Push to registry on the Build Project and run a successful build.".to_owned(),
+            })
         })?;
     let references: Value = row.try_get("imagereferences").map_err(storage)?;
     let reference = references
@@ -68,10 +79,47 @@ WHERE project.id=$1 AND project.enabled AND project.archivedat IS NULL"#,
     let build = ResolvedDeploymentBuild {
         image_reference: reference.clone(),
         digest: row.try_get("imagedigest").map_err(storage)?,
-        build_run_id: row.try_get("id").map_err(storage)?,
+        build_run_id,
     };
     Ok((row.try_get("registryid").map_err(storage)?, build))
 }
 fn storage(error: sqlx::Error) -> DeploymentError {
     DeploymentError::Storage(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires a disposable CITADEL_WORKLOAD_DATABASE_URL"]
+    async fn local_only_success_explains_how_to_publish_an_image() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql("CREATE TEMP TABLE buildprojects(id uuid, enabled bool, archivedat timestamptz);
+            CREATE TEMP TABLE buildruns(id uuid,buildprojectid uuid,status text,registrysnapshot jsonb,completedat timestamptz,imagereferences jsonb,imagedigest text);
+            INSERT INTO buildprojects VALUES(gen_random_uuid(),true,NULL);
+            INSERT INTO buildruns SELECT gen_random_uuid(),id,'Succeeded','null',now(),jsonb_build_array('app:latest'),NULL FROM buildprojects")
+            .execute(&pool).await.unwrap();
+        let project = sqlx::query_scalar("SELECT id FROM buildprojects")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let error = build_image(&pool, project, None).await.unwrap_err();
+        assert!(error.to_string().contains("Push to registry"));
+        let pinned = Uuid::now_v7();
+        let error = build_image(&pool, project, Some(pinned)).await.unwrap_err();
+        assert!(error.to_string().contains(&pinned.to_string()));
+        assert!(!error.to_string().contains("Push to registry"));
+        sqlx::query("UPDATE buildprojects SET enabled=false")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let error = build_image(&pool, project, None).await.unwrap_err();
+        assert!(error.to_string().contains("disabled"));
+        assert!(!error.to_string().contains("Push to registry"));
+    }
 }

@@ -214,7 +214,7 @@ pub(super) fn volume_exec(r: &ExecBinaryRequest) -> bool {
 }
 pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
     if r.tty
-        || !(2..=256).contains(&r.cmd.len())
+        || r.cmd.len() < 2
         || r.cmd[0] != "restic"
         || ![
             "RESTIC_REPOSITORY",
@@ -238,6 +238,16 @@ pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
     {
         return false;
     }
+    if !r
+        .env
+        .get("RESTIC_REPOSITORY")
+        .is_some_and(|v| v.starts_with("s3:"))
+    {
+        return false;
+    }
+    if r.cmd[1] == "forget" || r.cmd.len() > 256 {
+        return citadel_docker::backup::is_retention_command(&r.cmd);
+    }
     let mut i = 1;
     while r.cmd.get(i).is_some_and(|v| v == "-o") {
         i += 1;
@@ -251,13 +261,6 @@ pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
         }
         i += 1;
     }
-    if !r
-        .env
-        .get("RESTIC_REPOSITORY")
-        .is_some_and(|v| v.starts_with("s3:"))
-    {
-        return false;
-    }
     let Some(operation) = r.cmd.get(i).map(String::as_str) else {
         return false;
     };
@@ -270,26 +273,14 @@ pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
     while i < r.cmd.len() {
         match r.cmd[i].as_str() {
             "--json" => {}
-            "--prune" if operation == "forget" => {}
             "--delete" if operation == "restore" => {}
             "--read-data-subset=1/100" if operation == "check" => {}
-            "--tag" if matches!(operation, "backup" | "forget" | "snapshots") => {
+            "--tag" if matches!(operation, "backup" | "snapshots") => {
                 i += 1;
                 if !r
                     .cmd
                     .get(i)
                     .is_some_and(|v| !v.is_empty() && !v.starts_with('-'))
-                {
-                    return false;
-                }
-            }
-            "--keep-last" if operation == "forget" => {
-                i += 1;
-                if !r
-                    .cmd
-                    .get(i)
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .is_some_and(|v| v > 0)
                 {
                     return false;
                 }
@@ -310,7 +301,7 @@ pub(super) fn backup_exec(r: &ExecBinaryRequest) -> bool {
         "backup" => positional == ["/source"],
         "restore" => target && positional.len() == 1,
         "snapshots" => positional.len() <= 1,
-        "init" | "check" | "forget" => positional.is_empty(),
+        "init" | "check" => positional.is_empty(),
         _ => false,
     }
 }
@@ -546,6 +537,50 @@ mod tests {
             "s3:http://fixture/bucket".into(),
         );
         assert!(backup_exec(&request));
+        request
+            .env
+            .insert("AWS_DEFAULT_REGION".into(), "auto".into());
+        assert!(backup_exec(&request));
+        let mut retention = request.clone();
+        retention.cmd.truncate(1);
+        retention.cmd.extend([
+            "forget".into(),
+            "--json".into(),
+            "--tag".into(),
+            format!("citadel-policy-{platform}"),
+            "--group-by=".into(),
+            "--keep-last".into(),
+            "1000".into(),
+            "--prune".into(),
+        ]);
+        assert!(!backup_exec(&retention));
+        retention
+            .cmd
+            .extend((0..999).map(|_| format!("--keep-tag=backup-run:{platform}")));
+        assert!(backup_exec(&retention));
+        for (index, bad) in [
+            (4, "*"),
+            (5, "--group-by=host"),
+            (7, "1001"),
+            (9, "--keep-tag=other"),
+            (9, "--prune"),
+        ] {
+            let mut invalid = retention.clone();
+            invalid.cmd[index] = bad.into();
+            assert!(!backup_exec(&invalid));
+        }
+        retention
+            .cmd
+            .push(format!("--keep-tag=backup-run:{platform}"));
+        assert!(!backup_exec(&retention));
+        retention.cmd.drain(6..8);
+        assert!(backup_exec(&retention));
+        retention
+            .cmd
+            .push(format!("--keep-tag=backup-run:{platform}"));
+        assert!(!backup_exec(&retention));
+        retention.cmd.truncate(7);
+        assert!(!backup_exec(&retention));
         let mut prune = request.clone();
         prune.cmd = vec!["restic".into(), "prune".into()];
         assert!(backup_exec(&prune));
@@ -726,6 +761,7 @@ mod bind_tests {
                     ("RESTIC_PASSWORD".into(), "fixture".into()),
                     ("AWS_ACCESS_KEY_ID".into(), "fixture".into()),
                     ("AWS_SECRET_ACCESS_KEY".into(), "fixture".into()),
+                    ("AWS_DEFAULT_REGION".into(), "us-west-002".into()),
                 ])
             } else {
                 HashMap::new()

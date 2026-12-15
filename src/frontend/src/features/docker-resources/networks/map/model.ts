@@ -1,5 +1,5 @@
 import { NetworkRelationship, type NetworkUsageEntry, type NetworkView } from '@/api/generated/api.types';
-import { networkAddresses } from '../network-presentation';
+import { isProjectMatch, isStackOwner, networkAddresses } from '../network-presentation';
 
 export const MAX_MAP_ENTRIES = 50;
 export type MapNode = {
@@ -12,13 +12,19 @@ export type MapNode = {
   inUse?: boolean;
   isStale?: boolean;
   expanded?: boolean;
-  entries: NetworkUsageEntry[];
+  entries: (NetworkUsageEntry & { projectMatch?: boolean; stackOwner?: boolean })[];
   network?: NetworkView;
   searchTerms?: string[];
 };
 export type MapEdge = { id: string; source: string; target: string; saved: boolean; service?: boolean; label?: string };
 export type NetworkGraph = { nodes: MapNode[]; edges: MapEdge[]; truncated: boolean };
 export type NetworkOwner = { id: string; kind: 'Deployment' | 'Stack' | 'SwarmService' };
+
+function referenceSubtitle(entries: MapNode['entries']) {
+  if (entries.every((entry) => entry.stackOwner)) return 'Owning stack';
+  const match = entries.every((entry) => entry.projectMatch);
+  return `${entries[0].workloadKind} · ${match ? 'Matching project' : 'Configured use'}`;
+}
 
 const entryIdentity = (entry: NetworkUsageEntry) =>
   JSON.stringify([entry.relationship, entry.containerId, entry.dockerNodeId, entry.dockerServiceId, entry.reference]);
@@ -66,6 +72,7 @@ export function ownerGraph(
       else {
         const distinct = new Map([...previous.entries, ...node.entries].map((entry) => [entryIdentity(entry), entry]));
         previous.entries = [...distinct.values()];
+        if (previous.kind === 'reference') previous.subtitle = referenceSubtitle(previous.entries);
         previous.isStale ||= node.isStale;
         previous.address = [
           ...new Set([previous.address, node.address].flatMap((value) => value?.split(' · ') ?? [])),
@@ -153,8 +160,8 @@ export function networkGraph(
     attachments.set(identity('container', entry.dockerNodeId, entry.dockerContainerId), entry);
   }
   const groups = new Map<string, { node: MapNode; children: MapNode[] }>();
-  const connect = (target: string, saved = false, service = false) =>
-    edges.push({ id: identity('edge', root, target), source: root, target, saved, service });
+  const connect = (target: string, saved = false, service = false, label?: string) =>
+    edges.push({ id: identity('edge', root, target), source: root, target, saved, service, label });
   for (const [id, entry] of [...attachments].sort(([a], [b]) => a.localeCompare(b))) {
     const endpoint = network.containers?.[entry.dockerContainerId!];
     const node: MapNode = {
@@ -246,13 +253,17 @@ export function networkGraph(
     }
   }
   if (showReferences) {
-    const refs = new Map<string, NetworkUsageEntry[]>();
+    const refs = new Map<string, MapNode['entries']>();
     for (const entry of entries) {
       if (entry.relationship !== 'SavedReference' || !entry.workloadId || !entry.workloadKind) continue;
       const id = identity('reference', entry.workloadKind, entry.workloadId);
       // The owner graph merges references from several networks. Retain the
       // network name for project matches without changing the saved evidence.
-      const member = entry.reference == null ? { ...entry, reference: network.name } : entry;
+      const member = isStackOwner(network, entry)
+        ? { ...entry, reference: entry.reference ?? network.name, stackOwner: true }
+        : isProjectMatch(network, entry)
+          ? { ...entry, reference: network.name, projectMatch: true }
+          : entry;
       refs.set(id, [...(refs.get(id) ?? []), member]);
     }
     for (const [id, values] of [...refs].sort(([a], [b]) => a.localeCompare(b))) {
@@ -260,10 +271,19 @@ export function networkGraph(
         id,
         kind: 'reference',
         label: values[0].workloadName || values[0].workloadKind!,
-        subtitle: `${values[0].workloadKind} · Configured use`,
+        subtitle: referenceSubtitle(values),
         entries: values,
       });
-      connect(id, true);
+      connect(
+        id,
+        true,
+        false,
+        values.every((entry) => entry.stackOwner)
+          ? 'Stack ownership'
+          : values.every((entry) => entry.projectMatch)
+            ? 'Matching project'
+            : undefined,
+      );
     }
   }
   return {

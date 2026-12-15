@@ -36,10 +36,16 @@ class CommunityCommitmentTests(unittest.TestCase):
         self.assertIn("Do not advertise proposed free features", review)
 
     def test_public_entrypoints_and_review_process_link_to_policy(self):
-        for path in ("README.md", "COMMERCIAL-LICENSING.md", "docs/LEGAL-RELEASE-CHECKLIST.md", ".github/pull_request_template.md"):
+        links = {
+            "README.md": "https://docs.citadelplane.com/overview/community-commitment/",
+            "COMMERCIAL-LICENSING.md": POLICY.as_posix(),
+            "docs/LEGAL-RELEASE-CHECKLIST.md": "content/docs/overview/community-commitment.md",
+            ".github/pull_request_template.md": f"../{POLICY.as_posix()}",
+        }
+        for path, target in links.items():
             with self.subTest(path=path):
                 text = (ROOT / path).read_text(encoding="utf-8")
-                self.assertIn("community-commitment.md", text)
+                self.assertIn(f"[Community commitment]({target})", text)
 
 
 if __name__ == "__main__":

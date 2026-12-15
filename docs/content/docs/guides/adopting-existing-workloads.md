@@ -109,8 +109,8 @@ For standalone containers, **Import detected values as Citadel secrets** starts
 on when Citadel can import every sensitive value. Review the count before
 confirming adoption.
 
-![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](/screenshots/container-adoption.png)
-![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](/screenshots/container-adoption-dark.png)
+![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](../../../public/screenshots/container-adoption.png)
+![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](../../../public/screenshots/container-adoption-dark.png)
 
 On confirmation, Citadel reads the values directly from the container, encrypts
 them as Deployment secrets and stores references such as `NAME=${NAME}` in
@@ -141,8 +141,8 @@ From a Compose container or unmanaged project group:
    To inspect **Source comparison**, close the confirmation dialog. Select
    **Import Project** again when ready, enter the project name and select **Import**.
 
-![Compose import with secret import switched off and both running services matched to the selected source](/screenshots/compose-import.png)
-![Compose import with secret import switched off and both running services matched to the selected source](/screenshots/compose-import-dark.png)
+![Compose import with secret import switched off and both running services matched to the selected source](../../../public/screenshots/compose-import.png)
+![Compose import with secret import switched off and both running services matched to the selected source](../../../public/screenshots/compose-import-dark.png)
 
 Citadel does not reconstruct Compose YAML from running containers. Docker does
 not retain enough information to recover variables, profiles, anchors, build

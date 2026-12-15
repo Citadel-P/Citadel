@@ -127,3 +127,22 @@ it('lets a legacy policy switch to Live without unlocking its storage source', a
   await user.click(screen.getByRole('option', { name: /^Live/ }));
   expect(consistency).toHaveTextContent('Live');
 });
+
+it.each([
+  ['Retention', 14, 1, 1000],
+  ['Timeout', 1800, 60, 86400],
+] as const)('allows replacing %s and enforces the API integer bounds', async (name, initial, min, max) => {
+  const { user } = renderCitadel(<BackupPolicyForm mode="add" />, { groups: { realtimeTransport: 'None' } });
+  const input = screen.getByRole('spinbutton', { name });
+  expect(input).toHaveValue(initial);
+  await user.clear(input);
+  expect(input).toHaveValue(null);
+  for (const value of [min - 1, min + 0.5, max + 1, min, max]) {
+    await user.clear(input);
+    await user.type(input, String(value));
+    await user.tab();
+    expect(input).toHaveValue(value);
+    if (value === min || value === max) expect(input).not.toHaveAttribute('aria-invalid', 'true');
+    else expect(input).toHaveAttribute('aria-invalid', 'true');
+  }
+});

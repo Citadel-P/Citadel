@@ -5441,6 +5441,8 @@ export interface NetworkUsageEntry {
 
 export interface NetworkView {
   attachable: boolean;
+  /** True only after checking an empty local Compose network for ownership and saved use. */
+  canRemoveOrphan?: boolean | null;
   capabilities: NetworkCapabilitiesView | null;
   configFrom: string | null;
   configOnly: boolean;

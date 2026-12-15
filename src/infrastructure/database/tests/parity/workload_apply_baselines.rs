@@ -10,7 +10,9 @@ async fn rejected_stack_release_does_not_become_the_applied_baseline() {
     let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("generated");
     sqlx::raw_sql("CREATE TABLE citadel_schema_migrations (id text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,started_at timestamptz NOT NULL,completed_at timestamptz,failure text)")
         .execute(&mut conn).await.unwrap();
-    for migration in manifest["migrations"].as_array().unwrap().iter().take(27) {
+    // v0.1.6 shipped through 0012.
+    let migrations = manifest["migrations"].as_array().unwrap();
+    for migration in &migrations[..12] {
         let sql =
             std::fs::read_to_string(generated.join(migration["file"].as_str().unwrap())).unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
@@ -72,7 +74,9 @@ async fn rejected_stack_release_does_not_become_the_applied_baseline() {
                 r.platformid,s.id,s.name,'Stack','Failure'
             FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid;
     "#).execute(&mut conn).await.unwrap();
-    MigrationRunner::migrate(&db.url).await.unwrap();
+    let result = MigrationRunner::migrate(&db.url).await.unwrap();
+    assert_eq!(result.already_applied, 12);
+    assert_eq!(result.applied, migrations.len() - 12);
     let baselines: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT name,lastappliedspec->>'ComposeFile' FROM stacks ORDER BY name")
             .fetch_all(&mut conn)

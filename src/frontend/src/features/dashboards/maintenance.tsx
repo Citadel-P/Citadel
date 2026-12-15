@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import type { DashboardWidget, ScheduleView, UpdateStatusView } from '@/api/generated/api.types';
 import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
-import { purposes, resourceLink } from '@/features/instance/schedules/presentation';
+import { purposes, recurrence, resourceLink } from '@/features/instance/schedules/presentation';
 import { CoreStatusBadge, DatabaseStatusBadge } from '@/features/updates/status-badge';
 import { type DateTimeFormatter } from '@/lib/date-time';
 import { useRealtimeContext } from '@/lib/context/realtime-context';
@@ -25,8 +25,16 @@ const scheduleIcons: Record<string, string> = {
   ServiceImages: 'SwarmService',
   StackImages: 'Stack',
   StackGit: 'Stack',
+  PlatformSecurity: 'Platform',
   Image: 'Image',
 };
+
+function scheduleContext(item: ScheduleView) {
+  if (!item.cron && !item.intervalSeconds) return;
+  const cadence = recurrence(item);
+  const label = cadence === 'Custom schedule' ? item.cron : cadence;
+  return item.cron && item.timeZone ? `${label} · ${item.timeZone}` : label;
+}
 
 function ScheduleTimeline({ items, format }: { items: ScheduleView[]; format: DateTimeFormatter }) {
   return items.length ? (
@@ -38,6 +46,7 @@ function ScheduleTimeline({ items, format }: { items: ScheduleView[]; format: Da
           title={purposes[item.purpose]?.[1] ?? item.name}
           resourceName={purposes[item.purpose]?.[2] || item.purpose === 'Image' ? item.name : undefined}
           to={resourceLink(item)}
+          context={scheduleContext(item)}
           time={item.nextAt ?? undefined}
           format={format}
           tone={item.needsAttention ? 'warning' : 'info'}
@@ -51,6 +60,9 @@ function ScheduleTimeline({ items, format }: { items: ScheduleView[]; format: Da
 }
 
 function UpdateDetails({ status, format }: { status: UpdateStatusView; format: DateTimeFormatter }) {
+  const databaseReason =
+    status.databaseUpdateReason ??
+    (status.databaseInstallation === 'Bundled' ? status.installationUnavailableReason : undefined);
   return (
     <>
       <dl className="divide-y">
@@ -70,6 +82,16 @@ function UpdateDetails({ status, format }: { status: UpdateStatusView; format: D
               </span>
             )}
           </dd>
+          {status.checkError && (
+            <dd className="col-start-2 text-xs text-status-warning-foreground [overflow-wrap:anywhere]">
+              {status.checkError}
+              {status.lastAttempt && (
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-muted-foreground">
+                  Last attempt <Timestamp value={status.lastAttempt} formatDateTime={format} />
+                </div>
+              )}
+            </dd>
+          )}
         </div>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1 py-2.5">
           <Database aria-hidden="true" className="mt-0.5 size-4 text-primary" />
@@ -87,6 +109,9 @@ function UpdateDetails({ status, format }: { status: UpdateStatusView; format: D
                 <span className="text-status-info-foreground">Available {status.databaseAvailable}</span>
               )}
             </dd>
+          )}
+          {!status.databaseManaged && databaseReason && (
+            <dd className="col-start-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{databaseReason}</dd>
           )}
         </div>
       </dl>
@@ -145,7 +170,7 @@ export function MaintenanceTiles({
           {profile.isLoading ? (
             <WidgetSkeleton />
           ) : profile.isError ? (
-            <WidgetNotice>Unavailable</WidgetNotice>
+            <WidgetNotice>Could not verify administrator access.</WidgetNotice>
           ) : (
             <p>Administrator access required.</p>
           )}

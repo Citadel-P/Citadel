@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useReconcileBuildRun } from '../cache';
+import { useRunHistoryGroup } from '@/hooks/useRunHistoryGroup';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { parseCitadelDate } from '@/lib/date-time';
 import { useMutate, useRead } from '@/lib/hooks';
@@ -34,34 +35,50 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { formatBuildRunLogViewerEntries, mergeBuildRunLogEntries } from '../build-run-logs';
+import { TaskProgress } from '@/components/custom/task-progress';
+import { StepIndicator } from '@/components/custom/step-indicator';
+import { AlertMessage } from '@/components/custom/alert-message';
+import {
+  hasBuildPush,
+  buildActivity,
+  formatBuildRunLogViewerEntries,
+  mergeBuildRunLogEntries,
+} from '../build-run-logs';
 import { isActiveBuildRun, isTerminalBuildRunStatus, pickMostAdvancedBuildRun } from '../build-run-state';
 import { useBuildRunQuery } from '../hooks/useBuildRunQuery';
 import { LogViewer, type LogEntry } from '@/components/custom/log-viewer';
 
 export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
-  const [logRunId, setLogRunId] = useState<string | undefined>();
+  const [selectedId, setSelectedId] = useState<string | undefined>();
   const { runId: requestedRunId, clearRunId } = useBuildRunQuery();
   const queryClient = useQueryClient();
   const reconcile = useReconcileBuildRun();
-  const { mutateAsync: cancelRun, isPending: cancelPending } = useMutate('cancelBuildRun', {
+  const {
+    mutateAsync: cancelRun,
+    isPending: cancelPending,
+    isSuccess: cancelRequested,
+    variables: cancelTarget,
+  } = useMutate('cancelBuildRun', {
     onSuccess: (_, { id }) => reconcile(resource.id, id),
   });
   const formatDateTime = useProfileDateTimeFormatter();
   const readArgs = useMemo(() => ({ query: { projectId: resource.id, limit: 50 } }), [resource.id]);
   const { data, isLoading } = useRead('listBuildRuns', readArgs);
-  const [runs, setRuns] = useState<BuildRunView[] | undefined>();
-  const [liveLogState, setLiveLogState] = useState<{ runId?: string; entries: BuildLogEntry[] }>({ entries: [] });
-  const lastFetchedRef = useRef<BuildRunView[]>([]);
+
+  const [liveLogState, setLiveLogState] = useState<{ runId?: string; entries: BuildLogEntry[]; pushStarted: boolean }>({
+    entries: [],
+    pushStarted: false,
+  });
+
   const consumedRunIdRef = useRef<string | undefined>(undefined);
   const joinedLogRunId = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!logRunId) joinedLogRunId.current = undefined;
-  }, [logRunId]);
-  const selectedRunArgs = useMemo(() => ({ id: logRunId ?? '' }), [logRunId]);
-  const selectedRunQuery = useRead('getBuildRun', selectedRunArgs, {
-    enabled: Boolean(logRunId),
-  });
+  const selectedRunQuery = useRead(
+    'getBuildRun',
+    { id: selectedId ?? '' },
+    {
+      enabled: Boolean(selectedId),
+    },
+  );
 
   useEffect(() => {
     if (!requestedRunId) {
@@ -72,27 +89,21 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
     if (consumedRunIdRef.current === requestedRunId) return;
 
     consumedRunIdRef.current = requestedRunId;
-    setLogRunId(requestedRunId);
+    setSelectedId(requestedRunId);
   }, [requestedRunId]);
 
-  useEffect(() => {
-    if (!data) return;
-
-    const next = data.data.runs;
-    if (next !== lastFetchedRef.current) {
-      lastFetchedRef.current = next;
-      setRuns(next);
-    }
-  }, [data]);
-
-  const visibleRuns = useMemo(() => runs ?? [], [runs]);
-  const selectedRunFromList = useMemo(() => visibleRuns.find((run) => run.id === logRunId), [logRunId, visibleRuns]);
-  const selectedRunFromQuery =
-    selectedRunQuery.data?.data.buildProjectId === resource.id ? selectedRunQuery.data.data : undefined;
-  const selectedRun = useMemo(
-    () => pickMostAdvancedBuildRun(selectedRunFromList, selectedRunFromQuery),
-    [selectedRunFromList, selectedRunFromQuery],
+  const visibleRuns = useMemo(() => data?.data.runs ?? [], [data]);
+  const selectedRunFromList = visibleRuns.find((run) => run.id === selectedId);
+  const detail = selectedRunQuery.data?.data;
+  const selectedRun = pickMostAdvancedBuildRun(
+    selectedRunFromList,
+    detail && detail.id === selectedId && detail.buildProjectId === resource.id ? detail : undefined,
   );
+  // A deep link can name a readable run from a different project.
+  const logRunId = selectedRun?.id;
+  useEffect(() => {
+    if (!logRunId) joinedLogRunId.current = undefined;
+  }, [logRunId]);
   const displayedRuns = useMemo(
     () => mergeSelectedRun(visibleRuns, selectedRun ?? undefined),
     [selectedRun, visibleRuns],
@@ -108,63 +119,31 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
     const liveLogs = liveLogState.runId === logRunId ? liveLogState.entries : [];
     return mergeBuildRunLogEntries(logs.data?.data.logs ?? [], liveLogs);
   }, [liveLogState, logRunId, logs.data?.data.logs]);
+  const savedPush = useMemo(() => hasBuildPush(logs.data?.data.logs ?? []), [logs.data?.data.logs]);
+  const pushStarted = savedPush || (liveLogState.runId === logRunId && liveLogState.pushStarted);
   const logViewerEntries = useMemo(() => logEntries.flatMap(formatBuildRunLogViewerEntries), [logEntries]);
-
-  const upsertRun = useCallback((run: BuildRunView) => {
-    setRuns((prev) => {
-      const current = prev ?? [];
-      const index = current.findIndex((item) => item.id === run.id);
-      if (index === -1) {
-        return sortRuns([run, ...current]);
-      }
-
-      const merged = pickMostAdvancedBuildRun(current[index], run);
-      if (!merged || merged === current[index]) return prev;
-
-      const updated = [...current];
-      updated[index] = merged;
-      return sortRuns(updated);
-    });
-  }, []);
 
   const handleBuildRunInfoUpdated = useCallback(
     (run: BuildRunView, action: string, sourceGroup?: string) => {
+      if (selectedId !== run.id) return;
+      const queryKey = ['getBuildRun', { id: run.id }];
       if (action === 'delete') {
-        setRuns((prev) =>
-          prev?.some((item) => item.id === run.id) ? prev.filter((item) => item.id !== run.id) : prev,
-        );
-        if (logRunId === run.id && sourceGroup === `build-run:${run.id}`) {
-          setLogRunId(undefined);
+        if (sourceGroup === `build-run:${run.id}`) {
+          setSelectedId(undefined);
           clearRunId();
-          queryClient.removeQueries({ queryKey: ['getBuildRun', { id: run.id }], exact: true });
+          queryClient.removeQueries({ queryKey, exact: true });
         }
         return;
       }
-      if (run.buildProjectId !== resource.id) return;
-
-      upsertRun(run);
-
-      if (logRunId === run.id) {
-        queryClient.setQueryData(['getBuildRun', { id: run.id }], { data: run });
-        queryClient.invalidateQueries({ queryKey: ['getBuildRunRecovery', { id: run.id }] });
-      }
+      void queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<{ data: BuildRunView }>(queryKey, (previous) => ({
+        data: pickMostAdvancedBuildRun(previous?.data, run) ?? run,
+      }));
+      queryClient.invalidateQueries({ queryKey: ['getBuildRunRecovery', { id: run.id }] });
     },
-    [clearRunId, logRunId, queryClient, resource.id, upsertRun],
+    [clearRunId, selectedId, queryClient],
   );
-
-  const setupEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.on('BuildRunInfoUpdated', handleBuildRunInfoUpdated);
-    },
-    [handleBuildRunInfoUpdated],
-  );
-
-  const removeEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.off('BuildRunInfoUpdated', handleBuildRunInfoUpdated);
-    },
-    [handleBuildRunInfoUpdated],
-  );
+  const matchesProject = useCallback((run: BuildRunView) => run.buildProjectId === resource.id, [resource.id]);
 
   const handleBuildRunLogsAppended = useCallback(
     (runId: string, entries: BuildLogEntry[]) => {
@@ -172,6 +151,7 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
 
       setLiveLogState((prev) => ({
         runId,
+        pushStarted: (prev.runId === runId && prev.pushStarted) || hasBuildPush(entries),
         entries: mergeBuildRunLogEntries(prev.runId === runId ? prev.entries : [], entries),
       }));
     },
@@ -201,10 +181,14 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
     queryClient.invalidateQueries({ queryKey: ['getBuildRunRecovery', { id: logRunId }] });
   }, [logRunId, queryClient]);
 
-  useRealtimeGroup({
+  useRunHistoryGroup<BuildRunView>({
     groupName: `build-runs:${resource.id}`,
-    setupEventListeners,
-    removeEventListeners,
+    operation: 'listBuildRuns',
+    readArgs,
+    eventName: 'BuildRunInfoUpdated',
+    matches: matchesProject,
+    merge: mergeBuildRun,
+    onUpdate: handleBuildRunInfoUpdated,
   });
 
   useRealtimeGroup({
@@ -227,34 +211,45 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
     [cancelRun],
   );
 
+  const cancel = resource.capabilities?.canExecute === true ? handleCancel : undefined;
+  const cancellingId = cancelRequested ? cancelTarget?.id : undefined;
   const columns = useMemo(
-    () => runColumns(setLogRunId, handleCancel, cancelPending, formatDateTime),
-    [cancelPending, formatDateTime, handleCancel],
+    () => runColumns(setSelectedId, cancel, cancelPending, cancellingId, formatDateTime),
+    [cancelPending, cancellingId, formatDateTime, cancel],
   );
 
   return (
     <div className="flex flex-col gap-4">
+      {selectedId && !selectedRun && (selectedRunQuery.isError || detail) && (
+        <p className="text-sm text-muted-foreground">This run is unavailable for this build project.</p>
+      )}
       <DataTable columns={columns} data={displayedRuns} isLoading={isLoading} />
 
       <BuildRunLogsSheet
         open={Boolean(logRunId)}
         run={selectedRun ?? undefined}
         logs={logViewerEntries}
+        pushStarted={pushStarted}
         logEntryCount={logEntries.length}
         isLoading={logs.isLoading}
         cancelPending={cancelPending}
+        cancelRequested={cancellingId === logRunId}
         formatDateTime={formatDateTime}
-        onCancel={handleCancel}
+        onCancel={cancel}
         onOpenChange={(open) => {
           if (!open) {
             consumedRunIdRef.current = undefined;
-            setLogRunId(undefined);
+            setSelectedId(undefined);
             clearRunId();
           }
         }}
       />
     </div>
   );
+}
+
+function mergeBuildRun(previous: BuildRunView, incoming: BuildRunView) {
+  return pickMostAdvancedBuildRun(previous, incoming) ?? incoming;
 }
 
 function sortRuns(runs: BuildRunView[]) {
@@ -277,8 +272,9 @@ function mergeSelectedRun(runs: BuildRunView[], selectedRun?: BuildRunView) {
 
 const runColumns = (
   onSelectLog: (id: string) => void,
-  onCancel: (run: BuildRunView) => void,
+  onCancel: ((run: BuildRunView) => void) | undefined,
   cancelPending: boolean,
+  cancellingId: string | undefined,
   formatDateTime: ReturnType<typeof useProfileDateTimeFormatter>,
 ): ColumnDef<StockFeatures, BuildRunView>[] => [
   {
@@ -335,12 +331,12 @@ const runColumns = (
             title="View logs">
             <FileText className="size-3.5" />
           </Button>
-          {cancellable && (
+          {onCancel && cancellable && (
             <Button
               type="button"
               size="icon-sm"
               variant="ghost"
-              disabled={cancelPending}
+              disabled={cancelPending || cancellingId === row.original.id}
               onClick={() => onCancel(row.original)}
               title="Cancel build">
               <Ban className="size-3.5" />
@@ -352,13 +348,46 @@ const runColumns = (
   },
 ];
 
+function BuildProgress({ run, logs, pushStarted }: { run: BuildRunView; logs: LogEntry[]; pushStarted: boolean }) {
+  const publishing = run.registryId && run.status === BuildRunStatus.Running && pushStarted;
+  const queued = run.status === BuildRunStatus.Queued;
+  const preparing = run.status === BuildRunStatus.Preparing;
+  const succeeded = run.status === BuildRunStatus.Succeeded;
+  const stage = queued ? 'queue' : preparing ? 'prepare' : publishing ? 'publish' : 'build';
+  const activity = queued
+    ? 'Waiting for a build worker'
+    : preparing
+      ? 'Preparing build'
+      : publishing
+        ? 'Pushing image'
+        : buildActivity(logs);
+  return (
+    <div className="mb-3 space-y-3 rounded-lg border bg-background px-4 py-3">
+      <StepIndicator
+        label="Build stages"
+        progress={succeeded ? 'complete' : 'active'}
+        currentStep={stage}
+        steps={[
+          { id: 'queue', title: 'Queue' },
+          { id: 'prepare', title: 'Prepare' },
+          { id: 'build', title: 'Build' },
+          { id: 'publish', title: 'Publish', skipped: !run.registryId },
+        ]}
+      />
+      {!succeeded && <TaskProgress label={activity} />}
+    </div>
+  );
+}
+
 function BuildRunLogsSheet({
   open,
   run,
   logs,
+  pushStarted,
   logEntryCount,
   isLoading,
   cancelPending,
+  cancelRequested,
   formatDateTime,
   onCancel,
   onOpenChange,
@@ -366,11 +395,13 @@ function BuildRunLogsSheet({
   open: boolean;
   run?: BuildRunView;
   logs: LogEntry[];
+  pushStarted: boolean;
   logEntryCount: number;
   isLoading: boolean;
   cancelPending: boolean;
+  cancelRequested: boolean;
   formatDateTime: ReturnType<typeof useProfileDateTimeFormatter>;
-  onCancel: (run: BuildRunView) => void;
+  onCancel: ((run: BuildRunView) => void) | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
   const active = run ? isActiveBuildRun(run) : false;
@@ -417,15 +448,15 @@ function BuildRunLogsSheet({
                     <StateIndicator value={run.status} isProcessing={active} kind="buildRun" />
                     {run.status}
                   </span>
-                  {active ? (
+                  {active && onCancel ? (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={cancelPending}
+                      disabled={cancelPending || cancelRequested}
                       onClick={() => onCancel(run)}>
                       <Ban className="size-4" />
-                      Cancel
+                      {cancelRequested ? 'Cancellation requested' : 'Cancel'}
                     </Button>
                   ) : null}
                 </div>
@@ -475,8 +506,20 @@ function BuildRunLogsSheet({
 
             {open && run && isTerminalBuildRunStatus(run.status) && <BuildRunRecovery key={run.id} run={run} />}
 
+            {run && (active || run.status === BuildRunStatus.Succeeded) && (
+              <BuildProgress run={run} logs={logs} pushStarted={pushStarted} />
+            )}
+            {!active && run?.errorMessage && (
+              <AlertMessage
+                className="mb-3 wrap-anywhere"
+                type={run.status === BuildRunStatus.Cancelled ? 'warning' : 'error'}
+                defaultExpanded>
+                {run.errorMessage}
+              </AlertMessage>
+            )}
             <LogViewer
               logs={isLoading ? [] : logs}
+              enableSearch={!active}
               autoScroll
               allowWrap
               timeStamps

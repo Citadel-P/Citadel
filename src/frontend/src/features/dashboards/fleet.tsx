@@ -45,6 +45,7 @@ import { PaginationPrevious } from '@/components/ui/pagination';
 import { PaginationControls, targetPath } from '@/components/custom/common';
 import { FindingList } from '@/components/custom/finding-list';
 import { StateBadge } from '@/components/custom/state-badge';
+import { resolveBadgeTone } from '@/components/custom/status-resolver';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
 import Loader from '@/components/ui/loader';
@@ -154,7 +155,9 @@ function groupReasons(reasons: DashboardFleetReason[]) {
   const groups = new Map<string, DashboardFleetReason[]>();
   reasons.forEach((reason, index) => {
     const key = updateCodes.includes(reason.code) ? reason.code : reason.code + index;
-    groups.set(key, [...(groups.get(key) ?? []), reason]);
+    const group = groups.get(key);
+    if (group) group.push(reason);
+    else groups.set(key, [reason]);
   });
   return [...groups.values()];
 }
@@ -234,14 +237,31 @@ function UpdateReasons({ reasons }: { reasons: DashboardFleetReason[] }) {
   );
 }
 
+function problemGuidance(kind: string, code: string) {
+  if (kind === 'Platform') return 'Open the platform to check its connection.';
+  if (code === 'Failed') return 'Open the workload and review the last operation in Activities.';
+  if (kind === 'Stack') return 'Open Services to check which services are missing or not running as expected.';
+  if (kind === 'SwarmService') return 'Open Runtime to check the service tasks and their latest errors.';
+  return 'Open the deployment to check the linked container and its recent activity.';
+}
+
+function ProblemReason({ kind, reason }: { kind: string; reason: DashboardFleetReason }) {
+  const message =
+    reason.evidence?.trim() ||
+    (kind === 'Platform'
+      ? 'Citadel cannot reach this platform.'
+      : 'No diagnostic message is available for this status.');
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="leading-relaxed whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{message}</p>
+      <p className="text-foreground/75">{problemGuidance(kind, reason.code)}</p>
+      <Observed reason={reason} />
+    </div>
+  );
+}
+
 function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAttentionTab }) {
-  const openAlert = useOpenAlertEventSheet();
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
-  const kind = formatActivityEvent(row.kind);
-  const href =
-    row.kind === 'Container'
-      ? sourcePath('Container', row)
-      : targetPath({ resourceType: row.kind as ActivityResourceType, resourceId: row.id, resourceName: row.name });
   const first = tab === 'Security' ? row.reasons.find((r) => r.findings) : row.reasons[0];
   const second =
     tab !== 'Security' &&
@@ -268,105 +288,138 @@ function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAtt
         </Button>
       </SheetTrigger>
       <SheetContent className="w-full gap-0 sm:max-w-md">
-        <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
-          <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
-            <Icon aria-hidden="true" className="size-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <SheetTitle className="break-words">{row.name}</SheetTitle>
-            <SheetDescription className="truncate">
-              {[kind, row.platformName].filter(Boolean).join(' · ')}
-            </SheetDescription>
-          </div>
-          {href && (
-            <Button asChild variant="outline" size="sm" className="shrink-0 font-normal">
-              <Link to={href}>
-                Open {kind.toLowerCase()} <ArrowUpRight aria-hidden="true" />
-              </Link>
-            </Button>
-          )}
-        </SheetHeader>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          {groupReasons(row.reasons).map((reasons) => {
-            const reason = reasons[0];
-            if (reason.findings) {
-              return (
-                <DetailSection key={reason.code} title={reason.code} icon={Shield}>
-                  {reason.findings.length ? (
-                    <FindingList reasons={reason.findings} />
-                  ) : (
-                    <p>Citadel could not verify the runtime settings.</p>
-                  )}
-                  {reason.truncated && <p>Additional findings were omitted.</p>}
-                  <Observed reason={reason} checked />
-                </DetailSection>
-              );
-            }
-            const image = reason.code === 'Image update';
-            const commit = reason.code === 'New Git commit';
-            const alert = reason.code.endsWith(' alert');
-            const backup = reason.code.startsWith('Backup ');
-            const target = reasons.find((r) => r.target)?.target;
-            const title =
-              alert && reason.evidence
-                ? formatActivityEvent(reason.evidence)
-                : image && reasons.length > 1
-                  ? 'Image updates'
-                  : formatActivityEvent(reason.code);
-            return (
-              <DetailSection
-                key={reason.code + (reason.target ?? '')}
-                title={title}
-                icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
-                actions={
-                  alert && reason.evidence ? (
-                    <Reason reason={reason} />
-                  ) : image && reasons.length > 1 ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">{reasons.length} images</span>
-                  ) : undefined
-                }>
-                {image || commit ? (
-                  <UpdateReasons reasons={reasons} />
-                ) : (
-                  <>
-                    {reason.evidence && !alert && (
-                      <div className="min-w-0">
-                        <p className="mb-1 text-xs text-muted-foreground">Evidence</p>
-                        <CopyToClipboard
-                          textToCopy={reason.evidence}
-                          textClassName="font-mono text-xs"
-                          groupClassName="justify-between [&_button]:visible"
-                        />
-                      </div>
-                    )}
-                    <Observed reason={reason} />
-                  </>
-                )}
-                {target &&
-                  (backup ? (
-                    <Button asChild variant="outline" size="sm" className="font-normal">
-                      <Link to={'/backup-policies/edit/' + row.id + '?runId=' + target + '#runs'}>
-                        Open backup run <ArrowUpRight aria-hidden="true" />
-                      </Link>
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="font-normal"
-                      onClick={() => openAlert(target)}>
-                      Open alert <ChevronRight aria-hidden="true" />
-                    </Button>
-                  ))}
-              </DetailSection>
-            );
-          })}
-        </div>
+        <AttentionDetails row={row} />
       </SheetContent>
     </Sheet>
   );
 }
+
+// The sheet mounts its children on open. Keep grouping and the alert subscription inside it.
+function AttentionDetails({ row }: { row: DashboardFleetRow }) {
+  const openAlert = useOpenAlertEventSheet();
+  const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
+  const kind = formatActivityEvent(row.kind);
+  const href =
+    row.kind === 'Container'
+      ? sourcePath('Container', row)
+      : targetPath({ resourceType: row.kind as ActivityResourceType, resourceId: row.id, resourceName: row.name });
+  return (
+    <>
+      <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
+        <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
+          <Icon aria-hidden="true" className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <SheetTitle className="break-words">{row.name}</SheetTitle>
+          <SheetDescription className="truncate">
+            {[kind, row.platformName].filter(Boolean).join(' · ')}
+          </SheetDescription>
+        </div>
+        {href && (
+          <Button asChild variant="outline" size="sm" className="shrink-0 font-normal">
+            <Link to={href}>
+              Open {kind.toLowerCase()} <ArrowUpRight aria-hidden="true" />
+            </Link>
+          </Button>
+        )}
+      </SheetHeader>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        {groupReasons(row.reasons).map((reasons) => {
+          const reason = reasons[0];
+          if (reason.findings) {
+            return (
+              <DetailSection key={reason.code} title={reason.code} icon={Shield}>
+                {reason.findings.length ? (
+                  <FindingList reasons={reason.findings} />
+                ) : (
+                  <p>Citadel could not verify the runtime settings.</p>
+                )}
+                {reason.truncated && <p>Additional findings were omitted.</p>}
+                <Observed reason={reason} checked />
+              </DetailSection>
+            );
+          }
+          const image = reason.code === 'Image update';
+          const commit = reason.code === 'New Git commit';
+          const alert = reason.code.endsWith(' alert');
+          const backup = reason.code.startsWith('Backup ');
+          const problem = ['Failed', 'Degraded', 'Offline'].includes(reason.code);
+          const tone = backup
+            ? resolveBadgeTone(reason.code.slice(7), 'run')
+            : problem
+              ? resolveBadgeTone(reason.code, 'default')
+              : undefined;
+          const target = reasons.find((r) => r.target)?.target;
+          const title =
+            alert && reason.evidence
+              ? formatActivityEvent(reason.evidence)
+              : image && reasons.length > 1
+                ? 'Image updates'
+                : formatActivityEvent(reason.code);
+          return (
+            <DetailSection
+              key={reason.code + (reason.target ?? '')}
+              title={title}
+              tone={tone}
+              icon={image ? Package : commit ? GitCommitHorizontal : alert ? Bell : TriangleAlert}
+              actions={
+                alert && reason.evidence ? (
+                  <Reason reason={reason} />
+                ) : image && reasons.length > 1 ? (
+                  <span className="text-xs text-muted-foreground tabular-nums">{reasons.length} images</span>
+                ) : undefined
+              }>
+              {image || commit ? (
+                <UpdateReasons reasons={reasons} />
+              ) : backup ? (
+                <div className="space-y-2 text-sm">
+                  <p className="whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+                    {reason.evidence?.trim() || 'Open the latest backup run to review the result and logs.'}
+                  </p>
+                  <Observed reason={reason} />
+                </div>
+              ) : problem ? (
+                <ProblemReason kind={row.kind} reason={reason} />
+              ) : (
+                <>
+                  {reason.evidence && !alert && (
+                    <div className="min-w-0">
+                      <p className="mb-1 text-xs text-muted-foreground">Evidence</p>
+                      <CopyToClipboard
+                        textToCopy={reason.evidence}
+                        textClassName="font-mono text-xs"
+                        groupClassName="justify-between [&_button]:visible"
+                      />
+                    </div>
+                  )}
+                  <Observed reason={reason} />
+                </>
+              )}
+              {target &&
+                (backup ? (
+                  <Button asChild variant="outline" size="sm" className="font-normal">
+                    <Link to={'/backup-policies/edit/' + row.id + '?runId=' + target + '#runs'}>
+                      Open backup run <ArrowUpRight aria-hidden="true" />
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="font-normal"
+                    onClick={() => openAlert(target)}>
+                    Open alert <ChevronRight aria-hidden="true" />
+                  </Button>
+                ))}
+            </DetailSection>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
 function Results({ query, title }: { query: Filter; title: string }) {
   const format = useProfileDateTimeFormatter();
   const openAlert = useOpenAlertEventSheet();
@@ -419,6 +472,7 @@ function Results({ query, title }: { query: Filter; title: string }) {
                   onOpen={() => openAlert(row.id)}
                   tone={row.state === 'Critical' ? 'failure' : row.state === 'Warning' ? 'warning' : 'info'}
                   statusLabel={row.state}
+                  status={<StateBadge kind="alertSeverity" value={row.state} />}
                   context={event && row.name}
                 />
               );
