@@ -52,6 +52,12 @@ export function BackupRepositoriesTable({
   );
 }
 
+export function repositoryStorage(repository: BackupRepositoryView) {
+  return isS3Spec(repository.spec)
+    ? { Icon: Cloud, label: storageProviderLabel(repository.spec.endpoint, 'S3-compatible') }
+    : { Icon: FolderLock, label: 'Filesystem' };
+}
+
 export function RepositoryCard({
   repository,
   actions,
@@ -63,10 +69,7 @@ export function RepositoryCard({
 }) {
   const navigate = useNavigate();
   const { canRun, run, pending: pendingOperation } = useRepositoryOperations(repository);
-  const Icon = repository.type === BackupRepositoryType.S3Compatible ? Cloud : FolderLock;
-  const label = isS3Spec(repository.spec)
-    ? storageProviderLabel(repository.spec.endpoint, 'S3-compatible')
-    : 'Filesystem';
+  const { Icon, label } = repositoryStorage(repository);
   const {
     edit: _routeEdit,
     validate: _validateAction,

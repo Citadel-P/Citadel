@@ -149,6 +149,76 @@ async fn local_compose_scoped_env_update_and_full_rename_preserve_data() {
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database and Docker Compose"]
+async fn compose_network_replacement_preserves_aliases_and_volume_data() {
+    let f = Fixture::new("Docker").await;
+    let actor = container_exec::volume_user(&f.pool, f.platform_id).await;
+    let project = |revision: &str| {
+        f.source_for(format!(
+            r#"services:
+  app: &base
+    image: {image}
+    entrypoint: [sleep, '180']
+    stop_grace_period: 1s
+    security_opt: [no-new-privileges:true]
+    cgroup: private
+  redis:
+    <<: *base
+    volumes: [data:/data]
+    networks:
+      default:
+        aliases: [cache]
+  other:
+    <<: *base
+    networks: [separate]
+volumes:
+  data: {{}}
+networks:
+  default:
+    labels:
+      revision: "{revision}"
+  separate: {{}}
+"#,
+            image = f.image
+        ))
+    };
+    f.apply_private(actor, project("one"), &[]).await;
+    let first = f.compose_ids().await;
+    container_exec::check(&f.docker, &first["redis"], "echo saved >/data/marker").await;
+
+    f.apply_private(actor, project("two"), &[]).await;
+    let second = f.compose_ids().await;
+    assert_eq!(first["other"], second["other"]);
+    for service in ["app", "redis"] {
+        let inspect = f
+            .docker
+            .inspect_container_document(&second[service])
+            .await
+            .unwrap();
+        let aliases = &inspect["NetworkSettings"]["Networks"]
+            [format!("{}_default", f.project_name)]["Aliases"];
+        let has_alias = |alias: &str| {
+            aliases
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == alias))
+        };
+        assert!(has_alias(service), "missing {service} in {aliases}");
+        if service == "redis" {
+            assert!(has_alias("cache"), "missing cache in {aliases}");
+        }
+    }
+    container_exec::check(&f.docker, &second["redis"], "grep -qx saved /data/marker").await;
+    f.apply_private(actor, project("two"), &[]).await;
+    assert_eq!(second, f.compose_ids().await);
+    f.delete_project().await;
+    f.docker
+        .delete_volume(&format!("{}_data", f.project_name), false)
+        .await
+        .unwrap();
+    f.dispose().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database and Docker Compose"]
 async fn local_compose_partial_start_retries_without_duplicating_the_running_service() {
     let f = Fixture::new("Docker").await;
     let source = |worker: &str| {

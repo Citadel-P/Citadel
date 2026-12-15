@@ -311,6 +311,49 @@ it.each([
   expect(screen.getByRole('button', { name: 'Save protections' })).toBeDisabled();
 });
 
+it('discards an in-flight workload check when disabling the platform policy', async () => {
+  const security = 'http://localhost/api/v1/platforms/p/security';
+  const policy = { mode: 'Evaluate', restrictLimits: false, protections: [] };
+  let release!: () => void;
+  const previous = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      await previous;
+      return HttpResponse.json({ policy, revision: 1 });
+    })
+    .mockImplementation(() => HttpResponse.json({ policy: { ...policy, mode: 'Disabled' }, revision: 2 }));
+  server.use(
+    http.get(security, () => HttpResponse.json({ policy, revision: 1, canManage: true })),
+    http.get(security + '/workloads/Stack/s', read),
+    http.put(security, () =>
+      HttpResponse.json({ policy: { ...policy, mode: 'Disabled' }, revision: 2, canManage: true }),
+    ),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  function Workload() {
+    const { policy } = useWorkloadProtections('p', 'Stack', 's');
+    return <output aria-label="Effective mode">{policy?.mode}</output>;
+  }
+  const { user } = renderCitadel(
+    <>
+      <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />
+      <Workload />
+    </>,
+  );
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await user.click(await screen.findByRole('combobox', { name: 'Policy mode' }));
+  await user.click(screen.getByRole('option', { name: /^Disabled/ }));
+  await user.click(screen.getByRole('button', { name: 'Save protections' }));
+  release();
+  await waitFor(() => expect(screen.getByLabelText('Effective mode')).toHaveTextContent('Disabled'));
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it('keeps a saved out-of-range ceiling editable so the policy can be disabled', async () => {
   const platform = { id: 'docker-1', status: 'Online', cpuCount: 2, memTotal: 8 * 1024 ** 3 } as PlatformView;
   const security = 'http://localhost/api/v1/platforms/:id/security';
@@ -327,7 +370,9 @@ it('keeps a saved out-of-range ceiling editable so the policy can be disabled', 
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
-  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user, queryClient } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const protectionsKey = (id: string) => ['getWorkloadProtections', { id, kind: 'Stack', resourceId: 's' }];
+  for (const id of [platform.id, 'other']) queryClient.setQueryData(protectionsKey(id), { data: { policy } });
   const memory = await screen.findByLabelText('Maximum memory (MiB)');
   expect(memory).not.toHaveAttribute('aria-invalid');
   await user.click(screen.getByRole('combobox', { name: 'Policy mode' }));
@@ -336,6 +381,8 @@ it('keeps a saved out-of-range ceiling editable so the policy can be disabled', 
   expect(save).toBeEnabled();
   await user.click(save);
   await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ revision: 1, policy: { ...policy, mode: 'Disabled' } }));
+  await waitFor(() => expect(queryClient.getQueryState(protectionsKey(platform.id))?.isInvalidated).toBe(true));
+  expect(queryClient.getQueryState(protectionsKey('other'))?.isInvalidated).toBe(false);
   await user.clear(memory);
   await user.type(memory, '2');
   expect(memory).toHaveAccessibleDescription('Use at least 6 MiB.');
@@ -512,6 +559,9 @@ it('refreshes clean override drafts and preserves dirty edits when the policy ch
 it('counts workloads with policy findings for the Security tab', async () => {
   const finding = { resourceType: 'Deployment', name: 'web', revision: 1, evaluatedAt: '2026-01-01T00:00:00Z' };
   server.use(
+    http.get('http://localhost/api/v1/platforms/:id/security', () =>
+      HttpResponse.json({ revision: 1, policy: { mode: 'Enforced', protections: [] } }),
+    ),
     http.get('http://localhost/api/v1/platforms/:id/security/findings', () =>
       HttpResponse.json({
         affected: 3,
@@ -526,6 +576,85 @@ it('counts workloads with policy findings for the Security tab', async () => {
   );
   renderCitadel(<PlatformSecurityCount resource={{ id: 'docker-1' } as PlatformView} />);
   expect(await screen.findByText('3')).toHaveTextContent('3 workloads with recorded policy findings');
+});
+
+it('skips findings when disabled and hides cached results only after saving the change', async () => {
+  const security = 'http://localhost/api/v1/platforms/p/security';
+  const platform = { id: 'p', status: 'Online' } as PlatformView;
+  const policy = { mode: 'Disabled', restrictLimits: false, protections: [] };
+  const findings = vi.fn(() =>
+    HttpResponse.json({
+      affected: 2,
+      items: [
+        {
+          resourceType: 'Stack',
+          resourceId: 'old',
+          name: 'Previous operation',
+          reasons: ['Old finding'],
+          revision: 2,
+          evaluatedAt: '2026-12-01T10:00:00Z',
+        },
+      ],
+      runtime: {
+        total: 1,
+        drafts: 0,
+        complete: 1,
+        deviations: 1,
+        items: [
+          {
+            resourceId: 'web',
+            resourceType: 'Stack',
+            name: 'Web stack',
+            state: 'Current',
+            findings: ['Runtime finding'],
+          },
+        ],
+      },
+    }),
+  );
+  server.use(
+    http.get(security, () => HttpResponse.json({ revision: 1, canManage: true, policy })),
+    http.put(security, async ({ request }) => {
+      const body = (await request.json()) as { policy: typeof policy; revision: number };
+      return HttpResponse.json({ revision: body.revision + 1, canManage: true, policy: body.policy });
+    }),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.get(security + '/findings', findings),
+  );
+  const { user, queryClient } = renderCitadel(
+    <>
+      <PlatformSecurityCount resource={platform} />
+      <PlatformSecurityTab platform={platform} canCheck />
+    </>,
+  );
+  const mode = await screen.findByRole('combobox', { name: 'Policy mode' });
+  const badge = () => screen.queryByText(/workloads with recorded policy findings/);
+  const expectHidden = () => {
+    expect(badge()).toBeNull();
+    expect(screen.queryByText('Policy findings')).toBeNull();
+    expect(screen.queryByText('Web stack')).toBeNull();
+    expect(screen.queryByText('Previous operation')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
+    expect(screen.getByText('Host updates')).toBeVisible();
+  };
+  expectHidden();
+  expect(findings).not.toHaveBeenCalled();
+  await user.click(mode);
+  await user.click(screen.getByRole('option', { name: /^Evaluate/ }));
+  expect(findings).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Save protections' }));
+  expect(await screen.findByText('Web stack')).toBeVisible();
+  expect(screen.getByText('Previous operation')).toBeVisible();
+  expect(badge()).toBeInTheDocument();
+  expect(findings).toHaveBeenCalledOnce();
+  await user.click(mode);
+  await user.click(screen.getByRole('option', { name: /^Disabled/ }));
+  expect(badge()).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save protections' }));
+  await waitFor(expectHidden);
+  await queryClient.invalidateQueries({ queryKey: ['getPlatformFindings', { id: 'p' }] });
+  expect(findings).toHaveBeenCalledOnce();
 });
 
 it('shows which policy was checked and labels capped results', async () => {

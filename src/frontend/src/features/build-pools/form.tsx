@@ -101,6 +101,7 @@ export const BuildPoolFormComponents: RequiredFormComponents<BuildPoolFormResour
   EditForm: {
     Header: {
       Indicator: ({ resource }) => <BuildPoolHeaderIndicator pool={resource as AuthorizedPool} />,
+      PrimaryAction: BuildPoolInfoActions.test,
       ActionButtons: ({ resource }) => {
         const { edit: _edit, ...actions } = BuildPoolInfoActions;
         return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;

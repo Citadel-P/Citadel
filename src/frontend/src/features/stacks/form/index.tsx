@@ -35,7 +35,7 @@ import { useLicenseEntitlements } from '@/features/license/use-license-entitleme
 import { ActivitiesTab } from '@/features/activities';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { ActivityAlertZone } from '@/components/custom/task-sheet';
+import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { useStackInfoGroup } from './hooks/useStackInfoGroup';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, CellContext, ColumnDef } from '@tanstack/react-table';
@@ -120,22 +120,23 @@ export const StackFormComponents: RequiredFormComponents = {
           />
         );
       },
+      PrimaryAction: StackActions.deployToggle,
       ActionButtons: ({ resource }) => {
         const groupedActions = Object.values(StackActions).filter((action) => action !== StackActions.checkUpdates);
         return <GenericActionBarButtons resource={resource} actions={groupedActions} />;
       },
       Tags: ({ resource }: { resource: StackView }) => (
+        <ResourceHeaderTagsEditor
+          resourceType="Stack"
+          resourceId={resource.id}
+          tags={resource.tags}
+          disabled={!hasCapability(resource, 'canWrite')}
+        />
+      ),
+      SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ResourceHeaderTagsEditor
-            resourceType="Stack"
-            resourceId={resource.id}
-            tags={resource.tags}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <DuplicateStackConfigButton stack={resource} />
-            <StackActions.checkUpdates resource={resource} />
-          </div>
+          <DuplicateStackConfigButton stack={resource} />
+          <StackActions.checkUpdates resource={resource} />
         </div>
       ),
     },
@@ -332,14 +333,7 @@ const StackLatestActivity = ({
       </AlertMessage>
     );
   }
-  return (
-    <ActivityAlertZone
-      info={latestActivity.info}
-      activity={latestActivity}
-      title={latestActivity.status === ActivityStatus.Failure ? 'Last operation failed' : 'Last operation warning'}
-      date={latestActivity?.createdAt}
-    />
-  );
+  return <WorkloadActivityAlert activity={latestActivity} kind="Stack" resource={stack} />;
 };
 
 const StackRuntime = ({ stack }: { stack: StackView }) => {
@@ -834,14 +828,21 @@ const StackDriftPanel = ({ stack }: { stack: StackView }) => {
 
   const actionable = hasActionableStackDrift(stack, report);
   const details = report.drifts.map(formatStackDrift).join('; ');
+  const hasUnhealthyService = report.drifts.some((drift) => drift.$type === 'ContainerUnhealthy');
 
   return (
     <AlertMessage
       type="warning"
       title={`${report.drifts.length} drift item${report.drifts.length === 1 ? '' : 's'}`}
+      defaultExpanded={hasUnhealthyService}
       className="my-0">
       <div className="flex w-full flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <span className="min-w-0">{details}</span>
+        <div className="min-w-0">
+          <span>{details}</span>
+          {hasUnhealthyService && (
+            <p>Open Services to review container health and logs. Check that the service can reach its dependencies.</p>
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           {report.hasStructuralDrift && <span className="text-xs">Reapply required</span>}
           {!report.hasStructuralDrift &&
@@ -1126,7 +1127,7 @@ const formatStackDrift = (drift: StackDrift) => {
     case 'ContainerPaused':
       return `${drift.serviceName} is paused`;
     case 'ContainerUnhealthy':
-      return `${drift.serviceName} is unhealthy${drift.healthStatus ? ` (${drift.healthStatus})` : ''}`;
+      return `${drift.serviceName} failed its Docker health check`;
     case 'ImageMismatch':
       return `${drift.serviceName} image changed`;
     case 'ConfigHashMismatch':

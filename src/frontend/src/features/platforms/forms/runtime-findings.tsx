@@ -23,7 +23,6 @@ export function RuntimeFindings({
   operations,
   platformId,
   canCheck,
-  disabled,
   online,
 }: {
   runtime: RuntimeScanSummary;
@@ -31,7 +30,6 @@ export function RuntimeFindings({
   operations: PlatformFinding[];
   platformId: string;
   canCheck: boolean;
-  disabled: boolean;
   online: boolean;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
@@ -51,35 +49,31 @@ export function RuntimeFindings({
     runtime.truncated && runtime.coverageValidUntil && Date.parse(runtime.coverageValidUntil) <= now;
   const deviations = Math.max(0, runtime.deviations - expired.filter((row) => row.findings.length > 0).length);
   const checked = online ? Math.max(0, runtime.complete - expired.length) : 0;
-  const next = disabled
-    ? 'Checks paused'
-    : !online
-      ? runtime.queued
-        ? 'Queued until the platform reconnects'
-        : 'Waiting for the platform'
-      : runtime.running
-        ? 'Check in progress'
-        : runtime.queued
-          ? 'Check queued'
-          : minutes === null
-            ? null
-            : minutes === 0
-              ? 'Check due'
-              : `Next run in ${minutes} min`;
+  const next = !online
+    ? runtime.queued
+      ? 'Queued until the platform reconnects'
+      : 'Waiting for the platform'
+    : runtime.running
+      ? 'Check in progress'
+      : runtime.queued
+        ? 'Check queued'
+        : minutes === null
+          ? null
+          : minutes === 0
+            ? 'Check due'
+            : `Next run in ${minutes} min`;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <p className="text-sm">
-            {disabled
-              ? 'Configurable workload checks are paused.'
-              : eligible === 0
-                ? 'No deployed managed workloads you can view.'
-                : coverageExpired
-                  ? 'Some observations have expired. Awaiting current coverage.'
-                  : `Checked ${checked} of ${eligible} deployed managed workloads.`}
+            {eligible === 0
+              ? 'No deployed managed workloads you can view.'
+              : coverageExpired
+                ? 'Some observations have expired. Awaiting current coverage.'
+                : `Checked ${checked} of ${eligible} deployed managed workloads.`}
           </p>
-          {!disabled && !coverageExpired && eligible > 0 && (
+          {!coverageExpired && eligible > 0 && (
             <p className="text-xs text-muted-foreground">
               {online ? deviations : 0} with current deviations · {eligible - checked} awaiting verification
             </p>
@@ -94,14 +88,7 @@ export function RuntimeFindings({
               </p>
             )}
             {canCheck && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={disabled || pending}
-                title={
-                  disabled ? 'Enable Evaluate or Enforced mode to check configurable workload policies.' : undefined
-                }
-                onClick={() => request.mutate({ id: platformId })}>
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => request.mutate({ id: platformId })}>
                 <Play />
                 Run now
               </Button>
@@ -120,13 +107,11 @@ export function RuntimeFindings({
             const op = operations.find(
               (item) => item.resourceId === row.resourceId && item.resourceType === row.resourceType,
             );
-            const state = disabled
-              ? 'Disabled'
-              : !online
-                ? 'Offline'
-                : row.state === 'Current' && row.validUntil && Date.parse(row.validUntil) <= now
-                  ? 'Stale'
-                  : row.state;
+            const state = !online
+              ? 'Offline'
+              : row.state === 'Current' && row.validUntil && Date.parse(row.validUntil) <= now
+                ? 'Stale'
+                : row.state;
             const current = state === 'Current';
             const extra =
               op?.reasons.filter((reason) => !row.findings.some((finding) => finding.startsWith(reason))) ?? [];

@@ -119,6 +119,7 @@ export function DashboardHeader({
   name,
   description,
   badge,
+  filters,
   secondary,
   edit,
   children,
@@ -129,11 +130,21 @@ export function DashboardHeader({
   badge: ReactNode;
   edit?: () => void;
   children?: ReactNode;
+  filters?: ReactNode;
   secondary?: ReactNode;
 }) {
   return (
     <ResourceDetailHeader
       icon={<CitadelIcons.Dashboard className="size-5" />}
+      description={
+        description && (
+          <div className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            <MarkdownDescription>{description}</MarkdownDescription>
+          </div>
+        )
+      }
+      tags={filters}
+      secondaryActions={secondary}
       actions={
         <ButtonGroup aria-label="Dashboard actions" className="dashboard-actions flex-wrap">
           {edit && (
@@ -144,18 +155,12 @@ export function DashboardHeader({
           {children}
         </ButtonGroup>
       }>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <PageTitle>
           <Picker name={name} id={id} />
         </PageTitle>
         {badge}
       </div>
-      {description && (
-        <div className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-          <MarkdownDescription>{description}</MarkdownDescription>
-        </div>
-      )}
-      {secondary && <div className="mt-2 flex flex-wrap items-center gap-2">{secondary}</div>}
     </ResourceDetailHeader>
   );
 }

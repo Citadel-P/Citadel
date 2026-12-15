@@ -32,21 +32,20 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
         const build = resource as AuthorizedProject;
         return <BuildHeaderIndicator build={build} />;
       },
+      PrimaryAction: BuildInfoActions.build,
       ActionButtons: ({ resource }) => {
         const { edit: _edit, duplicate: _duplicate, ...actions } = BuildInfoActions;
         return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
       },
       Tags: ({ resource }) => (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ResourceHeaderTagsEditor
-            resourceType="Build"
-            resourceId={(resource as AuthorizedProject).id}
-            tags={(resource as AuthorizedProject).tags}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-          <BuildInfoActions.duplicate resource={resource} />
-        </div>
+        <ResourceHeaderTagsEditor
+          resourceType="Build"
+          resourceId={(resource as AuthorizedProject).id}
+          tags={(resource as AuthorizedProject).tags}
+          disabled={!hasCapability(resource, 'canWrite')}
+        />
       ),
+      SecondaryActions: ({ resource }) => <BuildInfoActions.duplicate resource={resource} />,
     },
     SubHeader: ({ resource }) => {
       const run = resource.latestRun;

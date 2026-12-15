@@ -423,6 +423,18 @@ After creating a repository:
 
 A backup policy defines what to back up, where to store it, and when it should run.
 
+The **Repository** column shows each policy’s destination. Hover over the
+repository name or focus it with the keyboard to see the storage provider and
+path. Select the name to open the repository details.
+
+Use the **Repository** filter to show policies for one or more destinations.
+You can combine it with tags or search by repository name. The repository
+cards below the table stay visible when you filter policies.
+
+Use **Columns** to show or hide **Source**, **Repository**, **Schedule**,
+**Last run** and **Tags**. Your browser remembers the layout. You can still
+filter by repository when its column is hidden.
+
 The indicator beside the policy name shows whether the policy is **Enabled** or
 **Disabled**. The **Last Run** column shows the latest run's timestamp and result:
 green for success, red for failure, and orange for success with warnings. Hover
@@ -678,12 +690,23 @@ files in a single update. In that case the sheet shows file and byte counts
 as they arrive. These counts describe the source data processed. They do not
 measure bytes uploaded to the repository.
 
+For S3-compatible backups, Citadel reads the Restic repository configuration
+before the first snapshot on each execution host. This check has a 30-second
+timeout. If it times out, check that the storage service is running and reachable
+from that host, then use **Validate** on the repository. The policy timeout
+still applies to the actual backup.
+
 A transfer can reach 100% while other sources or retention are still pending.
 Wait for the final run status before starting a restore.
 
 For restores, **Prepare → Restore → Save** separates permission and target checks
 from data transfer and saving the result. Small transfers may finish before Restic
 reports an intermediate percentage.
+
+If live progress disconnects after Citadel returns a run ID, the sheet follows
+the saved backup or restore status. Transfer percentages stop updating, but you
+can still see the final result and saved logs. If Citadel cannot confirm the run,
+check **Runs** before retrying.
 
 With permission to execute the policy, you can select **Cancel** in the live
 backup or restore sheet while cancellation is available. Wait for the final run status. Cancelling a restore

@@ -915,6 +915,14 @@ pub(crate) fn stream<T: Message, R: Message + Default + Send + 'static>(
             match pending.next(&cancellation).await {
                 Ok(Some(payload)) => yield R::decode(payload.as_slice()).map_err(|_| tonic::Status::data_loss("Invalid Edge response.")),
                 Ok(None) => break,
+                // A terminal Edge failure can win the race with queued progress.
+                // Never mistake that failure for a refusal to start Stack Apply.
+                Err(error) if kind == EdgeCommandKind::StackApplyWithAdmissionStream
+                    && pending.discarded_output
+                    && matches!(error.status().code(), tonic::Code::InvalidArgument | tonic::Code::Unimplemented) => {
+                    yield Err(tonic::Status::unknown("The Agent stopped reporting Stack deployment progress."));
+                    break;
+                }
                 Err(error) => { yield Err(error.status()); break; }
             }
         }

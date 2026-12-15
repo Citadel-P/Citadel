@@ -79,16 +79,15 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
         />
       ),
       Tags: ({ resource }) => (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ResourceHeaderTagsEditor
-            resourceType="SwarmService"
-            resourceId={resource.id}
-            tags={resource.tags}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-          <DuplicateSwarmServiceConfigButton resource={resource} />
-        </div>
+        <ResourceHeaderTagsEditor
+          resourceType="SwarmService"
+          resourceId={resource.id}
+          tags={resource.tags}
+          disabled={!hasCapability(resource, 'canWrite')}
+        />
       ),
+      SecondaryActions: ({ resource }) => <DuplicateSwarmServiceConfigButton resource={resource} />,
+      PrimaryAction: SwarmServiceInfoActions.apply,
       ActionButtons: ({ resource }) => <ServiceActions resource={resource} />,
     },
     SubHeader: ({ resource }) => (

@@ -3,7 +3,7 @@ import { Minus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
+import { cn, pluralize } from '@/lib/utils';
 
 export function ResourceFilterChip({
   children,
@@ -112,8 +112,8 @@ export function ResourceMultiFilter({
       <ResourceFilterDropdown
         label={label}
         icon={Icon}
-        searchPlaceholder={`Search ${label.toLowerCase()}s…`}
-        emptyMessage={`No matching ${label.toLowerCase()}s.`}
+        searchPlaceholder={`Search ${pluralize(label.toLowerCase())}…`}
+        emptyMessage={`No matching ${pluralize(label.toLowerCase())}.`}
         footer={
           selected.length > 0 && (
             <div className="border-t p-1">

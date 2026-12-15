@@ -3,11 +3,13 @@ import {
   ActivityResourceType,
   ActivityStatus,
   LatestActivityView,
+  PlatformPolicyMode,
   ContainerStateStatus,
   ContainerRuntimeView,
   PlatformType,
   ResourceControlState,
   StackDriftMode,
+  StackDriftReport,
   StackReleaseStatus,
   StackView,
   StackSource,
@@ -17,7 +19,12 @@ import { fireEvent, screen } from '@testing-library/react';
 import { StackFormComponents } from '.';
 
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
-  useReadMock: vi.fn((): { data: undefined; error: unknown } => ({ data: undefined, error: undefined })),
+  useReadMock: vi.fn(
+    (): { data?: { data: StackDriftReport | { policy: { mode: PlatformPolicyMode } } }; error: unknown } => ({
+      data: undefined,
+      error: undefined,
+    }),
+  ),
   useServicesGroupMock: vi.fn(() => ({
     items: [] as Array<{
       id: string;
@@ -108,7 +115,7 @@ const stack = (platformType: PlatformType): StackView =>
   }) as StackView;
 
 describe('Stack subheader', () => {
-  beforeEach(() => useReadMock.mockClear());
+  beforeEach(() => useReadMock.mockReset());
 
   it('compares the deployed source commit and emphasizes Redeploy for an available Git update', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
@@ -308,6 +315,65 @@ describe('Stack subheader', () => {
     expect(detail).not.toHaveTextContent('Citadel will leave no-new-privileges unchanged.');
   });
 
+  it.each(['StackApplied', 'StackRollback', 'StackPolicyEvaluated', 'StackRuntimeFindingsChanged'] as const)(
+    'hides the saved %s findings when protections are disabled',
+    (type) => {
+      const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+      const findings = ['Service db: set a private cgroup namespace.'];
+      const info: LatestActivityView['info'] =
+        type === 'StackRuntimeFindingsChanged'
+          ? { $type: type, findings, revision: 1, truncated: false }
+          : type === 'StackPolicyEvaluated'
+            ? { $type: type, findings, revision: 1, operation_id: 'start', action: 'Start' }
+            : { $type: type, result: { message: 'Stack deployment completed.', warnings: findings } };
+      const resource = {
+        ...stack(PlatformType.Docker),
+        platformId: 'p',
+        status: StackReleaseStatus.Healthy,
+        latestActivityView: { ...failedApply, status: ActivityStatus.Warning, info },
+      };
+      useReadMock.mockReturnValue({
+        data: { data: { policy: { mode: PlatformPolicyMode.Evaluate } } },
+        error: undefined,
+      });
+      const { rerender } = renderCitadel(<SubHeader resource={resource} />);
+      expect(screen.getByText(/Last operation warning|Runtime security check/)).toBeVisible();
+      useReadMock.mockReturnValue({
+        data: { data: { policy: { mode: PlatformPolicyMode.Disabled } } },
+        error: undefined,
+      });
+      rerender(<SubHeader resource={resource} />);
+      expect(screen.queryByText(/Last operation warning|Runtime security check/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Service db:/)).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps the Stack failure visible without replaying disabled policy findings', () => {
+    const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    const warnings = ['Service db: set a private cgroup namespace.'];
+    const activity: LatestActivityView = {
+      ...failedApply,
+      info: { $type: 'StackApplied', result: { message: 'Port already allocated.', warnings } },
+    };
+    useReadMock.mockReturnValue({
+      data: { data: { policy: { mode: PlatformPolicyMode.Disabled } } },
+      error: undefined,
+    });
+    renderCitadel(
+      <SubHeader
+        resource={{
+          ...stack(PlatformType.Docker),
+          platformId: 'p',
+          status: StackReleaseStatus.Failed,
+          latestActivityView: activity,
+        }}
+      />,
+    );
+    expect(screen.getByText('Port already allocated.')).toBeVisible();
+    expect(screen.queryByText(/Service db:/)).not.toBeInTheDocument();
+    expect(activity.info).toMatchObject({ result: { warnings: ['Service db: set a private cgroup namespace.'] } });
+  });
+
   it.each(['StackDegraded', 'StackDriftDetected'] as const)('clears a %s warning when runtime recovers', (type) => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
     const resource = {
@@ -336,6 +402,41 @@ describe('Stack subheader', () => {
       { stackId: '019f0000-0000-7000-8000-000000000001' },
       { enabled: false },
     );
+  });
+
+  it('explains an unhealthy service once and points to diagnostics', () => {
+    useReadMock.mockReturnValue({
+      data: {
+        data: {
+          stackId: 'stack',
+          platformId: 'platform',
+          hasDrift: true,
+          hasAutoFixableDrift: false,
+          hasStructuralDrift: false,
+          drifts: [
+            {
+              $type: 'ContainerUnhealthy',
+              containerId: 'container',
+              serviceName: 'counter',
+              healthStatus: 'unhealthy',
+            },
+          ],
+        },
+      },
+      error: undefined,
+    });
+    const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    renderCitadel(
+      <SubHeader
+        resource={{
+          ...stack(PlatformType.Docker),
+          status: StackReleaseStatus.Degraded,
+          driftPolicy: { mode: StackDriftMode.DetectOnly },
+        }}
+      />,
+    );
+    expect(screen.getByText('counter failed its Docker health check')).toBeVisible();
+    expect(screen.getByText(/Open Services to review container health and logs/)).toBeVisible();
   });
 
   it('shows the server validation message when a drift check fails', () => {

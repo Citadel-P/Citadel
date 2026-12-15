@@ -7,7 +7,7 @@ import { PluralResourceMap, ResourceType } from '@/api/types';
 import { PageEmptyStateProvider } from '@/components/ui/empty-state';
 import TaskSheet from '@/components/custom/task-sheet';
 import { useSelectedResources } from '@/lib/atoms';
-import { useCallback, useMemo, useState, useEffect, type ReactNode } from 'react';
+import { Fragment, useCallback, useMemo, useState, useEffect, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { RegularResourceComponents } from './types';
 import { ResourceHeader } from './resource-header';
@@ -22,12 +22,16 @@ type RegularResourceViewProps<T = any> = {
 
 const EMPTY_ITEMS: never[] = [];
 
-export const RegularResourceView = <T,>({
-  Components,
-  type,
-  showTaskSheet = true,
-  toolbarControl,
-}: RegularResourceViewProps<T>) => {
+export function RegularResourceView<T>(props: RegularResourceViewProps<T>) {
+  const Provider = props.Components.Provider ?? Fragment;
+  return (
+    <Provider>
+      <ResourceList {...props} />
+    </Provider>
+  );
+}
+
+const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarControl }: RegularResourceViewProps<T>) => {
   const navigate = useNavigate();
   const platformId = useParams().platformId ?? '';
   const [searchParams, setSearchParams] = useSearchParams();

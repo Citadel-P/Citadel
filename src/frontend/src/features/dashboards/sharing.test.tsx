@@ -116,6 +116,7 @@ it.each([
 });
 
 it('groups board actions and marks the current board in the switcher', async () => {
+  localStorage.removeItem('resource-header-open');
   const { list } = setup(true, true);
   const { user } = openPage('/dashboards/board');
   const actions = await screen.findByRole('group', { name: 'Dashboard actions' });
@@ -123,7 +124,18 @@ it('groups board actions and marks the current board in the switcher', async () 
     expect(await within(actions).findByRole('button', { name })).toBeVisible();
   }
   expect(within(actions).queryByRole('button', { name: 'Duplicate' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
+  expect(screen.queryByRole('button', { name: 'Duplicate' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'More actions' }));
   expect(screen.getByRole('button', { name: 'Duplicate' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Delete' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'More actions' })).toHaveFocus());
+  expect(screen.getByRole('button', { name: 'More actions' })).toHaveAttribute('aria-expanded', 'false');
+  await user.click(screen.getByRole('button', { name: 'Expand resource header' }));
   await user.click(screen.getByRole('button', { name: board.name }));
   const current = await screen.findByRole('link', { current: 'page' });
   expect(current).toHaveTextContent(board.name);
@@ -145,6 +157,7 @@ it('keeps dashboard viewing available to a shared account and hides dashboard ch
   await user.click(link);
   expect(await screen.findByRole('heading', { name: 'On call' })).toBeVisible();
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(screen.queryByRole('button', { name: /resource header/i })).not.toBeInTheDocument();
   for (const name of ['Edit dashboard', 'Duplicate', 'Sharing', 'Set as home', 'Delete']) {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
   }

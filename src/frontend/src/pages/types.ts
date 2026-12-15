@@ -48,6 +48,8 @@ interface BaseResourceComponents<T = any> {
  * Defines the components needed to render a regular resource page.
  */
 export interface RegularResourceComponents<T = any> extends BaseResourceComponents<T> {
+  /** Share page-scoped data between toolbar filters and list content. */
+  Provider?: React.ComponentType<{ children: React.ReactNode }>;
   /** The main content component */
   Content: React.FC<ResourceContentProps<T>>;
   Tabs?: never;
@@ -90,6 +92,9 @@ export interface RequiredFormComponents<T = any> {
       alignActions?: 'center' | 'start';
       Indicator: React.FC<{ resource: T }>;
       Tags?: React.FC<{ resource: T }>;
+      /** An action from the header action bar to keep visible in compact mode. */
+      PrimaryAction?: ButtonActionComponent<T>;
+      SecondaryActions?: React.FC<{ resource: T }>;
       Footer?: React.FC<{ resource: T }>;
       ActionButtons: React.FC<{ resource: T }>;
     };

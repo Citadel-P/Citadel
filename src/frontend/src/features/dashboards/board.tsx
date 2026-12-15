@@ -14,6 +14,7 @@ import { useSegmentTitle } from '@/lib/atoms';
 
 import { DashboardRangeControl, DashboardScopeControl, DashboardView, useDashboardView } from './view-controls';
 import { supportedConfiguration } from './catalogue';
+import { useCanManageDashboards } from './access';
 import { DashboardActions, DuplicateDashboard } from './management';
 import { UnsupportedConfiguration } from './unsupported-configuration';
 import { DashboardSkeleton } from './skeleton';
@@ -39,6 +40,7 @@ function DashboardDetail({ id }: { id: string | undefined }) {
   const name = board.isError ? undefined : saved?.summary.name;
   const config = saved && supportedConfiguration(saved.configuration) ? saved.configuration : undefined;
   const view = useDashboardView(config);
+  const canManage = useCanManageDashboards();
   const [, setSegmentTitle] = useSegmentTitle();
   useEffect(() => {
     setSegmentTitle(name ? { name, action: 'Dashboard' } : null);
@@ -56,15 +58,16 @@ function DashboardDetail({ id }: { id: string | undefined }) {
           id={saved.summary.id}
           name={saved.summary.name}
           description={config?.description ?? undefined}
-          secondary={
-            config && (
+          filters={
+            config &&
+            config.widgets.length > 0 && (
               <>
                 <DashboardScopeControl config={config} view={view} />
-                <DuplicateDashboard name={saved.summary.name} configuration={config} />
                 <DashboardRangeControl config={config} view={view} />
               </>
             )
           }
+          secondary={config && canManage && <DuplicateDashboard name={saved.summary.name} configuration={config} />}
           badge={<DashboardVisibilityHint visibility={saved.summary.visibility} />}
           edit={openEditor}>
           <ResourceRemovalActions>

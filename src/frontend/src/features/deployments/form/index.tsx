@@ -50,7 +50,7 @@ import { DeploymentExec } from '@/features/docker-resources/containers/container
 import { DeploymentStats } from '@/features/docker-resources/containers/container-info/container-stats';
 import { ActivitiesTab } from '@/features/activities';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { ActivityAlertZone } from '@/components/custom/task-sheet';
+import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { DeploymentLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { UpdateAvailableNotice } from '@/components/custom/common';
@@ -79,6 +79,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           isProcessing={resource.controlState === ResourceControlState.Processing}
         />
       ),
+      PrimaryAction: DeploymentActions.deployToggle,
       ActionButtons: ({ resource }) => (
         <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
           <GenericActionBarButtons
@@ -90,17 +91,17 @@ export const DeploymentFormComponents: RequiredFormComponents = {
         </div>
       ),
       Tags: ({ resource }: { resource: DeploymentView }) => (
+        <ResourceHeaderTagsEditor
+          resourceType="Deployment"
+          resourceId={resource.id}
+          tags={resource.tags}
+          disabled={!hasCapability(resource, 'canWrite')}
+        />
+      ),
+      SecondaryActions: ({ resource }: { resource: DeploymentView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ResourceHeaderTagsEditor
-            resourceType="Deployment"
-            resourceId={resource.id}
-            tags={resource.tags}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <DuplicateDeploymentConfigButton deployment={resource} />
-            <DeploymentActions.checkUpdates resource={resource} />
-          </div>
+          <DuplicateDeploymentConfigButton deployment={resource} />
+          <DeploymentActions.checkUpdates resource={resource} />
         </div>
       ),
     },
@@ -265,14 +266,7 @@ const DeploymentLatestActivity = ({
       </AlertMessage>
     );
   }
-  return (
-    <ActivityAlertZone
-      info={latestActivity.info}
-      activity={latestActivity}
-      title={latestActivity.status === ActivityStatus.Failure ? 'Last operation failed' : 'Last operation warning'}
-      date={latestActivity?.createdAt}
-    />
-  );
+  return <WorkloadActivityAlert activity={latestActivity} kind="Deployment" resource={deployment} />;
 };
 
 const DeploymentUpdateNotice = ({ deployment }: { deployment: DeploymentView }) => {

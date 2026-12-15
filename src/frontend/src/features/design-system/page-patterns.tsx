@@ -205,6 +205,7 @@ function DeploymentDetail({ mode }: { mode: 'light' | 'dark' }) {
     <div className="flex min-w-0 flex-col gap-3">
       <ResourceDetailHeader
         icon={<Rocket className="size-5" />}
+        description={<p className="text-sm text-muted-foreground">Public storefront.</p>}
         actions={
           <ButtonGroup aria-label="Deployment actions">
             <Button variant="outline" disabled={running} onClick={() => setRunning(true)}>
@@ -222,7 +223,6 @@ function DeploymentDetail({ mode }: { mode: 'light' | 'dark' }) {
           <PageTitle>storefront</PageTitle>
           <StateBadge value={running ? 'Healthy' : 'Stopped'} />
         </div>
-        <p className="text-sm text-muted-foreground">Public storefront.</p>
       </ResourceDetailHeader>
       <Tabs defaultValue="config">
         <div className={resourceTabBarClassName}>

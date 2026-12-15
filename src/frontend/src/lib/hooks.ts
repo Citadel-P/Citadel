@@ -367,6 +367,7 @@ const usePulledStream = (
   endpoint: string,
   onMutate?: () => void,
   method: 'POST' | 'DELETE' = 'POST',
+  suppressErrorToast = false,
 ) => {
   const { apiClient } = useApiClientContext();
   const { accessToken } = useAuthContext();
@@ -428,7 +429,7 @@ const usePulledStream = (
     }
   };
 
-  const { mutate, isPending, isSuccess, error } = useMutation({ mutationFn, onMutate });
+  const { mutate, isPending, isSuccess, error } = useMutation({ mutationFn, onMutate, meta: { suppressErrorToast } });
 
   const validationErrors = useGetValidationErrors(error);
 
@@ -479,6 +480,7 @@ interface UseStreamProgressOptions<TRequest, TItem> {
   compactDockerComposeOutput?: boolean;
   compactImagePullOutput?: boolean;
   streamFieldIsMetadata?: boolean;
+  suppressErrorToast?: boolean;
   onStatus?: (item: TItem) => void;
   getStage?: (item: TItem) => string | undefined;
   unconfirmedMessage?: string;
@@ -678,6 +680,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   compactDockerComposeOutput,
   compactImagePullOutput,
   streamFieldIsMetadata,
+  suppressErrorToast,
   onStatus,
   getStage,
   unconfirmedMessage,
@@ -999,7 +1002,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     isSuccess,
     error: streamError,
     mutate,
-  } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method);
+  } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method, suppressErrorToast);
 
   const outcomeError =
     internalError ||

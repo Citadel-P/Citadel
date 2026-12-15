@@ -153,6 +153,17 @@ pub(crate) fn stack_transport_error(error: RuntimeCapabilityError) -> citadel_st
     citadel_stacks::StackError::Runtime(error.to_string())
 }
 
+// Direct may reject the RPC at open. Edge reports an unsupported command or
+// invalid request as the first stream error. Neither has started the rollout.
+pub(crate) fn stack_open_error(status: Status) -> citadel_stacks::StackError {
+    match status.code() {
+        Code::InvalidArgument | Code::Unimplemented => citadel_stacks::StackError::Validation(
+            "The Agent rejected the Stack before deployment. Open Administration → Updates and check that the Agent version matches Core. If the versions match, review the Stack configuration.".into(),
+        ),
+        _ => stack_transport_error(normalize_status(status)),
+    }
+}
+
 pub(crate) async fn consume_stack_stream<S>(
     mut stream: S,
     cancellation: &CancellationToken,
@@ -168,6 +179,7 @@ where
     let mut retained_bytes = 0usize;
     let mut retained_findings = 0usize;
     let mut failed = false;
+    let mut received_response = false;
     loop {
         let next = tokio::select! {
             biased;
@@ -175,9 +187,12 @@ where
             item = stream.next() => item,
         };
         let Some(item) = next else { break };
-        let item = item
-            .map_err(normalize_status)
-            .map_err(stack_transport_error)?;
+        let item = match item {
+            Err(error) if !received_response => return Err(stack_open_error(error)),
+            Err(error) => return Err(stack_transport_error(normalize_status(error))),
+            Ok(item) => item,
+        };
+        received_response = true;
         if item.r#type == ProtoStackApplyEventType::PreflightRejected as i32 {
             let message = item
                 .message
@@ -384,6 +399,28 @@ mod tests {
                 .sum::<usize>()
                 <= 512 * 1024
         );
+    }
+
+    #[tokio::test]
+    async fn stack_request_rejections_are_safe_only_before_progress() {
+        for code in [Code::InvalidArgument, Code::Unimplemented] {
+            let refusal = || Status::new(code, "private request details");
+            let error = stack_open_error(refusal());
+            assert!(matches!(error, citadel_stacks::StackError::Validation(_)));
+            assert!(!error.to_string().contains("private request details"));
+
+            let replies = [Ok(StackApplyResponse::default()), Err(refusal())];
+            let outcome = consume_stack_stream(
+                futures_util::stream::iter(replies),
+                &CancellationToken::new(),
+                None,
+            )
+            .await;
+            assert!(matches!(
+                outcome,
+                Err(citadel_stacks::StackError::Runtime(_))
+            ));
+        }
     }
 
     #[tokio::test]

@@ -41,4 +41,4 @@ const { info: actions } = createActionsBuilder<StackView>()
   })
   .build();
 
-export const StackActions = { ...actions, checkUpdates: StackUpdateCheckButton };
+export const StackActions: typeof actions = { ...actions, checkUpdates: StackUpdateCheckButton };

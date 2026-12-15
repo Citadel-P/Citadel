@@ -2182,16 +2182,18 @@ fn response(
             let current=if restore {
                 state.backups.store().get_restore(id).await.map(|r|(r.status.to_string(),r.error_message,r.exit_code))
             } else {state.backups.store().get_run(id).await.map(|r|(r.status.to_string(),r.error_message,r.exit_code))};
-            let (status,error,exit)=match current {
-                Ok(value)=>value,
-                Err(_)=>{yield encode(BackupProgressItem::message(id,"Interrupted","Run status is unavailable. Reopen the run to inspect its persisted status."),restore,true);break;}
-            };
+            // A failed read says nothing about the worker. End the stream
+            // unconfirmed so the client can resume from the saved run ID.
+            let Ok((status,error,exit))=current else {break;};
             if is_terminal(&status) {
                 let logs=if restore{state.backups.store().restore_logs(id).await}else{state.backups.store().backup_logs(id).await};
                 if !received_output && let Ok(logs)=logs {for log in logs {yield encode(BackupProgressItem{run_id:id,status:None,message:Some(log.message),stream:Some(log.stream),exit_code:None},restore,true);}}
                 yield encode(BackupProgressItem{run_id:id,status:Some(status),message:error,stream:None,exit_code:exit},restore,true);
                 break;
             }
+            // Keep idle proxies from dropping quiet runs. JSON whitespace is
+            // invisible to clients and never represents execution progress.
+            yield Ok(bytes::Bytes::from_static(b"\n"));
         }
         yield Ok(bytes::Bytes::from_static(b"]"));
     };

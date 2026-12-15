@@ -210,6 +210,8 @@ const EditFormContent = ({
         item={item}
         Indicator={Header.Indicator}
         Tags={Header.Tags}
+        PrimaryAction={Header.PrimaryAction}
+        SecondaryActions={Header.SecondaryActions}
         Footer={Header.Footer}
         Actions={Header.ActionButtons}
         onRename={(name) => handleRenameResource(name)}
@@ -260,6 +262,8 @@ type EditHeaderProps<T> = {
   item: T;
   Indicator: React.ComponentType<{ resource: T }>;
   Tags?: React.ComponentType<{ resource: T }>;
+  PrimaryAction?: React.ComponentType<{ resource: T }>;
+  SecondaryActions?: React.ComponentType<{ resource: T }>;
   Footer?: React.ComponentType<{ resource: T }>;
   Actions: React.ComponentType<{ resource: T }>;
   onRename?: (name: string) => void;
@@ -275,6 +279,8 @@ const EditHeader = <T extends RequiredFormFields>({
   item,
   Indicator,
   Tags,
+  PrimaryAction,
+  SecondaryActions,
   Footer,
   Actions,
   onRename,
@@ -284,11 +290,23 @@ const EditHeader = <T extends RequiredFormFields>({
   return (
     <ResourceDetailHeader
       icon={<Icon className="size-5" />}
+      primaryAction={PrimaryAction && <PrimaryAction resource={item} />}
       actions={
         <ResourceRemovalActions>
           <Actions resource={item} />
         </ResourceRemovalActions>
       }
+      description={
+        showDescription && (
+          <EditableDescription
+            readOnly={!canEditDescription}
+            value={item.description ?? ''}
+            onSave={onChangeDescription}
+          />
+        )
+      }
+      tags={Tags && <Tags resource={item} />}
+      secondaryActions={SecondaryActions && <SecondaryActions resource={item} />}
       footer={Footer && <Footer resource={item} />}
       alignActions={alignActions}>
       <EditableTitle
@@ -297,18 +315,6 @@ const EditHeader = <T extends RequiredFormFields>({
         onSave={onRename}
         status={<Indicator resource={item} />}
       />
-      {showDescription && (
-        <EditableDescription
-          readOnly={!canEditDescription}
-          value={item.description ?? ''}
-          onSave={onChangeDescription}
-        />
-      )}
-      {Tags && (
-        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
-          <Tags resource={item} />
-        </div>
-      )}
     </ResourceDetailHeader>
   );
 };

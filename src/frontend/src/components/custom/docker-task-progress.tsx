@@ -109,6 +109,11 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
           <span role={error ? 'alert' : 'status'} className="font-medium wrap-anywhere text-foreground">
             {result}
           </span>
+          {!error && (operation === 'stack' || operation === 'rollback') && (
+            <p className="text-muted-foreground">
+              Health checks may still be running. Check the Services tab for current status.
+            </p>
+          )}
         </AlertMessage>
       )}
       {progress && (

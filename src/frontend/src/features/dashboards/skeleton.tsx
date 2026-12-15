@@ -6,17 +6,19 @@ export function DashboardSkeleton() {
   return (
     <AppContent role="status" aria-label="Loading dashboard" className="min-w-0">
       <span className="sr-only">Loading dashboard…</span>
-      <div aria-hidden="true" className="flex min-w-0 flex-col gap-(--section-gap)">
+      <div inert aria-hidden="true" className="flex min-w-0 flex-col gap-(--section-gap)">
         <ResourceDetailHeader
           icon={<Skeleton className="size-5 bg-primary/15" />}
+          tags={
+            <div className="flex flex-wrap gap-2">
+              <Skeleton className="h-(--control-height) w-24" />
+              <Skeleton className="h-(--control-height) w-28" />
+            </div>
+          }
           actions={<Skeleton className="h-(--control-height) w-48 max-w-full" />}>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Skeleton className="h-6 w-40 max-w-full sm:w-52" />
             <Skeleton className="h-5 w-24" />
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Skeleton className="h-(--control-height) w-24" />
-            <Skeleton className="h-(--control-height) w-28" />
           </div>
         </ResourceDetailHeader>
         <div className="grid grid-cols-2 overflow-hidden rounded-lg border lg:grid-cols-4">

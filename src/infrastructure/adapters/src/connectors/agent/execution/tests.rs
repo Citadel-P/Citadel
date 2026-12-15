@@ -49,6 +49,51 @@ async fn deployment_preflight_fails_closed_when_an_edge_agent_does_not_recognize
 }
 
 #[tokio::test]
+async fn stack_apply_only_treats_an_initial_edge_refusal_as_a_rejection() {
+    use crate::connectors::agent::client::workloads::consume_stack_stream;
+    use citadel_contracts::citadel::stacks::v1::{StackApplyRequest, StackApplyResponse};
+    use citadel_stacks::StackError;
+
+    let registry = EdgeRegistry::default();
+    let (session, mut receiver) = registry
+        .register(EdgeTarget::platform(Uuid::now_v7()), Uuid::now_v7())
+        .unwrap();
+    let cancellation = CancellationToken::new();
+    for (code, queued, rejected) in [
+        ("invalid_argument", false, true),
+        ("unimplemented", false, true),
+        ("invalid_argument", true, false),
+        ("unavailable", false, false),
+        ("deadline_exceeded", false, false),
+    ] {
+        let frames = stream::<_, StackApplyResponse>(
+            &session,
+            EdgeCommandKind::StackApplyWithAdmissionStream,
+            StackApplyRequest::default(),
+            &cancellation,
+        )
+        .unwrap();
+        let envelope = receiver.recv().await.unwrap();
+        let id = Uuid::parse_str(&envelope.command_id).unwrap();
+        if queued {
+            session.output(id, StackApplyResponse::default().encode_to_vec());
+        }
+        session.fail(id, code);
+        let error = consume_stack_stream(frames, &cancellation, None)
+            .await
+            .unwrap_err();
+        if rejected {
+            assert!(
+                matches!(error, StackError::Validation(reason) if reason.contains("Administration → Updates") && reason.contains("Agent version matches Core"))
+            );
+        } else {
+            assert!(matches!(error, StackError::Runtime(_)));
+        }
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
 async fn edge_failures_preserve_types_for_unary_and_streaming_commands() {
     use citadel_platforms::RuntimeErrorKind::*;
     let registry = EdgeRegistry::default();

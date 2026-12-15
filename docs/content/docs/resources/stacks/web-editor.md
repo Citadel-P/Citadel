@@ -271,6 +271,12 @@ Post deploy examples:
 
 The command path is relative to the run directory. Keep commands idempotent; they may run again during a reapply or rollback.
 
+## Network changes during deployment
+
+When a project-managed network changes, Citadel makes Compose recreate the selected services attached to it so their DNS names and aliases keep working. **Redeploy the full Stack** when several services share the changed network. Docker can block network replacement if another service is still connected.
+
+The first redeploy after upgrading may also recreate these containers to record their network settings. Expect a brief interruption. Store persistent data in named volumes or bind mounts because replacing a container discards its writable layer.
+
 ## Destroy Before Deploy
 
 The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks. Citadel labels the default network and other project-managed networks so you can retry a failed replacement or delete the Stack after its last container has gone. When a network’s `external` setting uses an environment variable, the rendered value determines ownership. External networks remain under their existing owner.
@@ -306,6 +312,8 @@ and does not expose these container drift controls.
 - `Auto-fix safe drift`: allow safe fixes such as starting stopped containers or resuming paused containers.
 
 Use drift detection when operators may change containers outside Citadel and you want Citadel to report those differences.
+
+A successful Compose deployment can finish before Docker health checks pass. If a service fails its health check, open **Services** to review container health and logs. For connection errors, check that the service and its dependency share a network and that the dependency's service name resolves there.
 
 Manual drift checks remain available in Community. Continuous drift monitoring
 and automatic safe reconciliation require Team's `Operational Guardrails`

@@ -56,6 +56,10 @@ vi.hoisted(() => {
 });
 
 vi.mock('@/features', async () => {
+  const { GenericActionBarButtons } = await import('@/components/custom/action-bar');
+  const { ResourceHeaderTagsEditor } = await import('@/features/tags/components');
+  const Redeploy = () => <button>Redeploy</button>;
+  const Stop = () => <button disabled>Stop</button>;
   const { useRef, createElement } = await import('react');
   const { ResourceFormView } = await import('./resource-form-view');
   const { useRead } = await import('@/lib/hooks');
@@ -76,7 +80,19 @@ vi.mock('@/features', async () => {
     Deployment: {
       EditForm: {
         skipMetadataUpdate: true,
-        Header: { Indicator: () => null, ActionButtons: () => null },
+        Header: {
+          Indicator: () => <span>Healthy</span>,
+          PrimaryAction: Redeploy,
+          ActionButtons: () => <GenericActionBarButtons resource={{}} actions={[Redeploy, Stop]} />,
+          Tags: () => (
+            <ResourceHeaderTagsEditor
+              resourceType="Deployment"
+              resourceId="first"
+              tags={[{ id: 'prod', name: 'Production', color: '#123456' }]}
+            />
+          ),
+          SecondaryActions: () => <button>Duplicate</button>,
+        },
         Tabs: [],
         useData: (id: string) => {
           const originalId = useRef(id);
@@ -156,6 +172,51 @@ describe('ResourceForm header rename', () => {
 
     await waitFor(() => expect(requestBody).toEqual({ id: accountId, name: 'renamed-account' }));
   });
+});
+
+it('collapses metadata across edit pages without losing actions or a description draft', async () => {
+  server.use(http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })));
+  localStorage.removeItem('resource-header-open');
+  const view = renderCitadel(
+    <>
+      <Link to="/deployments/edit/second">Next deployment</Link>
+      <Routes>
+        <Route path="/:type/edit/:id" element={<ResourceForm mode="edit" />} />
+      </Routes>
+    </>,
+    { route: '/deployments/edit/first' },
+  );
+  const button = (name: string) => screen.getByRole('button', { name });
+  expect(button('Collapse resource header')).toHaveAttribute('aria-expanded', 'true');
+  await view.user.click(button('Edit description'));
+  await view.user.type(screen.getByRole('textbox', { name: 'Description' }), 'My draft');
+  await view.user.click(button('Collapse resource header'));
+  expect(button('Expand resource header')).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('textbox', { name: 'Description' })).toBeNull();
+  expect(screen.getByText('Production')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+  expect(screen.getByText('Deployment first')).toBeVisible();
+  expect(screen.getByText('Healthy')).toBeVisible();
+  expect(button('Redeploy')).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Duplicate' })).toBeNull();
+  await view.user.click(button('More actions'));
+  expect(button('Redeploy')).toBeEnabled();
+  expect(button('Duplicate')).toBeEnabled();
+  expect(button('Stop')).toBeDisabled();
+  await view.user.tab();
+  expect(button('Duplicate')).toHaveFocus();
+  await view.user.keyboard('{Escape}');
+  expect(button('More actions')).toHaveFocus();
+  expect(button('More actions')).toHaveAttribute('aria-expanded', 'false');
+  await view.user.tab();
+  await view.user.keyboard('{Enter}');
+  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('My draft');
+  expect(button('Add tag')).toBeVisible();
+  await view.user.click(button('Collapse resource header'));
+  await view.user.click(screen.getByRole('link', { name: 'Next deployment' }));
+  expect(screen.getByText('Deployment second')).toBeVisible();
+  await view.user.click(button('Expand resource header'));
+  expect(button('Edit description')).toBeVisible();
 });
 
 describe('ResourceForm navigation', () => {

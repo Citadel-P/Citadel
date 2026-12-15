@@ -39,6 +39,7 @@ type RunDetails = {
   loading?: boolean;
   unavailable?: boolean;
   live?: boolean;
+  followingRun?: boolean;
   enableLogSearch?: boolean;
   elapsedMs?: number;
   streamError?: string;
@@ -175,6 +176,7 @@ export function BackupRunSheet({
   loading,
   unavailable,
   live = false,
+  followingRun,
   enableLogSearch,
   elapsedMs,
   streamError,
@@ -276,7 +278,14 @@ export function BackupRunSheet({
             {failure}
           </AlertMessage>
         )}
-        {unavailable && (
+        {followingRun && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {unavailable
+              ? 'Run status temporarily unavailable. Citadel will keep checking the same run.'
+              : 'Live progress disconnected. Tracking the saved run status.'}
+          </p>
+        )}
+        {unavailable && !followingRun && (
           <AlertMessage type="error">
             Unable to load complete run details and logs. Close and reopen this sheet to retry.
           </AlertMessage>
