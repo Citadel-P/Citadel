@@ -35,7 +35,6 @@
 
   --layout-content-width: var(--content-max-width);
   --layout-header-height: 4rem;
-  --layout-footer-height: 3.5625rem;
   /* Animations */
   --animate-pending-action: pending-action 1.6s ease-out infinite;
   --animate-wiggle: wiggle 1s ease-in-out infinite;
@@ -238,6 +237,7 @@
     --content-padding-x: 1.5rem;
     --content-padding-y: 1.5rem;
     --control-height: 2.25rem;
+    --selection-bar-clearance: calc(var(--control-height) + 3.25rem);
     --table-row-height: 3.25rem;
     --table-cell-padding-y: 0.5rem;
     --surface-padding: 1.25rem;
@@ -463,7 +463,11 @@
 }
 
 @utility flat-form-controls {
-  & :is([data-slot='input'], [data-slot='textarea'], button[role='combobox']):enabled:not([readonly], [aria-disabled='true']) {
+  &
+    :is([data-slot='input'], [data-slot='textarea'], button[role='combobox']):enabled:not(
+      [readonly],
+      [aria-disabled='true']
+    ) {
     @apply bg-transparent shadow-none;
   }
 }

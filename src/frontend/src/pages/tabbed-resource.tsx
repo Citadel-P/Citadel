@@ -1,3 +1,4 @@
+import { TableSelectionScope } from '@/components/ui/table-selection';
 import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
@@ -205,7 +206,7 @@ const TabContentWrapper = <T,>({ tab, Components, search }: TabContentWrapperPro
   const showContent = !error || (hasItems && canShowCachedResource(error));
   const GroupActions = tab.GroupActions ?? Components.GroupActions;
   return (
-    <>
+    <TableSelectionScope>
       {!!error && (
         <ResourceReadError
           page
@@ -224,6 +225,6 @@ const TabContentWrapper = <T,>({ tab, Components, search }: TabContentWrapperPro
         />
       )}
       {!error && GroupActions && <GroupActions items={items} />}
-    </>
+    </TableSelectionScope>
   );
 };

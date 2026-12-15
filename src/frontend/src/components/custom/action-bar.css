@@ -1,0 +1,78 @@
+@reference "../../main.css";
+
+.selection-actions {
+  @apply contents md:flex md:items-center md:gap-1 md:empty:hidden;
+}
+
+.selection-toolbar :is(.selection-actions, .selection-popup) > :is(button, span) {
+  @apply flex-none;
+}
+
+.selection-toolbar [data-variant='outline'] {
+  @apply border-transparent;
+}
+
+.selection-popup {
+  @apply absolute bottom-full mb-2 flex max-h-[60dvh] w-56 flex-col gap-1 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-lg;
+}
+
+.selection-popup button {
+  @apply w-full max-w-none justify-start;
+}
+
+@media (width >= 48rem) {
+  .selection-actions > :not(:first-child):is([data-variant^='destructive'], :has([data-variant^='destructive'])) {
+    @apply relative ml-3;
+    &::before {
+      @apply pointer-events-none absolute top-1/2 -left-2.5 h-5 w-px -translate-y-1/2 bg-border content-[''];
+    }
+  }
+}
+
+/* Keep the last row reachable inside the page's minimum height, even before selection. */
+.app-content:has([data-table-actions]) {
+  padding-bottom: var(--selection-bar-clearance);
+}
+
+.selection-toolbar [data-variant^='destructive'] {
+  @apply border-transparent bg-transparent text-status-danger-foreground outline-none enabled:hover:bg-status-danger-subtle focus-visible:ring-status-danger/30;
+}
+
+.selection-popup
+  :is(button[data-variant^='destructive'], span:has(> button[data-variant^='destructive'])):not(:first-child) {
+  @apply relative mt-2;
+  &::before {
+    @apply pointer-events-none absolute -top-1.5 inset-x-0 h-px bg-border content-[''];
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .selection-toolbar {
+    animation: selection-slide-in 260ms cubic-bezier(0.2, 0.85, 0.3, 1) both;
+  }
+  [inert] > .selection-toolbar {
+    animation: selection-slide-out 160ms ease-in both;
+  }
+}
+
+[inert] > .selection-toolbar .selection-popup {
+  display: none;
+}
+
+@keyframes selection-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(100% + 1.5rem)) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes selection-slide-out {
+  to {
+    opacity: 0;
+    transform: translateY(calc(100% + 1.5rem)) scale(0.98);
+  }
+}

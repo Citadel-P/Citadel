@@ -122,6 +122,7 @@ describe('ServiceComponents', () => {
     const confirmation = screen.getByRole('dialog');
     expect(within(confirmation).getByRole('listitem')).toHaveTextContent('web');
     await act(async () => within(confirmation).getByRole('button', { name: 'Close' }).click());
+    await act(async () => screen.getByRole('button', { name: 'More' }).click());
     await act(async () => screen.getByRole('button', { name: 'Adopt Service' }).click());
     expect(await screen.findByText('Adopt Service form')).toBeVisible();
   }, 10_000);
@@ -213,6 +214,7 @@ describe('ServiceComponents', () => {
     expect(screen.getByRole('button', { name: 'View' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Restart Service' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeVisible();
+    await act(async () => screen.getByRole('button', { name: 'More' }).click());
     expect(screen.getByRole('button', { name: 'Adopt Service' })).toBeDisabled();
   });
 
@@ -261,6 +263,7 @@ describe('ServiceComponents', () => {
 
     await screen.findByRole('link', { name: 'redis-test_web' });
     await act(async () => screen.getByRole('checkbox', { name: 'Select Service redis-test_web' }).click());
+    await act(async () => screen.getByRole('button', { name: 'More' }).click());
     await act(async () => screen.getByRole('button', { name: 'Import Stack' }).click());
 
     expect(await screen.findByTestId('location')).toHaveTextContent(

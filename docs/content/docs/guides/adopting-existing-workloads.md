@@ -174,8 +174,9 @@ Task for correction.
 ## Adopt A Docker Swarm Service
 
 On a Swarm Platform's **Services** page, an unlink icon identifies a Service
-that is not managed by Citadel. Select that Service and choose **Adopt Service**
-from its row, detail page, or bottom action bar.
+that is not managed by Citadel. Choose **Adopt Service** from its row or detail
+page. You can also select the Service and open **More → Adopt Service** in the
+floating action bar, or **Actions → Adopt Service** on a small screen.
 
 Citadel opens the standard Service form with the current Docker configuration
 pre-filled. Review the generated settings and warnings, then select the

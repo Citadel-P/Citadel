@@ -1,4 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { act, render, screen } from '@testing-library/react';
+import { ActionButton } from './action-with-dialog';
 import { LayoutContext } from '@/lib/context/layout-context';
 import { GenericActionBar, GenericActionBarButtons } from './action-bar';
 
@@ -135,14 +137,165 @@ describe('GenericActionBar', () => {
       </LayoutContext.Provider>,
     );
 
-    const actionBar = screen.getByText('1 of 2 containers selected.').parentElement;
-    const actionGroup = screen.getByRole('group');
-
-    expect(actionBar).toHaveClass('inset-x-0', expectedLeftClass);
-    expect(actionBar).toHaveClass('lg:min-h-[var(--layout-footer-height)]');
-    expect(actionBar).toHaveClass('border-t', 'border-sidebar-border', 'bg-sidebar');
+    const actionBar = screen.getByRole('status').closest('[data-slot="action-bar"]');
+    expect(actionBar).toHaveClass('fixed', 'inset-x-0', expectedLeftClass, 'justify-center', 'md:bottom-6');
     expect(actionBar).not.toHaveAttribute('style');
-    expect(actionGroup).toHaveClass('grid', 'w-full', 'grid-cols-2', 'gap-2', 'sm:flex', 'sm:w-fit');
-    expect(actionGroup.parentElement).toHaveClass('w-full', 'sm:w-auto');
+    expect(screen.getByText('1 selected')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 containers selected.');
+    expect(screen.getByRole('button', { name: 'Clear selection' })).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  });
+
+  it('keeps toasts beside the bar only while there is room on the right', () => {
+    let resize: () => void;
+    const Observer = window.ResizeObserver;
+    vi.spyOn(window, 'ResizeObserver').mockImplementation(
+      class extends Observer {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          resize = () => callback([], this);
+        }
+      },
+    );
+    const rows = [{ id: 'one' }];
+    render(
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar selectedItems={rows} allItems={rows} resource="Container" actions={[]} />
+      </LayoutContext.Provider>,
+    );
+    const bar = screen.getByRole('status').closest('.selection-toolbar')!;
+    let width = 1450;
+    Object.defineProperty(bar.parentElement, 'clientWidth', { get: () => width });
+    Object.defineProperty(bar, 'offsetWidth', { value: 510 });
+    resize!();
+    expect(bar).toHaveAttribute('data-toast-fits');
+    width = 1180;
+    resize!();
+    expect(bar).not.toHaveAttribute('data-toast-fits');
+  });
+
+  it('makes the exiting bar inert and cancels its removal on a new selection', () => {
+    const rows = [{ id: 'one' }, { id: 'two' }];
+    const view = (selected: typeof rows) => (
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar selectedItems={selected} allItems={rows} resource="Container" actions={[]} />
+      </LayoutContext.Provider>
+    );
+    const { rerender } = render(view(rows));
+    const bar = screen.getByRole('status').closest('.selection-toolbar')!;
+    const exit = Object.assign(new EventTarget(), { animationName: 'selection-slide-out' });
+    Object.defineProperty(bar, 'getAnimations', { value: () => [exit] });
+
+    rerender(view([]));
+    expect(bar.parentElement).toHaveAttribute('inert');
+    expect(bar.parentElement).toHaveAttribute('aria-hidden', 'true');
+    rerender(view(rows.slice(1)));
+    act(() => {
+      exit.dispatchEvent(new Event('cancel'));
+    });
+    expect(bar.parentElement).not.toHaveAttribute('inert');
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 containers selected.');
+
+    rerender(view([]));
+    act(() => {
+      exit.dispatchEvent(new Event('finish'));
+    });
+    expect(bar).not.toBeInTheDocument();
+  });
+
+  it('keeps the overflow tooltip out of the pointer path to the next action', async () => {
+    const user = userEvent.setup();
+    const rows = [{ id: 'one' }];
+    const details = vi.fn();
+    render(
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar
+          selectedItems={rows}
+          allItems={rows}
+          resource="Container"
+          actions={[
+            () => <button>Start</button>,
+            () => <button>Stop</button>,
+            () => <button>Pause</button>,
+            () => <ActionButton title="Restart" icon={null} disabled disabledReason="Container stopped" />,
+            () => <button onClick={details}>Details</button>,
+          ]}
+        />
+      </LayoutContext.Provider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.hover(screen.getByRole('button', { name: 'Restart' }).parentElement!);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Container stopped');
+    expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass('pointer-events-none');
+    await user.click(screen.getByRole('button', { name: 'Details' }));
+    expect(details).toHaveBeenCalledOnce();
+  });
+
+  it('explains unavailable actions on tap without invoking them on small screens', async () => {
+    const media = window.matchMedia('(max-width: 767px)');
+    vi.mocked(window.matchMedia).mockReturnValue({ ...media, matches: true });
+    const user = userEvent.setup();
+    const rows = [{ id: 'one' }];
+    const restart = vi.fn();
+    render(
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar
+          selectedItems={rows}
+          allItems={rows}
+          resource="Container"
+          actions={[
+            () => (
+              <ActionButton title="Restart" icon={null} disabled disabledReason="Container stopped" onClick={restart} />
+            ),
+          ]}
+        />
+      </LayoutContext.Provider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    const info = screen.getByLabelText('Why is Restart unavailable?');
+    await user.click(info);
+    expect(screen.getByText('Container stopped')).toBeVisible();
+    await user.click(info);
+    expect(screen.getByText('Container stopped')).not.toBeVisible();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('keeps common actions inline and exposes the remaining actions in keyboard order', async () => {
+    const user = userEvent.setup();
+    const rows = [{ id: 'one' }, { id: 'two' }];
+    const run = vi.fn();
+    render(
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar
+          selectedItems={rows}
+          allItems={rows}
+          resource="Container"
+          actions={[
+            () => <button>Start</button>,
+            () => <button>Stop</button>,
+            () => <button>Pause</button>,
+            ({ resources }) => <button onClick={() => run(resources)}>Restart</button>,
+          ]}
+        />
+      </LayoutContext.Provider>,
+    );
+
+    const more = screen.getByRole('button', { name: 'More' });
+    expect(screen.queryByRole('button', { name: 'Restart' })).not.toBeInTheDocument();
+    screen.getByRole('button', { name: 'Pause' }).focus();
+    await user.tab();
+    expect(more).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Restart' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledExactlyOnceWith(rows);
+    await user.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.click(more);
+    await user.click(document.body);
+    expect(more).toHaveAttribute('aria-expanded', 'false');
   });
 });

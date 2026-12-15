@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
 import { canSelectPageRows, DataTable, pageSelectionState } from './data-table';
 import { PageEmptyStateProvider } from './empty-state';
+import { TableSelectionScope } from './table-selection';
 
 type TestRow = {
   id: string;
@@ -99,10 +100,31 @@ describe('DataTable nested row selection', () => {
 });
 
 describe('DataTable styling', () => {
+  it('reserves room for table actions before selection and keeps selected rows neutral', () => {
+    render(
+      <TableSelectionScope>
+        <DataTable
+          columns={columns}
+          data={[{ id: 'api', name: 'API' }]}
+          isLoading={false}
+          onSelectionChange={vi.fn()}
+        />
+      </TableSelectionScope>,
+    );
+    const table = screen.getByRole('table').closest('[data-slot="data-table"]');
+    expect(table).toHaveAttribute('data-table-actions');
+    const checkbox = screen.getByRole('checkbox', { name: 'Select API' });
+    fireEvent.click(checkbox);
+    expect(checkbox.closest('tr')).toHaveAttribute('data-state', 'selected');
+    expect(checkbox.closest('tr')).toHaveClass('data-[state=selected]:bg-muted/25');
+    expect(table).toHaveAttribute('data-table-actions');
+  });
+
   it('uses one typography and spacing contract for every column', () => {
     render(<DataTable columns={columns} data={[{ id: 'stack', name: 'Stack' }]} isLoading={false} />);
 
     const table = screen.getByRole('table');
+    expect(table.closest('[data-slot="data-table"]')).not.toHaveAttribute('data-table-actions');
     expect(table.closest('[data-slot="table-container"]')).toHaveClass('rounded-lg', 'border', 'bg-sidebar');
 
     screen.getAllByRole('columnheader').forEach((header) => {

@@ -17,7 +17,8 @@ import {
 } from '@tanstack/react-table';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useTableSelectionReset } from './table-selection';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
 import { TableSkeletonRows } from './table-skeleton';
@@ -107,6 +108,12 @@ export function DataTable<TData extends Identifiable>({
   });
 
   const selectedModelRows = table.getSelectedRowModel().flatRows;
+  const reset = useTableSelectionReset();
+  useImperativeHandle(
+    onSelectionChange && selectedModelRows.length ? reset : null,
+    () => () => setRowSelection({}),
+    [],
+  );
   const visibleColumns = table.getVisibleLeafColumns();
   const selectionIndex = visibleColumns.findIndex((column) => column.id === 'select');
   const afterSelection = selectionIndex >= 0 ? visibleColumns[selectionIndex + 1]?.id : undefined;
@@ -140,7 +147,7 @@ export function DataTable<TData extends Identifiable>({
 
   return (
     <PageEmptyStateProvider value={undefined}>
-      <div data-slot="data-table">
+      <div data-slot="data-table" data-table-actions={reset && onSelectionChange ? true : undefined}>
         {isLoading && !data.length && (
           <span role="status" className="sr-only">
             Loading rows…

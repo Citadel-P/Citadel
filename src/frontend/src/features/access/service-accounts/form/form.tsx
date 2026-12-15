@@ -1,3 +1,4 @@
+import { TableSelectionScope } from '@/components/ui/table-selection';
 import { Timestamp } from '@/components/custom/timestamp';
 import {
   CreateServiceAccountRequest,
@@ -680,38 +681,39 @@ const CredentialsPanel = ({
           </AlertDescription>
         </Alert>
       )}
-      <PagedDataTable
-        key={selectionVersion}
-        columns={tokenColumns}
-        data={tokenItems}
-        isLoading={tokens.isLoading}
-        query={tokenQuery}
-        setQuery={(patch) => setTokenQuery((current) => ({ ...current, ...patch }))}
-        totalCount={tokens.data?.data.pagedResult.totalCount}
-        getRowId={(token) => token.id}
-        enableRowSelection={canRevoke}
-        onSelectionChange={setSelectedTokens}
-      />
+      <TableSelectionScope>
+        <PagedDataTable
+          key={selectionVersion}
+          columns={tokenColumns}
+          data={tokenItems}
+          isLoading={tokens.isLoading}
+          query={tokenQuery}
+          setQuery={(patch) => setTokenQuery((current) => ({ ...current, ...patch }))}
+          totalCount={tokens.data?.data.pagedResult.totalCount}
+          getRowId={(token) => token.id}
+          enableRowSelection={canRevoke}
+          onSelectionChange={setSelectedTokens}
+        />
 
-      <GenericActionBar
-        selectedItems={selectedTokens}
-        allItems={tokenItems}
-        resource="ServiceAccount"
-        resourceLabel="token"
-        actions={[
-          ({ resources }) => (
-            <ActionButton
-              title="Revoke"
-              icon={<Trash2 className="size-4" />}
-              iconPosition="left"
-              variant="destructive"
-              disabled={disabled || resources.length === 0}
-              onClick={() => setRevokeTargets(resources)}
-            />
-          ),
-        ]}
-      />
-
+        <GenericActionBar
+          selectedItems={selectedTokens}
+          allItems={tokenItems}
+          resource="ServiceAccount"
+          resourceLabel="token"
+          actions={[
+            ({ resources }) => (
+              <ActionButton
+                title="Revoke"
+                icon={<Trash2 className="size-4" />}
+                iconPosition="left"
+                variant="destructive"
+                disabled={disabled || resources.length === 0}
+                onClick={() => setRevokeTargets(resources)}
+              />
+            ),
+          ]}
+        />
+      </TableSelectionScope>
       <Dialog open={open} onOpenChange={(value) => (value ? setOpen(true) : closeCreate())}>
         <DialogContent>
           <DialogHeader>
