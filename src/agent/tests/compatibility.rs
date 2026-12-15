@@ -293,6 +293,29 @@ async fn direct_and_edge_mount_managed_files() {
     check_profiles(true).await;
 }
 
+async fn release_profile(
+    pool: &sqlx::PgPool,
+    store: &PostgresEdgeStore,
+    profile: &str,
+    target: &EdgeTarget,
+) {
+    if profile == "direct" {
+        return;
+    }
+    store.revoke(target).await.unwrap();
+    if profile == "edge-agent" {
+        // Revocation retains the platform's daemon identity. The next test uses the
+        // same daemon with a fresh platform, so retire this fixture owner as well.
+        let deleted =
+            sqlx::query("DELETE FROM platforms WHERE id=$1 AND connectortype='EdgeAgent'")
+                .bind(target.platform_id)
+                .execute(pool)
+                .await
+                .unwrap();
+        assert_eq!(deleted.rows_affected(), 1);
+    }
+}
+
 async fn check_profiles(files_only: bool) {
     assert!(
         docker(&["info", "--format", "{{.Name}}"])
@@ -444,9 +467,7 @@ async fn check_profiles(files_only: bool) {
         if files_only {
             check_files(&wire, id).await;
             running.kill().await.unwrap();
-            if profile != "direct" {
-                store.revoke(&target).await.unwrap();
-            }
+            release_profile(&pool, &store, profile, &target).await;
             println!("{profile} verified managed files after restart");
             continue;
         }
@@ -797,10 +818,7 @@ async fn check_profiles(files_only: bool) {
         .await
         .expect("cancelled build must release its private credentials and process");
         running.kill().await.unwrap();
-        if profile != "direct" {
-            // Release this profile's daemon binding before enrolling the next fixture.
-            store.revoke(&target).await.unwrap();
-        }
+        release_profile(&pool, &store, profile, &target).await;
         println!(
             "{profile}: build, secret, auth push/pull, stacks, Swarm mutation, timeout and cancellation passed"
         );
