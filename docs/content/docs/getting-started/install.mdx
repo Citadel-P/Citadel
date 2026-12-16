@@ -66,9 +66,10 @@ Use the socket path without `unix://` on the left. Replace the Docker data path
 on **both** sides, keeping the `/host` prefix and `:ro` on the container side.
 Leave the PostgreSQL service and named volumes intact.
 
-For [HTTPS](#network-access) or [unattended setup](/getting-started/first-run-setup#unattended-setup),
-configure those options before starting. For local HTTP, stay in
-`$HOME/citadel` and run the following commands.
+Before starting, configure any [custom port or image](#custom-settings) or
+[unattended setup](/getting-started/first-run-setup#unattended-setup).
+For HTTPS, continue to [Network access](#network-access). For local HTTP,
+stay in `$HOME/citadel` and run the following commands.
 
 <InstallationStep name="start">
 
@@ -80,10 +81,13 @@ docker compose ps
 
 </InstallationStep>
 
-Check that `server` and `pg_db` are healthy, then
-[create your administrator account](/getting-started/quick-start#2-create-your-account)
-at `http://localhost:18000`. [Verify update setup](#automatic-update-setup)
-and connect the Local Platform. In **Security → Host & daemon**, check that
+Check that `server` and `pg_db` are healthy. If either fails,
+[check startup](/operations/troubleshooting#check-the-first-startup).
+Open `http://localhost:18000` or your configured address and
+[complete first-run setup](/getting-started/first-run-setup).
+[Verify update setup](#automatic-update-setup) and
+[connect the Local Platform](/getting-started/first-platform#connect-local-docker).
+In **Security → Host & daemon**, check that
 **Rootless daemon** shows **Reported**. For optional OS package monitoring,
 follow [Host updates with rootless Docker](/operations/host-package-updates-rootless).
 
@@ -153,8 +157,8 @@ Wait for startup to finish. If it fails, [check the logs](/operations/troublesho
 If you opened a root shell with `sudo -i`, leave it with `exit`.
 
 Open your configured HTTPS address. On a new installation,
-[create your administrator account](/getting-started/quick-start#2-create-your-account)
-and continue with the rest of Quick start.
+[complete first-run setup](/getting-started/first-run-setup)
+and [connect Docker](/getting-started/quick-start#3-connect-docker).
 
 ## Automatic update setup
 
@@ -164,8 +168,14 @@ verifies the files, mounts, running containers and database identity. Successful
 registration enables in-app updates for Core and bundled PostgreSQL without
 restarting either service.
 
-Check **Administration → Updates** and look for `Automatic setup completed`
-in `docker compose logs server`. Docker Desktop, unofficial image repositories
+Check **Administration → Updates**. To verify registration in the
+[server logs](/operations/troubleshooting#check-the-first-startup), look for
+`Automatic setup completed`. The first attempt can run before Docker reports
+both services healthy. Allow a few minutes for retries before troubleshooting
+a warning. For [unattended setup](/getting-started/first-run-setup#remove-the-bootstrap-file),
+remove the bootstrap mount and recreate Core first.
+
+Docker Desktop, unofficial image repositories
 and the incompatible [HTTPS layouts](#network-access) above require
 [manual updates](/operations/upgrade-and-rollback#manual-updates).
 

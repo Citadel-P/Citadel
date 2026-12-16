@@ -91,8 +91,10 @@ database, a custom Core image outside the official repositories, a proxy service
 in the Citadel Compose project, or the direct TLS certificate mount. A proxy
 outside the project can keep the supported Core and PostgreSQL layout.
 
-For a **new manual installation** or a **separate clean recovery project**, edit
-the copied installer before starting Core. Remove these two entries from
+For a **new installation that requires manual updates** or a **separate clean
+recovery project**, edit `docker-compose.yml` before starting Core. Installing
+the standard layout by hand on native Linux still supports automatic registration.
+For manual updates, remove these two entries from
 `services.server` and leave the other settings and mounts intact.
 
 | Section | Entry to omit |
