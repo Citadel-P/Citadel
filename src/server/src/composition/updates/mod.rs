@@ -36,4 +36,4 @@ mod agent_fixture;
 #[cfg(target_os = "linux")]
 mod automatic;
 #[cfg(target_os = "linux")]
-pub(crate) use automatic::{prepare, registration};
+pub(crate) use automatic::{AutomaticStartup, prepare, registration};

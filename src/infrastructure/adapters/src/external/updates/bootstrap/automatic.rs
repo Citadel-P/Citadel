@@ -1,7 +1,7 @@
 //! First-install registration using the same protected inputs and runtime checks as the CLI.
 use super::super::{
     InstallerComposeInputs, JournalDirectory, RegisteredComposeInstallation,
-    docker::{LocalDocker, failed, single},
+    docker::{LocalDocker, failed, refuse, single},
     files::open_secure,
 };
 use citadel_execution::ProcessRunner;
@@ -30,15 +30,66 @@ struct PendingRegistration {
     format: u32,
 }
 
+/// A failed helper or Docker inspection does not prove that there is no
+/// recovery state. Check the actual read-only bind independently, including
+/// hidden entries. A missing, private (0700), or ambiguous mount fails closed.
+pub fn empty_automatic_mount() -> bool {
+    let path = std::path::Path::new(AUTOMATIC_STATE_MOUNT);
+    let Ok(directory) = open_secure(path, true) else {
+        return false;
+    };
+    if !std::fs::read_to_string("/proc/self/mountinfo")
+        .is_ok_and(|mounts| read_only_state_mount(&mounts))
+    {
+        return false;
+    }
+    rustix::fs::Dir::read_from(&directory).is_ok_and(|mut entries| {
+        entries.all(|entry| entry.is_ok_and(|e| matches!(e.file_name().to_bytes(), b"." | b"..")))
+    })
+}
+
+pub(super) fn read_only_state_mount(mounts: &str) -> bool {
+    let mut matching = mounts.lines().filter_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        if fields.nth(4)? != AUTOMATIC_STATE_MOUNT {
+            return None;
+        }
+        fields.next()
+    });
+    matching
+        .next()
+        .is_some_and(|options| options.split(',').any(|option| option == "ro"))
+        && matching.next().is_none()
+}
+
+fn hostname_error() -> UpdateError {
+    refuse(
+        "Automatic update setup requires Docker's default container hostname. Check the server hostname and Docker daemon.",
+    )
+}
+
+fn compose_error() -> UpdateError {
+    refuse(
+        "Automatic update setup requires the server service and Compose project, working directory and file labels. Check how the stack was launched.",
+    )
+}
+
+fn mount_error() -> UpdateError {
+    refuse(
+        "Automatic update setup requires the project's .citadel-updates directory mounted read-only at /var/lib/citadel-updates. Check Docker host path translation.",
+    )
+}
+
 /// Read Docker's actual host paths, never PWD or a browser-supplied directory.
 pub async fn discover_automatic_setup(
     process: &dyn ProcessRunner,
     cancellation: &CancellationToken,
 ) -> Result<AutomaticComposeSetup, UpdateError> {
-    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").map_err(|_| failed())?;
+    let hostname =
+        std::fs::read_to_string("/proc/sys/kernel/hostname").map_err(|_| hostname_error())?;
     let hostname = hostname.trim();
     if hostname.len() != 12 || !hostname.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(failed());
+        return Err(hostname_error());
     }
     let home = tempfile::tempdir().map_err(|_| failed())?;
     let docker = LocalDocker {
@@ -47,7 +98,10 @@ pub async fn discover_automatic_setup(
         home: home.path(),
         deadline: Instant::now() + Duration::from_secs(30),
     };
-    let raw = docker.json(&["container", "inspect", hostname]).await?;
+    let raw = docker.json(&["container", "inspect", hostname]).await.map_err(|error| match error {
+        UpdateError::Cancelled => error,
+        _ => refuse("Cannot inspect the Core container. Check Docker availability, the /var/run/docker.sock mount and Core's socket permissions."),
+    })?;
     discover(single(&raw)?, hostname)
 }
 
@@ -61,48 +115,48 @@ pub(super) fn discover(
         || core["Config"]["Hostname"] != hostname
         || core["State"]["Running"] != true
     {
-        return Err(failed());
+        return Err(hostname_error());
     }
     let labels = &core["Config"]["Labels"];
     if labels["com.docker.compose.service"] != "server"
         || labels["com.docker.compose.oneoff"] != "False"
     {
-        return Err(failed());
+        return Err(compose_error());
     }
     let directory = PathBuf::from(
         labels["com.docker.compose.project.working_dir"]
             .as_str()
-            .ok_or_else(failed)?,
+            .ok_or_else(compose_error)?,
     );
-    let mounts = core["Mounts"].as_array().ok_or_else(failed)?;
+    let mounts = core["Mounts"].as_array().ok_or_else(mount_error)?;
     let mut states = mounts
         .iter()
         .filter(|m| m["Destination"] == AUTOMATIC_STATE_MOUNT);
-    let state = states.next().ok_or_else(failed)?;
-    let state_directory = PathBuf::from(state["Source"].as_str().ok_or_else(failed)?);
+    let state = states.next().ok_or_else(mount_error)?;
+    let state_directory = PathBuf::from(state["Source"].as_str().ok_or_else(mount_error)?);
     if states.next().is_some()
         || state["Type"] != "bind"
         || state["RW"] != false
         || state_directory != directory.join(".citadel-updates")
     {
-        return Err(failed());
+        return Err(mount_error());
     }
     let inputs = InstallerComposeInputs {
         directory,
         project: labels["com.docker.compose.project"]
             .as_str()
-            .ok_or_else(failed)?
+            .ok_or_else(compose_error)?
             .into(),
         compose_files: labels["com.docker.compose.project.config_files"]
             .as_str()
-            .ok_or_else(failed)?
+            .ok_or_else(compose_error)?
             .split(',')
             .map(PathBuf::from)
             .collect(),
     };
-    super::super::files::validate_absolute(&inputs.directory)?;
+    super::super::files::validate_absolute(&inputs.directory).map_err(|_| compose_error())?;
     for path in &inputs.compose_files {
-        super::super::files::validate_absolute(path)?;
+        super::super::files::validate_absolute(path).map_err(|_| compose_error())?;
     }
     Ok(AutomaticComposeSetup {
         inputs,

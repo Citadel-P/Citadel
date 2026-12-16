@@ -47,7 +47,10 @@ use authorization::{authorize, instance};
 pub use queries::read_instance_identity;
 pub use repository::PostgresUpdateRepository;
 use repository::storage;
-pub use startup::{automatic_setup_is_fresh, check_startup_updates};
+pub use startup::{
+    can_initialize_registration, check_startup_updates, set_registration_deferred,
+    startup_update_owned,
+};
 
 mod agent_operations;
 mod schedule;

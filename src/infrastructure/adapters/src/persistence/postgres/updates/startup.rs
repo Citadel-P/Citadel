@@ -13,42 +13,20 @@ pub async fn check_startup_updates(
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-    let updates_exist: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.instanceupdates') IS NOT NULL")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-    if updates_exist {
-        let owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM public.instanceupdates WHERE ownsinstallation)",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(storage)?;
-        if owned {
-            return Err(UpdateError::Conflict(
-                "An instance update retains installation ownership; recovery verification is required before Core can start.".into(),
-            ));
-        }
-    } else {
-        let history_exists: bool = sqlx::query_scalar(
-            "SELECT to_regclass('public.citadel_schema_migrations') IS NOT NULL",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(storage)?;
-        if history_exists {
-            let applied: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM public.citadel_schema_migrations WHERE id='0002' AND completed_at IS NOT NULL)",
-            ).fetch_one(&mut *tx).await.map_err(storage)?;
-            if applied {
-                return Err(UpdateError::Conflict(
-                    "Instance update state is missing from a migrated database; recovery verification is required.".into(),
-                ));
-            }
-        }
+    if has_update_owner(&mut tx).await? {
+        return Err(UpdateError::Conflict(
+            "An instance update retains installation ownership. Verify recovery before starting Core.".into(),
+        ));
     }
     if let Some(expected) = registered_instance {
+        let initialized_schema: bool = sqlx::query_scalar(
+            "SELECT to_regclass('public.citadelinstanceidentity') IS NOT NULL AND to_regclass('public.instancesetupstates') IS NOT NULL",
+        ).fetch_one(&mut *tx).await.map_err(storage)?;
+        if !initialized_schema {
+            return Err(UpdateError::Conflict(
+                "Update registration requires an initialized Citadel database.".into(),
+            ));
+        }
         let actual: Option<Uuid> = sqlx::query_scalar(
             "SELECT instanceid FROM public.citadelinstanceidentity WHERE id=1 AND EXISTS(SELECT 1 FROM public.instancesetupstates WHERE id=1 AND initializedat IS NOT NULL)",
         ).fetch_optional(&mut *tx).await.map_err(storage)?;
@@ -61,21 +39,113 @@ pub async fn check_startup_updates(
     tx.rollback().await.map_err(storage)
 }
 
-/// A new automatic registration may only be seeded before administrator setup.
-pub async fn automatic_setup_is_fresh(pool: &PgPool) -> Result<bool, UpdateError> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.instancesetupstates') IS NOT NULL")
-            .fetch_one(pool)
+/// Recovery is only applicable to an existing claim. In particular, never
+/// issue the ordinary operation query on a database awaiting migration 0002.
+pub async fn startup_update_owned(pool: &PgPool) -> Result<bool, UpdateError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let owned = has_update_owner(&mut tx).await?;
+    tx.rollback().await.map_err(storage)?;
+    Ok(owned)
+}
+
+async fn has_update_owner(tx: &mut Transaction<'_, Postgres>) -> Result<bool, UpdateError> {
+    let updates_exist: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.instanceupdates') IS NOT NULL")
+            .fetch_one(&mut **tx)
             .await
             .map_err(storage)?;
-    if !exists {
-        return Ok(true);
+    if updates_exist {
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM public.instanceupdates WHERE ownsinstallation)",
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(storage)?;
+        return Ok(owned);
     }
-    let initialized: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates WHERE initializedat IS NOT NULL)",
+    let history_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.citadel_schema_migrations') IS NOT NULL")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(storage)?;
+    if history_exists {
+        let applied: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM public.citadel_schema_migrations
+             WHERE id='0002' AND completed_at IS NOT NULL)",
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(storage)?;
+        if applied {
+            return Err(UpdateError::Conflict(
+                "Instance update state is missing from a migrated database. Verify recovery before starting Core.".into(),
+            ));
+        }
+    }
+    Ok(false)
+}
+
+/// Only a new installation or one which explicitly deferred registration
+/// before administrator setup can start with an empty automatic state mount.
+pub async fn can_initialize_registration(
+    pool: &PgPool,
+    empty_mount: bool,
+) -> Result<bool, UpdateError> {
+    let (setup, history, updates, identity): (bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('public.instancesetupstates') IS NOT NULL,
+                to_regclass('public.citadel_schema_migrations') IS NOT NULL,
+                to_regclass('public.instanceupdates') IS NOT NULL,
+                to_regclass('public.citadelinstanceidentity') IS NOT NULL",
     )
     .fetch_one(pool)
     .await
     .map_err(storage)?;
-    Ok(!initialized)
+    if !setup {
+        return Ok(!history && !updates && !identity);
+    }
+    if !history || !identity || !updates {
+        return Ok(false);
+    }
+    // Before migration 0015 there is no deferred flag. Never infer one from
+    // missing registration files or a lack of recent update activity.
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates s WHERE id=1
+           AND ((initializedat IS NULL AND initialadministratoractorid IS NULL)
+                OR ($1 AND to_jsonb(s)->'updateregistrationdeferred' = 'true'::jsonb)))
+         AND NOT EXISTS(SELECT 1 FROM public.instanceupdates)",
+    )
+    .bind(empty_mount)
+    .fetch_one(pool)
+    .await
+    .map_err(storage)
+}
+
+/// Called under the Core lease after migrations, before setup or any update
+/// worker can run. Once registration is verified, missing state blocks again.
+pub async fn set_registration_deferred(pool: &PgPool, deferred: bool) -> Result<(), UpdateError> {
+    if deferred {
+        let saved = sqlx::query(
+            "UPDATE public.instancesetupstates SET updateregistrationdeferred=true
+             WHERE id=1 AND ((initializedat IS NULL AND initialadministratoractorid IS NULL)
+                    OR updateregistrationdeferred)
+               AND NOT EXISTS(SELECT 1 FROM public.instanceupdates)",
+        )
+        .execute(pool)
+        .await
+        .map_err(storage)?;
+        if saved.rows_affected() != 1 {
+            return Err(UpdateError::Conflict(
+                "Cannot defer update registration for this installation.".into(),
+            ));
+        }
+    } else {
+        sqlx::query(
+            "UPDATE public.instancesetupstates SET updateregistrationdeferred=false
+             WHERE id=1 AND updateregistrationdeferred",
+        )
+        .execute(pool)
+        .await
+        .map_err(storage)?;
+    }
+    Ok(())
 }

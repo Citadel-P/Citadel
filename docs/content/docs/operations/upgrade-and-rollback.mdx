@@ -83,8 +83,9 @@ For the supplied Compose installation, inspect `docker compose logs server`.
 Fix permissions or unsupported configuration, then run
 `docker compose restart server` to retry pending registration. Automatic setup
 retries briefly while Docker health settles, then stops until Core restarts.
-It never replaces missing registration on an initialized database or overwrites
-conflicting recovery evidence. Do not delete `.citadel-updates` to force a retry.
+If a new installation [deferred registration](/operations/troubleshooting#docker-inspection-fails-during-startup)
+before administrator setup, Core can retry with the empty mount after setup.
+It never replaces a lost registration or overwrites recovery evidence. Do not delete `.citadel-updates` to force a retry.
 
 The following recovery steps apply to the optional host utility.
 

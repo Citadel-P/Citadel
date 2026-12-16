@@ -190,8 +190,10 @@ class Fixture:
     def read(self, path):
         return self.execute("cat", path).stdout
 
-    def profile(self, edge, *, activation=False, automatic=False):
+    def profile(self, edge, *, activation=False, automatic=False, deferred=False):
         project = "citadel_edge" if edge else "citadel_base"
+        if deferred:
+            project = "citadel_deferred"
         directory = f"/opt/{project}"
         state = f"{directory}/.citadel-updates" if automatic else f"/opt/{project}-updates"
         directories = [directory] if automatic else [directory, state]
@@ -232,6 +234,8 @@ class Fixture:
                    "--env-file", f"{directory}/.env"]
         for name in files:
             compose += ["--file", f"{directory}/{name}"]
+        if deferred:
+            token = self.check_deferred_startup(compose, directory, state, password)
         print(f"{project}: starting registered Compose installation", flush=True)
         started = self.docker(*compose, "up", "--detach", "--pull", "never", "--wait", "--wait-timeout", "180",
                               timeout=210, check=False)
@@ -286,6 +290,10 @@ class Fixture:
                 request.seek(0)
                 return invoke(utility, success, stdin=request)
 
+        if deferred:
+            self.check_automatic(directory, state, compose, core, database, before, check, "18000", token)
+            self.docker(*compose, "stop")
+            return
         if not automatic:
             check(False)
             require(self.execute("test", "-e", f"{state}/installation.lock", check=False).returncode != 0,
@@ -414,6 +422,66 @@ class Fixture:
                             "/app/data/secret-encryption-key", "/app/data/agent/signing-key").stdout == keys,
                 "Core recreation changed recovery keys")
         print(f"{project}: registration, host utility, refresh and evidence preservation passed", flush=True)
+
+    def check_deferred_startup(self, compose, directory, state, password):
+        """A usable Docker API with an unsupported hostname must still allow first setup."""
+        print('Checking startup before migrations and deferred registration', flush=True)
+        # Keep the ordered file list identical on both services while
+        # changing only the Core hostname.
+        path = f"{directory}/docker-compose.yml"
+        original = self.read(path)
+        self.write(path, original.replace(b"  server:\n", b"  server:\n    hostname: custom-core\n", 1))
+        self.execute("mkdir", "-m", "755", state)
+        if self.rootless:
+            self.execute("chown", "1000:1000", state)
+        # A nonempty mount must block even an empty database. Only the fixture
+        # sentinel below is removed, with Core stopped.
+        sentinel = f"{state}/.fixture-evidence"
+        self.write(sentinel, "preserve")
+        self.docker(*compose, "up", "-d", "--pull", "never")
+        core = self.docker(*compose, "ps", "-q", "server").stdout.decode().strip()
+        deadline = time.monotonic() + 60
+        while True:
+            output = self.docker("logs", core)
+            logs = output.stdout + output.stderr
+            if b"Core is in update maintenance" in logs:
+                break
+            require(time.monotonic() < deadline, "Orphan evidence allowed fresh Core startup")
+            time.sleep(1)
+        require(password.encode() not in logs and b"hostname" in logs and b"Target startup" not in logs,
+                "Failed discovery must report a safe, specific diagnostic")
+        self.docker(*compose, "stop", "server")
+        db = self.docker(*compose, "ps", "-q", "pg_db").stdout.decode().strip()
+        output = self.docker("logs", db)
+        require(b'relation "instanceupdates" does not exist' not in output.stdout + output.stderr,
+                "Pre-migration recovery queried a missing table")
+
+        def query(sql):
+            return self.docker("exec", db, "psql", "-U", "citadel", "-d", "citadel", "-Atc", sql).stdout.strip()
+
+        require(query("SELECT to_regclass('public.instanceupdates') IS NULL") == b"t",
+                "Orphan evidence allowed migration")
+        require(self.read(sentinel) == b"preserve", "Startup modified existing evidence")
+        self.execute("rm", sentinel)
+        self.docker(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=150)
+        url = "http://127.0.0.1:18000/api/v1"
+        response = self.execute("wget", "-qO-", "--header=Content-Type: application/json",
+                                "--post-data=" + json.dumps({"name": "acceptance", "email": "acceptance@example.test",
+                                                            "password": secrets.token_hex(24)}),
+                                f"{url}/setup/initialize")
+        token = json.loads(response.stdout)["accessToken"]
+        self.docker(*compose, "restart", "server")
+        self.docker(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=150)
+        status = json.loads(self.execute("wget", "-qO-", "--header=Authorization: Bearer " + token,
+                                         f"{url}/updates").stdout)
+        require(not status["databaseManaged"] and status["installationUnavailableReason"],
+                "Unregistered installation offered in-app updates")
+        flag = "SELECT updateregistrationdeferred FROM instancesetupstates WHERE id=1"
+        require(query(flag) == b"t", "Deferred setup was lost on restart")
+        self.write(path, original)
+        self.docker(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=150)
+        require(query(flag) == b"f", "Registration retry did not restore normal startup checks")
+        return token
 
     def check_automatic(self, directory, state, compose, core, database, before, check, port, token):
         print('Verifying automatic Compose registration without a host installer', flush=True)
@@ -548,6 +616,8 @@ def main():
         fixture = Fixture(args.core_image, Path(temporary), rootless=args.rootless)
         try:
             fixture.start(activation=args.enable_updates, automatic=args.automatic)
+            if args.automatic:
+                fixture.profile(edge=False, automatic=True, deferred=True)
             fixture.profile(edge=False, activation=args.enable_updates, automatic=args.automatic)
             fixture.profile(edge=True, activation=args.enable_updates, automatic=args.automatic)
         finally:

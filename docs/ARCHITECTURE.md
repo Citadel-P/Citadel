@@ -259,7 +259,12 @@ qualify a production release transition.
 Supported Linux Compose installations bind the original ordered inputs, private
 state, daemon, configuration, storage and key identities. Packaged installations
 can register automatically after setup; CI-managed deployments retain their
-explicit registration/refresh workflow. Registration does not recreate volumes or
+explicit registration/refresh workflow. If discovery fails on a new database with
+a verified empty read-only update mount, Core can defer automatic registration.
+It records that decision before administrator setup and retries at startup.
+Pending or completed registration clears the flag before workers start. Retained
+claims, unreadable state or evidence cannot use this fallback.
+Registration does not recreate volumes or
 silently accept drift. See the [operator guide](content/docs/operations/upgrade-and-rollback.mdx)
 for supported profiles and setup, and [release publication](release-publication.md)
 for deployment checks.

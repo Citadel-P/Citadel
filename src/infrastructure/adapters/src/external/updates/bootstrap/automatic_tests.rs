@@ -149,10 +149,14 @@ fn discovery_uses_host_metadata_and_rejects_wrong_mounts_and_identity() {
         } else {
             json!("other")
         };
-        assert!(discover(&changed, hostname).is_err());
+        let error = discover(&changed, hostname).unwrap_err().to_string();
+        assert!(error.contains("mounted read-only"));
+        assert!(!error.contains("other"));
     }
-    core["Config"]["Hostname"] = json!("other");
-    assert!(discover(&core, hostname).is_err());
+    core["Config"]["Hostname"] = json!("private-hostname");
+    let error = discover(&core, hostname).unwrap_err().to_string();
+    assert!(error.contains("default container hostname"));
+    assert!(!error.contains("private-hostname"));
 }
 
 #[tokio::test]
@@ -170,4 +174,17 @@ async fn automatic_startup_never_repairs_a_missing_lock_for_existing_evidence() 
             .is_err()
     );
     assert!(!f.state.join("installation.lock").exists());
+}
+
+#[test]
+fn fallback_requires_one_exact_read_only_mount() {
+    let line =
+        format!("42 30 0:14 /host/path {AUTOMATIC_STATE_MOUNT} ro,relatime - ext4 /dev/test rw");
+    assert!(read_only_state_mount(&line));
+    assert!(!read_only_state_mount(""));
+    assert!(!read_only_state_mount(&line.replace("ro,", "rw,")));
+    assert!(!read_only_state_mount(
+        &line.replace("updates ", "updates-other ")
+    ));
+    assert!(!read_only_state_mount(&format!("{line}\n{line}")));
 }

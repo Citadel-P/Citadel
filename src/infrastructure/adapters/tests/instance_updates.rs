@@ -2,7 +2,10 @@ use chrono::{Duration, Utc};
 use citadel_activities::{
     ActivityAccess, ActivityFilter, ActivityQueryStore, ActivityResourceType,
 };
-use citadel_adapters::persistence::postgres::updates::check_startup_updates;
+use citadel_adapters::persistence::postgres::updates::{
+    can_initialize_registration, check_startup_updates, set_registration_deferred,
+    startup_update_owned,
+};
 use citadel_adapters::persistence::postgres::{
     activities::store::PostgresActivityStore, updates::PostgresUpdateRepository,
 };
@@ -69,6 +72,8 @@ async fn update_state_activities_and_receipts_commit_atomically() {
         "fixture requires a fresh database"
     );
     check_startup_updates(&pool, None).await.unwrap();
+    assert!(!startup_update_owned(&pool).await.unwrap());
+    assert!(can_initialize_registration(&pool, true).await.unwrap());
     assert!(
         check_startup_updates(&pool, Some(Uuid::now_v7()))
             .await
@@ -76,6 +81,8 @@ async fn update_state_activities_and_receipts_commit_atomically() {
     );
     MigrationRunner::migrate(&url).await.unwrap();
     check_startup_updates(&pool, None).await.unwrap();
+    assert!(!startup_update_owned(&pool).await.unwrap());
+    assert!(can_initialize_registration(&pool, true).await.unwrap());
     use citadel_adapters::persistence::postgres::updates::read_instance_identity;
     assert!(read_instance_identity(&pool).await.is_err());
     assert_eq!(
@@ -85,6 +92,7 @@ async fn update_state_activities_and_receipts_commit_atomically() {
             .unwrap(),
         0
     );
+    set_registration_deferred(&pool, true).await.unwrap();
     let actor = UpdateActor {
         subject_id: Uuid::now_v7(),
         actor_id: ActorId::new(Uuid::now_v7()),
@@ -106,6 +114,11 @@ async fn update_state_activities_and_receipts_commit_atomically() {
     assert!(read_instance_identity(&pool).await.is_err());
     sqlx::query("UPDATE instancesetupstates SET initializedat=CURRENT_TIMESTAMP,initialadministratoractorid=$1 WHERE id=1").bind(actor.actor_id.value()).execute(&pool).await.unwrap();
     assert_eq!(read_instance_identity(&pool).await.unwrap(), instance);
+    assert!(can_initialize_registration(&pool, true).await.unwrap());
+    assert!(!can_initialize_registration(&pool, false).await.unwrap());
+    set_registration_deferred(&pool, false).await.unwrap();
+    assert!(!can_initialize_registration(&pool, true).await.unwrap());
+    assert!(set_registration_deferred(&pool, true).await.is_err());
     check_startup_updates(&pool, Some(instance)).await.unwrap();
     assert!(
         check_startup_updates(&pool, Some(Uuid::now_v7()))
@@ -692,12 +705,16 @@ async fn update_state_activities_and_receipts_commit_atomically() {
         .await
         .unwrap();
     assert!(check_startup_updates(&pool, None).await.is_err());
+    assert!(startup_update_owned(&pool).await.unwrap());
+    assert!(!can_initialize_registration(&pool, true).await.unwrap());
     // A missing table after a completed migration is corruption, not a new install.
     sqlx::query("ALTER TABLE instanceupdates RENAME TO instanceupdates_fixture_missing")
         .execute(&pool)
         .await
         .unwrap();
     assert!(check_startup_updates(&pool, None).await.is_err());
+    assert!(startup_update_owned(&pool).await.is_err());
+    assert!(!can_initialize_registration(&pool, true).await.unwrap());
     pool.close().await;
 }
 
