@@ -25,17 +25,14 @@ browser when you return to the page; selected rules are not.
 
 ## Receive your first notification
 
-1. Open **Configuration → Alert Rules**.
-2. Add a **Notification Channel** for your preferred destination.
-3. Use **Send Test Notification**, confirm it arrives, then **Save** the channel.
-4. Assign the channel to a suitable built-in rule, such as **Platform Unreachable**,
-   enable the rule, and save it.
-5. When a matching condition occurs, find its event in **Alerts** and confirm
-   the message arrives at the destination.
+1. [Set up and test a channel](#notification-channels) for your destination.
+2. Assign it to an enabled built-in rule, such as **Platform Unreachable**.
+3. When a matching condition occurs, find the event in **Alerts** and confirm
+   the message arrives.
 
-A channel test checks delivery using the dialog's values. It does not exercise
-the rule's scope, thresholds, or cooldown. Verify those separately; there is no
-need to interrupt a production Platform to test a channel.
+The channel test checks delivery using the dialog's values. It does not test
+the rule's scope, thresholds, or cooldown. You can test delivery without
+interrupting a production Platform.
 
 Community includes the built-in system rules and notification channels. Creating
 custom rules and changing advanced rule behavior require Advanced Alerting.

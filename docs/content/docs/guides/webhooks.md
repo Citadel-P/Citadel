@@ -17,28 +17,19 @@ reach your Citadel API address, not this documentation website.
 3. Add those settings to the sending service and select only the events you need.
 4. Send a test event and check Citadel's Activities or run history.
 
-Receiving an event and executing an automatic operation are separate results.
-Execution can require Automated Operations or Operational Guardrails; check the
-requirements below. Keep webhook secrets private.
+Confirm the operation's result in Citadel even if the sender reports a successful
+delivery. Keep webhook secrets private.
 
 ## License Availability
 
-Community can receive and authenticate repository webhooks, synchronize source,
-detect changes, and show pending updates.
+Community supports webhook reception and authentication, Git repository sync,
+and detection of pending Git updates.
 
-Team's `Automated Operations` capability is required when a webhook starts a
-mutating operation:
-
-- deploy a Git stack
-- queue a build
-- run a script
-- queue a backup policy
-- check or automatically apply a managed Swarm Service image update
-- start a deployment or stack apply
-
-Webhook reception and authentication are not themselves paid. Without
-`Automated Operations`, Citadel may accept the request and record or synchronize
-the change, but it must not start the mutating operation.
+Team's `Automated Operations` capability is required for a webhook to deploy a
+Git Stack, queue a build, run a script, or start a backup. A managed Swarm
+Service webhook also requires this capability to check the registry, even for
+**Notify only**. To apply a Service update automatically, Citadel also requires
+`Operational Guardrails`.
 
 A webhook-triggered build that uses an external Build Pool also requires
 `Elastic Build Execution`.
@@ -56,11 +47,11 @@ Supported URL segments:
 | Resource | URL resource type | Execution | Result |
 | --- | --- | --- | --- |
 | Git repository | `repo` | `pull` | Queue repository sync |
-| Git stack | `stack` | `deploy` | Queue or run Git stack update/deploy behavior; execution requires Automated Operations |
+| Git Stack | `stack` | `deploy` | Follow the [Stack update behavior](#git-stack-webhooks). Deployment requires Automated Operations. |
 | Build project | `build` | `run` | Queue a build run; execution requires Automated Operations |
 | Scripts | `script` | `run` | Queue a script run; execution requires Automated Operations |
 | Backup policy | `backup-policy` | `run` | Queue a backup run; execution requires Automated Operations |
-| Managed Swarm Service | `swarm-service` | `update` | Check the configured external image tag and follow the Service update behavior |
+| Managed Swarm Service | `swarm-service` | `update` | Check the external image tag with Automated Operations. Automatic Apply also requires Operational Guardrails. |
 
 Supported auth types:
 
@@ -115,15 +106,16 @@ curl -X POST \
   -H "Authorization: Bearer <shared-secret>" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: release-123" \
-  -d '{"branch":"main","commitSha":"abc123","changedPaths":["src/app.cs"]}' \
-  https://citadel.example.com/listener/generic/repo/<resource-id>/pull
+  -d '{"branch":"main","changedPaths":["src/app.cs"]}' \
+  "https://citadel.example.com/listener/generic/repo/<resource-id>/pull"
 ```
 
 The JSON body is optional. Citadel recognizes `branch`, `commitSha` (or `commit`), `repository`, and `changedPaths` when the target action uses Git metadata. When metadata is omitted, Citadel uses the saved resource identity and configured branch. `Idempotency-Key` is recorded for diagnostics; resource processing locks remain the retry-safety boundary.
 
-The listener queues Stack deliveries that omit a commit SHA. When a delivery omits changed paths, the worker compares the installed revision with the configured branch head, even if the delivery includes a SHA. The check runs once the Platform is online and an Apply slot is free. Force deploy skips the path comparison. New deliveries coalesce into one follow-up during a branch check. If a manual Apply finishes during that check, Citadel rechecks the branch before deploying. An unchanged branch leaves a manually stopped Stack stopped.
-
-After a failed Apply, another delivery without a SHA keeps the scheduled retry time and attempt count. At retry, Citadel checks the branch again. A new revision gets its own retry budget. If an Apply partially changed the running Stack, a push back to the last successful commit can deploy it again.
+For Git Stack deployments, supply a full 40- or 64-character hexadecimal commit
+ID or omit it to check the branch head. See [Git Stack webhooks](#git-stack-webhooks)
+for path filtering and [branch checks and retries](/resources/stacks/git#branch-checks-and-retries)
+for delayed deliveries.
 
 ### GitHub, Forgejo, And Gitea
 
@@ -206,34 +198,35 @@ instance. The loopback address in the example only works on the same host.
 ![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](../../../public/screenshots/stack-webhook.png)
 ![Enabled Git Stack webhook using GitHub HMAC SHA-256, branch main and a saved secret](../../../public/screenshots/stack-webhook-dark.png)
 
-Deploying from a Git stack webhook requires `Automated Operations`. Community
-can still receive the webhook, synchronize the repository, and report a pending
-update.
+Citadel checks the provider, secret, branch and available repository identity.
+A Stack pinned to a commit ignores the push. Web Editor Stacks can use a
+script webhook for a custom trigger. **Auto Deploy Services** is unavailable
+for Git Stacks.
 
-Web editor stacks do not support stack deploy webhooks. Use a script webhook if you need a custom trigger for a web editor stack.
+For an unpinned Git Stack, the **Update Behavior** setting controls what
+happens next. A matching source means the saved release points to the
+configured repository and branch. The first four rows assume the Stack
+webhook's API setting `forceDeploy` is off. For path selection, see
+[Monorepo](/resources/stacks/git#monorepo).
 
-Behavior:
+| Push and source | Disabled | Notify Only | Auto Deploy Stack |
+| --- | --- | --- | --- |
+| Matching source, at least one watched path changed | Ignore | Queue repository sync | Queue an Apply check |
+| Matching source, only unrelated paths | Ignore | Ignore | Ignore |
+| Matching source, no paths provided | Ignore | Queue repository sync | Queue a branch check and compare paths when possible |
+| Saved source missing or mismatched | Ignore | Queue repository sync | Queue an Apply check without filtering the supplied paths |
+| `forceDeploy` enabled, regardless of paths | Ignore | Queue repository sync | Skip path filtering and queue an Apply check |
 
-1. Citadel validates the provider, secret, branch, and repository identity.
-2. Citadel rejects pinned Git stacks because the configured commit is intentionally immutable.
-3. Citadel checks whether the push affects the stack.
-4. Citadel applies the stack update behavior:
-   - `Disabled`: no deployment.
-   - `Notify`: queue repository sync and mark/update Git source state.
-   - `StackAutoDeploy`: deploy the stack when relevant paths changed.
-   - `ServiceAutoDeploy`: treated as stack-level Git source deployment.
+`forceDeploy` bypasses path filtering only. Citadel still checks the commit
+and configuration. **Notify Only** works in Community.
+**Auto Deploy Stack** requires `Automated Operations` for webhook deployments.
 
-For monorepos, Citadel uses changed paths from the provider payload when available. If the provider payload does not include changed paths, Citadel syncs the repository and compares the previous deployed commit with the new branch head.
-
-Git stack webhook deploy still validates:
-
-- stack is Git-backed
-- stack is not pinned
-- branch matches
-- repository identity matches, when provider metadata is present
-- changed paths are relevant, unless force deploy is enabled
-
-For Git stack setup, see [Git Stacks](/resources/stacks/git).
+When paths are missing and `forceDeploy` is off, the worker can skip Apply
+if the saved source matches the last successful full Apply and the branch
+comparison shows no relevant changes. A queued delivery can also close without
+deploying if the same commit and configuration are already applied.
+Check **Stack Applied** in Activities to confirm deployment. See
+[Git Stack webhook checks and retries](/resources/stacks/git#webhooks).
 
 For Git repository and account setup, see [Git repositories and accounts](/resources/git-repositories).
 
@@ -310,8 +303,8 @@ Managed Service webhooks trigger the same bounded Registry digest check used by 
 
 - The Service must use an external tagged image and have been deployed once so an applied digest exists.
 - `Disabled` update behavior makes the delivery a no-op.
-- `Notify only` records and streams whether a newer digest is available.
-- `Auto deploy` starts the normal durable Service Apply path only when the digest changed and the required license capabilities are available.
+- **Notify only** requires `Automated Operations` for a webhook check. It records and streams whether an update is available. Scheduled **Notify only** checks remain available in Community.
+- **Auto deploy** requires both `Automated Operations` and `Operational Guardrails` to apply a changed digest.
 - Build-backed Services use the Build Project webhook instead; digest-pinned images cannot be checked for a newer tag.
 
 Service webhook deliveries that queue work or need attention create `SwarmServiceWebhookReceived` activities. An up-to-date image does not create an activity. Applying an available image continues through the normal Service operation and reconciliation activities.
@@ -329,8 +322,8 @@ the push. Look for a separate **Stack Applied** event to verify deployment.
 ![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](../../../public/screenshots/webhook-activity.png)
 ![Stack Webhook Received activity with the GitHub delivery ID, repository, branch and commit for a queued push](../../../public/screenshots/webhook-activity-dark.png)
 
-Routine no-ops do not create activities: unchanged commits or images, unrelated
-paths, filtered branches, and unsupported provider events. Their HTTP response
+Routine no-ops do not create activities: unchanged commits or images, pushes
+skipped by path filters, filtered branches, and unsupported provider events. Their HTTP response
 still includes `status: "noop"`, a request id, and the reason, which can be checked
 in the provider's delivery history. Resource check status still updates where
 applicable.
@@ -400,7 +393,7 @@ Webhook accepted but no work happened:
 - The event was not a push event.
 - The branch did not match the branch filter.
 - A Git stack is pinned to a commit.
-- A Git stack push did not change any watched paths.
+- The [Git Stack path filter](#git-stack-webhooks) skipped a push with no watched changes.
 - The repository payload does not match the linked repository.
 - The backup policy is disabled or already has an active run.
 - A managed Service has update checks disabled, has not been deployed once, or does not use an external tagged image.

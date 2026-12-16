@@ -20,10 +20,10 @@ before starting Citadel.
 Citadel signs you in with the built-in Admin role. Setup closes after the
 first administrator is created. You can now [connect a Docker host](/getting-started/first-platform).
 
-On native Linux, the supplied Compose installation registers in-app updates after
-setup. Check **Administration → Updates** for the registration status. If it
-fails, see [update setup](/operations/upgrade-and-rollback#enable-in-app-updates).
-With Docker Desktop, use [manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
+For a [supported installation](/getting-started/install#automatic-update-setup),
+check **Administration → Updates** after setup. If automatic registration
+fails, see [setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
+Docker Desktop and unsupported layouts require [manual updates](/operations/upgrade-and-rollback#manual-updates).
 
 [Release checks](/getting-started/configuration#allow-update-checks) are enabled
 by default and never install an update.
@@ -76,10 +76,35 @@ CITADEL_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
 CITADEL_BOOTSTRAP_ADMIN_PASSWORD_FILE=/run/secrets/citadel-admin-password
 ```
 
-In the installation directory, create `secrets/citadel-admin-password` as a
-regular UTF-8 file. Restrict access to the account running Citadel. Use one
-password that meets the configured length requirement. The file may end with
-a single newline and must be at most 1 KiB. Symlinks are rejected.
+The standard Core image reads the file as container UID `65532`, GID `0`.
+A root-owned file with mode `0600` is unreadable to that user. The example
+below uses a private host directory and gives the container group read
+access to the single mounted file.
+
+Run this in **Bash** from the installation directory. For standard rootful
+Docker, use the root shell from [Linux (Manual)](/getting-started/quick-start#manual).
+For [rootless Docker](/getting-started/install#rootless-docker), use the daemon
+owner without `sudo`. Container GID `0` maps to the owner’s primary host group
+in the standard rootless setup. Container UID `65532` maps to a subordinate
+host UID, so avoid assigning host UID `65532` to the password file.
+
+Enter one UTF-8 password that meets the configured length requirement. The
+regular file must be at most 1 KiB including the optional final newline.
+Symlinks are rejected. This example requires a new `secrets` directory and
+reads the password without echoing it or putting it in the command history.
+
+```bash
+(
+  set -e
+  umask 077
+  mkdir -m 700 secrets
+  IFS= read -r -s -p 'Initial administrator password: ' password
+  printf '\n'
+  printf '%s\n' "$password" > secrets/citadel-admin-password
+  chgrp "$(id -g)" secrets/citadel-admin-password
+  chmod 0440 secrets/citadel-admin-password
+)
+```
 
 In `docker-compose.yml`, append the last line below to the existing
 `services.server.volumes` list. Keep the existing mounts.
@@ -92,20 +117,37 @@ services:
 ```
 
 The absolute path in `CITADEL_BOOTSTRAP_ADMIN_PASSWORD_FILE` must match the
-mount inside the container. Start Citadel with the
-[local Compose command](/getting-started/quick-start#manual) or the
+mount inside the container. Verify that Core's user can open it without
+printing the password. Include the same ordered `-f` arguments before
+`run` and in all later Compose commands if you use overlays.
+
+```bash
+docker compose run --rm --no-deps --user 65532:0 --entrypoint /bin/sh server -ec '
+  file=/run/secrets/citadel-admin-password
+  test -f "$file" && test -s "$file" && test ! -L "$file" && : < "$file"
+' && echo 'Password file readable'
+```
+
+If the check fails, stop and verify the mount and mapped group permissions
+before starting. Keep the file private. Once the check succeeds, start
+Citadel with the [rootful](/getting-started/quick-start#manual),
+[rootless](/getting-started/install#rootless-docker) or
 [HTTPS instructions](/getting-started/install#start-with-https).
 
 If only some bootstrap options are configured, Citadel refuses to start. If
 setup is already complete, Citadel ignores the bootstrap options and does not
 read the file.
 
-After the first successful start:
+### Remove the bootstrap file
 
-1. Confirm that the administrator can sign in.
-2. Remove the three bootstrap settings from `.env` and the password-file mount from `docker-compose.yml`.
-3. [Apply the changes](/getting-started/configuration#apply-a-setting-change) and check that the server is healthy.
-4. Remove the local password file.
+The temporary password mount blocks automatic update registration. On a
+supported fresh install, registration stays pending until you remove it.
+
+1. Confirm the administrator can sign in.
+2. Remove all three bootstrap settings from `.env` and only the password-file mount from `docker-compose.yml`. Keep the original Compose file list, project and update state.
+3. Recreate Core from the installation directory with `docker compose up -d --no-deps --pull never --wait server`, adding any original `-f` arguments before `up`. Check Core health and sign-in again.
+4. Remove the local password file from `secrets`.
+5. On eligible installations, [verify automatic registration](/getting-started/install#automatic-update-setup). Recreating Core retries pending setup. If it stays pending, follow [setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup). A registration refresh requires an existing completed registration.
 
 ## Recovery
 

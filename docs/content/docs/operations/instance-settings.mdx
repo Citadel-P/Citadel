@@ -54,7 +54,12 @@ To let the UI manage a setting, remove its assignment from the deployment's
 environment, including Compose `environment`, `env_file` and hosting environment
 settings. For Compose installations, recreate the Core container; a restart alone
 keeps its existing environment. For a non-container installation, restart Core
-with the override removed. Do not merely edit `.env` if Compose still injects the value. `RUST_LOG` module filters are
+with the override removed. If Compose still injects the value, remove it there too.
+For planned Core-only changes on registered installations,
+[refresh update registration](/operations/upgrade-and-rollback#refresh-an-existing-registration)
+after recreating Core.
+
+`RUST_LOG` module filters are
 preserved as deployment-managed values. Release deployment may deliberately pin
 `CITADEL_EDGE_AGENT_IMAGE` to a verified digest.
 

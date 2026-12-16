@@ -20,14 +20,17 @@ does not create a Swarm cluster.
 
 ## Connect local Docker
 
-If the [Quick start](/getting-started/quick-start) already connected this
-engine, open the existing Platform and go straight to step 5.
+Sign in as an administrator. If the [Quick start](/getting-started/quick-start)
+already connected this engine, open the existing Platform and go to step 4.
 
-1. Sign in as an administrator.
-2. Open **Platforms** and select **Add Platform**.
-3. Select **Docker Standalone** and **Local**.
-4. Enter a name such as `local-docker` and select **Save**. Use 3 to 64 letters, numbers, hyphens, or underscores.
-5. Once the Platform is **Online**, open it and select **Docker Resources**. Choose **Containers** in the dropdown. On the installation host, look for the Citadel and PostgreSQL containers.
+<section id="local-docker-steps">
+
+1. Open **Platforms** and select **Add Platform**.
+2. Select **Docker Standalone** as the platform type and **Local** as the connector.
+3. Name it `local-docker` and select **Save**. Names use 3 to 64 letters, numbers, hyphens, or underscores.
+4. Wait for **Online**, open the Platform, then choose **Docker Resources → Containers**. Look for Citadel and PostgreSQL.
+
+</section>
 
 For a remote machine, follow [Agent setup](/operations/agent) or
 [Edge Agent setup](/operations/edge-agent). For a Swarm cluster, use the

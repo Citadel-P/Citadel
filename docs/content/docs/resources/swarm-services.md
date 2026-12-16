@@ -169,6 +169,8 @@ replica count is greater than zero. The latter still asks Swarm to run Tasks and
 is reported as progressing, degraded, or failed according to its current Task
 and rollout state.
 
+## Inspect a running Service
+
 **Config** stores desired state. **Runtime** shows the current Service summary
 and Tasks. Use the view dropdown to switch between **Logs**, **Inspect**,
 **Terminal**, and **Stats**. Stats shows memory, CPU, network, and disk I/O across
@@ -181,11 +183,18 @@ container's processes on the owning Node. The same section is available in an
 individual Task's Inspect tab. Process reads require Platform Read and Inspect
 permission; the list updates live only while expanded.
 
+## Check for image updates
+
 External tagged images support **Disabled**, **Notify only**, and **Auto
 deploy** update behavior. Disabled Services are not scanned in the background,
 but an authorized manual check remains available after the first Apply.
 Digest-pinned and build-produced images do not support Registry update checks.
-Auto deploy requires the Operational Guardrails license capability.
+
+| Update action | Required capability |
+| --- | --- |
+| Scheduled **Notify only** check | Included in Community |
+| [Webhook check](/guides/webhooks#managed-swarm-service-webhooks), even for **Notify only** | `Automated Operations` |
+| **Auto deploy** after a scheduled or webhook check | Both `Automated Operations` and `Operational Guardrails` |
 
 An external tagged Service can also expose a resource-owned webhook. GitHub,
 GitLab, and Generic / CI callers use the same listener infrastructure as other

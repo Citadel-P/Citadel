@@ -7,6 +7,8 @@ Use this guide when **Platform → Security → Host & daemon → Rootless daemo
 
 Citadel reports available OS updates. You install them with the host's package manager. These steps assume Ubuntu 24.04 or Debian 12 with systemd, filesystem ACLs and the standard Citadel containers. Run Docker commands on the host as the rootless daemon owner, using the original Docker context, Compose project and ordered files. Use `sudo` for host administration only.
 
+If you are installing Core for the first time, complete the [rootless Docker installation](/getting-started/install#rootless-docker) first.
+
 ## 1. Check PackageKit and select the collector
 
 ```bash

@@ -84,28 +84,20 @@ capacity without `Elastic Build Execution`.
 
 ## Current Runner Support
 
-Builds can run on Docker platforms connected through:
+Choose a Docker Platform or a [Build Pool](/resources/build-pools) as the runner
+for your Build Project.
 
-- `Local`
-- `Agent`
-- `EdgeAgent`
-- `Build Pool`
+| Runner | How the build runs |
+| --- | --- |
+| Docker Platform with a Local connector | Core streams the build context to the local Docker daemon. |
+| Docker Platform with a Direct Agent or Edge Agent | Core sends the committed context to the Agent on the Platform. |
+| Build Pool | Core sends the committed context to a dedicated inbound Agent or a pool-scoped Edge Agent. The builder host's Docker daemon builds and pushes the image. |
 
-Local builds stream the build context from Citadel Core to the local Docker daemon.
+Remote builds have a **12 MiB** archive limit before the **16 MiB** transport
+limit. See [Build Context Size](#build-context-size).
 
-Agent and Edge Agent builds package the committed context on Core and transfer
-it to the builder. The current archive step is limited to **12 MiB**, before
-the **16 MiB** transport envelope; see [Build Context Size](#build-context-size).
-
-Build Pool builds run on a reusable build pool instead of a Docker platform. For a self-managed VM pool, Citadel either connects to a dedicated inbound Agent endpoint or uses a pool-scoped Edge Agent connection. In both modes, the builder host's Docker daemon performs the build and push.
-
-Build Pool execution currently supports only self-managed VM pools using inbound
-or Edge Agents. AWS EC2 provisioning is not implemented; manually provisioned
-AWS VMs can use the self-managed provider. See [Build Pools](/resources/build-pools).
-
-Executing a build through a Build Pool requires `Elastic Build Execution`.
-Creating, testing, updating, disabling, or deleting the pool definition does
-not.
+Build Pools support self-managed VMs, including manually provisioned AWS VMs.
+Citadel cannot provision EC2 instances automatically.
 
 ## Prerequisites
 

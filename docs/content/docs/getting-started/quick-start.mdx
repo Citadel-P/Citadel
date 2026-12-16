@@ -5,11 +5,13 @@ description: "Install Citadel automatically or with Docker Compose, connect Dock
 
 ## 1. Start Citadel
 
-On Linux, use the automatic installer for a local setup or configure Docker
+For **[rootless Docker](/getting-started/install#rootless-docker)**, use the
+manual rootless instructions instead of the tabs below. The Linux tabs assume
+rootful Docker. Choose the automatic installer for a local setup or configure
 Compose manually for HTTPS or custom settings. On Windows, use WSL 2 for
 a local trial. We recommend native Linux for production.
 
-All three options include PostgreSQL and give Citadel administrative access
+These installations include PostgreSQL and give Citadel administrative access
 to the local Docker engine. [Check the requirements](/getting-started/requirements).
 
 <Tabs items={['Linux (Automatic)', 'Linux (Manual)', 'Windows (WSL 2)']} updateAnchor
@@ -18,8 +20,6 @@ to the local Docker engine. [Check the requirements](/getting-started/requiremen
 
 Use a Linux host with Docker Standalone, Docker Compose 2.30 or newer,
 curl, and access to `sudo`.
-
-<section id="installer-steps">
 
 **Download the installer.** Run this command in an empty folder. The installer uses OpenSSL and `sha256sum`.
 
@@ -48,10 +48,10 @@ The installer verifies the Compose file, generates a database password in
 `/opt/citadel/.env`, and starts both services. It stops if it finds an existing
 installation.
 
-</section>
-
 </Tab>
 <Tab id="manual" keepMounted>
+
+<section id="manual-files">
 
 **Download the files.** Run `sudo -i` to open a root shell. Enter your Linux
 password if prompted. Copy this block into the same terminal. If
@@ -74,8 +74,12 @@ Set `PG_PASSWORD` to a long, unique password using letters and numbers
 without quotes. Save the file and keep it private. You’ll choose a separate
 sign-in password in the browser.
 
+</section>
+
 For HTTPS, a different port, or a specific image version, follow
 [Advanced installation](/getting-started/install) before starting Citadel.
+
+<section id="manual-start">
 
 **Start locally.** For the default setup, run this command from
 `/opt/citadel` in the same terminal.
@@ -90,6 +94,8 @@ docker compose up -d --wait
 
 When startup finishes, type `exit` to leave the root shell.
 
+</section>
+
 </Tab>
 <Tab id="windows" keepMounted>
 
@@ -100,15 +106,22 @@ When startup finishes, type `exit` to leave the root shell.
 3. Install and start [Docker Desktop for Windows](https://docs.docker.com/desktop/features/wsl/) with the WSL 2 engine and Linux containers.
 4. In Docker Desktop, open **Settings → Resources → WSL Integration**, enable **Ubuntu**, and select **Apply**.
 
-Keep Docker Desktop running. Return to **Ubuntu** for both commands below.
+Keep Docker Desktop running. Return to **Ubuntu** and prepare a manual
+installation so that you can disable automatic update setup before first start.
 
-<include>./quick-start.mdx#installer-steps</include>
+<include>./quick-start.mdx#manual-files</include>
+
+**Configure manual updates.** Before first startup, remove the
+`CITADEL_UPDATE_STATE_DIRECTORY` setting and the `.citadel-updates` mount
+from the new Compose file as shown in [Manual updates](/operations/upgrade-and-rollback#manual-updates).
+Keep the data volumes and other mounts.
+
+<include>./quick-start.mdx#manual-start</include>
 
 Once Citadel starts, open [http://localhost:18000](http://localhost:18000)
 in your Windows browser and continue with **Create your account** below.
 
-Docker Desktop requires [manual updates](/operations/upgrade-and-rollback#before-an-upgrade)
-for Citadel and PostgreSQL. [Host package monitoring](/operations/host-package-updates)
+[Host package monitoring](/operations/host-package-updates)
 in Ubuntu only checks packages installed in that distribution.
 
 </Tab>
@@ -135,27 +148,13 @@ A Platform is a Docker host or Swarm cluster that Citadel manages. For this
 example, use the Docker engine that runs Citadel. If it already has a
 **Local** Platform, skip ahead to [Run an application](#4-run-an-application).
 
-1. Open **Platforms** and select **Add Platform**.
-2. Select **Docker Standalone** as the platform type and **Local** as the connector.
-3. Name it `local-docker` and select **Save**. Names use 3 to 64 letters, numbers, hyphens, or underscores.
-4. Wait for **Online**, open the Platform, then choose **Docker Resources → Containers**. Look for Citadel and PostgreSQL.
+<include>./first-platform.mdx#local-docker-steps</include>
 
 If the Platform stays offline, [check the Docker connection](/getting-started/first-platform#if-it-stays-offline).
 
 ## 4. Run an application
 
-**Check network access first.** Docker normally publishes this example on
-[all host addresses](https://docs.docker.com/engine/network/port-publishing/).
-For an example bound to the local machine, use the
-[Compose Stack walkthrough](/getting-started/first-stack) instead.
-
-1. Open **Deployments** and select **Add Deployment**.
-2. Name it `hello-web` and select your local Platform (`local-docker` if you just created it).
-3. Set **Image Source** to **External**, choose **Docker Hub**, and enter `nginx:alpine` in **Image**.
-4. Under **Networks**, select `bridge`.
-5. In the **Ports** editor, enter `8080:80/tcp`. This publishes host port `8080` to container port `80`. Choose another host port if `8080` is in use.
-6. Select **Save**, then **Deploy**. Enter `hello-web` in the confirmation dialog, select **Deploy**, and wait for the operation to finish.
-7. Open [http://localhost:8080](http://localhost:8080) on the Docker host. If you changed the host port, use that port in the URL. You should see the Nginx welcome page.
+<include>./first-deployment.mdx#deploy-nginx-steps</include>
 
 Open **hello-web → Container → Logs** and refresh the website to see a request.
 Select **Stop** on the Deployment when you finish. Citadel stays running.

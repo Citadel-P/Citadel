@@ -12,7 +12,9 @@ such as Platforms and Deployments, are managed in the browser.
 The [automatic installer](/getting-started/quick-start#automatic) generates a random
 database password in `/opt/citadel/.env`. With [Linux (Manual)](/getting-started/quick-start#manual),
 you set `PG_PASSWORD` in that file before starting Citadel.
-To change optional settings, run `sudoedit /opt/citadel/.env` on the Docker host.
+To change optional settings, run `sudoedit /opt/citadel/.env` on a rootful host.
+On [rootless Docker](/getting-started/install#rootless-docker), edit
+`$HOME/citadel/.env` as the daemon owner, without `sudo`.
 Add one `NAME=value` per line without surrounding quotes.
 
 Keep your existing `.env` when upgrading. Changing `PG_PASSWORD` in this file
@@ -35,7 +37,7 @@ Add these to `.env` only when needed.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
-| `CITADEL_IMAGE` | Unset → `ghcr.io/citadel-p/citadel:latest` | Optional: pin a specific version or use another registry |
+| `CITADEL_IMAGE` | Unset → `ghcr.io/citadel-p/citadel:latest` | Pin a specific version. Unofficial repositories require [manual updates](/operations/upgrade-and-rollback#manual-updates) |
 | `CITADEL_BIND_ADDRESS` | `127.0.0.1` | Change only after configuring secure network access |
 | `COMPOSE_PROJECT_NAME` | `citadel` | Choose a separate project for a separate installation; keep it unchanged for upgrades |
 | `CITADEL_EDGE_PORT` | `18001` | Host port used by the optional Edge overlay |
@@ -106,8 +108,9 @@ ports (`8000` and `8001`) differ from the default host ports (`18000` and `18001
 
 Leave `CITADEL_JWT_KEY` and `CITADEL_SECRETS_ENCRYPTION_KEY` unset to let Citadel generate
 and save them in `citadel_data`. `CITADEL_JWT_ISSUER` and `CITADEL_JWT_AUDIENCE` normally
-follow the public URL when not explicitly configured. Back up the data volume
-with PostgreSQL so these keys remain available during recovery.
+follow the public URL when not explicitly configured. For [control-plane
+recovery](/operations/control-plane-recovery), back up the generated keys with
+PostgreSQL and retain externally supplied keys separately.
 
 Manage database connections in **Administration → Instance → Config → Database
 connections**. Core defaults to five query connections; increasing the limit
@@ -116,15 +119,17 @@ Core after saving. `CITADEL_DATABASE_MAX_CONNECTIONS` overrides the saved value
 for that Core. See [Instance settings](/operations/instance-settings#database-connections)
 for connection counts and database buffer settings.
 
-The packaged Compose files start PostgreSQL with `shared_buffers=64MB`. This is
-the database page-buffer budget, not a total memory limit; query sessions and the
-operating system's filesystem cache consume additional memory. For a larger
-database workload, edit the `pg_db.command` value in your Compose file, for example
-to `["postgres", "-c", "shared_buffers=256MB"]`. In-app updates support this literal
-positive integer size in MB. Changing it requires recreating the PostgreSQL
-container with Compose and briefly interrupts database access; preserve its data
-volume. Updating only the Core image does not change an existing Compose file or
-the running PostgreSQL buffer setting.
+The packaged PostgreSQL service sets `shared_buffers=64MB`. This limits
+its page buffer budget. Query sessions and the operating system's filesystem
+cache consume additional memory. **Before first startup**, you can change
+`pg_db.command` in the Compose file to a literal positive integer size in MB,
+for example `["postgres", "-c", "shared_buffers=256MB"]`.
+
+On an existing installation, applying that change with Compose replaces the
+database container and interrupts access. The new container has a different
+ID even with the same data volume. A registration refresh cannot accept this
+change. Review [database replacement](/operations/upgrade-and-rollback#replace-the-database-container)
+before editing the service. Updating Core alone leaves the buffer setting intact.
 
 For additional options, use the [environment variable reference](/reference/environment-variables).
 Unattended administrator setup is explained in
@@ -158,13 +163,32 @@ and scheduling options.
 
 ## Apply a setting change
 
-Save `.env`. For the default local installation, run the following command.
+For a planned **Core-only change**, first check that the installation is
+healthy and no deployment, update or recovery is in progress. For a registered
+installation, review the [registration refresh steps](/operations/upgrade-and-rollback#refresh-an-existing-registration)
+before editing. Changes to `.env`, the Compose files or the Core container
+can invalidate registration. If the change also affects PostgreSQL, follow
+[database replacement guidance](/operations/upgrade-and-rollback#replace-the-database-container)
+instead.
+
+Save `.env` and recreate only Core. Use the original Docker daemon, project and
+Compose files in their original order. A restart alone does not reload `.env`.
+
+For the default **rootful** installation, run this from your normal shell.
 
 ```bash
-sudo docker compose --project-directory /opt/citadel up -d --wait
+sudo docker compose --project-directory /opt/citadel up -d --no-deps --pull never --wait server
 ```
 
-If you use proxy, TLS, or Edge overlays, repeat your original startup command
-with those overlays instead. The container needs to be recreated for new settings
-to take effect. `docker compose restart` alone does not load the new value. Keep `.env`, certificates, and bootstrap password files
-out of screenshots and shared support files.
+For **rootless Docker**, run this in the installation directory as the daemon
+owner. For either setup, include the original `-f` arguments before `up` if
+you used overlays.
+
+```bash
+docker compose up -d --no-deps --pull never --wait server
+```
+
+Confirm Core is healthy and the intended change took effect. If in-app updates
+were registered, [refresh and verify the registration](/operations/upgrade-and-rollback#refresh-an-existing-registration)
+after reviewing all changes. Stop if anything unexpected changed. Keep `.env`,
+certificates and bootstrap passwords out of screenshots and shared support files.

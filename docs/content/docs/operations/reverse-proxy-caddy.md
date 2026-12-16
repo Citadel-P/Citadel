@@ -10,7 +10,15 @@ certificates; Citadel's internal listeners remain on a private Docker network.
 The proxy reaches `server:8001` on the private Docker network; the optional
 Edge host-port overlay is not needed.
 
+Adding this proxy service and network to Citadel's Compose project requires
+[manual updates](/operations/upgrade-and-rollback#manual-updates) for Core and
+bundled PostgreSQL. Release checks still work. To keep a supported Compose
+layout for in-app updates, consider [Nginx on the host](/operations/reverse-proxy-nginx-host).
+
 ## Before you start
+
+[Plan the HTTPS change](/operations/tls-and-secure-agent-transport#plan-an-https-change)
+before editing the installation or exposing the proxy.
 
 - Prepare the installation's `docker-compose.yml` and `.env`, including its
   database password. Citadel generates and persists its secret keys automatically.
@@ -125,20 +133,22 @@ not enable `includeSubDomains` or `preload`.
 
 ## 3. Validate and start
 
-Run from the installation directory:
+Run from the installation directory. Pull only the proxy image. The database
+step starts PostgreSQL without replacing an existing container. Wait for each
+step to succeed before continuing.
 
 ```bash
-docker compose -f docker-compose.yml -f compose.caddy.yml config --quiet
-docker compose -f docker-compose.yml -f compose.caddy.yml pull
+docker compose -f docker-compose.yml -f compose.caddy.yml config --quiet &&
+docker compose -f docker-compose.yml -f compose.caddy.yml pull caddy &&
 docker compose -f docker-compose.yml -f compose.caddy.yml run --rm --no-deps caddy \
-  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose -f docker-compose.yml -f compose.caddy.yml up -d
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+docker compose -f docker-compose.yml -f compose.caddy.yml up -d --wait --no-recreate pg_db &&
+docker compose -f docker-compose.yml -f compose.caddy.yml up -d --wait --no-deps server &&
+docker compose -f docker-compose.yml -f compose.caddy.yml up -d --no-deps caddy &&
 docker compose -f docker-compose.yml -f compose.caddy.yml ps
 ```
 
-Always include both Compose files in later update commands. Follow
-[upgrade and rollback](/operations/upgrade-and-rollback) before changing an
-existing installation's images.
+Always include both Compose files in later update commands.
 
 ## 4. Check the connection
 
@@ -165,18 +175,6 @@ for certificate trust and hostname errors.
 
 ## Check Script API access
 
-`CITADEL_PUBLIC_URL` is the browser origin. Scripts call Core through
-`CITADEL_INTERNAL_BASE_URL`, which defaults to `http://127.0.0.1:8000` with this
-listener configuration. Keep `127.0.0.1` in `CITADEL_HTTP_ALLOWED_HOSTS` so that
-internal calls pass host validation; Core's private listener bindings remain in place.
-
-Create a manual Script using an identity with Platform Read access:
-
-```typescript
-const result = await citadel.api.listPlatforms();
-console.log("Accessible Platforms:", result.platforms.map(platform => platform.name));
-```
-
-Run it and confirm the Platform names (or an empty list) in the Action logs.
-A console-only Action does not test this connection. For HTTPS-only Core, follow
-[Direct TLS Script setup](/operations/tls-and-secure-agent-transport#script-api-access).
+Keep `127.0.0.1` in `CITADEL_HTTP_ALLOWED_HOSTS` for the default Script API
+address, `http://127.0.0.1:8000`. Run the [Script API check](/operations/tls-and-secure-agent-transport#script-api-access)
+to confirm Scripts can read Platforms through Core's local listener.

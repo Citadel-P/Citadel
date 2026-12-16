@@ -1,24 +1,102 @@
 ---
 title: "Advanced installation"
-description: "Customize the browser port, pin a Citadel version, and configure HTTPS or Edge Agent access."
+description: "Install on rootless Docker, choose HTTPS and update options, or customize the browser port and Core image."
 ---
 
-For a new installation, open the [Linux (Manual)](/getting-started/quick-start#manual) tab in Quick start.
-Return here after setting `PG_PASSWORD` and before starting Citadel.
+For a new installation on **rootful Docker**, follow [Linux (Manual)](/getting-started/quick-start#manual)
+through setting `PG_PASSWORD`, then skip to [Custom settings](#custom-settings).
+For **rootless Docker**, start below.
 
 If Citadel is already running, keep the existing Compose file, `.env`,
 and data volumes. For a version upgrade, follow
 [Upgrade and rollback](/operations/upgrade-and-rollback).
 
+## Rootless Docker
+
+Use a native Linux host with [Docker and Compose installed](/getting-started/requirements).
+Run the following steps as the user who owns the rootless daemon, without
+`sudo`. Use a new terminal for this installation. These commands select the
+local rootless socket for this shell and override the default Docker context.
+
+```bash
+unset DOCKER_CONTEXT
+export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+docker info --format '{{json .SecurityOptions}}'
+docker info --format '{{.DockerRootDir}}'
+printf '%s\n' "$DOCKER_HOST"
+```
+
+Continue only if the first result includes `name=rootless`. Note the Docker
+data directory and socket path. Use this same daemon for every Compose command,
+including future updates.
+
+Create a new private installation directory **outside** Docker’s data directory.
+If `$HOME/citadel` exists, stop and check the existing installation. Keep
+the directory and files owned by the daemon user, without symlinks or write
+access for other users.
+
+<InstallationStep name="download">
+
+```bash
+mkdir -m 700 "$HOME/citadel" &&
+cd "$HOME/citadel" &&
+mkdir -m 700 .citadel-updates &&
+curl -fsSLO https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml &&
+curl -fsSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/.env.example -o .env &&
+chmod 600 .env
+```
+
+</InstallationStep>
+
+Set `PG_PASSWORD` in `.env` to a long, unique password using letters and numbers
+without quotes. In `docker-compose.yml`, replace **only** the two entries
+`/var/run/docker.sock:/var/run/docker.sock` and `/:/host:ro` under
+`services.server.volumes`. The complete list for UID `1000` and Docker data
+directory `/home/demo/.local/share/docker` looks like this.
+
+```yaml
+    volumes:
+      - /run/user/1000/docker.sock:/var/run/docker.sock
+      - /home/demo/.local/share/docker:/host/home/demo/.local/share/docker:ro
+      - citadel_data:/app/data
+      - ./.citadel-updates:/var/lib/citadel-updates:ro
+```
+
+Use the socket path without `unix://` on the left. Replace the Docker data path
+on **both** sides, keeping the `/host` prefix and `:ro` on the container side.
+Leave the PostgreSQL service and named volumes intact.
+
+For [HTTPS](#network-access) or [unattended setup](/getting-started/first-run-setup#unattended-setup),
+configure those options before starting. For local HTTP, stay in
+`$HOME/citadel` and run the following commands.
+
+<InstallationStep name="start">
+
+```bash
+docker compose config --quiet &&
+docker compose up -d --wait &&
+docker compose ps
+```
+
+</InstallationStep>
+
+Check that `server` and `pg_db` are healthy, then
+[create your administrator account](/getting-started/quick-start#2-create-your-account)
+at `http://localhost:18000`. [Verify update setup](#automatic-update-setup)
+and connect the Local Platform. In **Security → Host & daemon**, check that
+**Rootless daemon** shows **Reported**. For optional OS package monitoring,
+follow [Host updates with rootless Docker](/operations/host-package-updates-rootless).
+
 ## Custom settings
 
-Edit `/opt/citadel/.env` on the Docker host. Keep the existing database password.
+Edit `.env` in the installation directory on the Docker host.
+Keep the existing database password.
 
 - **Change the browser port** by setting `CITADEL_HTTP_PORT` to an available port. For example, `CITADEL_HTTP_PORT=18002` changes the local address to `http://localhost:18002`.
 - **Pin a version** by adding `CITADEL_IMAGE` with the full image address from a [release](https://github.com/Citadel-P/Citadel/releases). The default is `ghcr.io/citadel-p/citadel:latest`.
 
-For local HTTP, save the file and use **Start locally** in
-[Quick start](/getting-started/quick-start#manual). For an existing installation,
+For local HTTP, save the file and use the start command for
+[rootful](/getting-started/quick-start#manual) or [rootless Docker](#rootless-docker). For an existing installation,
 [apply your changes](/getting-started/configuration#apply-a-setting-change).
 For HTTPS, continue below.
 
@@ -34,19 +112,22 @@ The supplied `.env` uses local HTTP. Its default browser address is
 `http://localhost:18000`. Only the browser/API port is published, bound to `127.0.0.1`.
 [Edge Agent access](/getting-started/configuration#edge-agent-access) is optional.
 
-For shared access, choose an option below. If you still have the root shell
-open from **Linux (Manual)**, continue in `/opt/citadel`. Otherwise, run
-`sudo -i` and then `cd /opt/citadel` before following the linked guide.
+For shared access, choose an HTTPS layout **before first startup**. Run
+Compose in the installation directory as the installation owner. For the
+rootful Quick start, use a root shell in `/opt/citadel`. For rootless Docker,
+stay in `$HOME/citadel` as the daemon owner.
 
-| Option | Who should use it? | What to configure |
+| HTTPS layout | Configuration | Core and PostgreSQL updates |
 | --- | --- | --- |
-| Reverse proxy | You already have a proxy that manages HTTPS certificates | `CITADEL_TRANSPORT_MODE=ReverseProxy`, public URLs, trusted proxy addresses, and an HTTP/2 gRPC route if you use Edge Agents |
-| Direct TLS | Citadel will serve HTTPS itself | `CITADEL_TRANSPORT_MODE=Direct`, public URLs, certificates, and `compose.direct-tls.yml` |
+| [Nginx on the host](/operations/reverse-proxy-nginx-host) | Use `ReverseProxy`, trust the immediate proxy and publish the required loopback ports. | Eligible for in-app updates on supported native Linux installations when the project keeps just Core and PostgreSQL with the standard mounts. The packaged Edge overlay is supported. |
+| [Caddy](/operations/reverse-proxy-caddy) or [Nginx](/operations/reverse-proxy-nginx) in the Citadel project | Use `ReverseProxy` and connect over the private Docker network. | [Manual updates](/operations/upgrade-and-rollback#manual-updates). The proxy adds a third service. |
+| [Direct Core TLS](/operations/tls-and-secure-agent-transport#direct-core-tls) | Use `Direct` and the certificate paths in `compose.direct-tls.yml`. | [Manual updates](/operations/upgrade-and-rollback#manual-updates). The overlay adds a certificate mount. |
 
-For a reverse proxy, follow [Reverse proxy with Caddy](/operations/reverse-proxy-caddy)
-or [Reverse proxy with Nginx](/operations/reverse-proxy-nginx). Each guide
-includes its own startup command. For direct TLS, follow
-[Direct Core TLS](/operations/tls-and-secure-agent-transport#direct-core-tls).
+For a manual-update layout, review the [manual update instructions](/operations/upgrade-and-rollback#manual-updates)
+before starting. If the installation is already registered, preserve the
+registered files, service identities and update state. Changing the service
+list or adding a certificate mount takes the project outside the supported
+update layout.
 
 Keep local HTTP bound to `127.0.0.1`. With HTTPS, set `CITADEL_PUBLIC_URL`
 to the browser address and `CITADEL_EDGE_PUBLIC_GRPC_URL` to the same URL
@@ -54,7 +135,7 @@ unless you’re configuring a separate [Edge endpoint](/getting-started/configur
 
 ## Start with HTTPS
 
-**For direct TLS without Edge Agents**, run this command from `/opt/citadel`
+**For direct TLS without Edge Agents**, run this command from the installation directory
 after configuring the certificates and downloading the TLS overlay.
 
 <InstallationStep name="start_tls">
@@ -77,15 +158,20 @@ and continue with the rest of Quick start.
 
 ## Automatic update setup
 
-On native Linux, the supplied Compose file configures updates automatically after
-you create the administrator account. Docker Desktop installations require
-[manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
+On native Linux, the standard two-service Compose installation with an
+official Core image attempts registration after administrator setup. Core
+verifies the files, mounts, running containers and database identity. Successful
+registration enables in-app updates for Core and bundled PostgreSQL without
+restarting either service.
 
-Core verifies the Compose files, running containers and
-database identity, then enables in-app Core and bundled PostgreSQL updates.
-No Python scripts, extra setup command or update settings in `.env` are required.
-Neither Core nor PostgreSQL is restarted by registration. Installing an update
-still requires the normal approval; PostgreSQL updates require explicit approval.
+Check **Administration → Updates** and look for `Automatic setup completed`
+in `docker compose logs server`. Docker Desktop, unofficial image repositories
+and the incompatible [HTTPS layouts](#network-access) above require
+[manual updates](/operations/upgrade-and-rollback#manual-updates).
+
+[Release checks](/getting-started/configuration#allow-update-checks) can find
+new versions independently of registration. They do not install updates.
+PostgreSQL updates always require explicit approval.
 
 Update registration and recovery files live in `.citadel-updates` beside your
 Compose file. Keep this directory with your installation; do not delete it or
