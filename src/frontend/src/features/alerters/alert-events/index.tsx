@@ -23,7 +23,7 @@ export const AlertEventComponents: RequiredComponents = {
     showSearch: false,
     showAdd: false,
     activeFilterParams: ['resourceType', 'alertType', 'resourceId', 'unresolvedOnly'],
-    Extra: SearchSection,
+    Filters: SearchSection,
   },
   Content: ({ actions }) => <AlertEventsContent actions={actions as any} />,
   DropdownActions: AlertEventDropdownActions,

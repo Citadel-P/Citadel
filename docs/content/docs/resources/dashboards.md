@@ -7,7 +7,9 @@ Open **Dashboard** for a live view of your resources. On a new instance, the **O
 
 Use the dashboard name above the widgets to switch views. Open **Configuration → Dashboards** to browse all the dashboards you can read or create your own.
 
-Use **Collapse resource header** to hide the description and move dashboard actions into **More actions** (•••). The dashboard switcher, tag filters and chart range stay visible. Your browser remembers this preference across dashboards and resource edit pages.
+Use **Collapse resource header** to hide the description and move dashboard actions into **More actions** (•••). The dashboard switcher, tag filters and chart range stay visible.
+
+On phones, the header starts collapsed. Your browser remembers the dashboard setting separately from resource edit pages. On desktop, both share a single setting.
 
 ![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](../../../public/screenshots/dashboard.png)
 ![Production and Storefront tags narrow a dashboard to fleet totals, CPU and memory trends, deployment health, and recent activity](../../../public/screenshots/dashboard-dark.png)

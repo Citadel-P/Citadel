@@ -49,17 +49,18 @@ export function WorkloadHealthColumns({ kind }: { kind: HealthResourceKind }) {
     </DropdownMenu>
   );
 }
-export function useWorkloadHealthFilter<T extends HealthResource>(items: T[], kind: HealthResourceKind): T[] {
+export function useWorkloadHealthFilter<T extends HealthResource>(items: T[], kind: HealthResourceKind) {
   const [params] = useSearchParams();
   const visible = useHealthColumn(kind);
   const now = useHealthClock();
   const live = useContext(RealtimeContext);
   const connected = !live || live.liveConnectionState === 'connected';
   const selection = visible ? params.getAll('health').join(',') : '';
-  return useMemo(
+  const filtered = useMemo(
     () => items.filter((item) => matchesHealth(item, selection ? selection.split(',') : [], now, connected)),
     [items, selection, now, connected],
   );
+  return { items: filtered, pausedFilterParams: visible ? undefined : ['health'] };
 }
 export function WorkloadHealthFilter({ kind }: { kind: HealthResourceKind }) {
   const visible = useHealthColumn(kind);

@@ -22,10 +22,13 @@ export const CopyToClipboard = ({
       </div>
 
       <button
+        type="button"
         aria-label="Copy to clipboard"
         className={cn(
-          'shrink-0 rounded-full px-1.5 py-1.5 hover:bg-foreground/10',
-          copyCmd ? 'visible' : 'invisible group-hover:visible group-hover/rowid:visible focus-visible:visible',
+          'shrink-0 rounded-full p-1.5 max-md:p-2.5 hover:bg-foreground/10',
+          copyCmd
+            ? 'visible'
+            : '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-hover/rowid:opacity-100 focus-visible:opacity-100',
         )}
         onClick={() => setCopyCmd(textToCopy)}>
         {copyCmd ? (

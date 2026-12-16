@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { ResourceTabElement } from '@/pages/types';
 import { renderCitadel } from '@/test/render-citadel';
 import { ResourceTabs } from './resource-tabs';
@@ -34,6 +34,21 @@ const tabs: ResourceTabElement<TestResource>[] = [
 ];
 
 describe('ResourceTabs', () => {
+  it('reveals only the active tab within an overflowing strip in both directions', async () => {
+    const { user } = renderCitadel(<ResourceTabs localKey="narrow-tabs" resource={resource} tabs={tabs} />);
+    const list = screen.getByRole('tablist');
+    Object.defineProperties(list, { clientWidth: { value: 160 }, scrollWidth: { value: 240 } });
+    const inspect = screen.getByRole('tab', { name: 'Inspect' });
+    vi.spyOn(inspect, 'getBoundingClientRect').mockImplementation(() => new DOMRect(160 - list.scrollLeft, 0, 80, 40));
+    const overview = screen.getByRole('tab', { name: 'Overview' });
+    vi.spyOn(overview, 'getBoundingClientRect').mockImplementation(() => new DOMRect(-list.scrollLeft, 0, 80, 40));
+    await user.click(inspect);
+    await waitFor(() => expect(list.scrollLeft).toBe(80));
+    await user.click(overview);
+    await waitFor(() => expect(list.scrollLeft).toBe(0));
+    expect(list.scrollTop).toBe(0);
+  });
+
   it('keeps resource actions outside the tab list and available after switching tabs', async () => {
     const { user } = renderCitadel(
       <ResourceTabs

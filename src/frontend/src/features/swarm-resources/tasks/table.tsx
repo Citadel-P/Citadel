@@ -136,5 +136,5 @@ export const TasksTable = ({
     return result;
   }, [platformId, showNode, showService, taskContainers, taskContainersById, formatDateTime]);
 
-  return <DataTable columns={columns} data={items} isLoading={isLoading} />;
+  return <DataTable mobileColumns={['name', 'desiredState']} columns={columns} data={items} isLoading={isLoading} />;
 };

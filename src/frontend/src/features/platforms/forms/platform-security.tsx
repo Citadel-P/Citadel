@@ -377,7 +377,7 @@ function Protections({
       title="Workload protections"
       icon={ShieldCheck}
       actions={
-        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="text-xs text-muted-foreground">
               Policy mode
@@ -395,7 +395,7 @@ function Protections({
             />
           </div>
           <span aria-hidden="true" className="hidden h-5 w-px bg-border sm:block" />
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span id="security-baseline-label" className="text-xs text-muted-foreground">
               Baseline
             </span>

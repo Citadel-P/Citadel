@@ -163,7 +163,11 @@ const StackNameRow = ({ stack }: { stack: StackView }) => {
   return (
     <div className="flex items-center whitespace-nowrap">
       <div className="flex items-center">
-        <StateIndicator value={stack.status} isProcessing={stack.controlState === ResourceControlState.Processing} />
+        <StateIndicator
+          className="hidden md:flex"
+          value={stack.status}
+          isProcessing={stack.controlState === ResourceControlState.Processing}
+        />
       </div>
       <span
         className="cursor-pointer text-foreground hover:underline"

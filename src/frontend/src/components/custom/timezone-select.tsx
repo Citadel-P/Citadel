@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { SelectField } from '@/components/custom/common';
 
 type TimezoneOption = {
@@ -77,7 +78,8 @@ export function TimezoneSelectField({
       allLabel="Timezone"
       selectableLabel={false}
       disabled={disabled}
-      className={className}
+      className={cn('min-w-0', className)}
+      triggerClassName="h-auto min-h-(--control-height) py-1 text-left whitespace-normal"
     />
   );
 }

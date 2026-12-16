@@ -15,7 +15,7 @@ const items = [
   },
 ];
 function Fixture() {
-  const result = useWorkloadHealthFilter(items, 'Deployment');
+  const { items: result } = useWorkloadHealthFilter(items, 'Deployment');
   const [params] = useSearchParams();
   return (
     <>

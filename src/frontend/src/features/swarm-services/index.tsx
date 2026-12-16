@@ -21,13 +21,13 @@ export const SwarmServiceComponents: RegularResourceComponents<ManagedSwarmServi
     showAdd: true,
     showTagFilter: true,
     showPlatformFilter: true,
-    Extra: () => (
+    Filters: () => (
       <>
         <BackupStatusFilter />
         <WorkloadHealthFilter kind="SwarmService" />
-        <WorkloadHealthColumns kind="SwarmService" />
       </>
     ),
+    Extra: () => <WorkloadHealthColumns kind="SwarmService" />,
     activeFilterParams: ['backupStatus', 'health'],
   },
 
@@ -44,8 +44,8 @@ export const SwarmServiceComponents: RegularResourceComponents<ManagedSwarmServi
   useData: (): ResourceDataHookResult<any> => {
     const { services, capabilities, isLoading, error, refetch, isFetching } = useSwarmServicesGroup();
     const coveredItems = useBackupStatusFilter(services ?? EMPTY);
-    const items = useWorkloadHealthFilter(coveredItems, 'SwarmService');
-    return { error, refetch, isFetching, items, capabilities, isLoading };
+    const { items, pausedFilterParams } = useWorkloadHealthFilter(coveredItems, 'SwarmService');
+    return { error, refetch, isFetching, items, pausedFilterParams, capabilities, isLoading };
   },
   filterItems: (items, search) => {
     const value = search.trim().toLowerCase();

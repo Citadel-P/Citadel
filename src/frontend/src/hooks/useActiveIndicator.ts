@@ -22,9 +22,9 @@ export function useActiveIndicator<T extends HTMLElement>(activeSelector: string
     if (!container) return;
 
     let current: HTMLElement | null = null;
-    const resizeObserver = new ResizeObserver(() => measure());
+    const resizeObserver = new ResizeObserver(() => measure(true));
 
-    function measure() {
+    function measure(resized = false) {
       const target = container!.querySelector<HTMLElement>(activeSelector);
       const targetChanged = target !== current;
       if (targetChanged) {
@@ -41,6 +41,12 @@ export function useActiveIndicator<T extends HTMLElement>(activeSelector: string
       const x = targetRect.left - containerRect.left + container!.scrollLeft;
       const y = targetRect.top - containerRect.top + container!.scrollTop;
       const { width, height } = targetRect;
+      // Reveal a restored tab without scrolling the surrounding page or fighting manual swipes.
+      const list = container!;
+      if ((targetChanged || resized) && list.scrollWidth > list.clientWidth) {
+        if (x < list.scrollLeft) list.scrollLeft = x;
+        else if (x + width > list.scrollLeft + list.clientWidth) list.scrollLeft = x + width - list.clientWidth;
+      }
       setBox((previous) => {
         if (!targetChanged && previous && previous.x === x && previous.y === y) {
           if (previous.width === width && previous.height === height) return previous;
@@ -50,7 +56,7 @@ export function useActiveIndicator<T extends HTMLElement>(activeSelector: string
     }
 
     resizeObserver.observe(container);
-    const mutationObserver = new MutationObserver(measure);
+    const mutationObserver = new MutationObserver(() => measure());
     mutationObserver.observe(container, {
       subtree: true,
       attributes: true,

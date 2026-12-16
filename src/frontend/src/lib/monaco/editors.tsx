@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { DiffEditor, Editor, Monaco, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useAppearance } from '@/lib/appearance/appearance-context';
 import { useLocalStorage, useWindowDimensions } from '../hooks';
 import { cn, serializeData } from '../utils';
@@ -215,6 +216,7 @@ export const MonacoEditor = ({
   fillHeight = false,
 }: MonacoEditorProps) => {
   const [editorInstance, setEditorInstance] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const mobile = useIsMobile();
   const markersOwner = useId();
   const lastEditorValueRef = useRef(value);
   const isApplyingExternalValueRef = useRef(false);
@@ -437,7 +439,11 @@ export const MonacoEditor = ({
   );
   const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(
     () => ({
-      minimap: { enabled: minimap },
+      minimap: { enabled: minimap && !mobile },
+      wordWrap: mobile ? 'on' : 'off',
+      lineNumbersMinChars: mobile ? 2 : 5,
+      glyphMargin: !mobile,
+      lineDecorationsWidth: mobile ? 4 : 10,
       scrollBeyondLastLine: false,
       folding: folding,
       links: true,
@@ -449,7 +455,7 @@ export const MonacoEditor = ({
       detectIndentation: true,
       quickSuggestions: true,
       padding: { top: 15 },
-      fontSize: fontSize,
+      fontSize: mobile && !readOnly ? Math.max(fontSize, 16) : fontSize,
       lineHeight: 20,
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       fontLigatures: true,
@@ -464,7 +470,7 @@ export const MonacoEditor = ({
         overviewRulerLanes: 0,
       }),
     }),
-    [folding, fontSize, minimap, options, readOnly],
+    [folding, fontSize, minimap, mobile, options, readOnly],
   );
   const containerStyle = useMemo(
     () => (fillHeight ? { height: '100%', minHeight: `${minHeight ?? 240}px` } : { height: `${containerHeight}px` }),
@@ -473,7 +479,11 @@ export const MonacoEditor = ({
 
   return (
     <div
-      className={cn('w-full relative min-w-0', fillHeight ? 'h-full' : 'mx-2 my-1', className)}
+      className={cn(
+        'w-full relative min-w-0',
+        fillHeight ? 'h-full' : 'my-1 md:mx-2 max-md:max-h-[max(10rem,50dvh)]',
+        className,
+      )}
       style={containerStyle}>
       <div className="flex flex-col gap-2 absolute inset-0">
         {title && <span className="text-sm font-medium text-foreground">{title}</span>}
@@ -798,7 +808,11 @@ export function MonacoDiff({
   const [editor, setEditor] = useState<monaco.editor.IStandaloneDiffEditor | null>(null);
   const layoutFrameRef = useRef<number | null>(null);
   const mountFrameRef = useRef<number | null>(null);
-  const [layout, setLayout] = useLocalStorage<DiffLayout>('monaco-diff-layout', 'side-by-side');
+  const mobile = useIsMobile();
+  const [layout, setLayout] = useLocalStorage<DiffLayout>(
+    mobile ? 'monaco-mobile-diff-layout' : 'monaco-diff-layout',
+    mobile ? 'inline' : 'side-by-side',
+  );
   const { currentTheme, handleBeforeMount } = useThemeEditor();
 
   const originalText = useMemo(
@@ -815,6 +829,17 @@ export function MonacoDiff({
     const modifiedLines = countLines(modifiedText);
     return Math.max(originalLines, modifiedLines);
   }, [originalText, modifiedText]);
+
+  useEffect(() => {
+    if (!editor) return;
+    return () => {
+      // Detach the preview's two private models before the React wrapper disposes them.
+      const models = editor.getModel();
+      editor.setModel(null);
+      models?.original.dispose();
+      models?.modified.dispose();
+    };
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;
@@ -863,6 +888,7 @@ export function MonacoDiff({
         options={{
           automaticLayout: true,
           renderSideBySide: layout === 'side-by-side',
+          wordWrap: mobile ? 'on' : 'off',
           scrollBeyondLastLine: false,
           minimap: { enabled: false },
           hideUnchangedRegions: { enabled: true },

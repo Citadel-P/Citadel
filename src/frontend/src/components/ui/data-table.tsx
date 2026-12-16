@@ -17,7 +17,10 @@ import {
 } from '@tanstack/react-table';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { Button } from './button';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { useTableSelectionReset } from './table-selection';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
@@ -55,6 +58,8 @@ interface DataTableProps<TData extends Identifiable> {
   isLoading: boolean;
   getRowId?: (row: TData) => string;
   getRowClassName?: (row: Row<StockFeatures, TData>) => string | undefined;
+  /** Primary fields to keep alongside selection and actions on narrow screens. */
+  mobileColumns?: string[];
   columnClassNames?: Record<string, string>;
   expansionStorageKey?: string;
   getSubRows?: (row: TData) => TData[] | undefined;
@@ -73,6 +78,7 @@ export function DataTable<TData extends Identifiable>({
   getRowId,
   getSubRows,
   getRowClassName,
+  mobileColumns,
   columnClassNames,
   expansionStorageKey,
   enableRowSelection,
@@ -117,12 +123,31 @@ export function DataTable<TData extends Identifiable>({
   const visibleColumns = table.getVisibleLeafColumns();
   const selectionIndex = visibleColumns.findIndex((column) => column.id === 'select');
   const afterSelection = selectionIndex >= 0 ? visibleColumns[selectionIndex + 1]?.id : undefined;
+  const mobile = useIsMobile();
+  const [detailId, setDetailId] = useState<string>();
+  const headerGroups = table.getHeaderGroups();
+  // Resource lists already put their identifying column immediately after selection.
+  const primary = mobileColumns ?? (afterSelection ? [afterSelection, 'status'] : undefined);
+  const compact = mobile && primary !== undefined && headerGroups.length === 1;
+  const secondary = compact
+    ? headerGroups[0].headers.filter(
+        ({ column }) => column.id !== 'actions' && column.id !== 'select' && !primary.includes(column.id),
+      )
+    : [];
+  const hasDetails = secondary.length > 0;
+  const detailIds = new Set(secondary.map(({ column }) => column.id));
+  const span = visibleColumns.length - secondary.length + Number(hasDetails);
   const columnClassName = (id: string) =>
     cn(
       id === 'select' && 'w-px pr-0',
       id === afterSelection && 'pl-5',
       id === 'actions' && 'w-px pr-6 text-right',
       columnClassNames?.[id],
+      compact && 'px-1 whitespace-normal wrap-anywhere',
+      compact && id === 'select' && 'w-9 pl-3',
+      compact && id === 'actions' && 'w-10 px-0',
+      compact && id === 'status' && (afterSelection ? 'w-24 px-0' : 'w-25'),
+      compact && id !== 'select' && id !== 'actions' && 'mobile-table-value',
     );
 
   useLayoutEffect(() => {
@@ -147,46 +172,105 @@ export function DataTable<TData extends Identifiable>({
 
   return (
     <PageEmptyStateProvider value={undefined}>
-      <div data-slot="data-table" data-table-actions={reset && onSelectionChange ? true : undefined}>
+      <div
+        data-slot="data-table"
+        className={!data.length ? '@container' : undefined}
+        data-table-actions={reset && onSelectionChange ? true : undefined}>
         {isLoading && !data.length && (
           <span role="status" className="sr-only">
             Loading rows…
           </span>
         )}
-        <Table aria-busy={isLoading && !data.length}>
+        <Table className={compact ? 'table-fixed' : undefined} aria-busy={isLoading && !data.length}>
           <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
+            {headerGroups.map((headerGroup) => (
               <TableRow key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
+                  if (detailIds.has(header.column.id)) return null;
+                  const sort = header.column.getIsSorted();
                   return (
-                    <TableHead key={header.id} className={columnClassName(header.column.id)}>
+                    <TableHead
+                      key={header.id}
+                      className={columnClassName(header.column.id)}
+                      aria-sort={sort === 'asc' ? 'ascending' : sort === 'desc' ? 'descending' : undefined}>
                       {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
                     </TableHead>
                   );
                 })}
+                {hasDetails && (
+                  <TableHead className="w-10 px-0">
+                    <span className="sr-only">Details</span>
+                  </TableHead>
+                )}
               </TableRow>
             ))}
           </TableHeader>
           <TableBody>
             {table.getRowModel().rows?.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() && 'selected'}
-                  className={cn('group/rowid', getRowClassName?.(row))}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className={columnClassName(cell.column.id)}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
+              table.getRowModel().rows.map((row) => {
+                const showingDetails = hasDetails && detailId === row.id;
+                const cells = row.getVisibleCells();
+                return (
+                  <Fragment key={row.id}>
+                    <TableRow
+                      data-state={row.getIsSelected() && 'selected'}
+                      className={cn('group/rowid', getRowClassName?.(row))}>
+                      {cells.map((cell) =>
+                        detailIds.has(cell.column.id) ? null : (
+                          <TableCell key={cell.id} className={columnClassName(cell.column.id)}>
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </TableCell>
+                        ),
+                      )}
+                      {hasDetails && (
+                        <TableCell className="px-0">
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-expanded={showingDetails}
+                            aria-label={showingDetails ? 'Hide row details' : 'Show row details'}
+                            onClick={() => setDetailId(showingDetails ? undefined : row.id)}>
+                            <ChevronDown className={showingDetails ? 'rotate-180' : undefined} />
+                          </Button>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                    {showingDetails && (
+                      <TableRow className="group/rowid bg-muted/15">
+                        <TableCell colSpan={span} className="whitespace-normal">
+                          <dl className="divide-y">
+                            {secondary.map((header) => {
+                              const cell = cells[header.index];
+                              return (
+                                <div
+                                  key={header.id}
+                                  className="flex flex-wrap items-center justify-between gap-x-4 py-1">
+                                  <dt className="text-xs font-medium text-muted-foreground">
+                                    {flexRender(header.column.columnDef.header, header.getContext())}
+                                  </dt>
+                                  <dd className="mobile-table-value min-w-0 max-w-full wrap-anywhere">
+                                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                );
+              })
             ) : isLoading ? (
-              <TableSkeletonRows columns={table.getVisibleLeafColumns().length} />
+              <TableSkeletonRows columns={span} />
             ) : (
               <TableRow className="group">
-                <TableCell colSpan={columns.length} className="h-24 border-0 px-3 text-sm whitespace-normal">
-                  <EmptyState {...(empty ?? { title: 'No results.' })} />
+                <TableCell colSpan={span} className="h-24 border-0 px-3 text-sm whitespace-normal">
+                  <EmptyState
+                    className="sticky left-3 max-w-[calc(100cqw-1.5rem)]"
+                    {...(empty ?? { title: 'No results.' })}
+                  />
                 </TableCell>
               </TableRow>
             )}

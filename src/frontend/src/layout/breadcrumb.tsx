@@ -1,3 +1,4 @@
+import { ChevronLeft } from 'lucide-react';
 import { Fragment, useEffect, useMemo } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import {
@@ -131,7 +132,7 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
   const crumbs = useBreadcrumbItems();
   useDocumentTitle(...documentTitleParts(crumbs));
   const textClassName = compact
-    ? 'text-sm cursor-pointer max-w-40 truncate sm:max-w-64'
+    ? 'text-sm cursor-pointer max-w-40 truncate max-sm:p-1.5 sm:max-w-64'
     : 'hover:text-primary text-sm cursor-pointer';
   const pageClassName = compact
     ? 'text-foreground text-sm font-medium max-w-40 truncate sm:max-w-64'
@@ -139,14 +140,33 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
 
   return (
     <Breadcrumb className={className}>
-      <BreadcrumbList className={compact ? 'flex-nowrap overflow-hidden' : undefined}>
+      <BreadcrumbList
+        className={
+          compact ? cn('flex-nowrap overflow-hidden', crumbs.length > 1 && 'max-sm:-ml-1.5 max-sm:gap-0') : undefined
+        }>
         {crumbs.map((crumb, i) => (
           <Fragment key={i}>
-            <BreadcrumbItem className={compact ? cn('min-w-0', i < crumbs.length - 2 && 'max-sm:hidden') : undefined}>
+            <BreadcrumbItem
+              className={
+                compact
+                  ? cn(
+                      'min-w-0',
+                      i < crumbs.length - 2 && 'max-sm:hidden',
+                      i === crumbs.length - 2 && 'max-sm:shrink-0',
+                    )
+                  : undefined
+              }>
               {crumb.link ? (
                 <BreadcrumbLink asChild className={textClassName}>
                   <Link to={crumb.link} title={crumb.title}>
-                    {crumb.title}
+                    {compact && i === crumbs.length - 2 ? (
+                      <>
+                        <ChevronLeft aria-hidden="true" className="size-4 sm:hidden" />
+                        <span className="max-sm:sr-only">{crumb.title}</span>
+                      </>
+                    ) : (
+                      crumb.title
+                    )}
                   </Link>
                 </BreadcrumbLink>
               ) : (
@@ -157,9 +177,7 @@ export function BreadcrumbTrail({ className, compact = false }: { className?: st
             </BreadcrumbItem>
 
             {i < crumbs.length - 1 && (
-              <BreadcrumbSeparator
-                className={cn('shrink-0 text-[1px]', compact && i < crumbs.length - 2 && 'max-sm:hidden')}
-              />
+              <BreadcrumbSeparator className={cn('shrink-0 text-[1px]', compact && 'max-sm:hidden')} />
             )}
           </Fragment>
         ))}

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as viewport from '@/hooks/use-mobile';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
 import { canSelectPageRows, DataTable, pageSelectionState } from './data-table';
 import { PageEmptyStateProvider } from './empty-state';
@@ -273,4 +274,42 @@ describe('DataTable select all', () => {
     rerender(<DataTable columns={selectColumns} data={rows} isLoading={false} />);
     expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeEnabled();
   });
+});
+
+it('keeps selection, row actions and the right details through mobile refreshes and resizing', () => {
+  const mobile = vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+  const items = [
+    { id: 'a', name: 'Web' },
+    { id: 'b', name: 'Worker' },
+  ];
+  const cols: typeof columns = [
+    ...columns,
+    { id: 'platform', header: 'Platform', cell: ({ row }) => 'Host ' + row.original.id },
+    { id: 'actions', cell: ({ row }) => <button>{'Open ' + row.original.name}</button> },
+  ];
+  const table = (data: TestRow[]) => <DataTable columns={cols} data={data} isLoading={false} />;
+  const { rerender } = render(table(items));
+  const row = within(screen.getByText('Web').closest('tr')!);
+  expect(row.getByRole('button', { name: 'Open Web' })).toBeVisible();
+  expect(screen.queryByText('Host a')).toBeNull();
+  fireEvent.click(row.getByRole('checkbox'));
+  fireEvent.click(row.getByRole('button', { name: 'Show row details' }));
+  expect(screen.getByText('Host a')).toBeVisible();
+  expect(screen.queryByText('Host b')).toBeNull();
+  rerender(table([...items].reverse()));
+  expect(screen.getByText('Host a')).toBeVisible();
+  expect(screen.getByText('Web').closest('tr')?.nextElementSibling).toHaveTextContent('Host a');
+  rerender(<DataTable columns={cols.filter((col) => col.id !== 'platform')} data={items} isLoading={false} />);
+  expect(screen.getByRole('table')).toHaveClass('table-fixed');
+  expect(screen.queryByRole('button', { name: /row details/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open Web' })).toBeVisible();
+  expect(screen.queryByText('Host a')).toBeNull();
+  rerender(table(items));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide row details' }));
+  expect(screen.queryByText('Host a')).toBeNull();
+  mobile.mockReturnValue(false);
+  rerender(table(items));
+  expect(screen.getByText('Host b')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: 'Select Web' })).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Show row details' })).toBeNull();
 });

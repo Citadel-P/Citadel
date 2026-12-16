@@ -37,7 +37,7 @@ export function ConnectionsSheet({
             setMaximized(false);
           }
         }}>
-        <SheetHeader className="shrink-0 border-b px-5 py-4 pr-24">
+        <SheetHeader className="shrink-0 border-b px-5 py-4 pr-14 min-[721px]:pr-24">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center">{icon}</div>
             <div className="min-w-0">
@@ -51,7 +51,7 @@ export function ConnectionsSheet({
         <Button
           variant="ghost"
           size="icon"
-          className="absolute top-3 right-13 size-8"
+          className="absolute top-3 right-13 size-8 max-[721px]:hidden"
           aria-label={maximized ? 'Restore network sheet' : 'Maximize network sheet'}
           aria-pressed={maximized}
           onClick={() => setMaximized((value) => !value)}>

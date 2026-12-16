@@ -80,13 +80,13 @@ export function DetailSection({
   }
   return (
     <section data-slot="detail-section" className={sectionClassName}>
-      <div className="flex items-center gap-2.5 border-b border-inherit px-(--surface-padding) py-3">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-inherit px-(--surface-padding) py-3">
         <Icon aria-hidden="true" className={iconClassName} />
-        <div className="min-w-0 flex-1 text-sm">
+        <div className="min-w-0 flex-1 basis-32 text-sm">
           <h2 className="inline font-semibold">{title}</h2>
           {description && <span className="text-muted-foreground"> — {description}</span>}
         </div>
-        {actions && <div className="shrink-0">{actions}</div>}
+        {actions && <div className="max-w-full">{actions}</div>}
       </div>
       <div className={bodyClassName}>{children}</div>
       {footer && <div className="border-t bg-muted/30 p-(--surface-padding)">{footer}</div>}

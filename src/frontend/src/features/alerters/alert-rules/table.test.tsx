@@ -214,6 +214,7 @@ it('places only severity and channel filters beside Add Rule in the shared toolb
       type="AlertRule"
       title="Alert Rules"
       showSearch
+      Filters={AlertRuleComponents.header?.Filters}
       Extra={AlertRuleComponents.header?.Extra}
       onSearch={() => {}}
       onAdd={() => {}}

@@ -73,17 +73,17 @@ export const AlertMessage = ({
   return (
     <div
       className={cn(
-        'flex justify-between gap-4 rounded-md border px-4 py-3 my-2 w-full transition-all',
+        'flex flex-wrap justify-between gap-x-4 gap-y-2 rounded-md border px-4 py-3 my-2 w-full transition-all',
         isExpanded ? 'items-start' : 'items-center',
         containerClass,
         className,
       )}>
-      <div className={cn('flex gap-3', isExpanded ? 'items-start w-full' : 'items-center overflow-hidden')}>
-        <Icon className={cn('h-4 w-4 shrink-0', iconClass, isExpanded && 'mt-0.5')} />
+      <div className={cn('flex min-w-0 flex-1 basis-64 gap-3', !isExpanded && 'sm:items-center')}>
+        <Icon className={cn('mt-0.5 size-4 shrink-0', iconClass, !isExpanded && 'sm:mt-0')} />
         <div
           className={cn(
-            'flex text-sm text-foreground/90 transition-all',
-            isExpanded ? 'flex-col items-start gap-1 w-full' : 'items-center gap-2 truncate',
+            'flex min-w-0 flex-1 flex-col items-start gap-1 text-sm text-foreground/90 wrap-anywhere transition-all',
+            !isExpanded && 'sm:flex-row sm:items-center sm:gap-2',
           )}>
           {alertTitle && <span className="font-medium text-foreground/90 shrink-0">{alertTitle}</span>}
           {alertTitle && children && !isExpanded && (
@@ -92,10 +92,9 @@ export const AlertMessage = ({
           {children && (
             <div
               className={cn(
-                'text-muted-foreground transition-colors',
-                isExpanded
-                  ? 'whitespace-normal w-full'
-                  : 'truncate cursor-pointer hover:text-muted-foreground/80 w-full',
+                'w-full min-w-0 text-muted-foreground transition-colors',
+                !isExpanded &&
+                  'cursor-pointer hover:text-muted-foreground/80 max-sm:line-clamp-4 sm:truncate sm:[&>span]:whitespace-nowrap',
               )}
               role={isExpanded ? undefined : 'button'}
               tabIndex={isExpanded ? undefined : 0}
@@ -113,7 +112,7 @@ export const AlertMessage = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 ml-2">
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-2 empty:hidden">
         {action}
         {date && (
           <div className="flex flex-wrap gap-2 items-center text-muted-foreground">
@@ -124,6 +123,7 @@ export const AlertMessage = ({
 
         {dismissible && (
           <button
+            type="button"
             onClick={handleDismiss}
             className={cn('shrink-0 rounded-md p-1 text-muted-foreground transition-colors', closeClass)}
             aria-label="Dismiss">

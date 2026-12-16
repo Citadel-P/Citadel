@@ -35,11 +35,11 @@ import { statusIndicatorClass, statusTextClass } from '@/components/custom/statu
 export function Header() {
   const { isMobile } = useSidebar();
   return (
-    <header className="flex h-(--layout-header-height) shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar px-(--content-padding-x) shadow-none transition-[width,height]">
+    <header className="flex h-(--layout-header-height) shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar px-(--content-padding-x) max-sm:gap-1 max-sm:px-2 max-sm:[--control-height:2.25rem] shadow-none transition-[width,height]">
       {isMobile && (
         <>
           <SidebarTrigger className={quietIconButtonClass} />
-          <Separator orientation="vertical" className="mr-2 h-4" />
+          <Separator orientation="vertical" className="mr-2 h-4 max-sm:hidden" />
         </>
       )}
       <div className="flex min-w-0 flex-1 items-center">
@@ -48,7 +48,7 @@ export function Header() {
       <div className="flex shrink-0 items-center px-2 empty:hidden sm:px-4">
         <LiveConnectionIndicator />
       </div>
-      <div className="ml-auto flex items-center gap-1 sm:gap-2">
+      <div className="ml-auto flex items-center sm:gap-2">
         <GlobalSearch />
         <AlertBell />
         <ThemeToggle className={quietIconButtonClass} />

@@ -187,13 +187,14 @@ const ImageNameRow = ({ image }: { image: ImageView }) => {
   const nodeQuery = image.dockerNodeId ? `?dockerNodeId=${encodeURIComponent(image.dockerNodeId)}` : '';
   return (
     <div className="min-w-0 space-y-0.5">
-      <div className="flex items-center gap-1 whitespace-nowrap">
+      <div className="flex items-center gap-1 whitespace-nowrap max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto]">
         <StateIndicator
+          className="max-md:mr-1"
           value={image.isStale ? 'unknown' : image.isInUse}
           isProcessing={image.controlState === ResourceControlState.Processing}
         />
         <Link
-          className="table-link min-w-0 truncate max-w-64"
+          className="table-link min-w-0 truncate max-w-64 max-md:col-span-2"
           to={`/platforms/${platformId}/images/${formatId(image.dockerImageId)}/${nodeQuery}`}
           title={name}
           aria-label={`Show image details: ${name}`}>
@@ -202,24 +203,24 @@ const ImageNameRow = ({ image }: { image: ImageView }) => {
         {tag && (
           <Badge
             variant="outline"
-            className="border-transparent bg-muted/50 px-1.5 py-0 font-normal text-muted-foreground"
+            className="border-transparent bg-muted/50 px-1.5 py-0 font-normal text-muted-foreground max-md:col-start-2 max-md:max-w-full"
             title={tag}>
             {truncate(tag, 20)}
           </Badge>
         )}
-        {!reference && <span className="text-xs text-muted-foreground">Untagged</span>}
+        {!reference && <span className="text-xs text-muted-foreground max-md:col-start-2">Untagged</span>}
         {tags.length > 1 && (
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-1.5 text-xs font-normal text-muted-foreground"
+                className="h-6 px-1.5 text-xs font-normal text-muted-foreground max-md:col-start-3 max-md:size-9"
                 aria-label={`Show all ${tags.length} image tags`}>
                 +{tags.length - 1}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-80">
+            <PopoverContent align="start" collisionPadding={12} className="w-80 max-w-[calc(100vw-2rem)]">
               <p className="mb-2 text-sm font-medium">Image tags</p>
               <ul className="max-h-60 space-y-1 overflow-y-auto text-sm">
                 {tags.map((value) => (

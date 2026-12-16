@@ -18,6 +18,7 @@ import './action-bar.css';
 const RESPONSIVE_BUTTON_GROUP_CLASS = [
   'grid w-full grid-cols-2 gap-2 [&>*]:w-full [&>*]:max-w-none [&>*]:rounded-sm! [&>*]:border-l!',
   '[&>*>button]:w-full [&>*>button]:max-w-none [&>*>button]:rounded-sm! [&>*>button]:border-l!',
+  'max-sm:[&>*]:min-w-0 max-sm:[&_button]:min-w-0 max-sm:[&_button]:gap-1 max-sm:[&_button]:px-1.5 max-sm:[&_button]:whitespace-normal',
   'sm:flex sm:w-fit sm:gap-0 sm:[&>*]:w-auto sm:[&>*]:max-w-47.5',
   'sm:[&>*:not(:first-child)]:rounded-l-none! sm:[&>*:not(:first-child)]:border-l-0! sm:[&>*:not(:last-child)]:rounded-r-none!',
   'sm:[&>*>button]:w-auto sm:[&>*>button]:max-w-47.5',
@@ -92,9 +93,13 @@ function SelectionToolbar<T>({
   const toolbar = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const [expanded, setExpanded] = useState(false);
-  const close = useCallback(() => setExpanded(false), []);
+  const menu = mobile ? 'Actions' : 'More';
+  const [openMenu, setOpenMenu] = useState<typeof menu | null>(null);
+  const expanded = openMenu === menu;
+  const close = useCallback(() => setOpenMenu(null), []);
   useClickOutside(toolbar, close);
+  // The phone menu and desktop overflow contain different actions.
+  if (openMenu && !expanded) setOpenMenu(null);
 
   useLayoutEffect(() => {
     const bar = toolbar.current;
@@ -166,10 +171,10 @@ function SelectionToolbar<T>({
       size="sm"
       aria-expanded={expanded}
       aria-controls={panelId}
-      onClick={() => setExpanded(!expanded)}
+      onClick={() => setOpenMenu(expanded ? null : menu)}
       className="text-xs">
       <Ellipsis />
-      {mobile ? 'Actions' : 'More'}
+      {menu}
     </Button>
   );
 

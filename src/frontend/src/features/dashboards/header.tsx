@@ -135,6 +135,7 @@ export function DashboardHeader({
 }) {
   return (
     <ResourceDetailHeader
+      compactPreferenceKey="dashboard-mobile-header-open"
       icon={<CitadelIcons.Dashboard className="size-5" />}
       description={
         description && (

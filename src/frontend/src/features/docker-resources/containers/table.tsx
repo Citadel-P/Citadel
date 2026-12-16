@@ -125,7 +125,7 @@ export const ContainersTable = ({
   );
 };
 
-const STOPPED_ROW = '[&>td:not(:first-child):not(:nth-child(2)):not(:last-child)]:opacity-50';
+const STOPPED_ROW = 'md:[&>td:not(:first-child):not(:nth-child(2)):not(:last-child)]:opacity-50';
 const isStopped = (state: ContainerStateStatus) =>
   [ContainerStateStatus.Created, ContainerStateStatus.Exited, ContainerStateStatus.Dead].includes(state);
 
@@ -350,11 +350,11 @@ const ContainerNameCell = ({
     const expanded = tableRow.getIsExpanded();
 
     return (
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
         <button
           type="button"
           onClick={tableRow.getToggleExpandedHandler()}
-          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+          className="inline-flex size-5 max-md:size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70 hover:text-foreground"
           aria-label={expanded ? 'Collapse stack' : 'Expand stack'}>
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </button>
@@ -375,7 +375,7 @@ const ContainerNameCell = ({
           title={row.name}>
           {truncate(row.name, 28)}
         </button>
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground max-md:basis-full max-md:pl-10">
           {row.containers.length} {row.containers.length === 1 ? 'container' : 'containers'}
         </span>
         {row.isSystem ? (

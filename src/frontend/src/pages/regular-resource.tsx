@@ -49,6 +49,7 @@ const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarContr
     refetch,
     isFetching,
     realtimeGroup,
+    pausedFilterParams,
   } = Components.useData?.(platformId) ?? {};
   const headerCfg = Components.header ?? { showSearch: true, showAdd: true };
   const AddDialog = headerCfg.AddDialog;
@@ -62,11 +63,6 @@ const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarContr
   useEffect(() => {
     return () => setSelected([]);
   }, [type, setSelected, updatesFilter]);
-
-  const hasActiveUrlFilters =
-    (headerCfg.showTagFilter && searchParams.getAll('tags').some((tag) => tag.trim().length > 0)) ||
-    (headerCfg.showPlatformFilter && Boolean(searchParams.get('platformId')?.trim())) ||
-    (headerCfg.activeFilterParams?.some((parameter) => Boolean(searchParams.get(parameter)?.trim())) ?? false);
 
   const filterParams = useMemo(
     () => [
@@ -86,7 +82,10 @@ const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarContr
     });
   }, [filterParams, setSearchParams]);
   const handleAdd = () => (AddDialog ? setAddDialogOpen(true) : navigate(headerCfg.addButtonUrl ?? './add'));
-  const isFiltered = Boolean(search.trim()) || hasActiveUrlFilters;
+  const activeFilterCount = filterParams.filter(
+    (key) => !pausedFilterParams?.includes(key) && searchParams.getAll(key).some((value) => value.trim().length > 0),
+  ).length;
+  const isFiltered = Boolean(search.trim()) || activeFilterCount > 0;
   const emptyState = resourceEmptyState({
     label:
       headerCfg.itemLabel ?? headerCfg.title ?? humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type),
@@ -139,6 +138,8 @@ const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarContr
             showPlatformFilter={headerCfg.showPlatformFilter}
             addDisabled={!capabilities?.canWrite}
             addButtonTitle={headerCfg.addButtonTitle}
+            Filters={headerCfg.Filters}
+            activeFilterCount={activeFilterCount}
             Extra={headerCfg.Extra}
             Actions={headerCfg.Actions}
             onSearch={setSearch}

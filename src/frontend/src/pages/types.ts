@@ -139,6 +139,8 @@ export type RequiredSwarmInfoComponents<T = any> = RequiredDockerInfoComponents<
 export interface ResourceDataHookResult<T> extends ResourceReadState {
   realtimeGroup?: string;
   items: T[];
+  /** Filter selections retained in the URL while their corresponding column is hidden. */
+  pausedFilterParams?: string[];
   /** Item count before the page's own filters, when they run inside useData. */
   total?: number;
   isLoading: boolean;
@@ -246,6 +248,8 @@ interface HeaderOptions {
   addButtonUrl?: string;
   /** Additional custom header items (buttons, dropdowns, etc.). */
   Extra?: React.FC;
+  /** Filters grouped on small screens, separate from always-visible toolbar actions. */
+  Filters?: React.FC;
   /** Query parameters that contribute to the page's filtered state. */
   activeFilterParams?: string[];
   /** Optional add dialog opened by the standard Add button instead of navigating to an add route. */
