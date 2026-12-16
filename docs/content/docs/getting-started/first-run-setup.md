@@ -8,11 +8,12 @@ Citadel does not ship with a default administrator username or password.
 If you created an administrator in the [Quick start](/getting-started/quick-start),
 continue to [connect a Docker host](/getting-started/first-platform).
 For an automated installation, configure [unattended setup](#unattended-setup)
-before starting Citadel.
+before starting Citadel. If you already started with a bootstrap password,
+[sign in and remove the bootstrap file](#remove-the-bootstrap-file).
 
 ## Interactive setup
 
-1. Open [http://localhost:18000](http://localhost:18000) on the Docker host or use the HTTPS address you configured. A new installation redirects to `/setup`.
+1. On the Docker host, open [http://localhost:18000](http://localhost:18000) or use your configured port. If you set `CITADEL_PUBLIC_URL`, open that exact address. A new interactive installation redirects to `/setup`.
 2. Fill in **Username** and **Email address**.
 3. Enter a unique **Password** (15 to 128 characters by default) and repeat it in **Confirm password**. Store it in a password manager.
 4. Select **Create administrator**. If prompted, complete [two-factor authentication](/guides/two-factor-authentication).

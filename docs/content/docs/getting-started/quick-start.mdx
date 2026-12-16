@@ -13,6 +13,8 @@ a local trial. We recommend native Linux for production.
 
 These installations include PostgreSQL and give Citadel administrative access
 to the local Docker engine. [Check the requirements](/getting-started/requirements).
+If this Docker engine already has a `citadel` project or its data volumes,
+keep the original files and follow [Upgrade and rollback](/operations/upgrade-and-rollback).
 
 <Tabs items={['Linux (Automatic)', 'Linux (Manual)', 'Windows (WSL 2)']} updateAnchor
   className="scroll-mt-28 [&_[role=tab]]:whitespace-normal [&_[role=tab]]:text-balance">
@@ -56,6 +58,7 @@ installation.
 **Download the files.** Run `sudo -i` to open a root shell. Enter your Linux
 password if prompted. Copy this block into the same terminal. If
 `/opt/citadel` already exists, stop and keep your existing files.
+Continue only if the entire block succeeds.
 
 <InstallationStep name="download">
 
@@ -81,13 +84,13 @@ For HTTPS, a different port, or a specific image version, follow
 
 <section id="manual-start">
 
-**Start locally.** For the default setup, run this command from
-`/opt/citadel` in the same terminal.
+**Start locally.** Run this command from `/opt/citadel` in the same terminal.
+Compose checks the configuration before starting both services.
 
 <InstallationStep name="start">
 
 ```bash
-docker compose up -d --wait
+docker compose config --quiet && docker compose up -d --wait
 ```
 
 </InstallationStep>
@@ -133,7 +136,11 @@ The first start can take a few minutes. If it fails,
 ## 2. Create your account
 
 Open [http://localhost:18000](http://localhost:18000) on the machine where
-Citadel is running, or use your configured address. Enter a username,
+Citadel is running, or use your configured address. If you configured
+[unattended setup](/getting-started/first-run-setup#remove-the-bootstrap-file),
+sign in with that account and finish removing the bootstrap file.
+
+For interactive setup, enter a username,
 email address, and a new sign-in password (15 to 128 characters by default).
 Repeat the password in **Confirm password** and select **Create administrator**.
 Citadel signs you in.

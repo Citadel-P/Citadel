@@ -16,24 +16,44 @@ If the Compose checksum fails, download a fresh copy of the
 [installer](/getting-started/quick-start). If it still fails, stop and report
 the mismatch.
 
-For the default local installation, copy this block to see the status and
-recent logs. If you use overlays, include the same files as in your startup
-command.
+### Check the first startup
+
+Use the same Docker daemon and files as at startup. For the **rootful**
+installer or WSL 2, run `sudo -i` and then `cd /opt/citadel`. For
+**rootless Docker**, [select the rootless socket](/getting-started/install#rootless-docker)
+and run `cd "$HOME/citadel"` as the daemon owner without `sudo`. Stop if the
+directory or installation files are missing.
+
+Check the services and recent logs. If you used overlays, include the same
+ordered `-f` arguments after `docker compose` in every command.
 
 ```bash
-sudo docker compose --project-directory /opt/citadel ps --all
-sudo docker compose --project-directory /opt/citadel logs --tail=100 server pg_db
+docker compose ps --all
+docker compose logs --tail=100 server pg_db
 ```
 
-Both `server` and `pg_db` should become `healthy`. If the installer already
-created the files, fix the reported issue and [retry startup](/getting-started/configuration#apply-a-setting-change)
-without running the installer again.
+Both `server` and `pg_db` should become `healthy`. If Core reports **update
+maintenance** or `/ready` returns 503 during update recovery, stop here.
+Preserve the Compose files, `.env`, volumes and `.citadel-updates`. Check the
+[maintenance guidance](/operations/upgrade-and-rollback#upgrade) before making
+changes. Never remove update settings to bypass maintenance.
 
-- For the supplied local setup, use **http://localhost:18000**, not port `8000`.
-- Open that address on the machine running Citadel. For another machine, use your configured HTTPS address.
+- Open **http://localhost:18000** on the Docker host or use your configured HTTPS address. If sign-in or sign-out shows a permission error, check that the scheme, hostname and port match [the public URL](/getting-started/configuration#settings-most-installations-need). With the defaults, use `localhost` even though Docker binds to `127.0.0.1`.
 - If port `18000` is busy, [choose a different browser port](/getting-started/install#custom-settings) and retry startup.
 - If PostgreSQL cannot start, check `PG_PASSWORD` and persistent storage. Changing its initial password in `.env` does not reset an existing database password.
-- If an image download fails, check the image address, version, and registry access in `.env`.
+- If an image download fails, check registry access and any image overrides in `.env`.
+
+If a **new installation** stopped during download or startup, fix the reported
+problem and retry from the same directory with the original files. This starts
+both services and downloads missing images. Keep your database password and
+skip the installer.
+
+```bash
+docker compose config --quiet && docker compose up -d --wait
+```
+
+Open [first-run setup](/getting-started/first-run-setup) once both services
+are healthy. If you opened a root shell, leave it with `exit`.
 
 ### Docker inspection fails during startup
 
