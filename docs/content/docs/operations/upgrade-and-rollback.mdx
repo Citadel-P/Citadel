@@ -33,6 +33,10 @@ Registration verifies the installation without restarting Core or PostgreSQL.
 Keep the `.citadel-updates` directory beside the Compose file. It holds the
 registration, recovery evidence and checkpoints.
 
+If **Updates** shows **Automatic update registration deferred**, follow the
+[Docker and Compose troubleshooting steps](/operations/troubleshooting#docker-inspection-fails-during-startup)
+and restart Core after correcting the cause. Skip the host utility for this installation.
+
 For custom deployments without the supplied automatic state mount, the optional
 host utility below can configure updates after administrator setup. Release checks
 work without registration, but installing Core or bundled PostgreSQL updates
@@ -147,12 +151,20 @@ project, socket and mount paths before retrying. Never delete state to force a r
 
 ### Interrupted update setup
 
+Keep the original update directory intact. An empty `installation.lock` file
+is normal and can remain after the helper exits. If `installation.json` exists
+but the lock file is missing, neither Core nor the host utility will recreate
+the lock. Verify that the original directory is mounted and preserve the
+remaining files for recovery. Do not create a replacement lock by hand.
+
 For the supplied Compose installation, inspect `docker compose logs server`.
 Fix permissions or unsupported configuration, then run
 `docker compose restart server` to retry pending registration. Automatic setup
 retries briefly while Docker health settles, then stops until Core restarts.
-It never replaces missing registration on an initialized database or overwrites
-conflicting recovery evidence. Do not delete `.citadel-updates` to force a retry.
+If a new installation [deferred registration](/operations/troubleshooting#docker-inspection-fails-during-startup)
+before administrator setup, the helper can resume after setup even if a previous attempt
+secured the directory or created only the installation lock.
+It never replaces a lost registration or overwrites recovery evidence. Do not delete `.citadel-updates` to force a retry.
 
 The following recovery steps apply to the optional host utility.
 

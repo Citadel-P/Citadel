@@ -297,7 +297,8 @@ async fn record_failure(
     })
 }
 
-pub(crate) fn expected_checksums() -> Result<BTreeMap<String, String>, MigrationError> {
+/// Checksums of the validated embedded migrations, keyed by journal ID.
+pub fn expected_checksums() -> Result<BTreeMap<String, String>, MigrationError> {
     Ok(validate_manifest()?
         .into_iter()
         .map(|(id, entry)| (id, entry.sha256))
@@ -382,7 +383,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010",
-                "0011", "0012", "0013", "0014",
+                "0011", "0012", "0013", "0014", "0015",
             ],
             "the release catalog contains the expected migrations in order"
         );

@@ -4361,3 +4361,5 @@ SET plan_cache_mode = force_generic_plan AS $$
 $$;
 
 ALTER TABLE deployments ADD COLUMN applystoprequestedat bigint;
+
+ALTER TABLE instancesetupstates ADD COLUMN updateregistrationdeferred boolean NOT NULL DEFAULT false;

@@ -29,8 +29,8 @@ mod bootstrap;
 #[cfg(target_os = "linux")]
 pub use bootstrap::{
     AUTOMATIC_STATE_MOUNT, AutomaticComposeSetup, CheckedUpdateInstallation, CheckpointStorage,
-    check_registered_compose_installation, discover_automatic_setup, refresh_compose_installation,
-    register_compose_installation,
+    check_registered_compose_installation, discover_automatic_setup, empty_automatic_mount,
+    refresh_compose_installation, register_compose_installation,
 };
 #[cfg(target_os = "linux")]
 mod journal;

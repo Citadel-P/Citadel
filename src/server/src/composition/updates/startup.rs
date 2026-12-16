@@ -3,7 +3,7 @@ use citadel_adapters::{
     external::updates::{TargetUpdateCompletion, TargetUpdateSession},
     persistence::postgres::{
         connection,
-        updates::{PostgresUpdateRepository, check_target_update_database},
+        updates::{PostgresUpdateRepository, check_target_update_database, startup_update_owned},
     },
 };
 use citadel_database::MigrationRunner;
@@ -18,14 +18,21 @@ use tokio_util::sync::CancellationToken;
 pub(crate) async fn accept_target(
     config: &Config,
     cancellation: &CancellationToken,
-) -> Result<(), UpdateError> {
+) -> Result<bool, UpdateError> {
     let pool = connection::connect_pool(&config.database_url, 1, Duration::from_secs(5))
         .await
         .map_err(|_| unavailable())?;
-    let result = tokio::time::timeout(
-        Duration::from_secs(900),
-        accept(config, &pool, cancellation),
-    )
+    let result = tokio::time::timeout(Duration::from_secs(900), async {
+        if !tokio::time::timeout(Duration::from_secs(5), startup_update_owned(&pool))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?
+        {
+            return Ok(false);
+        }
+        accept(config, &pool, cancellation).await?;
+        Ok(true)
+    })
     .await
     .map_err(|_| unavailable())
     .and_then(std::convert::identity);

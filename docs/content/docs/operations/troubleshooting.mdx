@@ -35,6 +35,30 @@ without running the installer again.
 - If PostgreSQL cannot start, check `PG_PASSWORD` and persistent storage. Changing its initial password in `.env` does not reset an existing database password.
 - If an image download fails, check the image address, version, and registry access in `.env`.
 
+### Docker inspection fails during startup
+
+If **Updates** or the Core logs show **Automatic update registration deferred**, a new installation
+can still complete administrator setup when Docker and PostgreSQL are reachable.
+In-app Core and PostgreSQL installation stays unavailable until registration
+succeeds. Check the reason in the server log.
+
+- If Docker inspection fails, check that Docker is running and that Core can access the correct socket at `/var/run/docker.sock`. A failed Docker readiness check still returns HTTP 503.
+- If the log mentions the hostname or Compose labels, use the supplied `server` service without a custom `hostname`. Start it from the original Compose directory with the same project and files.
+- Keep `.citadel-updates` beside the Compose file and mounted read-only at `/var/lib/citadel-updates`. On Docker Desktop, use [manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
+
+After correcting the configuration, [apply the change](/getting-started/configuration#apply-a-setting-change).
+Core retries registration on startup. If registration was interrupted, keep
+the directory permissions and any lock file intact. The helper checks them
+before it resumes. Do not run `enable-updates.py` with the supplied automatic
+registration mount.
+
+If Core reports **update maintenance**, preserve the volumes, keys and update
+directory. Follow [update recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
+On older builds, a first startup failure can also produce a PostgreSQL
+`relation "instanceupdates" does not exist` error before migrations run.
+Check the earlier Core admission error. Do not create the table by hand or
+delete update state.
+
 ## PostgreSQL uses more disk space than expected
 
 The PostgreSQL volume includes every database in that PostgreSQL instance, their

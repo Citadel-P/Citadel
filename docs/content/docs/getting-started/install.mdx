@@ -178,6 +178,8 @@ Compose file. Keep this directory with your installation; do not delete it or
 edit its contents. Compose mounts it read-only into Core; short-lived updater
 helpers access it on the Docker host when needed.
 
-If registration fails, follow [setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
+If Core logs **Automatic update registration deferred**, follow
+[Docker inspection troubleshooting](/operations/troubleshooting#docker-inspection-fails-during-startup).
+For interrupted registration, follow [setup recovery](/operations/upgrade-and-rollback#interrupted-update-setup).
 
 To see available OS package updates in **Platform → Security**, follow [Set up host update monitoring](/operations/host-package-updates) on the Docker host.

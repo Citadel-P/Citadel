@@ -132,6 +132,10 @@ pub fn router(
             licenses: licenses.clone(),
             checker: updates.clone(),
             installer: update_installation.clone(),
+            registration_deferred: config.update_state_directory.is_none()
+                && !config
+                    .update_registration_ready
+                    .load(std::sync::atomic::Ordering::Acquire),
             agents: Some(agent_updates),
         },
     ))

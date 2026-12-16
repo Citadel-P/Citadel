@@ -13,7 +13,7 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
         .await
         .map_err(|error| startup::phase_error("background-job admission", error))?;
     #[cfg(target_os = "linux")]
-    let mut automatic_setup = None;
+    let mut automatic_setup = crate::composition::updates::AutomaticStartup::default();
     let mut recovered_update = false;
     if let Err(error) = startup::while_owned(&mut job_lease, async {
         #[cfg(target_os = "linux")]
@@ -44,7 +44,7 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
                 }
             };
             match result {
-                Ok(()) => (true, None),
+                Ok(recovered) => (recovered, None),
                 Err(error) => (false, Some(error.to_string())),
             }
         };
@@ -53,7 +53,7 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
             tracing::error!(
                 admission_error = %error,
                 recovery_error = acceptance_failure.as_deref(),
-                "Core is in update maintenance. Readiness returns 503 until update recovery is verified. Preserve the checkpoint and update state."
+                "Core is in update maintenance. Readiness returns 503 until startup checks pass. Check the admission error and preserve existing update state and checkpoints."
             );
             return serve_maintenance(&config, job_lease).await;
         }
@@ -66,7 +66,7 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
             .store(true, std::sync::atomic::Ordering::Release);
         #[cfg(target_os = "linux")]
         {
-            automatic_setup = None;
+            automatic_setup = crate::composition::updates::AutomaticStartup::default();
         }
         recovered_update = true;
     }
@@ -82,6 +82,12 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
     // Also cancel owned work if initialization fails before normal shutdown is
     // installed (for example, lease loss while registering background workers).
     let _cancel_on_exit = cancellation.clone().drop_guard();
+    #[cfg(target_os = "linux")]
+    startup::while_owned(
+        &mut job_lease,
+        automatic_setup.persist(&state.pool, config.update_state_directory.is_some()),
+    )
+    .await??;
     startup::run(&state, &mut job_lease).await?;
     let pool = state.pool.clone();
     let dynamic_tasks = state.dynamic_tasks.clone();
@@ -91,7 +97,7 @@ pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>>
     )
     .await??;
     #[cfg(target_os = "linux")]
-    if let Some(setup) = automatic_setup {
+    if let crate::composition::updates::AutomaticStartup::Pending(setup) = automatic_setup {
         supervisor.spawn_scoped(
             "automatic-update-setup",
             citadel_primitives::JobCategory::Updates,

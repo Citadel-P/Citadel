@@ -131,7 +131,7 @@ it('has exactly Config and Activities tabs and checks without installing or refe
     'href',
     status.available.releaseUrl,
   );
-  expect(screen.getByRole('link', { name: 'Set up in-app updates' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Update setup guide' })).toHaveAttribute(
     'href',
     'https://docs.citadelplane.com/operations/upgrade-and-rollback/#enable-in-app-updates',
   );
@@ -767,7 +767,26 @@ it('offers one-time update setup even when Core has no newer release', async () 
   );
   renderCitadel(<UpdatesPage />, { route: '/updates/config' });
   expect(await screen.findByText('In-app updates not configured')).toBeVisible();
-  expect(screen.getAllByRole('link', { name: 'Set up in-app updates' })).toHaveLength(2);
+  expect(screen.getAllByRole('link', { name: 'Update setup guide' })).toHaveLength(2);
   expect(screen.queryByText('Update available')).not.toBeInTheDocument();
   expect(screen.queryByText('Setup required')).not.toBeInTheDocument();
+});
+
+it('shows how to retry deferred automatic registration for Core and bundled PostgreSQL', async () => {
+  const reason = 'Automatic update registration deferred. Check Core logs and restart Core to retry.';
+  server.use(
+    http.get('http://localhost/api/v1/updates', () =>
+      HttpResponse.json({
+        ...status,
+        installationUnavailableReason: reason,
+        databaseInstallation: 'Bundled',
+        databaseUpdateReason: reason,
+      }),
+    ),
+  );
+  renderCitadel(<UpdatesPage />, { route: '/updates/config' });
+  expect(await screen.findAllByRole('link', { name: 'Update setup guide' })).toHaveLength(2);
+  const updates = within(document.getElementById('available-updates')!);
+  expect(updates.getAllByText(reason, { exact: false })).toHaveLength(2);
+  expect(updates.queryByText(/one-time update setup/i)).not.toBeInTheDocument();
 });
