@@ -460,9 +460,10 @@ mod tests {
         *spec.common_mut() = common;
         stack.stack_source = StackSource::Git;
         stack.stack_update_state = StackUpdateState::new(&spec);
+        let pinned = "a".repeat(40);
         stack
             .stack_update_state
-            .record_applied_commit(&"a".repeat(40), Utc::now());
+            .record_applied_commit(&pinned, Some(&pinned), Utc::now());
         stack.spec = Some(spec);
         let original = stack.stack_update_state.clone();
         let checks = build_stack_image_checks(&stack, true, &[
@@ -495,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn image_only_reapply_preserves_pending_git_update() {
+    fn only_a_fresh_branch_lookup_clears_a_pending_update_at_the_same_sha() {
         let now = Utc::now();
         let mut state = StackUpdateState::Git {
             recreate_stack_on_new_image_state: Default::default(),
@@ -507,8 +508,22 @@ mod tests {
             },
         };
         let expected = state.clone();
-        assert!(!state.record_applied_commit("old", now + chrono::Duration::hours(2)));
+        assert!(!state.record_applied_commit("old", Some("old"), now + chrono::Duration::hours(2)));
         assert_eq!(state, expected);
+
+        let observed = now + chrono::Duration::hours(3);
+        assert!(state.record_applied_commit("old", None, observed));
+        let StackUpdateState::Git {
+            recreate_stack_on_new_commit_state: commit,
+            ..
+        } = state
+        else {
+            unreachable!()
+        };
+        assert_eq!(commit.current_commit_sha, "old");
+        assert!(commit.remote_commit_sha.is_none());
+        assert!(commit.change.is_none());
+        assert_eq!(commit.last_checked_at, observed);
     }
 
     fn stack(update_behavior: StackUpdateBehavior, compose: &str, build_api: bool) -> crate::Stack {

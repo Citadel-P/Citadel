@@ -370,21 +370,21 @@ impl PostgresStackRepository {
                 let mut state = StackUpdateState::from_storage_value(
                     row.try_get("stackupdatestate").map_err(storage)?,
                 )?;
+                let changed = state.record_applied_commit(
+                    &source.resolved_commit_sha,
+                    source.requested_commit_sha.as_deref(),
+                    Utc::now(),
+                );
                 if result.status == StackReleaseStatus::Healthy {
-                    crate::persistence::postgres::alerts::update_resolution::enqueue(
+                    crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
                         &mut tx,
                         claim.stack_id,
-                        &citadel_alerts::update_resolution::VerifiedUpdate::StackGit(
-                            source.resolved_commit_sha.clone(),
-                        ),
+                        &state,
                     )
                     .await
                     .map_err(storage)?;
                 }
-                state
-                    .record_applied_commit(&source.resolved_commit_sha, Utc::now())
-                    .then(|| state.to_storage_value())
-                    .transpose()?
+                changed.then(|| state.to_storage_value()).transpose()?
             } else {
                 None
             };

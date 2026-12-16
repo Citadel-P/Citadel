@@ -208,8 +208,11 @@ impl StackService {
                         return Ok(());
                     }
                     let git = !images;
-                    let auto = (behavior != StackUpdateBehavior::ServiceAutoDeploy
-                        || checked.service_only_supported)
+                    // An unusable Git source is actionable as a notification only.
+                    // Image updates use the deployed revision independently.
+                    let auto = !(git && git_source_warning(&checked.stack_update_state).is_some())
+                        && (behavior != StackUpdateBehavior::ServiceAutoDeploy
+                            || checked.service_only_supported)
                         && matches!(
                             behavior,
                             StackUpdateBehavior::StackAutoDeploy
@@ -408,7 +411,13 @@ impl StackService {
             ),
             _ => ("", ""),
         };
-        let reason = "Automatic Stack Apply did not complete. Review the Stack activity.";
+        let warning = if kind == "StackGitUpdateAvailable" {
+            git_source_warning(state)
+        } else {
+            None
+        };
+        let reason =
+            warning.unwrap_or("Automatic Stack Apply did not complete. Review the Stack activity.");
         let observation = AlertObservation {
             alert_type: kind.into(),
             resource_id: stack.id,
@@ -431,12 +440,32 @@ impl StackService {
                 "ServiceNames":images.iter().filter(|image|image.update_available).map(|image|&image.service_name).collect::<Vec<_>>(),
                 "Branch":stack.branch.as_deref().unwrap_or_default(),"GitRepositoryName":stack.repository_name.as_deref().unwrap_or_default(),
                 "CurrentCommitSha":current,"PreviousCommitSha":current,"RemoteCommitSha":remote,"UpdatedCommitSha":applied_commit,"Reason":reason,
-                "HumanMessage": if kind.ends_with("Failed") { reason }
+                "GitSourceUnavailable":warning.is_some(),
+                "HumanMessage": if warning.is_some() || kind.ends_with("Failed") { reason }
                     else if kind.ends_with("Available") { "A Stack update is available." } else { "The Stack was automatically updated." } }),
         };
         if let Err(error) = alerts.observe(&observation).await {
             tracing::warn!(%error,stack_id=%stack.id,"Stack update Alert evaluation failed");
         }
+    }
+}
+
+fn git_source_warning(state: &StackUpdateState) -> Option<&'static str> {
+    let StackUpdateState::Git {
+        recreate_stack_on_new_commit_state: commit,
+        ..
+    } = state
+    else {
+        return None;
+    };
+    match commit.change? {
+        crate::StackGitChange::MissingConfiguration => Some(
+            "A required Compose or environment file is missing. Restore it in Git or update its path in the Stack.",
+        ),
+        crate::StackGitChange::UnsupportedSource => Some(
+            "Remove symlinks and submodules from the entire Git tree and keep it within Stack source limits before redeploying.",
+        ),
+        _ => None,
     }
 }
 

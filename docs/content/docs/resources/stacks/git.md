@@ -98,7 +98,12 @@ With watch paths empty, Citadel watches the compose file, repo env files, and th
 
 After an update check, **Redeploy** pulses when a configured Compose file or repository environment file has changed within the watched paths. Other watched file changes and image updates highlight **Redeploy** without the pulse. Use **View changes** to review the Git diff before redeploying.
 
-If the comparison shows that a required file was removed or renamed, Citadel keeps **View changes** available and warns you about the missing file. Restore the file in Git or update its path in the stack before redeploying.
+If Citadel flags a Git revision as unavailable, **View changes** stays available and scheduled Git checks skip automatic deployment for that revision.
+
+- **Git configuration file missing** — Restore the missing Compose or environment file in Git or update its path in the Stack.
+- **Unsupported Git source** — Remove committed symlinks and submodules from the entire repository tree, including paths outside the watched directories. Check the [Git source requirements](#git-source-requirements) for file count and size limits.
+
+Run **Check for updates** after correcting the source. Watch paths control which changes trigger an update. They do not limit which files Citadel deploys.
 
 Saving new watch paths clears the previous Git comparison and leaves image updates intact. The stack shows **Not checked** until the next Git comparison unless an image update is available. Clear **Watch Paths** to restore the default scope. Select **Check for updates** to compare the branch again without redeploying. Pinned stacks skip branch checks.
 

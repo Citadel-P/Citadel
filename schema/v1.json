@@ -27903,7 +27903,8 @@
         "enum": [
           "Watched",
           "Configuration",
-          "MissingConfiguration"
+          "MissingConfiguration",
+          "UnsupportedSource"
         ],
         "type": "string"
       },

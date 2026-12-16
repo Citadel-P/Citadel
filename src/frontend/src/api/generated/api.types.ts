@@ -243,6 +243,7 @@ export enum StackGitChange {
   Watched = "Watched",
   Configuration = "Configuration",
   MissingConfiguration = "MissingConfiguration",
+  UnsupportedSource = "UnsupportedSource",
 }
 
 export enum StackDriftMode {

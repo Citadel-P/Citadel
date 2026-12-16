@@ -5,7 +5,7 @@ import { StackGitChange, StackView } from '@/api/generated/api.types';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { StackUpdateCheckButton } from '../check-updates';
 import { deployAction, pauseAction, startAction, stopAction, syncAction, useVariables } from '../actions';
-import { getStackGitUpdateState, hasStackUpdateAvailable } from '../update-status';
+import { getStackGitUpdateState, getStackGitWarning, hasStackUpdateAvailable } from '../update-status';
 
 const { info: actions } = createActionsBuilder<StackView>()
   .addAction({
@@ -16,7 +16,7 @@ const { info: actions } = createActionsBuilder<StackView>()
       pendingHint: (resource) =>
         resource.hasPendingDesiredChanges &&
         canSuggestApply(resource) &&
-        getStackGitUpdateState(resource)?.change !== StackGitChange.MissingConfiguration
+        !getStackGitWarning(getStackGitUpdateState(resource))
           ? 'Redeploy to apply the saved stack configuration.'
           : undefined,
       updateHint: (resource) => {

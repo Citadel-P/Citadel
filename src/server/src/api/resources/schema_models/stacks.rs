@@ -302,7 +302,12 @@ enum_schema!(
     StackGitChangeSchema,
     "StackGitChange",
     citadel_stacks::StackGitChange,
-    [Watched, Configuration, MissingConfiguration]
+    [
+        Watched,
+        Configuration,
+        MissingConfiguration,
+        UnsupportedSource
+    ]
 );
 
 schema_model! {

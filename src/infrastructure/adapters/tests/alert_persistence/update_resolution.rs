@@ -690,6 +690,13 @@ async fn git_apply_resolves_matching_commit_but_not_newer_or_failed_update() {
     let (newer, _) = f
         .historical_event(&old, "commit-b", json!({"RemoteCommitSha":"b".repeat(40)}))
         .await;
+    let (blocked, delayed_blocked) = f
+        .historical_event(
+            &old,
+            "broken",
+            json!({"RemoteCommitSha":"d".repeat(40),"GitSourceUnavailable":true}),
+        )
+        .await;
     let claim = stacks
         .claim_apply(f.actor, true, stack.id, None, None)
         .await
@@ -700,6 +707,7 @@ async fn git_apply_resolves_matching_commit_but_not_newer_or_failed_update() {
         .unwrap();
     f.drain().await;
     f.resolved(old.id, false).await;
+    f.resolved(blocked.id, false).await;
     let claim = stacks
         .claim_apply(f.actor, true, stack.id, None, None)
         .await
@@ -721,7 +729,60 @@ async fn git_apply_resolves_matching_commit_but_not_newer_or_failed_update() {
         .unwrap();
     f.drain().await;
     f.resolved(old.id, true).await;
+    let recovered = f.alerts.get_event(blocked.id).await.unwrap();
+    assert!(recovered.resolved_at.is_some());
+    assert_eq!(
+        recovered.resolution_note.as_deref(),
+        Some("The unavailable Git revision is no longer pending.")
+    );
+    assert!(
+        f.alerts
+            .process_event(&delayed_blocked)
+            .await
+            .unwrap()
+            .is_none()
+    );
     f.resolved(newer.id, false).await;
     assert!(f.alerts.process_event(&delayed).await.unwrap().is_none());
+    // A branch reset queues recovery. If the broken revision returns before
+    // the queue drains, keep the same incident open until the next reset.
+    let (recurring, _) = f
+        .historical_event(&old, "recurring", delayed_blocked.info)
+        .await;
+    for pending in [false, true, false] {
+        let view = stacks
+            .get_authorized(f.actor, true, stack.id)
+            .await
+            .unwrap();
+        let mut state = view.stack_update_state.clone();
+        let StackUpdateState::Git {
+            recreate_stack_on_new_commit_state: commit,
+            ..
+        } = &mut state
+        else {
+            unreachable!()
+        };
+        commit.last_checked_at = Utc::now();
+        commit.remote_commit_sha = pending.then(|| "d".repeat(40));
+        commit.change = pending.then_some(citadel_stacks::StackGitChange::UnsupportedSource);
+        stacks
+            .save_update_check(f.actor, true, &view, &state, None)
+            .await
+            .unwrap();
+        if pending {
+            f.drain().await;
+            f.resolved(recurring.id, false).await;
+        }
+    }
+    f.drain().await;
+    assert!(
+        f.alerts
+            .get_event(recurring.id)
+            .await
+            .unwrap()
+            .resolved_at
+            .is_some()
+    );
+    f.resolved(newer.id, false).await;
     f.pool.close().await;
 }

@@ -99,9 +99,16 @@ impl StackUpdateScanner for Scanner {
                     recreate_stack_on_new_image_state: Default::default(),
                     recreate_stack_on_new_commit_state:
                         citadel_stacks::RecreateStackOnNewCommitState {
-                            current_commit_sha: "a".repeat(40),
+                            current_commit_sha: stack.source.as_ref().map_or_else(
+                                || "a".repeat(40),
+                                |source| source.resolved_commit_sha.clone(),
+                            ),
                             remote_commit_sha: Some("b".repeat(40)),
-                            change: Some(citadel_stacks::StackGitChange::Configuration),
+                            change: Some(match self.mode.load(Ordering::Relaxed) {
+                                4 => citadel_stacks::StackGitChange::MissingConfiguration,
+                                5 => citadel_stacks::StackGitChange::UnsupportedSource,
+                                _ => citadel_stacks::StackGitChange::Configuration,
+                            }),
                             last_checked_at: chrono::Utc::now(),
                         },
                 });
@@ -391,6 +398,7 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let scanner = Arc::new(Scanner::new(pool.clone()));
     let changes = Arc::new(GitChanges::default());
+    let source = Arc::new(GitSource::default());
     let entitlements = Arc::new(Entitlements::enabled());
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
@@ -403,14 +411,18 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         CancellationToken::new(),
     )
     .with_update_scanner(scanner.clone())
-    .with_source_materializer(Arc::new(GitSource::default()))
+    .with_source_materializer(source.clone())
     .with_entitlements(entitlements.clone())
     .with_alerts(alerts.clone());
-    for (behavior, failed, kind) in [
-        ("Notify", false, "StackGitUpdateAvailable"),
-        ("StackAutoDeploy", false, "StackGitAutoUpdated"),
-        ("StackAutoDeploy", true, "StackGitAutoDeployFailed"),
+    for (behavior, mode, failed, kind) in [
+        ("StackAutoDeploy", 4, false, "StackGitUpdateAvailable"),
+        ("StackAutoDeploy", 5, false, "StackGitUpdateAvailable"),
+        ("Notify", 0, false, "StackGitUpdateAvailable"),
+        ("StackAutoDeploy", 0, false, "StackGitAutoUpdated"),
+        ("StackAutoDeploy", 0, true, "StackGitAutoDeployFailed"),
     ] {
+        let unavailable = mode != 0;
+        scanner.mode.store(mode, Ordering::Relaxed);
         let spec: StackSpec = serde_json::from_value(json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":behavior})).unwrap();
         sqlx::query("UPDATE stackreleases SET status='Healthy',spec=$2 WHERE id=$1")
             .bind(stack.current_stack_release_id)
@@ -485,7 +497,21 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         } else {
             assert!(observation.info["UpdatedCommitSha"].is_null());
         }
-        if behavior == "Notify" {
+        assert_eq!(observation.info["GitSourceUnavailable"], unavailable);
+        if unavailable {
+            assert_eq!(persisted.status, StackReleaseStatus::Healthy);
+            assert!(
+                observation.info["HumanMessage"]
+                    .as_str()
+                    .unwrap()
+                    .contains(if mode == 4 {
+                        "required Compose"
+                    } else {
+                        "symlinks"
+                    })
+            );
+        }
+        if kind == "StackGitUpdateAvailable" {
             let change_count = changes.0.load(Ordering::SeqCst);
             for _ in 0..2 {
                 sqlx::query("UPDATE gitrepositoryrefs SET lastsyncedat=clock_timestamp() WHERE gitrepositoryid=$1").bind(repo).execute(pool).await.unwrap();
@@ -517,6 +543,30 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
             );
             assert_eq!(changes.0.load(Ordering::SeqCst), change_count);
             assert_eq!(runtime.apply_calls.lock().unwrap().len(), calls);
+        }
+        if unavailable {
+            // The branch was reset to the deployed SHA before manual Redeploy.
+            source.set_head(&"a".repeat(40));
+            let mut output = service
+                .apply_versioned(admin.actor_id, true, stack.id, persisted.row_version)
+                .await
+                .unwrap();
+            while output.recv().await.is_some() {}
+            let view = store
+                .get_authorized(admin.actor_id, true, stack.id)
+                .await
+                .unwrap();
+            assert_eq!(view.status, StackReleaseStatus::Healthy);
+            let StackUpdateState::Git {
+                recreate_stack_on_new_commit_state: commit,
+                ..
+            } = &view.stack_update_state
+            else {
+                unreachable!()
+            };
+            assert_eq!(commit.current_commit_sha, "a".repeat(40));
+            assert!(commit.remote_commit_sha.is_none() && commit.change.is_none());
+            source.set_head(&"c".repeat(40));
         }
     }
     // Image checks are independent of Git sync state and preserve branch tracking.
@@ -597,6 +647,20 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
             view.source.as_ref().unwrap().resolved_commit_sha,
             "c".repeat(40)
         );
+        if behavior == "StackAutoDeploy" {
+            let StackUpdateState::Git {
+                recreate_stack_on_new_commit_state: commit,
+                ..
+            } = &view.stack_update_state
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                commit.remote_commit_sha,
+                Some("b".repeat(40)),
+                "image-only Apply preserves the pending Git change"
+            );
+        }
     }
     assert_ne!(
         image_identities[0], image_identities[1],

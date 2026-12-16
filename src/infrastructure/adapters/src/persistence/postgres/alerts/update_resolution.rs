@@ -39,6 +39,32 @@ WHERE previous.alertruleid=$2 AND previous.resourceid=$3
     Ok(changed.rows_affected() > 0)
 }
 
+fn stack_git(state: &citadel_stacks::StackUpdateState) -> Option<VerifiedUpdate> {
+    let citadel_stacks::StackUpdateState::Git {
+        recreate_stack_on_new_commit_state: commit,
+        ..
+    } = state
+    else {
+        return None;
+    };
+    Some(VerifiedUpdate::StackGit {
+        current: commit.current_commit_sha.clone(),
+        remote: commit.remote_commit_sha.clone(),
+        checked_at: commit.last_checked_at,
+    })
+}
+
+pub(crate) async fn enqueue_stack_git(
+    tx: &mut Transaction<'_, Postgres>,
+    resource: Uuid,
+    state: &citadel_stacks::StackUpdateState,
+) -> Result<(), sqlx::Error> {
+    if let Some(verified) = stack_git(state) {
+        enqueue(tx, resource, &verified).await?;
+    }
+    Ok(())
+}
+
 pub(crate) fn stack_images(state: &citadel_stacks::StackUpdateState) -> VerifiedUpdate {
     let (citadel_stacks::StackUpdateState::Git {
         recreate_stack_on_new_image_state,
@@ -90,6 +116,7 @@ pub(crate) async fn enqueue(
                 info: serde_json::json!({
                     "ResolvedEventId": row.try_get::<Uuid, _>("id")?,
                     "StackTargetChanged": resolution == UpdateResolution::StackTargetChanged,
+                    "GitSourceRecovered": resolution == UpdateResolution::GitSourceRecovered,
                 }),
                 resource_id: resource,
                 resource_name: row.try_get("resourcename")?,
@@ -159,12 +186,7 @@ async fn locked_update(
             Some(state) if observation.alert_type == "StackImageUpdateAvailable" => {
                 Some(stack_images(&state))
             }
-            Some(citadel_stacks::StackUpdateState::Git {
-                recreate_stack_on_new_commit_state,
-                ..
-            }) => Some(VerifiedUpdate::StackGit(
-                recreate_stack_on_new_commit_state.current_commit_sha,
-            )),
+            Some(state) => stack_git(&state),
             _ => None,
         }
     };
@@ -196,10 +218,9 @@ impl PostgresAlertRepository {
         };
         // Match evaluation locks the workload before the rule/resource pair.
         // A rollback may have made this target pending on the same open event.
-        if observation.alert_type != "StackGitUpdateAvailable"
-            && locked_update(&mut tx, observation)
-                .await?
-                .is_some_and(|state| state.image_pending_again(&info))
+        if locked_update(&mut tx, observation)
+            .await?
+            .is_some_and(|state| state.pending_again(&info))
         {
             return Ok(());
         }
@@ -209,7 +230,9 @@ impl PostgresAlertRepository {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        let note = if observation.info["StackTargetChanged"] == true {
+        let note = if observation.info["GitSourceRecovered"] == true {
+            "The unavailable Git revision is no longer pending."
+        } else if observation.info["StackTargetChanged"] == true {
             "Stack images updated after an image tag changed again."
         } else {
             "Update applied successfully."

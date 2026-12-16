@@ -131,10 +131,16 @@ it.each([
 });
 
 it.each([
-  { pin: 'abc', missing: false, kind: 'info', title: 'No service images checked' },
-  { pin: undefined, missing: false, kind: 'success', title: 'Stack source is up to date' },
-  { pin: undefined, missing: true, kind: 'warning', title: 'Git configuration file missing' },
-] as const)('reports "$title" when no images qualify', async ({ pin, missing, kind, title }) => {
+  { pin: 'abc', change: undefined, kind: 'info', title: 'No service images checked' },
+  { pin: undefined, change: undefined, kind: 'success', title: 'Stack source is up to date' },
+  {
+    pin: undefined,
+    change: StackGitChange.MissingConfiguration,
+    kind: 'warning',
+    title: 'Git configuration file missing',
+  },
+  { pin: undefined, change: StackGitChange.UnsupportedSource, kind: 'warning', title: 'Unsupported Git source' },
+] as const)('reports "$title" when no images qualify', async ({ pin, change, kind, title }) => {
   const resource = { ...git, spec: { ...git.spec, commitSha: pin, registryId: 'registry-1' } } as StackView;
   const notification = vi.spyOn(toast, kind);
   server.use(
@@ -146,8 +152,8 @@ it.each([
           recreateStackOnNewImageState: { autoUpdateStates: [] },
           recreateStackOnNewCommitState: {
             currentCommitSha: 'abc',
-            remoteCommitSha: missing ? 'new-head' : undefined,
-            change: missing ? StackGitChange.MissingConfiguration : undefined,
+            remoteCommitSha: change ? 'new-head' : undefined,
+            change,
             lastCheckedAt: '2026-07-26T12:00:00Z',
           },
         },

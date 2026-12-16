@@ -162,13 +162,34 @@ impl StackUpdateRuntime {
                         _ => None,
                     });
                     let paths = changes.files.iter().map(|file| file.path.as_str());
-                    stack_git_change(
+                    let change = stack_git_change(
                         spec,
                         source,
                         paths.chain(removed.clone()),
                         removed,
                         changes.is_truncated,
-                    )
+                    );
+                    // A deployed tree contained only regular files. Additions and
+                    // type changes can introduce links even outside the watch paths.
+                    let check_tree = changes.is_truncated
+                        || changes.files.iter().any(|file| {
+                            matches!(
+                                file.status,
+                                GitChangedPathStatus::Added | GitChangedPathStatus::TypeChanged
+                            )
+                        });
+                    if change.is_some()
+                        && check_tree
+                        && !self
+                            .git
+                            .stack_source_supported(*git_repo_id, &remote, cancel)
+                            .await
+                            .map_err(git_failure)?
+                    {
+                        Some(citadel_stacks::StackGitChange::UnsupportedSource)
+                    } else {
+                        change
+                    }
                 };
                 let mut next = stack.stack_update_state.clone();
                 let StackUpdateState::Git {

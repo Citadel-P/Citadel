@@ -72,18 +72,18 @@ fn pending_image_check_protects_only_the_advertised_target() {
     let mut image = stack_image();
     image.applied.update_available = true;
     let deployment = VerifiedUpdate::DeploymentImage(image.applied.clone());
-    assert!(deployment.image_pending_again(&json!({"LatestImage":"repo@sha256:INDEX"})));
-    assert!(!deployment.image_pending_again(&json!({"LatestImage":"sha256:older"})));
+    assert!(deployment.pending_again(&json!({"LatestImage":"repo@sha256:INDEX"})));
+    assert!(!deployment.pending_again(&json!({"LatestImage":"sha256:older"})));
 
     let stack = VerifiedUpdate::StackImages(vec![image]);
     let mut info = json!({"Updates":[{
         "ServiceName":"web", "ImageName":"nginx:alpine",
         "CurrentDigest":"sha256:old", "LatestDigest":"sha256:index"
     }]});
-    assert!(stack.image_pending_again(&info));
+    assert!(stack.pending_again(&info));
     assert_eq!(stack.resolution(&info, DateTime::<Utc>::MIN_UTC), None);
     info["Updates"][0]["ImageName"] = json!("nginx:stable");
-    assert!(!stack.image_pending_again(&info));
+    assert!(!stack.pending_again(&info));
 }
 
 #[test]
@@ -114,7 +114,11 @@ fn deployment_and_git_resolution_never_accept_unknown_or_different_targets() {
             None
         );
     }
-    let git = VerifiedUpdate::StackGit("abc123".into());
+    let git = VerifiedUpdate::StackGit {
+        current: "abc123".into(),
+        remote: None,
+        checked_at: now,
+    };
     assert_eq!(
         git.resolution(&json!({"RemoteCommitSha":"abc123"}), now),
         Some(UpdateResolution::Applied)
@@ -124,9 +128,40 @@ fn deployment_and_git_resolution_never_accept_unknown_or_different_targets() {
         None
     );
     assert_eq!(
-        VerifiedUpdate::StackGit(String::new()).resolution(&json!({"RemoteCommitSha":""}), now),
+        VerifiedUpdate::StackGit {
+            current: String::new(),
+            remote: None,
+            checked_at: now
+        }
+        .resolution(&json!({"RemoteCommitSha":""}), now),
         None
     );
     assert!(!is_update_available("StackAutoDeployFailed"));
     assert!(!is_update_available("DeploymentAutoUpdated"));
+}
+
+#[test]
+fn unavailable_git_source_needs_a_later_clear_observation() {
+    let now = Utc::now();
+    let before = now - chrono::Duration::seconds(1);
+    let unavailable = json!({"RemoteCommitSha":"bbb","GitSourceUnavailable":true});
+    let git = |remote: Option<&str>| VerifiedUpdate::StackGit {
+        current: "aaa".into(),
+        remote: remote.map(String::from),
+        checked_at: now,
+    };
+    assert_eq!(
+        git(None).resolution(&unavailable, before),
+        Some(UpdateResolution::GitSourceRecovered)
+    );
+    assert_eq!(git(None).resolution(&unavailable, now), None);
+    assert_eq!(
+        git(None).resolution(&json!({"RemoteCommitSha":"bbb"}), before),
+        None
+    );
+    for pending in ["bbb", "ccc"] {
+        assert_eq!(git(Some(pending)).resolution(&unavailable, before), None);
+    }
+    assert!(git(Some("BBB")).pending_again(&unavailable));
+    assert!(!git(Some("ccc")).pending_again(&unavailable));
 }

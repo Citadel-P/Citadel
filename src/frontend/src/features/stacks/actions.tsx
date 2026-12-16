@@ -20,7 +20,6 @@ import {
   StackDriftReport,
   StackReconciliationResult,
   StackReconciliationStatus,
-  StackGitChange,
   StackView,
   PlatformType,
   LicenseCapability,
@@ -31,7 +30,7 @@ import {
   getStackGitUpdateState,
   getStackImageUpdateCheckMessage,
   getStackImageUpdateStates,
-  missingGitInputMessage,
+  getStackGitWarning,
 } from './update-status';
 
 export const useVariables = (resources: StackView | StackView[]) => ({
@@ -219,8 +218,9 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
 
       const gitState = getStackGitUpdateState(updated);
       if (gitState?.remoteCommitSha && gitState.remoteCommitSha !== gitState.currentCommitSha) {
-        if (gitState.change === StackGitChange.MissingConfiguration) {
-          toast.warning('Git configuration file missing', { description: missingGitInputMessage });
+        const warning = getStackGitWarning(gitState);
+        if (warning) {
+          toast.warning(warning.title, { description: warning.description });
         } else {
           toast.info('Git update available', {
             description: getStackImageUpdateStates(updated).some((state) => state.updateAvailable)

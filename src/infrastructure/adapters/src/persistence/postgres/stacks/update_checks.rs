@@ -54,23 +54,13 @@ pub(super) async fn save(
     )
     .await
     .map_err(storage)?;
-    if let StackUpdateState::Git {
-        recreate_stack_on_new_commit_state,
-        ..
-    } = state
-    {
-        crate::persistence::postgres::alerts::update_resolution::enqueue(
-            &mut tx,
-            expected.id,
-            &citadel_alerts::update_resolution::VerifiedUpdate::StackGit(
-                recreate_stack_on_new_commit_state
-                    .current_commit_sha
-                    .clone(),
-            ),
-        )
-        .await
-        .map_err(storage)?;
-    }
+    crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
+        &mut tx,
+        expected.id,
+        state,
+    )
+    .await
+    .map_err(storage)?;
     tx.commit().await.map_err(storage)
 }
 pub(super) async fn candidates(

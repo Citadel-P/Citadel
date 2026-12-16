@@ -26,7 +26,6 @@ import {
   StackDrift,
   StackReleaseView,
   StackSource,
-  StackGitChange,
   ActorType,
   ResourceBindingScope,
   PlatformType,
@@ -96,7 +95,7 @@ import { MonacoDiff } from '@/lib/monaco';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
-import { getStackGitUpdateState, getStackImageUpdateStates, missingGitInputMessage } from '../update-status';
+import { getStackGitUpdateState, getStackImageUpdateStates, getStackGitWarning } from '../update-status';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { EmptyValue, ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
@@ -255,10 +254,11 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
         watchPaths={stack.spec?.$type === 'Git' ? stack.spec.watchPaths : stack.source.watchPaths}
       />
     );
-    if (gitState.change === StackGitChange.MissingConfiguration) {
+    const warning = getStackGitWarning(gitState);
+    if (warning) {
       return (
-        <AlertMessage type="warning" title="Git configuration file missing" action={compare} defaultExpanded>
-          {missingGitInputMessage}
+        <AlertMessage type="warning" title={warning.title} action={compare} defaultExpanded>
+          {warning.description}
         </AlertMessage>
       );
     }

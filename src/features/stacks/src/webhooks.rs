@@ -69,6 +69,7 @@ pub enum StackGitChange {
     Watched,
     Configuration,
     MissingConfiguration,
+    UnsupportedSource,
 }
 
 /// Keep the same watch scope as webhooks. A truncated diff can signal an

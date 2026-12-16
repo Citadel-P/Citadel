@@ -671,11 +671,12 @@ impl StackUpdateState {
         serde_json::from_value(value).map_err(json_storage)
     }
 
-    /// Records the immutable Git revision that produced the successfully applied release.
-    /// Returns `false` when this is not a Git-backed Stack state.
+    /// Record the applied revision. Only a branch lookup can clear a pending
+    /// comparison when the applied SHA is unchanged.
     pub fn record_applied_commit(
         &mut self,
         resolved_commit_sha: &str,
+        requested_commit_sha: Option<&str>,
         observed_at: DateTime<Utc>,
     ) -> bool {
         let Self::Git {
@@ -685,11 +686,10 @@ impl StackUpdateState {
         else {
             return false;
         };
-        // Reapplying the same source (for example, an image-only update) is
-        // not a new observation of the branch. Preserve pending Git updates.
-        if recreate_stack_on_new_commit_state
-            .current_commit_sha
-            .eq_ignore_ascii_case(resolved_commit_sha)
+        if requested_commit_sha.is_some_and(|sha| !sha.trim().is_empty())
+            && recreate_stack_on_new_commit_state
+                .current_commit_sha
+                .eq_ignore_ascii_case(resolved_commit_sha)
         {
             return false;
         }
@@ -1080,7 +1080,7 @@ mod tests {
         assert!(previous_check.change.is_none());
         assert_eq!(previous_check.remote_commit_sha.as_deref(), Some("new"));
 
-        assert!(state.record_applied_commit("new", observed));
+        assert!(state.record_applied_commit("new", None, observed));
         let StackUpdateState::Git {
             recreate_stack_on_new_commit_state,
             ..
@@ -1103,7 +1103,7 @@ mod tests {
         let mut state = StackUpdateState::WebEditor {
             recreate_stack_on_new_image_state: RecreateStackOnNewImageState::default(),
         };
-        assert!(!state.record_applied_commit("commit", Utc::now()));
+        assert!(!state.record_applied_commit("commit", None, Utc::now()));
     }
 
     #[test]

@@ -435,10 +435,10 @@ pub(super) async fn execute_apply(
             // Pin only the materialization request. Keep the user's branch-following
             // specification intact when the release is persisted.
             let mut source_claim = claim.clone();
-            if let Some(commit) = source_commit
+            if let Some(commit) = &source_commit
                 && let StackSpec::Git { commit_sha, .. } = &mut source_claim.spec
             {
-                *commit_sha = Some(commit);
+                *commit_sha = Some(commit.clone());
             }
             match materializer.materialize(&source_claim, &cancellation).await {
                 Ok(source) => source,
@@ -569,7 +569,8 @@ pub(super) async fn execute_apply(
             git_repository_id: Some(*git_repo_id),
             git_repository_name: None,
             branch: Some(branch.clone()),
-            requested_commit_sha: commit_sha.clone(),
+            // An image-only Apply requests the deployed SHA without pinning the saved spec.
+            requested_commit_sha: source_commit.or_else(|| commit_sha.clone()),
             resolved_commit_sha: resolved_commit_sha.to_owned(),
             compose_paths: compose_paths.clone(),
             env_file_paths: if compose_env_files_from_repo.is_empty() {

@@ -232,6 +232,57 @@ pub async fn verify(
         assert!(checked.remote_commit_sha.is_some());
     }
 
+    #[cfg(unix)]
+    {
+        let Some(StackSpec::Git { watch_paths, .. }) = &mut stack.resource.spec else {
+            unreachable!()
+        };
+        *watch_paths = vec!["compose.yaml".into()];
+        // Compare each tree against the original deployed commit. Even links
+        // outside the watch scope make an otherwise relevant update unusable.
+        let check = async |message: &str, expected| {
+            super::git(checkout, &["commit", "-m", message]);
+            git.request_sync(actor, repository, Some("main"))
+                .await
+                .unwrap();
+            assert!(git.process_one(&token).await.unwrap());
+            let StackUpdateState::Git {
+                recreate_stack_on_new_commit_state: checked,
+                ..
+            } = scanner.scan_cached(&stack, &token).await.unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(checked.change, Some(expected), "{message}");
+        };
+        use StackGitChange::{Configuration, UnsupportedSource};
+        std::os::unix::fs::symlink("renamed.yaml", checkout.join("compose.yaml")).unwrap();
+        super::git(checkout, &["add", "compose.yaml"]);
+        check("replace compose with symlink", UnsupportedSource).await;
+
+        super::git(checkout, &["mv", "compose.yaml", "other"]);
+        std::fs::write(checkout.join("compose.yaml"), b"services: {}\n").unwrap();
+        super::git(checkout, &["add", "compose.yaml"]);
+        check("edit compose and add unrelated symlink", UnsupportedSource).await;
+
+        super::git(checkout, &["rm", "other"]);
+        super::git(
+            checkout,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{applied},module"),
+            ],
+        );
+        check("edit compose and add submodule", UnsupportedSource).await;
+
+        super::git(checkout, &["update-index", "--force-remove", "module"]);
+        std::fs::write(checkout.join("other"), b"regular").unwrap();
+        super::git(checkout, &["add", "other"]);
+        check("remove submodule and add regular file", Configuration).await;
+    }
+
     if let Some(StackSpec::Git { commit_sha, .. }) = &mut stack.resource.spec {
         *commit_sha = Some(applied.into());
     }

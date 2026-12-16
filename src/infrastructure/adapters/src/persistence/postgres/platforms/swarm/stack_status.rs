@@ -68,7 +68,15 @@ pub(crate) async fn reconcile(
                 row.try_get("stackupdatestate")?,
             )
             .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-            if update.record_applied_commit(commit, snapshot.observed_at) {
+            let requested = source
+                .as_ref()
+                .and_then(|source| source.get("RequestedCommitSha"))
+                .and_then(serde_json::Value::as_str);
+            if update.record_applied_commit(commit, requested, snapshot.observed_at) {
+                crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
+                    tx, stack_id, &update,
+                )
+                .await?;
                 sqlx::query("UPDATE stacks SET stackupdatestate=$2 WHERE id=$1")
                     .bind(stack_id)
                     .bind(

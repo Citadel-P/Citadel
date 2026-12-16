@@ -63,13 +63,18 @@ impl AppliedStackImage {
 pub enum VerifiedUpdate {
     DeploymentImage(AppliedImage),
     StackImages(Vec<AppliedStackImage>),
-    StackGit(String),
+    StackGit {
+        current: String,
+        remote: Option<String>,
+        checked_at: DateTime<Utc>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateResolution {
     Applied,
     StackTargetChanged,
+    GitSourceRecovered,
 }
 
 pub fn is_update_available(alert_type: &str) -> bool {
@@ -84,13 +89,13 @@ impl VerifiedUpdate {
         match self {
             Self::DeploymentImage(_) => "DeploymentImageUpdateAvailable",
             Self::StackImages(_) => "StackImageUpdateAvailable",
-            Self::StackGit(_) => "StackGitUpdateAvailable",
+            Self::StackGit { .. } => "StackGitUpdateAvailable",
         }
     }
 
     /// Rechecking a queued closure must preserve an incident that recurred
     /// before the worker ran, even if its deduplication key and ID never changed.
-    pub fn image_pending_again(&self, info: &Value) -> bool {
+    pub fn pending_again(&self, info: &Value) -> bool {
         match self {
             Self::DeploymentImage(image) => info
                 .get("LatestImage")
@@ -106,7 +111,11 @@ impl VerifiedUpdate {
                         })
                     })
             }
-            Self::StackGit(_) => false,
+            Self::StackGit { remote, .. } => remote.as_deref().is_some_and(|sha| {
+                info.get("RemoteCommitSha")
+                    .and_then(Value::as_str)
+                    .is_some_and(|target| sha.eq_ignore_ascii_case(target))
+            }),
         }
     }
 
@@ -115,10 +124,24 @@ impl VerifiedUpdate {
             Self::DeploymentImage(image) => image
                 .matches(info.get("LatestImage")?.as_str()?)
                 .then_some(UpdateResolution::Applied),
-            Self::StackGit(commit) => {
+            Self::StackGit {
+                current,
+                remote,
+                checked_at,
+            } => {
                 let target = info.get("RemoteCommitSha")?.as_str()?;
-                (!commit.trim().is_empty() && commit.eq_ignore_ascii_case(target))
-                    .then_some(UpdateResolution::Applied)
+                if current.trim().is_empty() || target.trim().is_empty() {
+                    return None;
+                }
+                if current.eq_ignore_ascii_case(target) {
+                    return Some(UpdateResolution::Applied);
+                }
+                // A broken revision is usually repaired in a different commit.
+                // Keep ordinary update alerts tied to their exact target.
+                (info["GitSourceUnavailable"] == true
+                    && remote.is_none()
+                    && *checked_at > reported_at)
+                    .then_some(UpdateResolution::GitSourceRecovered)
             }
             Self::StackImages(images) => {
                 let updates = info

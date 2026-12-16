@@ -4,6 +4,7 @@ import {
   ImageUpdateState,
   RecreateStackOnNewCommitState,
   ResourceControlState,
+  StackGitChange,
   StackReleaseStatus,
   StackSource,
   StackView,
@@ -87,8 +88,22 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
   };
 };
 
-export const missingGitInputMessage =
-  'A Compose or environment file was removed or renamed in Git. Restore it or update the file path before redeploying.';
+export const getStackGitWarning = (state: RecreateStackOnNewCommitState | null) => {
+  switch (state?.change) {
+    case StackGitChange.MissingConfiguration:
+      return {
+        title: 'Git configuration file missing',
+        description:
+          'A required Compose or environment file is missing. Restore it in Git or update the file path before redeploying.',
+      };
+    case StackGitChange.UnsupportedSource:
+      return {
+        title: 'Unsupported Git source',
+        description:
+          'Citadel deploys the entire Git tree. Remove symlinks and submodules and keep the tree within 512 files and 12 MiB before redeploying.',
+      };
+  }
+};
 
 const isPinned = (stack: StackView) =>
   stack.spec?.$type === 'Git' ? !!stack.spec.commitSha?.trim() : !!stack.catalogGit?.isPinned;

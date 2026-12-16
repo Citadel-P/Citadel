@@ -155,7 +155,10 @@ describe('Stack subheader', () => {
     expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
   });
 
-  it('keeps the diff available and explains missing Git inputs without prompting Redeploy', () => {
+  it.each([
+    [StackGitChange.MissingConfiguration, /restore it in Git or update the file path/i],
+    [StackGitChange.UnsupportedSource, /remove symlinks and submodules/i],
+  ] as const)('explains %s and keeps the diff available without prompting Redeploy', (change, message) => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
     const resource: StackView = {
@@ -170,7 +173,7 @@ describe('Stack subheader', () => {
         recreateStackOnNewCommitState: {
           currentCommitSha: 'base',
           remoteCommitSha: 'head',
-          change: StackGitChange.MissingConfiguration,
+          change,
           lastCheckedAt: '2026-07-26T12:00:00Z',
         },
       },
@@ -181,7 +184,7 @@ describe('Stack subheader', () => {
         <SubHeader resource={resource} />
       </>,
     );
-    expect(screen.getByText(/restore it or update the file path/i)).toBeVisible();
+    expect(screen.getByText(message)).toBeVisible();
     expect(screen.getByRole('button', { name: 'View changes' })).toHaveAttribute('data-head', 'head');
     expect(screen.getByRole('button', { name: 'Redeploy' })).not.toHaveClass('motion-safe:animate-pending-action');
     expect(screen.queryByText(/to apply the update to this/i)).not.toBeInTheDocument();

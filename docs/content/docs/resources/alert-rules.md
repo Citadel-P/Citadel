@@ -72,6 +72,12 @@ confirm the same content on the workload's platforms even when the registry
 and deployed digests differ.
 Pulling an image alone does not update the workload.
 
+If a Git revision cannot be deployed because its configuration is missing or
+its source is unsupported, the warning closes when a later check or a successful
+branch deployment confirms that no Git update remains pending. The resolution
+note records that the unavailable revision is no longer pending. An image-only
+redeploy preserves a pending Git warning.
+
 A Stack image tag can move again before you redeploy. In that case, Citadel
 checks that the service still uses the same tag, its deployed digest has changed
 since the alert opened, and its image is up to date. Once Citadel verifies every
