@@ -30,11 +30,22 @@ runs:
       run: |
         mkdir -p "$RUNNER_TEMP/site"
         tar -xf "$DIRECTORY/docs.tar" -C "$RUNNER_TEMP/site"
-    - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+    # Pages looks up the upload by name across all attempts of the run.
+    - id: upload
+      uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
       if: steps.order.outputs.eligible == 'true'
       with:
+        name: github-pages-${{ github.run_attempt }}
         path: ${{ runner.temp }}/site
+    - name: Wait for this Pages upload to become visible
+      if: steps.order.outputs.eligible == 'true'
+      shell: bash
+      env:
+        UPLOAD_ID: ${{ steps.upload.outputs.artifact_id }}
+      run: python3 src/tools/release/pages.py "github-pages-$GITHUB_RUN_ATTEMPT" "$UPLOAD_ID"
     - name: Deploy release documentation
       id: deployment
       if: steps.order.outputs.eligible == 'true'
       uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      with:
+        artifact_name: github-pages-${{ github.run_attempt }}

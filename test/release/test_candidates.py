@@ -4,8 +4,11 @@ import io
 import json
 from pathlib import Path
 import tarfile
+import tempfile
 import unittest
 from unittest.mock import call, patch
+
+from test_release import fixture_oci
 
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('candidates',ROOT/'src/tools/release/candidates.py')
@@ -28,27 +31,62 @@ class CandidateIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'upgrade descriptor'):
                     candidates.check_upgrade_descriptor('core-candidate', metadata)
 
-    def test_acceptance_checks_current_pair(self):
-        with patch.object(candidates.subprocess, 'run') as run:
-            candidates.run_acceptance('core-image', 'agent-image')
-            self.assertEqual(run.call_args_list, [
-                call(['bash', 'test/scripts/test-agent-acceptance.sh', 'core-image', 'agent-image'], check=True),
-                call([candidates.sys.executable, 'test/scripts/test-update-registration.py', 'core-image'], check=True),
-                call([candidates.sys.executable, 'test/scripts/test-update-registration.py', 'core-image', '--automatic'], check=True),
-                call([candidates.sys.executable, 'test/scripts/test-instance-upgrade-local.py', '--runtime-image', 'core-image'], check=True),
-            ])
+    def test_suites_exercise_the_current_pair_and_propagate_every_failure(self):
+        python = candidates.sys.executable
+        expected = {
+            'runtime': [
+                ['bash', 'test/scripts/test-runtime-image.sh', 'core'],
+                ['bash', 'test/scripts/test-agent-image.sh', 'agent', 'version'],
+                ['bash', 'test/scripts/test-agent-compatibility.sh', 'agent'],
+                [python, 'test/scripts/test-update-registration.py', 'core'],
+                [python, 'test/scripts/test-update-registration.py', 'core', '--automatic'],
+            ],
+            'agent': [['bash', 'test/scripts/test-agent-acceptance.sh', 'core', 'agent']],
+            'upgrade': [[python, 'test/scripts/test-instance-upgrade-local.py', '--runtime-image', 'core']],
+        }
+        self.assertEqual(set(expected), set(candidates.SUITES))
+        for suite, commands in expected.items():
+            with patch.object(candidates.subprocess, 'run') as run:
+                candidates.run_suite(suite, 'core', 'agent', 'version')
+                self.assertEqual(run.call_args_list, [call(cmd, check=True) for cmd in commands])
+            for index, command in enumerate(commands):
+                failure = candidates.subprocess.CalledProcessError(1, command)
+                with self.subTest(command=command), patch.object(candidates.subprocess, 'run',
+                        side_effect=[None] * index + [failure]), self.assertRaises(type(failure)):
+                    candidates.run_suite(suite, 'core', 'agent', 'version')
 
-    def test_failed_update_registration_blocks_candidate_acceptance(self):
-        failure = candidates.subprocess.CalledProcessError(1, 'update-registration')
-        with patch.object(candidates.subprocess, 'run', side_effect=[None, failure]):
-            with self.assertRaises(candidates.subprocess.CalledProcessError):
-                candidates.run_acceptance('core-image', 'agent-image')
-
-    def test_failed_lifecycle_blocks_acceptance(self):
-        failure = candidates.subprocess.CalledProcessError(1, 'update-lifecycle')
-        with patch.object(candidates.subprocess, 'run', side_effect=[None, None, failure]):
-            with self.assertRaises(candidates.subprocess.CalledProcessError):
-                candidates.run_acceptance('core-image', 'agent-image')
+    def test_parallel_suites_require_identical_images_and_complete_evidence(self):
+        metadata = dict(displayVersion='1.2.3', informationalVersion='1.2.3+fixture')
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for arch in candidates.release.POLICY['architectures']:
+                for component in ('agent', 'core'):
+                    fixture_oci(directory / f'{component}-{arch}.oci.tar', arch)
+                for suite in candidates.SUITES:
+                    with patch.object(candidates.release.version, 'run'), patch.object(candidates, 'run_suite'), \
+                            patch.object(candidates, 'check_image', return_value={'configDigest': 'a'}), \
+                            patch.object(candidates, 'check_upgrade_descriptor',
+                                         return_value=candidates.release.expected_upgrade_descriptor(metadata)):
+                        report = candidates.exercise(directory, arch, metadata, suite)
+                    (directory / f'{suite}-{arch}.json').write_text(json.dumps(report))
+                evidence = candidates.combine(directory, arch, metadata)
+                (directory / f'evidence-{arch}.json').write_text(json.dumps(evidence))
+            candidates.release.validate_evidence(directory, metadata)
+            path = directory / 'upgrade-amd64.json'
+            original = json.loads(path.read_text())
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                candidates.combine(directory, 'amd64', metadata)
+            for change in [dict(architecture='arm64'), dict(metadata={}), dict(passed=False),
+                           dict(checks=candidates.IDENTITY), dict(upgradeDescriptor={}),
+                           dict(testedImages={'core': {}, 'agent': {}}), dict(artifacts={})]:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    path.write_text(json.dumps(dict(original, **change)))
+                    candidates.combine(directory, 'amd64', metadata)
+            path.write_text(json.dumps(original))
+            (directory / 'core-amd64.oci.tar').write_bytes(b'replacement')
+            with self.assertRaises(ValueError):
+                candidates.combine(directory, 'amd64', metadata)
 
     def test_display_informational_revision_and_loaded_artifact_checked_independently(self):
         metadata=dict(productVersion='1.2.3',displayVersion='1.2.3-dev.5.g0123456789ab',

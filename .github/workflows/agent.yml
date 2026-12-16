@@ -15,47 +15,30 @@ on:
         required: false
 
 permissions:
-  contents: write # Retain accepted bytes in the internal recovery draft.
+  contents: read
   packages: read
   actions: read
 
 jobs:
-  candidate:
-    name: Tested Core and Agent linux/${{ matrix.arch }}
-    strategy:
+  validation:
+    name: Agent and transport checks linux/${{ matrix.arch }}
+    strategy: &native
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    env:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    env: &cargo-env
       SQLX_OFFLINE: 'true'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_PROFILE_DEV_INCREMENTAL: 'false'
-      DOCKERHUB_USERNAME: ${{ inputs.dockerhub_username }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Reclaim unused SDK space on disposable hosted runners
+      - name: Install Rust prerequisites
         run: |
-          if [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
-            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-          fi
-          df -h /
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-inputs
-          path: ${{ runner.temp }}/candidates
-      - name: Install test and OCI transport tools
-        run: |
-          bash .github/scripts/install-packages.sh pkg-config libssl-dev ripgrep skopeo
+          bash .github/scripts/install-packages.sh pkg-config libssl-dev ripgrep
           echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
-          echo "CITADEL_AGENT_COMPATIBILITY_CACHE_DIR=$RUNNER_TEMP/citadel-compatibility-target" >> "$GITHUB_ENV"
           toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
@@ -63,6 +46,41 @@ jobs:
           shared-key: candidate-${{ matrix.arch }}
           cache-workspace-crates: true
           cache-on-failure: true
+          save-if: ${{ !inputs.release }}
+      - name: Validate Agent and transport components
+        run: |
+          cargo fmt -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper -- --check
+          cargo clippy --locked -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper --all-targets -- -D warnings
+          cargo test --locked -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper
+          cargo test --locked -p citadel-adapters --test agent_mutations --test edge_sessions
+          cargo test --locked -p citadel-adapters --lib connectors::agent::execution::tests
+
+  build:
+    permissions:
+      contents: write # Recovery must see the private draft before deciding whether to build.
+      actions: read
+      packages: read
+    name: Build or recover linux/${{ matrix.arch }}
+    strategy: *native
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env: &docker-env
+      DOCKERHUB_USERNAME: ${{ inputs.dockerhub_username }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &free-space
+        name: Reclaim unused SDK space on disposable hosted runners
+        run: |
+          if [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          df -h /
+      - &inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-inputs
+          path: ${{ runner.temp }}/candidates
       - name: Recover durable candidates on a release retry
         if: inputs.release
         id: recovery
@@ -84,14 +102,8 @@ jobs:
               for key in ['productVersion','displayVersion','informationalVersion','sourceRevision']:
                   output.write(f'{key}={data[key]}\n')
           PY
-      - name: Validate Agent and transport components
-        run: |
-          cargo fmt -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper -- --check
-          cargo clippy --locked -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper --all-targets -- -D warnings
-          cargo test --locked -p citadel-agent -p citadel-docker -p citadel-contracts -p citadel-volume-helper
-          cargo test --locked -p citadel-adapters --test agent_mutations --test edge_sessions
-          cargo test --locked -p citadel-adapters --lib connectors::agent::execution::tests
-      - name: Authenticate Docker Hub pulls
+      - &login
+        name: Authenticate Docker Hub pulls
         if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -101,14 +113,19 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         id: buildx
       - name: Cache Docker Cargo mounts
-        if: steps.recovery.outputs.recovered != 'true'
+        if: steps.recovery.outputs.recovered != 'true' && !inputs.release
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: docker-cargo-cache
-        with:
+        with: &cargo-mounts
           path: ${{ runner.temp }}/citadel-docker-cargo
           key: docker-cargo-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile', 'Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             docker-cargo-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile', 'Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-
+      # Tag-scoped caches cannot warm the next tag. Only consume main's cache.
+      - name: Restore Docker Cargo mounts for publication
+        if: steps.recovery.outputs.recovered != 'true' && inputs.release
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: *cargo-mounts
       # Registered after actions/cache so extraction runs before the cache is saved.
       - name: Restore and retain Docker Cargo mounts
         if: steps.recovery.outputs.recovered != 'true'
@@ -116,7 +133,7 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           scratch-dir: ${{ runner.temp }}/citadel-cache-dance
-          skip-extraction: ${{ steps.docker-cargo-cache.outputs.cache-hit }}
+          skip-extraction: ${{ inputs.release || steps.docker-cargo-cache.outputs.cache-hit == 'true' }}
           utility-image: alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2a0614c35
           cache-map: |
             {
@@ -141,7 +158,7 @@ jobs:
             SOURCE_REVISION=${{ steps.version.outputs.sourceRevision }}
             PRODUCT_VERSION=${{ steps.version.outputs.productVersion }}
           cache-from: type=gha,scope=agent-${{ matrix.arch }}
-          cache-to: type=gha,scope=agent-${{ matrix.arch }},mode=max
+          cache-to: ${{ !inputs.release && format('type=gha,scope=agent-{0},mode=max', matrix.arch) || '' }}
       - name: Build Core candidate once
         if: steps.recovery.outputs.recovered != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -158,20 +175,106 @@ jobs:
             SOURCE_REVISION=${{ steps.version.outputs.sourceRevision }}
             PRODUCT_VERSION=${{ steps.version.outputs.productVersion }}
           cache-from: type=gha,scope=core-${{ matrix.arch }}
-          cache-to: type=gha,scope=core-${{ matrix.arch }},mode=max
-      - name: Cache pinned-builder compatibility compilation
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+          cache-to: ${{ !inputs.release && format('type=gha,scope=core-{0},mode=max', matrix.arch) || '' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          path: ${{ env.CITADEL_AGENT_COMPATIBILITY_CACHE_DIR }}
-          key: agent-compat-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}
+          name: images-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/candidates/agent-${{ matrix.arch }}.oci.tar
+            ${{ runner.temp }}/candidates/core-${{ matrix.arch }}.oci.tar
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ inputs.release && 30 || 3 }}
+
+  acceptance:
+    name: Test ${{ matrix.suite }} linux/${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        suite: [runtime, agent, upgrade]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env: *docker-env
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - *free-space
+      - *inputs
+      - &images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/candidates
+      - *login
+      - name: Install test and OCI transport tools
+        run: |
+          bash .github/scripts/install-packages.sh pkg-config libssl-dev ripgrep skopeo
+          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          echo "CITADEL_AGENT_COMPATIBILITY_CACHE_DIR=$RUNNER_TEMP/citadel-compatibility-target" >> "$GITHUB_ENV"
+      - name: Install Rust toolchain for the Agent acceptance harness
+        if: matrix.suite == 'agent'
+        run: |
+          toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$toolchain" --profile minimal
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        if: matrix.suite == 'agent'
+        env: *cargo-env
+        with:
+          shared-key: acceptance-${{ matrix.arch }}
+          cache-workspace-crates: true
+          cache-on-failure: true
+          save-if: ${{ !inputs.release }}
+      - name: Cache isolated pinned-builder compilation
+        if: matrix.suite != 'agent' && !inputs.release
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: &fixture-cache
+          path: ${{ matrix.suite == 'upgrade' && 'target/upgrade-fixture' || env.CITADEL_AGENT_COMPATIBILITY_CACHE_DIR }}
+          key: fixture-v1-${{ matrix.suite }}-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile', 'Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            agent-compat-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-
+            fixture-v1-${{ matrix.suite }}-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Dockerfile', 'Dockerfile.agent', 'rust-toolchain.toml', '.cargo/config.toml', '**/Cargo.toml', 'Cargo.lock') }}-
+      - name: Restore pinned-builder compilation for publication
+        if: matrix.suite != 'agent' && inputs.release
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: *fixture-cache
+      - name: Exercise packaged images
+        env: *cargo-env
+        run: python3 src/tools/release/candidates.py --directory "$RUNNER_TEMP/candidates" --arch '${{ matrix.arch }}' --suite '${{ matrix.suite }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checks-${{ matrix.arch }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/candidates/${{ matrix.suite }}-${{ matrix.arch }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # Recovery checks the job and step names below before allowing any rebuild.
+  candidate:
+    name: Tested Core and Agent linux/${{ matrix.arch }}
+    needs: [validation, acceptance]
+    permissions:
+      contents: write # Retain accepted bytes in the internal recovery draft.
+      actions: read
+    strategy: *native
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - *inputs
+      - *images
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: checks-${{ matrix.arch }}-*
+          path: ${{ runner.temp }}/candidates
+          merge-multiple: true
       - name: Exercise exact candidates and supported upgrade directions
-        run: python3 src/tools/release/candidates.py --directory "$RUNNER_TEMP/candidates" --arch '${{ matrix.arch }}'
+        run: python3 src/tools/release/candidates.py --directory "$RUNNER_TEMP/candidates" --arch '${{ matrix.arch }}' --suite combine
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: candidates-${{ matrix.arch }}
           overwrite: true
+          compression-level: 0
           path: |
             ${{ runner.temp }}/candidates/agent-${{ matrix.arch }}.oci.tar
             ${{ runner.temp }}/candidates/core-${{ matrix.arch }}.oci.tar

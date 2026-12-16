@@ -642,3 +642,22 @@ jobs:
           channel: latest
           ssh-key: ${{ secrets.CITADEL_DEMO_SSH_KEY }}
           known-hosts: ${{ secrets.CITADEL_DEMO_KNOWN_HOSTS }}
+
+  release-timing:
+    name: Release timing
+    continue-on-error: true
+    needs: [version, publish, publish-development, deploy-preview, deploy-demo-stable]
+    if: always() && !cancelled() && needs.version.outputs.publication == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Report release durations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" |
+            python3 src/tools/release/timing.py >> "$GITHUB_STEP_SUMMARY"

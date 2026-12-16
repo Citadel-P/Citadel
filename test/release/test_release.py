@@ -143,6 +143,24 @@ class PromotionTests(unittest.TestCase):
         self.promote()
         self.assertFalse(any(op[0]=='copy' and op[1].endswith(':1.2.3') for op in self.backend.operations))
 
+    def test_retry_rechecks_aliases_and_only_repairs_changed_or_missing_digests(self):
+        self.promote()
+        repo = release.POLICY['registries']['core'][0]
+        self.backend.images[repo, 'latest'] = 'sha256:' + 'f' * 64
+        del self.backend.images[repo, '1']
+        self.backend.operations.clear()
+        self.promote()
+        self.assertEqual([op[1] for op in self.backend.operations if op[0] == 'copy'],
+                         [repo + ':1', repo + ':latest'])
+        for alias in ('1', 'latest'):
+            self.assertEqual(self.backend.images[repo, alias], self.record['indexes']['core'])
+
+    def test_failed_registry_listing_prevents_alias_writes(self):
+        with patch.object(self.backend, 'tags', side_effect=RuntimeError('registry unavailable')):
+            with self.assertRaisesRegex(RuntimeError, 'unavailable'):
+                self.promote()
+        self.assertFalse(any(key.startswith('alias:') for key in self.record['steps']))
+
     def test_partial_registry_signature_core_and_alias_failures_resume(self):
         for failure in [('copy','docker.io/citadelplane/citadel-agent:1.2.3'),
                         ('sign','docker.io/citadelplane/citadel-agent@sha256:'+'a'*64),
