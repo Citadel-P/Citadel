@@ -26,6 +26,20 @@ import { requestErrorMessage } from '@/lib/request-error';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 
 const freshnessMs = 6 * 3600 * 1000;
+const swarmSetupGuide = 'https://docs.citadelplane.com/resources/platforms/security/#host-updates';
+
+export function dockerSecurityOption(options: string[] | null | undefined, name: string) {
+  return options?.some((option) => option.split(',').includes('name=' + name));
+}
+
+function hostUpdateGuide(platform: PlatformView) {
+  const descriptor = platform.platformDescriptor;
+  const options = descriptor && descriptor.$type !== 'Kubernetes' ? descriptor.security?.securityOptions : undefined;
+  if (dockerSecurityOption(options, 'rootless')) {
+    return 'https://docs.citadelplane.com/operations/host-package-updates-rootless/';
+  }
+  return 'https://docs.citadelplane.com/operations/host-package-updates/';
+}
 
 function expiry(value?: HostUpdatesSummary | null) {
   return Math.min(Date.parse(value?.queriedAt ?? ''), Date.parse(value?.refreshedAt ?? '')) + freshnessMs;
@@ -60,7 +74,7 @@ export function useHostUpdates(platform: PlatformView) {
   const coverage = useCoverageSummary(platform, cluster.data?.data.nodes ?? []);
   const status = hostUpdateStatus(observation, platform.status === 'Online');
 
-  return { host, cluster, coverage, observation, status };
+  return { host, cluster, coverage, observation, status, guideUrl: hostUpdateGuide(platform) };
 }
 
 export function HostUpdatesSection({
@@ -100,6 +114,7 @@ export function HostUpdatesSection({
         <ClusterUpdates platform={platform} query={updates.cluster} coverage={updates.coverage} />
       ) : (
         <HostUpdateDetails
+          guideUrl={updates.guideUrl}
           online={platform.status === 'Online'}
           current={updates.observation}
           status={updates.status}
@@ -133,6 +148,7 @@ function HostDetail({ platform, node, online }: { platform: PlatformView; node: 
   useExpiryClock([expiry(current)]);
   return (
     <HostUpdateDetails
+      guideUrl={node.dataSource === 'ManagerConnector' ? hostUpdateGuide(platform) : swarmSetupGuide}
       online={online}
       nodeIssue={nodeIssue}
       current={current}
@@ -143,19 +159,16 @@ function HostDetail({ platform, node, online }: { platform: PlatformView; node: 
   );
 }
 
-function SetupGuide() {
+function SetupGuide({ href }: { href: string }) {
   return (
-    <a
-      className="table-link inline-flex items-center gap-1 text-xs"
-      href="https://docs.citadelplane.com/operations/host-package-updates/"
-      target="_blank"
-      rel="noreferrer">
+    <a className="table-link inline-flex items-center gap-1 text-xs" href={href} target="_blank" rel="noreferrer">
       Host setup guide <ArrowUpRight aria-hidden="true" className="size-3.5" />
     </a>
   );
 }
 
 function HostUpdateDetails({
+  guideUrl,
   current,
   status,
   online,
@@ -163,6 +176,7 @@ function HostUpdateDetails({
   loading,
   error,
 }: {
+  guideUrl: string;
   current?: HostUpdatesView | null;
   status: string;
   online: boolean;
@@ -199,7 +213,7 @@ function HostUpdateDetails({
                 ? 'Check that PackageKit is installed and running on the Docker host. Verify that Citadel can reach its D-Bus socket.'
                 : 'Host updates require PackageKit. Install it on the Docker host if needed, then connect Citadel to it through a filtered D-Bus socket.'}
           </p>
-          {online && <SetupGuide />}
+          {online && <SetupGuide href={guideUrl} />}
         </div>
       </div>
     );
@@ -244,7 +258,7 @@ function HostUpdateDetails({
                   : 'These results may be out of date.')}
           </p>
         )}
-        {stale && online && current.unavailable && <SetupGuide />}
+        {stale && online && current.unavailable && <SetupGuide href={guideUrl} />}
       </div>
       <PackageList current={current} />
     </div>

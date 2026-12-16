@@ -12,6 +12,7 @@
     "edge-agent",
     "platform-monitoring",
     "host-package-updates",
+    "host-package-updates-rootless",
     "troubleshooting",
     "uninstallation"
   ]

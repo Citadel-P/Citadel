@@ -3,9 +3,17 @@ title: "Set up host update monitoring"
 description: "Connect PackageKit on a Linux Docker host to Citadel and verify the result in Platform Security."
 ---
 
-Use **Platform → Security → Host updates** to see which OS packages have updates available. Citadel refreshes package metadata and reports candidates. You choose when to install them through the host's package manager.
+Use **Platform → Security → Host updates** to see which OS packages have updates available. Citadel refreshes package metadata and reports candidates. You choose when to install them through the host's package manager. See [Platform security](/resources/platforms/security) for workload protections and alerts.
 
-This example uses Ubuntu 24.04 or Debian 12 with systemd, native rootful Docker, and the standard Citadel containers without user namespace remapping. Run the host steps on the machine that runs the Docker daemon. With Docker Desktop, PackageKit in a WSL distribution reports packages for that distribution, while the daemon runs in Docker Desktop's VM. Use a native Linux Docker host to test end to end.
+## Choose the Docker setup
+
+Check **Security → Host & daemon → Rootless daemon** on the Platform you want to monitor. If it says **Unknown**, run `docker info --format '{{json .SecurityOptions}}'` against that same daemon. For Direct and Edge connections, check the Agent's host.
+
+- **Reported** or `name=rootless` in Docker's output — follow [Host updates with rootless Docker](/operations/host-package-updates-rootless).
+- **Rootful Docker** without user namespace remapping — continue below. If Docker reports `name=userns` alone, verify the collector's host UID and socket permissions before configuring the proxy. The UID examples below assume no remapping.
+- **Managed Swarm worker** — use the [per-node socket volume setup](/resources/platforms/security#host-updates).
+
+This example uses Ubuntu 24.04 or Debian 12 with systemd and the standard Citadel containers. Run the host steps on the machine that runs the Docker daemon. With Docker Desktop, PackageKit in a WSL distribution reports packages for that distribution, while the daemon runs in Docker Desktop's VM. Use a native Linux Docker host to test end to end.
 
 ## 1. Check PackageKit on the Docker host
 
@@ -19,7 +27,7 @@ Continue once the command lists available packages or reports that no updates ar
 
 ## 2. Expose a filtered D-Bus socket
 
-Run the proxy with the same host UID as the collector. The published Core drops privileges to UID **65532**. On a Core host, check `getent passwd 65532`. If the UID is unused, create a dedicated account for it. If it already belongs to a different service, review the identity mapping before proceeding.
+Run the proxy under the numeric UID the collector uses inside its container. The published Core drops privileges to UID **65532**. On a Core host, check `getent passwd 65532`. If the UID is unused, create a dedicated account for it. If it already belongs to a different service, review the identity mapping before proceeding.
 
 ```bash
 sudo useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin citadel-packagekit
@@ -36,7 +44,9 @@ polkit.addRule(function(action, subject) {
 });
 ```
 
-The following service creates a private socket at `/run/citadel-packagekit/bus`. It allows Citadel to create a PackageKit transaction, set its hints, refresh metadata, query candidates, and receive change notifications. A read-only Docker mount controls filesystem writes. The proxy's method filter controls what the client can ask PackageKit to do. [D-Bus proxy filtering rules](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html)
+For **rootless Docker**, return to [Create the filtered socket](/operations/host-package-updates-rootless#3-create-the-filtered-socket) now.
+
+The following rootful service creates a private socket at `/run/citadel-packagekit/bus`. It allows Citadel to create a PackageKit transaction, set its hints, refresh metadata, query candidates, and receive change notifications. A read-only Docker mount controls filesystem writes. The proxy's method filter controls what the client can ask PackageKit to do. [D-Bus proxy filtering rules](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html)
 
 Save this as `/etc/systemd/system/citadel-packagekit-proxy.service` on the host.
 

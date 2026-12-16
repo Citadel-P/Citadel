@@ -117,6 +117,36 @@ it('shows the reason when a manual check is rejected', async () => {
   expect(await screen.findByText('Citadel has no active PackageKit connection.')).toBeVisible();
 });
 
+it('links a Swarm worker to per-node setup independently of the manager daemon', async () => {
+  const nodes = ['ManagerConnector', 'Satellite'].map((dataSource) => ({
+    dockerNodeId: dataSource,
+    hostname: dataSource,
+    dataSource,
+    dockerReachable: true,
+    compatible: true,
+    projectionStale: false,
+  }));
+  server.use(
+    http.get('http://localhost/api/v1/platforms/:id/node-agent-coverage', () => HttpResponse.json({ nodes })),
+    http.get(endpoint, () => HttpResponse.json(null)),
+  );
+  const target = {
+    ...platform,
+    platformDescriptor: { $type: 'DockerSwarm', security: { securityOptions: ['name=rootless'] } },
+  } as PlatformView;
+  const { user } = renderCitadel(<HostUpdates target={target} />);
+  await user.click(await screen.findByRole('button', { name: /ManagerConnector/ }));
+  expect(await screen.findByRole('link', { name: 'Host setup guide' })).toHaveAttribute(
+    'href',
+    'https://docs.citadelplane.com/operations/host-package-updates-rootless/',
+  );
+  await user.click(screen.getByRole('button', { name: /Satellite/ }));
+  expect(await screen.findByRole('link', { name: 'Host setup guide' })).toHaveAttribute(
+    'href',
+    'https://docs.citadelplane.com/resources/platforms/security/#host-updates',
+  );
+});
+
 it.each([
   [true, false, 'Node inventory is out of date.'],
   [true, true, 'Node inventory is out of date.'],
