@@ -163,7 +163,7 @@ the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
-Stack files, network map, security and containers. The gallery also uses the
+Stack files, network map, platform stats, security and containers. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.
 
 Link screenshots relative to the Markdown file. GitHub and Fumadocs both resolve
