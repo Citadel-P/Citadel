@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Enable the existing Citadel updater on a local Linux Compose installation.
 
-The supplied Compose file registers updates automatically; this utility is for custom deployments.
+The supplied Compose file registers updates automatically. Use --refresh only
+after a reviewed configuration change to an already registered installation.
 For existing installations, run this command after first-run setup. Activation
 does not install a release or update PostgreSQL.
 The packaged Rust registration/check commands remain the authority for eligibility.
@@ -129,7 +130,15 @@ def enable(args, *, replace=None):
     env_path = directory / '.env'
     original, settings = read_environment(env_path)
     configured = settings.get(SETTING)
-    state = resolve_state_directory(directory, settings, args.state_directory)
+    refresh = getattr(args, 'refresh', False)
+    if refresh and (replace is not None or getattr(args, 'start', False)):
+        raise SetupError("Registration refresh cannot start or replace services.")
+    if refresh and not configured:
+        if args.state_directory:
+            raise SetupError('Automatic registration uses only the existing .citadel-updates directory.')
+        state = directory / '.citadel-updates'
+    else:
+        state = resolve_state_directory(directory, settings, args.state_directory)
     project = args.project or settings.get('COMPOSE_PROJECT_NAME')
     # Do not let shell variables silently override the protected Compose inputs.
     environment = {key: value for key, value in os.environ.items() if key in (
@@ -169,8 +178,14 @@ def enable(args, *, replace=None):
     for path in files:
         compose += ['-f', str(path)]
     resolved = json.loads(command([*compose, 'config', '--format', 'json'], 'Compose project inspection'))
-    if resolved.get('services', {}).get('server', {}).get('environment', {}).get(SETTING) == '/var/lib/citadel-updates':
-        raise SetupError('This Compose installation configures updates automatically. Complete administrator setup and check Core logs. Restart Core to retry pending setup; do not create a second state directory.')
+    state_setting = resolved.get('services', {}).get('server', {}).get('environment', {}).get(SETTING)
+    if state_setting == '/var/lib/citadel-updates':
+        if not refresh:
+            raise SetupError('This Compose installation configures updates automatically. Complete administrator setup and check Core logs. Restart Core to retry pending setup; do not create a second state directory.')
+        if configured:
+            raise SetupError('Automatic registration uses only the existing .citadel-updates directory.')
+    elif refresh and (not configured or state_setting != configured):
+        raise SetupError('Refresh requires the original registered update-state setting.')
     if project is None:
         project = resolved['name']
     if not isinstance(project, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', project):
@@ -204,7 +219,14 @@ def enable(args, *, replace=None):
     image = core['Image']  # Immutable installed image ID; never pull a newer release.
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
         raise SetupError("Cannot establish the installed Core image identity.")
-    prepare_state_directory(state)
+    if refresh:
+        private_path(state, directory=True, private=True)
+        private_path(state / 'installation.json', private=True)
+        private_path(state / 'installation.lock', private=True)
+        if f'{SETTING}={state_setting}' not in core['Config'].get('Env', []):
+            raise SetupError('Core must be running with the registered update-state setting before refresh.')
+    else:
+        prepare_state_directory(state)
     helper = [*docker, 'run', '--rm', '--pull', 'never', '--network', 'none', '--user', '0:0',
               '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev', '--entrypoint', '/app/citadel-server',
               '--mount', f'type=bind,src={directory},dst={directory},readonly',
@@ -230,6 +252,12 @@ def enable(args, *, replace=None):
     for path in files:
         register += ['--compose-file', str(path)]
     check = ['check-update-installation', '--state-directory', str(state)]
+    if refresh:
+        # The installed CLI locks the existing registration and verifies the live
+        # installation, storage identities and recovery state before any write.
+        helper_command([*register, '--refresh'], 'Registration refresh')
+        helper_command(check, 'Final installation verification')
+        return 'Registration refreshed and verified. No services were restarted.'
     # Rust refuses drift, unsafe mounts, unfinished setup, and active/orphaned
     # recovery evidence. Never refresh an unknown previous configuration.
     inputs = {path: read_input(path) for path in [env_path, *files]}
@@ -322,7 +350,9 @@ def main():
     parser.add_argument('--project', help='Existing Compose project name')
     parser.add_argument('--compose-file', action='append', default=[], help='Original absolute Compose path; repeat in original order')
     parser.add_argument('--state-directory', help='Private host directory; defaults to <installation-directory>-update-state')
-    parser.add_argument('--start', action='store_true', help='Start a new installation and enable updates automatically after administrator setup')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--start', action='store_true', help='Start a new installation and enable updates automatically after administrator setup')
+    action.add_argument('--refresh', action='store_true', help='Verify and refresh an existing registration after an intentional configuration change')
     parser.add_argument('--setup-timeout', type=int, default=1800, help='Maximum first-run setup wait in seconds (default: 1800)')
     args = parser.parse_args()
     if args.setup_timeout < 1:

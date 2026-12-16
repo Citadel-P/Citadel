@@ -44,8 +44,6 @@ polkit.addRule(function(action, subject) {
 });
 ```
 
-For **rootless Docker**, return to [Create the filtered socket](/operations/host-package-updates-rootless#3-create-the-filtered-socket) now.
-
 The following rootful service creates a private socket at `/run/citadel-packagekit/bus`. It allows Citadel to create a PackageKit transaction, set its hints, refresh metadata, query candidates, and receive change notifications. A read-only Docker mount controls filesystem writes. The proxy's method filter controls what the client can ask PackageKit to do. [D-Bus proxy filtering rules](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html)
 
 Save this as `/etc/systemd/system/citadel-packagekit-proxy.service` on the host.
@@ -86,16 +84,19 @@ sudo test -S /run/citadel-packagekit/bus && echo "PackageKit socket ready"
 
 ## 3. Connect the Core or Agent
 
-**Local Platform.** The published Compose installation already mounts the Docker host at `/host`. Add this line to the installation's `.env` and recreate Core from the same directory, using your usual Compose files.
+**Local Platform.** The published Compose installation already mounts the Docker host at `/host`. Plan for a brief Core restart. Check that no update or recovery is active and save a private copy of the original installer inputs. Set this variable once in the installation's `.env`. Use the original directory, project and ordered Compose files. Verify that the local image tag still identifies the installed Core image before recreating it.
 
 ```dotenv
 CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/host/run/citadel-packagekit/bus
 ```
 
 ```bash
-docker compose up -d --no-deps server
-docker compose exec --user 65532:0 server test -S /host/run/citadel-packagekit/bus
+docker compose config --quiet
+docker compose up -d --no-deps --no-build --pull never --wait server
+docker compose exec -T --user 65532:0 server sh -c 'test -S /host/run/citadel-packagekit/bus && echo "Socket visible"'
 ```
+
+If this installation is already registered for in-app updates, [refresh and verify registration](/operations/upgrade-and-rollback#refresh-an-existing-registration) after changing `.env`. The update checks compare the running Core and installer files with the saved registration.
 
 **Direct or Edge Agent.** Configure the Agent on the remote Docker host. Add these options before the image name in its existing `docker run` command, then recreate the Agent with its existing connection settings, identity, and volumes.
 
@@ -110,7 +111,7 @@ For managed Swarm node Agents, use the [per-node socket volume setup](/resources
 
 Open **Platforms → your Platform → Security → Host updates**. The first check starts automatically. With Platform Write permission, you can also select **Check again** on an online Platform. Requests made during the one-minute cooldown are combined into one check.
 
-Look for **Last successful check** and a current timestamp. **Up to date** means the check succeeded and found no available updates. Packages marked **Security** are security updates reported by PackageKit.
+Wait for **Up to date** or a count of available updates **and** a **Last successful check** time after setup. **Last known** can retain an earlier timestamp after a failure. **Up to date** means the check succeeded and found no available updates. Packages marked **Security** are security updates reported by PackageKit.
 
 | Panel message | What to check |
 | --- | --- |

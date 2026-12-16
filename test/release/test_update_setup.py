@@ -47,6 +47,7 @@ class UpdateSetupTests(unittest.TestCase):
         self.selected_image = self.image
         self.existing = ''
         self.identity_checks = 0
+        self.state_setting = None
         self.ready_after = 1
         original_stat = Path.stat
         def stat_path(path, *args, **kwargs):
@@ -67,7 +68,8 @@ class UpdateSetupTests(unittest.TestCase):
         if step == 'Existing installation inspection':
             return self.existing
         if step == 'Compose project inspection':
-            return json.dumps({'name':'existing-project'})
+            return json.dumps({'name':'existing-project', 'services':{'server':{
+                'environment':{setup.SETTING: self.state_setting}}}})
         if step == 'First-run setup check':
             self.identity_checks += 1
             if self.identity_checks < self.ready_after:
@@ -116,6 +118,45 @@ class UpdateSetupTests(unittest.TestCase):
         with patch.object(setup, 'run', side_effect=automatic):
             with self.assertRaisesRegex(setup.SetupError, 'configures updates automatically'):
                 setup.enable(self.args)
+
+    def test_explicit_refresh_uses_existing_state_and_does_not_restart_or_edit(self):
+        for automatic in (True, False):
+            with self.subTest(automatic=automatic):
+                self.calls.clear()
+                state = self.directory / '.citadel-updates' if automatic else self.state
+                state.mkdir(mode=0o700)
+                for name in ('installation.lock', 'installation.json'):
+                    (state / name).touch(mode=0o600)
+                self.args.refresh = True
+                self.args.state_directory = None
+                self.state_setting = '/var/lib/citadel-updates' if automatic else str(state)
+                self.core['Config']['Env'] = [f'{setup.SETTING}={self.state_setting}']
+                if not automatic:
+                    self.env.write_text(self.env.read_text() + f'{setup.SETTING}={state}\n')
+                before = self.env.read_bytes()
+                setup.enable(self.args)
+                self.assertEqual(self.env.read_bytes(), before)
+                self.assertNotIn('Core restart', self.steps())
+                self.assertNotIn('Installation registration', self.steps())
+                self.assertEqual(self.steps()[-2:], ['Registration refresh', 'Final installation verification'])
+                command = self.calls[-2][0]
+                self.assertIn(f'type=bind,src={state},dst={state}', command)
+                self.assertIn(self.image, command)
+                self.assertEqual(command[-1], '--refresh')
+
+    def test_explicit_refresh_cannot_initialize_state_or_replace_services(self):
+        self.args.refresh = True
+        with self.assertRaises(setup.SetupError):
+            setup.enable(self.args, replace=lambda: self.fail('unexpected replacement'))
+        with self.assertRaises(setup.SetupError):
+            setup.enable(self.args)
+        self.assertFalse(self.state.exists())
+        self.args.state_directory = None
+        self.state_setting = '/var/lib/citadel-updates'
+        with self.assertRaises(FileNotFoundError):
+            setup.enable(self.args)
+        self.assertFalse((self.directory / '.citadel-updates').exists())
+        self.assertNotIn('Registration refresh', self.steps())
 
     def test_enables_after_preflight_restarts_only_core_and_verifies(self):
         original = self.env.read_bytes()

@@ -77,6 +77,39 @@ updates can now be reviewed in the portal. PostgreSQL updates always require
 explicit approval; automatic Core/Agent schedules do not include the database.
 Repeating a successfully completed setup verifies it without restarting Core.
 
+### Refresh an existing registration
+
+Changing the installer `.env`, Compose files or Core container can invalidate
+the saved registration. This includes enabling PackageKit. For [rootless Core](/operations/host-package-updates-rootless),
+the updater accepts the optional read-only bind from `/var/lib/citadel-packagekit`
+to `/run/citadel-packagekit` with `CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus`.
+Keep the Docker socket, daemon data and update state mounts unchanged.
+
+Use the following procedure only for a **planned, reviewed change** on a healthy,
+already registered instance. Confirm that no update, deployment or recovery is in
+progress. Compare all inputs with the known-good configuration first. Stop if you
+find unexpected changes. A refresh accepts the current configuration as a whole.
+For CI-managed deployments use the installation owner's deployment workflow.
+
+After recreating Core with the intended configuration, use the matching
+[host utility](https://github.com/Citadel-P/Citadel/blob/main/deploy/install/enable-updates.py)
+from the installation directory. Run as root for rootful Docker or as the daemon
+owner for rootless Docker. Use the original project and pass each Compose file in
+its original order, including any overrides. For a single-file installation
+named `citadel`, run the following command.
+
+```bash
+python3 enable-updates.py --refresh --directory "$PWD" --project citadel \
+  --compose-file "$PWD/docker-compose.yml"
+```
+
+The utility uses the running Core image and the existing state directory, including
+`.citadel-updates` for automatic installations. It checks installation identity,
+storage and recovery evidence before refreshing, then verifies registration.
+It does not restart services. If either check fails, keep the original files,
+registration and recovery evidence. Review Core health, permissions and the
+project, socket and mount paths before retrying. Never delete state to force a refresh.
+
 ### Interrupted update setup
 
 For the supplied Compose installation, inspect `docker compose logs server`.
@@ -95,7 +128,7 @@ inspect Core health and the original Compose configuration first. Do not delete
 registration or roll back a database to clear the message.
 
 For an intentional configuration change or an interrupted activation, follow the
-[registration refresh procedure](https://github.com/Citadel-P/Citadel/blob/main/docs/DEVELOPMENT.md)
+[registration refresh procedure](/operations/upgrade-and-rollback#refresh-an-existing-registration)
 with the same directory, project, ordered files, socket and state path. A healthy
 Core must be using the configured state directory before refresh. Refresh refuses
 changed storage identity and active or orphaned recovery evidence. The setup

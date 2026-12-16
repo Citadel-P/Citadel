@@ -617,6 +617,43 @@ async fn actual_compose_resolves_official_base_and_edge_without_a_daemon() {
     }
 }
 
+#[tokio::test]
+#[ignore = "Requires Docker Compose CLI; resolves private disposable files without a daemon"]
+async fn actual_compose_accepts_rootless_packagekit_with_automatic_registration() {
+    let mut fixture = Fixture::new(false);
+    let overlay = fixture.inputs.directory.join("rootless.yml");
+    fs::write(
+        &overlay,
+        r#"
+services:
+  server:
+    volumes: !override
+      - citadel_data:/app/data
+      - /run/user/1004/docker.sock:/var/run/docker.sock
+      - ./.citadel-updates:/var/lib/citadel-updates:ro
+      - type: bind
+        source: /var/lib/citadel-packagekit
+        target: /run/citadel-packagekit
+        read_only: true
+        bind:
+          create_host_path: false
+      - /home/demo/.local/share/docker:/host/home/demo/.local/share/docker:ro
+"#,
+    )
+    .unwrap();
+    fixture.inputs.compose_files.push(overlay);
+    fs::write(
+        fixture.inputs.directory.join(".env"),
+        format!("{ENV}CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus\n"),
+    )
+    .unwrap();
+    fixture
+        .inputs
+        .check(&citadel_processes::SystemProcess, &CancellationToken::new())
+        .await
+        .unwrap();
+}
+
 #[test]
 fn core_volume_override_is_validated_without_allowing_other_yaml_extensions() {
     super::profile::validate_input(b"services:\n  server:\n    volumes: !override [citadel_data:/app/data, /run/user/1004/docker.sock:/var/run/docker.sock, /home/demo/.local/share/docker:/host/home/demo/.local/share/docker:ro]").unwrap();
@@ -647,6 +684,50 @@ networks:
     ] {
         assert!(super::profile::validate_input(invalid.as_bytes()).is_err());
     }
+}
+
+#[test]
+fn packagekit_bind_is_only_allowed_for_configured_rootless_core() {
+    let mut config = resolved();
+    let proxy = json!({"type":"bind","source":"/var/lib/citadel-packagekit",
+        "target":"/run/citadel-packagekit","read_only":true,"bind":{}});
+    let setting = "CITADEL_PACKAGEKIT_DBUS_ADDRESS";
+    let address = json!("unix:path=/run/citadel-packagekit/bus");
+    let server = &mut config["services"]["server"];
+    server["environment"][setting] = address;
+    server["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(proxy.clone());
+    assert!(super::profile::validate_resolved(&config).is_err());
+    let server = &mut config["services"]["server"];
+    server["volumes"][1]["source"] = json!("/home/demo/.local/share/docker");
+    server["volumes"][1]["target"] = json!("/host/home/demo/.local/share/docker");
+    server["volumes"][2]["source"] = json!("/run/user/1000/docker.sock");
+    super::profile::validate_resolved(&config).unwrap();
+    for (field, value) in [
+        ("source", json!("/run/dbus")),
+        ("target", json!("/other")),
+        ("read_only", json!(false)),
+        ("type", json!("volume")),
+        ("bind", json!({"create_host_path":true})),
+        ("bind", json!({"propagation":"shared"})),
+    ] {
+        let mut bad = config.clone();
+        bad["services"]["server"]["volumes"][3][field] = value;
+        assert!(super::profile::validate_resolved(&bad).is_err(), "{field}");
+    }
+    let mut duplicate = config.clone();
+    duplicate["services"]["server"]["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(proxy);
+    assert!(super::profile::validate_resolved(&duplicate).is_err());
+    config["services"]["server"]["environment"]
+        .as_object_mut()
+        .unwrap()
+        .remove(setting);
+    assert!(super::profile::validate_resolved(&config).is_err());
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::super::InstallerComposeInputs;
 use super::super::docker::{LocalDocker, SOCKET, failed, refuse, single};
 use super::super::files::validate_absolute;
+use super::super::layout::{PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, rootless_packagekit};
 use citadel_updates::{UpdateError, is_sha256};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -147,6 +148,9 @@ pub(super) async fn observe_with_helper(
             super::super::AUTOMATIC_STATE_MOUNT,
             false,
         ));
+    }
+    if rootless_packagekit(config, rootless) {
+        core_mounts.push(("bind", PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, false));
     }
     validate_mounts(core, &core_mounts)?;
     validate_mounts(
