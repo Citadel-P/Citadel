@@ -1,5 +1,7 @@
 use super::*;
+use citadel_alerts::update_resolution::{AppliedImage, VerifiedUpdate};
 use citadel_deployments::{DeploymentUpdateCheck, checkable_deployment_image};
+use citadel_primitives::AutoUpdateStatus;
 
 pub(super) async fn begin(
     store: &PostgresDeploymentRepository,
@@ -53,20 +55,21 @@ pub(super) async fn finish(
             "The Deployment update check lease changed.".into(),
         ));
     }
-    if let Some(digest) = update
-        .filter(|state| {
-            matches!(
-                state.status,
-                citadel_primitives::AutoUpdateStatus::UpToDate
-                    | citadel_primitives::AutoUpdateStatus::UpdateAvailable
-            )
-        })
-        .and_then(|state| state.current_digest.as_ref())
+    if let Some(state) = update.filter(|state| {
+        matches!(
+            state.status,
+            AutoUpdateStatus::UpToDate | AutoUpdateStatus::UpdateAvailable
+        )
+    }) && let Some(digest) = &state.current_digest
     {
         crate::persistence::postgres::alerts::update_resolution::enqueue(
             &mut tx,
             claim.deployment.id,
-            &citadel_alerts::update_resolution::VerifiedUpdate::DeploymentImage(digest.clone()),
+            &VerifiedUpdate::DeploymentImage(AppliedImage {
+                digest: digest.clone(),
+                remote_digest: state.remote_digest.clone(),
+                update_available: state.status == AutoUpdateStatus::UpdateAvailable,
+            }),
         )
         .await
         .map_err(storage)?;

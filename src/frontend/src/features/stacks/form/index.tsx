@@ -95,7 +95,7 @@ import { MonacoDiff } from '@/lib/monaco';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
-import { getStackGitUpdateState, getStackImageUpdateStates } from '../update-status';
+import { getStackGitUpdateState, getStackImageUpdateStates, getStackGitWarning } from '../update-status';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { EmptyValue, ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
@@ -244,6 +244,24 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
   const deployedCommit = gitState?.currentCommitSha;
 
   if (gitState?.remoteCommitSha && deployedCommit && gitState.remoteCommitSha !== deployedCommit) {
+    const compare = stack.source?.gitRepositoryId && (
+      <GitRepositoryCompareAction
+        key={`${stack.source.gitRepositoryId}:${deployedCommit}:${gitState.remoteCommitSha}`}
+        repositoryId={stack.source.gitRepositoryId}
+        repositoryName={stack.source.gitRepositoryName}
+        baseCommitSha={deployedCommit}
+        headCommitSha={gitState.remoteCommitSha}
+        watchPaths={stack.spec?.$type === 'Git' ? stack.spec.watchPaths : stack.source.watchPaths}
+      />
+    );
+    const warning = getStackGitWarning(gitState);
+    if (warning) {
+      return (
+        <AlertMessage type="warning" title={warning.title} action={compare} defaultExpanded>
+          {warning.description}
+        </AlertMessage>
+      );
+    }
     return (
       <UpdateAvailableNotice
         title="Git update available:"
@@ -255,18 +273,7 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
         nextLabel={formatId(gitState.remoteCommitSha)}
         currentTitle={deployedCommit}
         nextTitle={gitState.remoteCommitSha}
-        actions={
-          stack.source?.gitRepositoryId && (
-            <GitRepositoryCompareAction
-              key={`${stack.source.gitRepositoryId}:${deployedCommit}:${gitState.remoteCommitSha}`}
-              repositoryId={stack.source.gitRepositoryId}
-              repositoryName={stack.source.gitRepositoryName}
-              baseCommitSha={deployedCommit}
-              headCommitSha={gitState.remoteCommitSha}
-              watchPaths={stack.source.watchPaths}
-            />
-          )
-        }
+        actions={compare}
       />
     );
   }

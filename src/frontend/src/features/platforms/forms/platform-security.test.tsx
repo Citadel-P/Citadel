@@ -5,6 +5,7 @@ import { server } from '@/test/server';
 import { AppContext } from '@/lib/context/app-context';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
 import { WorkloadOverridesSection } from './workload-overrides';
+import { RuntimeFindings } from './runtime-findings';
 import {
   PlatformSecurityCount,
   PlatformSecurityTab,
@@ -753,6 +754,51 @@ it('shows which policy was checked and labels capped results', async () => {
   expect(workload.parentElement?.querySelector('svg.lucide-layers')).not.toBeNull();
   const guide = screen.getByRole('link', { name: /Platform security guide/ });
   expect(guide).not.toHaveClass('text-primary');
+});
+
+it('summarizes a complete clean check and keeps scan scope and actions visible', () => {
+  const runtime = {
+    total: 6,
+    drafts: 0,
+    complete: 6,
+    deviations: 0,
+    items: [],
+    unmanaged: 1,
+    running: false,
+    queued: false,
+    truncated: false,
+    latest: new Date(Date.now() - 180_000).toISOString(),
+    nextAt: new Date(Date.now() + 720_000).toISOString(),
+  };
+  const props = { runtime, issues: [], operations: [], revision: 1, platformId: 'p', online: true, canCheck: true };
+  const { rerender } = renderCitadel(<RuntimeFindings {...props} />);
+  expect(screen.getByText('No findings across 6 managed workloads')).toBeVisible();
+  expect(screen.queryByText(/current deviations|awaiting verification|No recorded findings/)).toBeNull();
+  expect(screen.getByText(/Last completed check/).querySelector('time')).toHaveAttribute('datetime', runtime.latest);
+  expect(screen.getByRole('link', { name: '1 unmanaged container outside scan scope' })).toHaveAttribute(
+    'href',
+    '/platforms/p/containers?unmanaged=true',
+  );
+  expect(screen.getByText(/Next run in/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled();
+
+  rerender(<RuntimeFindings {...props} runtime={{ ...runtime, running: true }} />);
+  expect(screen.getByText('Check in progress')).toBeVisible();
+  expect(screen.queryByText(/No findings/)).toBeNull();
+
+  rerender(<RuntimeFindings {...props} runtime={{ ...runtime, complete: 5 }} />);
+  expect(screen.getByText('1 awaiting verification')).toBeVisible();
+  expect(screen.queryByText(/No findings/)).toBeNull();
+
+  rerender(<RuntimeFindings {...props} online={false} />);
+  expect(screen.getByText('Waiting for the platform')).toBeVisible();
+  expect(screen.queryByText(/No findings/)).toBeNull();
+
+  rerender(
+    <RuntimeFindings {...props} runtime={{ ...runtime, truncated: true, coverageValidUntil: runtime.latest }} />,
+  );
+  expect(screen.getByText(/Some observations have expired/)).toBeVisible();
+  expect(screen.queryByText(/No findings/)).toBeNull();
 });
 
 it('lists workload findings and failed verifications while counting clean checks in coverage', async () => {

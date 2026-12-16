@@ -3,6 +3,7 @@ import {
   ResourceControlState,
   StackReleaseStatus,
   StackSource,
+  StackUpdateBehavior,
   StackView,
 } from '@/api/generated/api.types';
 import {
@@ -99,6 +100,47 @@ describe('Stack update status', () => {
     expect(getStackImageUpdateCheckMessage(stack).kind).toBe('info');
     stack.stackUpdateState!.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', false)];
     expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.UpToDate);
+  });
+
+  it('treats a cleared comparison as unchecked and keeps independent image updates on pinned stacks', () => {
+    const stack = createGitStack(null);
+    const state = stack.stackUpdateState;
+    if (state?.$type !== 'Git') throw new Error('Expected Git fixture');
+    state.recreateStackOnNewCommitState.lastCheckedAt = '-262143-01-01T00:00:00Z';
+    expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.Unknown);
+    stack.spec = {
+      $type: 'Git',
+      gitRepoId: 'repo',
+      branch: 'main',
+      commitSha: 'current-commit',
+      updateBehavior: StackUpdateBehavior.Disabled,
+    };
+    state.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', true)];
+    expect(hasStackUpdateAvailable(stack)).toBe(true);
+  });
+
+  it('does not use a previous image check as evidence for new watch paths', () => {
+    const stack = createGitStack(null);
+    stack.stackSource = StackSource.Git;
+    stack.catalogGit = { hasMatchingAppliedCommit: true, isPinned: false };
+    const state = stack.stackUpdateState;
+    if (state?.$type !== 'Git') throw new Error('Expected Git fixture');
+    state.recreateStackOnNewCommitState.lastCheckedAt = '-262143-01-01T00:00:00Z';
+    state.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', false)];
+    expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.Unknown);
+    state.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', true)];
+    expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.UpdateAvailable);
+  });
+
+  it('ignores a cached branch update for pinned catalog rows and keeps their image status', () => {
+    const stack = createGitStack('old-branch-head');
+    stack.stackSource = StackSource.Git;
+    stack.catalogGit = { hasMatchingAppliedCommit: true, isPinned: true };
+    expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.Unknown);
+    stack.stackUpdateState!.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', false)];
+    expect(getStackUpdateStatus(stack)).toBe(AutoUpdateStatus.UpToDate);
+    stack.stackUpdateState!.recreateStackOnNewImageState.autoUpdateStates = [createImageState('web', true)];
+    expect(hasStackUpdateAvailable(stack)).toBe(true);
   });
 
   it('excludes an uninitialized state', () => {

@@ -46,6 +46,7 @@ impl From<AuthorizedResource<crate::Stack>> for StackConfig {
 pub struct StackCatalogGit {
     pub git_repository_name: Option<String>,
     pub branch: Option<String>,
+    pub is_pinned: bool,
     pub has_matching_applied_commit: bool,
 }
 

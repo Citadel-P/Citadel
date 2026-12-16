@@ -4,6 +4,7 @@ import {
   ActivityStatus,
   LatestActivityView,
   PlatformPolicyMode,
+  PlatformStatus,
   ContainerStateStatus,
   ContainerRuntimeView,
   PlatformType,
@@ -13,6 +14,8 @@ import {
   StackReleaseStatus,
   StackView,
   StackSource,
+  StackGitChange,
+  StackUpdateBehavior,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { fireEvent, screen } from '@testing-library/react';
@@ -152,6 +155,97 @@ describe('Stack subheader', () => {
     expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
   });
 
+  it.each([
+    [StackGitChange.MissingConfiguration, /restore it in Git or update the file path/i],
+    [StackGitChange.UnsupportedSource, /remove symlinks and submodules/i],
+  ] as const)('explains %s and keeps the diff available without prompting Redeploy', (change, message) => {
+    const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+    const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+    const resource: StackView = {
+      ...stack(PlatformType.Docker),
+      status: StackReleaseStatus.Healthy,
+      stackSource: StackSource.Git,
+      hasPendingDesiredChanges: true,
+      source: { sourceType: StackSource.Git, gitRepositoryId: 'repo', resolvedCommitSha: 'base' },
+      stackUpdateState: {
+        $type: 'Git',
+        recreateStackOnNewImageState: {},
+        recreateStackOnNewCommitState: {
+          currentCommitSha: 'base',
+          remoteCommitSha: 'head',
+          change,
+          lastCheckedAt: '2026-07-26T12:00:00Z',
+        },
+      },
+    };
+    renderCitadel(
+      <>
+        <Actions resource={resource} />
+        <SubHeader resource={resource} />
+      </>,
+    );
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'View changes' })).toHaveAttribute('data-head', 'head');
+    expect(screen.getByRole('button', { name: 'Redeploy' })).not.toHaveClass('motion-safe:animate-pending-action');
+    expect(screen.queryByText(/to apply the update to this/i)).not.toBeInTheDocument();
+  });
+
+  it.each([PlatformType.Docker, PlatformType.DockerSwarm])(
+    'pulses Redeploy only for a pending Git configuration change on %s',
+    async (type) => {
+      const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+      const resource = (configurationChanged: boolean, deployed = 'base'): StackView => ({
+        ...stack(type),
+        name: 'web',
+        stackSource: StackSource.Git,
+        status: StackReleaseStatus.Healthy,
+        source: { sourceType: StackSource.Git, resolvedCommitSha: deployed },
+        stackUpdateState: {
+          $type: 'Git',
+          recreateStackOnNewImageState: {},
+          recreateStackOnNewCommitState: {
+            currentCommitSha: 'base',
+            remoteCommitSha: 'head',
+            change: configurationChanged ? StackGitChange.Configuration : StackGitChange.Watched,
+            lastCheckedAt: '',
+          },
+        },
+      });
+      const { user, rerender } = renderCitadel(<Actions resource={resource(false)} />);
+      const button = () => screen.getByRole('button', { name: 'Redeploy' });
+      const pulse = 'motion-safe:animate-pending-action';
+      expect(button()).toHaveAttribute('data-variant', 'default');
+      expect(button()).not.toHaveClass(pulse);
+      rerender(<Actions resource={resource(true)} />);
+      expect(button()).toHaveClass(pulse);
+      await user.hover(button());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('configuration changes from Git');
+      await user.unhover(button());
+      const pinned = {
+        ...resource(true),
+        spec: {
+          $type: 'Git',
+          gitRepoId: 'repo',
+          branch: 'main',
+          commitSha: 'base',
+          updateBehavior: StackUpdateBehavior.Disabled,
+        },
+      } as StackView;
+      rerender(<Actions resource={pinned} />);
+      expect(button()).not.toHaveClass(pulse);
+      expect(button()).toHaveAttribute('data-variant', 'outline');
+      rerender(<Actions resource={{ ...pinned, hasPendingDesiredChanges: true }} />);
+      expect(button()).toHaveClass(pulse);
+      rerender(<Actions resource={{ ...resource(true), platformStatus: PlatformStatus.Offline }} />);
+      expect(button()).not.toHaveClass(pulse);
+      rerender(<Actions resource={resource(true, 'different-base')} />);
+      expect(button()).not.toHaveClass(pulse);
+      rerender(<Actions resource={resource(true, 'head')} />);
+      expect(button()).not.toHaveClass(pulse);
+      expect(button()).toHaveAttribute('data-variant', 'outline');
+    },
+  );
+
   it.each([PlatformType.Docker, PlatformType.DockerSwarm])('highlights the first Deploy on %s', (type) => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
     renderCitadel(<Actions resource={{ ...stack(type), name: 'web', hasPendingDesiredChanges: false }} />);
@@ -198,6 +292,7 @@ describe('Stack subheader', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'default');
+    expect(screen.getByRole('button', { name: 'Redeploy' })).not.toHaveClass('motion-safe:animate-pending-action');
   });
 
   const failedApply: LatestActivityView = {

@@ -22901,6 +22901,16 @@
       },
       "RecreateStackOnNewCommitState": {
         "properties": {
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StackGitChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "currentCommitSha": {
             "type": "string"
           },
@@ -27454,9 +27464,13 @@
           },
           "hasMatchingAppliedCommit": {
             "type": "boolean"
+          },
+          "isPinned": {
+            "type": "boolean"
           }
         },
         "required": [
+          "isPinned",
           "hasMatchingAppliedCommit"
         ],
         "type": "object"
@@ -27884,6 +27898,15 @@
           "project"
         ],
         "type": "object"
+      },
+      "StackGitChange": {
+        "enum": [
+          "Watched",
+          "Configuration",
+          "MissingConfiguration",
+          "UnsupportedSource"
+        ],
+        "type": "string"
       },
       "StackHistory": {
         "properties": {

@@ -109,6 +109,7 @@
     FROM owners o JOIN stacks s ON s.id=o.id AND o.kind='Stack' JOIN stackreleases r ON r.id=s.currentstackreleaseid
     CROSS JOIN LATERAL (SELECT s.stackupdatestate->'RecreateStackOnNewCommitState' AS g) u
     WHERE s.stacksource='Git' AND r.source->>'SourceType'='Git' AND pg_input_is_valid(r.spec->>'GitRepoId','uuid') AND translate(lower(r.source->>'GitRepositoryId'),'{}-','')=translate(lower(r.spec->>'GitRepoId'),'{}-','') AND r.source->>'Branch'=r.spec->>'Branch'
+    AND COALESCE(btrim(r.spec->>'CommitSha'),'')=''
     AND nullif(g->>'CurrentCommitSha','')=r.source->>'ResolvedCommitSha' AND nullif(g->>'RemoteCommitSha','')<>g->>'CurrentCommitSha'
     UNION ALL
     SELECT o.kind,o.id,3,5,'Image update',NULL,(i->>'LastCheckedAt')::timestamptz,i->>'RemoteDigest',i->>'CurrentDigest',i->>'ImageName',i->>'ServiceName'

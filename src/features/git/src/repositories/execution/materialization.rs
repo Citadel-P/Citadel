@@ -59,11 +59,73 @@ impl GitRepositoryExecutionService {
         cancellation: &CancellationToken,
     ) -> Result<GitSnapshot, GitRepositoryExecutionError> {
         let commit = self.resolve_commit(id, revision, cancellation).await?;
+        let entries = self
+            .stack_snapshot_entries(id, &commit, paths, cancellation)
+            .await?;
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries
+            .into_iter()
+            .filter(|entry| entry.entry_type == GitEntryType::File)
+        {
+            let size = usize::try_from(entry.size.unwrap_or_default()).map_err(|_| {
+                GitRepositoryExecutionError::Validation(
+                    "Git Stack source file is too large for this platform.".to_owned(),
+                )
+            })?;
+            let content = if size == 0 {
+                Vec::new()
+            } else {
+                let blob = self
+                    .cli
+                    .read_blob(&self.cache_path(id), &entry.object_id, size, cancellation)
+                    .await?;
+                if blob.truncated || blob.content.len() != size {
+                    return Err(GitRepositoryExecutionError::Git(GitError::InvalidOutput(
+                        format!("Git returned incomplete content for '{}'.", entry.path),
+                    )));
+                }
+                blob.content
+            };
+            files.push(GitSnapshotFile {
+                relative_path: validate_repository_path(&entry.path, true)?,
+                content,
+            });
+        }
+        Ok(GitSnapshot {
+            resolved_commit_sha: commit,
+            files,
+        })
+    }
+
+    /// Inspect the local tree at an already resolved commit without reading file contents.
+    pub async fn stack_source_supported(
+        &self,
+        id: Uuid,
+        commit: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<bool, GitRepositoryExecutionError> {
+        match self
+            .stack_snapshot_entries(id, commit, None, cancellation)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(GitRepositoryExecutionError::Validation(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn stack_snapshot_entries(
+        &self,
+        id: Uuid,
+        commit: &str,
+        paths: Option<&[String]>,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<GitTreeEntry>, GitRepositoryExecutionError> {
         let listing = self
             .cli
             .list_tree_recursive(
                 &self.cache_path(id),
-                &commit,
+                commit,
                 MAX_STACK_SOURCE_FILES + 1,
                 MAX_STRUCTURED_OUTPUT_BYTES,
                 cancellation,
@@ -110,39 +172,6 @@ impl GitRepositoryExecutionService {
                 MAX_STACK_SOURCE_BYTES / (1024 * 1024)
             )));
         }
-        let mut files = Vec::with_capacity(listing.entries.len());
-        for entry in listing
-            .entries
-            .into_iter()
-            .filter(|entry| entry.entry_type == GitEntryType::File)
-        {
-            let size = usize::try_from(entry.size.unwrap_or_default()).map_err(|_| {
-                GitRepositoryExecutionError::Validation(
-                    "Git Stack source file is too large for this platform.".to_owned(),
-                )
-            })?;
-            let content = if size == 0 {
-                Vec::new()
-            } else {
-                let blob = self
-                    .cli
-                    .read_blob(&self.cache_path(id), &entry.object_id, size, cancellation)
-                    .await?;
-                if blob.truncated || blob.content.len() != size {
-                    return Err(GitRepositoryExecutionError::Git(GitError::InvalidOutput(
-                        format!("Git returned incomplete content for '{}'.", entry.path),
-                    )));
-                }
-                blob.content
-            };
-            files.push(GitSnapshotFile {
-                relative_path: validate_repository_path(&entry.path, true)?,
-                content,
-            });
-        }
-        Ok(GitSnapshot {
-            resolved_commit_sha: commit,
-            files,
-        })
+        Ok(listing.entries)
     }
 }

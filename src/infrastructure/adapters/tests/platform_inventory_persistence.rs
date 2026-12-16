@@ -1911,6 +1911,7 @@ async fn swarm_stack_observations_recover_complete_releases_and_preserve_incompl
         recreate_stack_on_new_commit_state: citadel_stacks::RecreateStackOnNewCommitState {
             current_commit_sha: "previous".into(),
             remote_commit_sha: Some("moving-branch-head".into()),
+            change: Some(citadel_stacks::StackGitChange::Configuration),
             last_checked_at: Utc::now(),
         },
     };
