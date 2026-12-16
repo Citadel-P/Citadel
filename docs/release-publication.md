@@ -49,6 +49,24 @@ for this verification. The shared stable/development fixtures under
 consumed by Rust tests. No source-to-target upgrade eligibility is implied by
 a valid image signature.
 
+## Candidate checks and timing
+
+Agent lint and unit tests run alongside the native amd64 and arm64 image builds.
+Each build uploads one Core and Agent pair. Three isolated runners per architecture
+load that pair and check runtime tools and registration, Direct/Edge and Swarm
+behavior, and the upgrade lifecycle in parallel. Each runner verifies the embedded
+identity and hashes the archives before and after testing. The final candidate job
+requires all suites to agree on the images, architecture, metadata and upgrade
+descriptor. Only that job produces accepted candidate evidence.
+
+Main builds populate the compilation caches. Tag builds restore them and skip
+exporting tag-specific Docker and candidate compilation caches. A cache miss
+still runs the same build and checks.
+
+The **Release timing** summary lists the latest result and duration of each job.
+Elapsed time spans the first job start through the last finish, including gaps
+between retries. Parallel job durations overlap.
+
 Candidate acceptance verifies the loaded image's config digest against the original
 OCI archive. When Docker's containerd image store reports a manifest digest as the
 image ID, acceptance exports that immutable image ID and hashes the actual config
@@ -124,6 +142,11 @@ stop publication. A different workflow run cannot build replacements for an exis
 reservation. If reservation creation itself was interrupted, or accepted bytes were
 lost before durable upload, inspect and recover the original inputs manually; do not
 clear the reservation or replace a product tag to force a rebuild.
+
+If Pages publication fails, retry the failed job in the original run. It restores
+the verified documentation and uses a temporary `github-pages-<attempt>` upload.
+Deployment waits for exactly one matching, unexpired upload with the returned ID.
+Earlier attempts can expire normally. A timeout or mismatch blocks finalization.
 
 Existing public journals remain readable in place. Completed historical releases are
 not edited, stripped of assets or republished by retries. The global publication lock,

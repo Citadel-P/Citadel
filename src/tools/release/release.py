@@ -7,6 +7,7 @@ its checksum. Recovery drafts are removed only after verified successful
 publication. Journals are append-only.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import importlib.util
@@ -233,13 +234,17 @@ class Backend:
         if not self.apply:
             raise RuntimeError("Journal mutation blocked: dry run")
         tag = record.get("recoveryTag", record["tag"])
-        if record.get("recoveryTag") and self.recovery_release(record["tag"]) is None:
-            raise ValueError("Missing reserved recovery storage")
+        if record.get("recoveryTag"):
+            draft = self.recovery_release(record["tag"])
+            if draft is None or draft["tag_name"] != tag:
+                raise ValueError("Missing reserved recovery storage")
+        else:
+            draft = self.release(tag)
         record["sequence"] = record.get("sequence", 0) + 1
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / f"release-record-{record['sequence']:06}.json"
             path.write_text(json.dumps(record, indent=2) + "\n")
-            if self.release(tag) is None:
+            if draft is None:
                 # Tag already exists and was independently validated; gh must not create one.
                 self.command("gh", "release", "create", tag, str(path), "--repo", self.repository,
                              "--verify-tag", "--draft", "--title", f"Citadel {tag} (publication in progress)",
@@ -591,8 +596,10 @@ def promote(backend, record, directory):
             # Include tags in both registries: an interrupted newer release must
             # not be rolled back by retrying an older release in the other registry.
             pattern = version.DEVELOPMENT if development(record["metadata"]) else version.STABLE
-            published = [tag for repos in destinations.values() for repo in repos
-                         for tag in backend.tags(repo) if pattern.fullmatch(tag)]
+            # Refresh before each destination. Only independent reads overlap.
+            repos = [repo for group in destinations.values() for repo in group]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                published = [tag for tags in pool.map(backend.tags, repos) for tag in tags if pattern.fullmatch(tag)]
             if development(record["metadata"]):
                 newer = any(development_order(t) > development_order(product) for t in published)
                 eligible_aliases = [] if newer else ["dev"]
@@ -600,6 +607,9 @@ def promote(backend, record, directory):
                 eligible_aliases = aliases(product, component, published)
             for alias in eligible_aliases:
                 reference = repository + ":" + alias
+                if (record["steps"].get("alias:" + reference) == expected
+                        and backend.existing(repository, alias) == expected):
+                    continue
                 backend.copy("docker://" + repository + "@" + expected, reference)
                 if backend.existing(repository, alias) != expected:
                     raise ValueError(f"Alias digest mismatch: {reference}")
@@ -673,15 +683,18 @@ def expected_upgrade_descriptor(metadata):
                 migrationCatalog=catalog.read_bytes().decode("utf-8"), agentProtocol=POLICY["protocolVersion"])
 
 
+CANDIDATE_CHECKS = ["independent-binary-and-oci-versions", "core-runtime", "agent-image",
+                    "agent-compatibility", "candidate-acceptance", "embedded-upgrade-descriptor",
+                    "update-registration", "update-lifecycle"]
+
+
 def validate_evidence(directory, metadata):
     for arch in POLICY["architectures"]:
         evidence = json.loads((directory / f"evidence-{arch}.json").read_text())
         if (evidence["metadata"] != metadata
                 or evidence["passed"] is not True or evidence["architecture"] != arch):
             raise ValueError("Candidate acceptance evidence does not match release")
-        required = {"independent-binary-and-oci-versions", "core-runtime", "agent-image",
-                    "agent-compatibility", "candidate-acceptance", "embedded-upgrade-descriptor", "update-registration", "update-lifecycle"}
-        if not required.issubset(evidence["checks"]):
+        if not set(CANDIDATE_CHECKS).issubset(evidence["checks"]):
             raise ValueError("Missing required candidate checks")
         if evidence.get("upgradeDescriptor") != expected_upgrade_descriptor(metadata):
             raise ValueError("Candidate upgrade descriptor differs from the build contract")

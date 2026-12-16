@@ -12,11 +12,55 @@ sys.path.insert(0, str(Path(__file__).parent))
 import release
 
 
-def run_acceptance(core, agent):
-    subprocess.run(["bash", "test/scripts/test-agent-acceptance.sh", core, agent], check=True)
-    subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core], check=True)
-    subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core, "--automatic"], check=True)
-    subprocess.run([sys.executable, "test/scripts/test-instance-upgrade-local.py", "--runtime-image", core], check=True)
+# Every runner independently loads and verifies the same pair before testing it.
+IDENTITY = ["independent-binary-and-oci-versions", "embedded-upgrade-descriptor"]
+SUITES = {
+    "runtime": ["core-runtime", "agent-image", "agent-compatibility", "update-registration"],
+    "agent": ["candidate-acceptance"],
+    "upgrade": ["update-lifecycle"],
+}
+
+
+def run_suite(suite, core, agent, version):
+    if suite == "runtime":
+        subprocess.run(["bash", "test/scripts/test-runtime-image.sh", core], check=True)
+        subprocess.run(["bash", "test/scripts/test-agent-image.sh", agent, version], check=True)
+        subprocess.run(["bash", "test/scripts/test-agent-compatibility.sh", agent], check=True)
+        subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core], check=True)
+        subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core, "--automatic"], check=True)
+    elif suite == "agent":
+        subprocess.run(["bash", "test/scripts/test-agent-acceptance.sh", core, agent], check=True)
+    elif suite == "upgrade":
+        subprocess.run([sys.executable, "test/scripts/test-instance-upgrade-local.py", "--runtime-image", core], check=True)
+    else:
+        raise ValueError(f"Unknown candidate suite: {suite}")
+
+
+def archive_hashes(directory, arch):
+    return {c: release.version.sha256(directory / f"{c}-{arch}.oci.tar") for c in ("agent", "core")}
+
+
+def combine(directory, arch, metadata):
+    expected = dict(schemaVersion=1, passed=True, metadata=metadata,
+                    artifacts=archive_hashes(directory, arch), architecture=arch,
+                    upgradeDescriptor=release.expected_upgrade_descriptor(metadata))
+    completed = set()
+    for suite, checks in SUITES.items():
+        report = json.loads((directory / f"{suite}-{arch}.json").read_text())
+        if report["passed"] is not True or report["checks"] != IDENTITY + checks:
+            raise ValueError(f"Missing or failed {suite} checks for {arch}")
+        if any(report[key] != value for key, value in expected.items()):
+            raise ValueError(f"Mismatched {suite} acceptance evidence for {arch}")
+        if set(report["testedImages"]) != set(expected["artifacts"]):
+            raise ValueError(f"Incomplete {suite} image identities for {arch}")
+        expected["testedImages"] = report["testedImages"]
+        completed.update(report["checks"])
+    if completed != set(release.CANDIDATE_CHECKS):
+        raise ValueError("Incomplete candidate checks")
+    # Keep the original JSON field and check order for byte-identical recovery.
+    return dict(schemaVersion=1, passed=True, metadata=metadata, artifacts=expected["artifacts"],
+                architecture=arch, testedImages=expected["testedImages"],
+                upgradeDescriptor=expected["upgradeDescriptor"], checks=release.CANDIDATE_CHECKS)
 
 
 def loaded_config_digest(image_id):
@@ -69,39 +113,41 @@ def check_upgrade_descriptor(image, metadata):
     return descriptor
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", required=True, type=Path)
-    parser.add_argument("--arch", required=True, choices=release.POLICY["architectures"])
-    args = parser.parse_args()
-    directory, arch = args.directory, args.arch
-    metadata = json.loads((directory / "version.json").read_text())
+def exercise(directory, arch, metadata, suite):
     images = {component: f"citadel-{component}:candidate" for component in ["agent", "core"]}
     tested = {}
-    before = {c: release.version.sha256(directory / f"{c}-{arch}.oci.tar") for c in images}
+    before = archive_hashes(directory, arch)
     for component, image in images.items():
-        with release.oci_source(f"oci-archive:{directory / (component + '-' + arch + '.oci.tar')}") as source:
-            release.version.run("skopeo", "copy", source, "docker-daemon:" + image)
         with tempfile.TemporaryDirectory() as temporary:
             layout = Path(temporary)
             release.unpack(directory / f"{component}-{arch}.oci.tar", layout)
             _, config_digest = release.platform_manifest(layout, arch)
+            release.version.run("skopeo", "copy", "oci:" + str(layout), "docker-daemon:" + image)
         tested[component] = check_image(image, metadata, arch, config_digest)
     descriptor = check_upgrade_descriptor(images["core"], metadata)
-    # Existing scripts exercise actual packaged binaries, Docker, runtime tools,
-    # enrollment, reconnect, builds, volumes and Swarm Node Agent lifecycle.
-    subprocess.run(["bash", "test/scripts/test-runtime-image.sh", images["core"]], check=True)
-    subprocess.run(["bash", "test/scripts/test-agent-image.sh", images["agent"], metadata["informationalVersion"]], check=True)
-    subprocess.run(["bash", "test/scripts/test-agent-compatibility.sh", images["agent"]], check=True)
-    run_acceptance(images["core"], images["agent"])
-    after = {c: release.version.sha256(directory / f"{c}-{arch}.oci.tar") for c in images}
-    if after != before:
+    run_suite(suite, images["core"], images["agent"], metadata["informationalVersion"])
+    if archive_hashes(directory, arch) != before:
         raise ValueError("Candidate archive changed during acceptance")
-    evidence = dict(schemaVersion=1, passed=True, metadata=metadata,
-                    artifacts=after, architecture=arch, testedImages=tested,
-                    upgradeDescriptor=descriptor,
-                    checks=["independent-binary-and-oci-versions", "core-runtime", "agent-image", "agent-compatibility", "candidate-acceptance", "embedded-upgrade-descriptor", "update-registration", "update-lifecycle"])
-    (directory / f"evidence-{arch}.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    return dict(schemaVersion=1, passed=True, metadata=metadata,
+                artifacts=before, architecture=arch, testedImages=tested,
+                upgradeDescriptor=descriptor, checks=IDENTITY + SUITES[suite])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", required=True, type=Path)
+    parser.add_argument("--arch", required=True, choices=release.POLICY["architectures"])
+    parser.add_argument("--suite", choices=[*SUITES, "combine"], required=True)
+    args = parser.parse_args()
+    directory, arch = args.directory, args.arch
+    metadata = json.loads((directory / "version.json").read_text())
+    if args.suite == "combine":
+        result = combine(directory, arch, metadata)
+        output = directory / f"evidence-{arch}.json"
+    else:
+        result = exercise(directory, arch, metadata, args.suite)
+        output = directory / f"{args.suite}-{arch}.json"
+    output.write_text(json.dumps(result, indent=2) + "\n")
 
 
 if __name__ == "__main__":
