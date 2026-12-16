@@ -1,5 +1,19 @@
 use super::*;
 
+pub(super) fn after_spec_change(
+    row: &PgRow,
+    previous: &StackSpec,
+    next: &StackSpec,
+) -> Result<Option<Value>, StackError> {
+    if !previous.git_tracking_changed(next) {
+        return Ok(None);
+    }
+    let mut state =
+        StackUpdateState::from_storage_value(row.try_get("stackupdatestate").map_err(storage)?)?;
+    state.invalidate_git_check();
+    state.to_storage_value().map(Some)
+}
+
 pub(super) async fn save(
     store: &PostgresStackRepository,
     actor: ActorId,

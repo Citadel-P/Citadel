@@ -1,11 +1,11 @@
 import { Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { StackView } from '@/api/generated/api.types';
+import { StackGitChange, StackView } from '@/api/generated/api.types';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { StackUpdateCheckButton } from '../check-updates';
 import { deployAction, pauseAction, startAction, stopAction, syncAction, useVariables } from '../actions';
-import { hasStackUpdateAvailable } from '../update-status';
+import { getStackGitUpdateState, hasStackUpdateAvailable } from '../update-status';
 
 const { info: actions } = createActionsBuilder<StackView>()
   .addAction({
@@ -14,9 +14,22 @@ const { info: actions } = createActionsBuilder<StackView>()
       ...deployAction.secondary,
       emphasized: hasStackUpdateAvailable,
       pendingHint: (resource) =>
-        resource.hasPendingDesiredChanges && canSuggestApply(resource)
+        resource.hasPendingDesiredChanges &&
+        canSuggestApply(resource) &&
+        getStackGitUpdateState(resource)?.change !== StackGitChange.MissingConfiguration
           ? 'Redeploy to apply the saved stack configuration.'
           : undefined,
+      updateHint: (resource) => {
+        if (!canSuggestApply(resource)) return undefined;
+        const git = getStackGitUpdateState(resource);
+        if (
+          git?.change === StackGitChange.Configuration &&
+          git.remoteCommitSha &&
+          git.remoteCommitSha !== git.currentCommitSha
+        ) {
+          return 'Redeploy to apply the configuration changes from Git.';
+        }
+      },
     },
   })
   .addAction(syncAction)

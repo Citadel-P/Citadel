@@ -1,7 +1,7 @@
 import { additionalOperationFindings, deploymentSecurityPath, FindingList } from '@/components/custom/finding-list';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowUpRight, ChevronDown, Clock, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, CircleCheck, Clock, Play } from 'lucide-react';
 import {
   ActivityResourceType,
   type RuntimeScanFinding,
@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { TargetCell, targetPath } from '@/components/custom/common';
+import { statusIconClass } from '@/components/custom/status-tone';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
@@ -105,6 +106,20 @@ export function RuntimeFindings({
     runtime.truncated && runtime.coverageValidUntil && Date.parse(runtime.coverageValidUntil) <= now;
   const deviations = Math.max(0, runtime.deviations - expired.filter((row) => row.findings.length > 0).length);
   const checked = online ? Math.max(0, runtime.complete - expired.length) : 0;
+  const clean =
+    eligible > 0 &&
+    checked === eligible &&
+    !coverageExpired &&
+    !pending &&
+    deviations === 0 &&
+    issues.length === 0 &&
+    operations.length === 0;
+  const counts = [
+    online && deviations > 0 && `${deviations} with current deviations`,
+    checked < eligible && `${eligible - checked} awaiting verification`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const next = !online
     ? runtime.queued
       ? 'Queued until the platform reconnects'
@@ -118,23 +133,49 @@ export function RuntimeFindings({
           : minutes === 0
             ? 'Check due'
             : `Next run in ${minutes} min`;
+  const scanDetails = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      {runtime.latest && (
+        <span>
+          Last completed check <Timestamp value={runtime.latest} formatDateTime={formatDateTime} className="text-xs" />
+        </span>
+      )}
+      {runtime.drafts > 0 && <span>{runtime.drafts} not deployed</span>}
+      {runtime.unmanaged !== 0 && (
+        <Link className="table-link" to={`/platforms/${platformId}/containers?unmanaged=true`}>
+          {runtime.unmanaged == null
+            ? 'Unmanaged containers'
+            : `${runtime.unmanaged} unmanaged ${runtime.unmanaged === 1 ? 'container' : 'containers'}`}{' '}
+          outside scan scope
+        </Link>
+      )}
+    </div>
+  );
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-sm">
-            {eligible === 0
-              ? 'No deployed managed workloads you can view.'
-              : coverageExpired
-                ? 'Some observations have expired. Awaiting current coverage.'
-                : `Checked ${checked} of ${eligible} deployed managed workloads.`}
-          </p>
-          {!coverageExpired && eligible > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {online ? deviations : 0} with current deviations · {eligible - checked} awaiting verification
+        {clean ? (
+          <div className="flex-1 basis-72 space-y-1">
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <CircleCheck aria-hidden="true" className={cn('size-4 shrink-0', statusIconClass.success)} />
+              {eligible === 1
+                ? 'No findings in 1 managed workload'
+                : `No findings across ${eligible} managed workloads`}
             </p>
-          )}
-        </div>
+            {scanDetails}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <p className="text-sm">
+              {eligible === 0
+                ? 'No deployed managed workloads you can view.'
+                : coverageExpired
+                  ? 'Some observations have expired. Awaiting current coverage.'
+                  : `Checked ${checked} of ${eligible} deployed managed workloads.`}
+            </p>
+            {!coverageExpired && counts && <p className="text-xs text-muted-foreground">{counts}</p>}
+          </div>
+        )}
         {(next || canCheck) && (
           <div className="flex items-center gap-3">
             {next && (
@@ -157,7 +198,7 @@ export function RuntimeFindings({
           {requestErrorMessage(request.error)}
         </p>
       )}
-      {issues.length > 0 ? (
+      {issues.length > 0 && (
         <ul className="divide-y border-y">
           {issues.map((row) => {
             const op = operations.find(
@@ -230,27 +271,13 @@ export function RuntimeFindings({
             );
           })}
         </ul>
-      ) : operations.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No recorded findings</p>
-      ) : null}
+      )}
       {runtime.truncated && issues.length === runtime.items.length && (
         <p className="text-xs text-muted-foreground">
           Showing 50 workloads. Coverage includes all managed workloads you can view.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {runtime.latest && (
-          <span>
-            Most recent completed check{' '}
-            <Timestamp value={runtime.latest} formatDateTime={formatDateTime} className="text-xs" />
-          </span>
-        )}
-        {runtime.drafts > 0 && <span>{runtime.drafts} not deployed</span>}
-        <Link className="table-link" to={`/platforms/${platformId}/containers?unmanaged=true`}>
-          {runtime.unmanaged == null ? 'Unmanaged containers' : `${runtime.unmanaged} unmanaged containers`} outside
-          scan scope
-        </Link>
-      </div>
+      {!clean && scanDetails}
     </div>
   );
 }

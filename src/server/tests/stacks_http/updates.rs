@@ -101,6 +101,7 @@ impl StackUpdateScanner for Scanner {
                         citadel_stacks::RecreateStackOnNewCommitState {
                             current_commit_sha: "a".repeat(40),
                             remote_commit_sha: Some("b".repeat(40)),
+                            change: Some(citadel_stacks::StackGitChange::Configuration),
                             last_checked_at: chrono::Utc::now(),
                         },
                 });

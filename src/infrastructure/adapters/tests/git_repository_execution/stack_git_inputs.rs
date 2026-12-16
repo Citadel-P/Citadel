@@ -223,4 +223,122 @@ pub(super) async fn verify(
         .execute(pool)
         .await
         .unwrap();
+
+    // Saving tracking changes must invalidate the observation even when
+    // scheduled checks are disabled and the deployed SHA does not move.
+    let mut stack = store.get_authorized(actor, true, id).await.unwrap();
+    let applied = stack.source.as_ref().unwrap().resolved_commit_sha.clone();
+    for (patch, pending_after_save, pending_after_check) in [
+        (
+            json!({"composeEnvFilesFromRepo":["config/app.conf"]}),
+            false,
+            Some(true),
+        ),
+        (json!({"updateBehavior":"Disabled"}), true, Some(true)),
+        (json!({"watchPaths":["other/**"]}), false, Some(false)),
+        (json!({"watchPaths":[]}), false, Some(true)),
+        (json!({"commitSha":applied}), false, None),
+    ] {
+        let mut next = serde_json::to_value(&stack.spec).unwrap();
+        next.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let spec = serde_json::from_value(next).unwrap();
+        let input = citadel_stacks::UpdateStack {
+            name: None,
+            platform_id: None,
+            description: None,
+            stack_source: None,
+            spec: Some(patch),
+            drift_policy: None,
+            row_version: Some(stack.row_version),
+        };
+        stack = store
+            .update(actor.into(), true, id, stack.row_version, &input, &spec)
+            .await
+            .unwrap();
+        let StackUpdateState::Git {
+            recreate_stack_on_new_commit_state: commit,
+            ..
+        } = &stack.stack_update_state
+        else {
+            unreachable!()
+        };
+        assert_eq!(commit.current_commit_sha, applied);
+        assert_eq!(commit.remote_commit_sha.is_some(), pending_after_save);
+        assert_eq!(
+            commit.change == Some(StackGitChange::Configuration),
+            pending_after_save
+        );
+        if let Some(expected) = pending_after_check {
+            let result = scanner.scan_cached(&stack, &cancel).await.unwrap();
+            let StackUpdateState::Git {
+                recreate_stack_on_new_commit_state: checked,
+                ..
+            } = &result
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                checked.change == Some(StackGitChange::Configuration),
+                expected
+            );
+            store
+                .save_update_check(actor, true, &stack, &result, None)
+                .await
+                .unwrap();
+            stack = store.get_authorized(actor, true, id).await.unwrap();
+        }
+    }
+
+    let pinned = store
+        .list_authorized(
+            actor,
+            true,
+            &citadel_stacks::StackFilter {
+                catalog: true,
+                resource_ids: Some(vec![id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(pinned.catalog_git.as_ref().unwrap().is_pinned);
+
+    // Reproduce a comparison stored before pinning began clearing stale branch results.
+    use citadel_adapters::persistence::postgres::dashboards::PostgresDashboardRepository;
+    use citadel_dashboards::{
+        AttentionTab, DashboardRepository, DashboardViewer, FleetFilter, FleetRead,
+    };
+    sqlx::query("UPDATE stacks SET stackupdatestate=jsonb_set(stackupdatestate::jsonb, '{RecreateStackOnNewCommitState,RemoteCommitSha}', '\"stale-head\"')::json WHERE id=$1")
+        .bind(id).execute(pool).await.unwrap();
+    let dashboard = PostgresDashboardRepository::new(pool.clone());
+    let updates = || {
+        dashboard.fleet(
+            DashboardViewer {
+                actor,
+                administrator: true,
+                read_only: false,
+            },
+            FleetFilter {
+                read: FleetRead::Attention,
+                kinds: vec!["Stack".into()],
+                tags: vec![],
+                state: None,
+                search: None,
+                tab: AttentionTab::Updates,
+                offset: 0,
+                limit: 10,
+            },
+        )
+    };
+    assert!(updates().await.unwrap().rows.iter().all(|row| row.id != id));
+    sqlx::query("UPDATE stackreleases SET spec=spec-'CommitSha' WHERE id=$1")
+        .bind(stack.current_stack_release_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(updates().await.unwrap().rows.iter().any(|row| row.id == id));
 }

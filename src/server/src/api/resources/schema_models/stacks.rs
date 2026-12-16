@@ -298,6 +298,13 @@ schema_model! {
     }
 }
 
+enum_schema!(
+    StackGitChangeSchema,
+    "StackGitChange",
+    citadel_stacks::StackGitChange,
+    [Watched, Configuration, MissingConfiguration]
+);
+
 schema_model! {
     citadel_stacks::RecreateStackOnNewCommitState =>
     #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -307,6 +314,9 @@ schema_model! {
         pub current_commit_sha: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub remote_commit_sha: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<crate::api::resources::schema_models::stacks::StackGitChangeSchema>)]
+        pub change: Option<citadel_stacks::StackGitChange>,
         pub last_checked_at: DateTime<Utc>,
     }
 }
@@ -354,6 +364,7 @@ schema_model! {
     pub struct StackCatalogGitSchema {
         pub git_repository_name: Option<String>,
         pub branch: Option<String>,
+        pub is_pinned: bool,
         pub has_matching_applied_commit: bool,
     }
 }

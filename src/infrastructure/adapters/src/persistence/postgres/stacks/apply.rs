@@ -118,6 +118,7 @@ impl PostgresStackRepository {
             let mut platform_id = current_platform;
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
+            let mut rollback_update_state = None;
             let operation = if let Some(selected) = rollback_release_id {
                 let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
@@ -141,6 +142,7 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
                 }
+                rollback_update_state = update_checks::after_spec_change(&row, &spec, &restored)?;
                 spec = restored;
                 "Rollback"
             } else {
@@ -167,9 +169,10 @@ impl PostgresStackRepository {
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Applying',$4,$5,$6,$7)")
                     .bind(release_id).bind(id).bind(platform_id).bind(next).bind(spec.to_storage_value()?).bind(Utc::now()).bind(actor.value())
                     .execute(&mut *tx).await.map_err(storage)?;
-                sqlx::query("UPDATE stacks SET currentstackreleaseid=$2 WHERE id=$1")
+                sqlx::query("UPDATE stacks SET currentstackreleaseid=$2,stackupdatestate=COALESCE($3::json,stackupdatestate) WHERE id=$1")
                     .bind(id)
                     .bind(release_id)
+                    .bind(rollback_update_state)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;

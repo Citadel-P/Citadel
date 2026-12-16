@@ -294,6 +294,38 @@ const fn default_destroy_before_deploy() -> bool {
 }
 
 impl StackSpec {
+    /// Only changes to the comparison inputs invalidate a Git observation.
+    /// Switching notification policy, for example, leaves the diff valid.
+    #[must_use]
+    pub fn git_tracking_changed(&self, next: &Self) -> bool {
+        fn inputs(spec: &StackSpec) -> impl PartialEq + '_ {
+            match spec {
+                StackSpec::WebEditor { .. } => None,
+                StackSpec::Git {
+                    git_repo_id,
+                    branch,
+                    commit_sha,
+                    compose_paths,
+                    working_directory,
+                    compose_env_files_from_repo,
+                    additional_env_file_from_repo,
+                    watch_paths,
+                    ..
+                } => Some((
+                    git_repo_id,
+                    branch,
+                    commit_sha,
+                    compose_paths,
+                    working_directory,
+                    compose_env_files_from_repo,
+                    additional_env_file_from_repo,
+                    watch_paths,
+                )),
+            }
+        }
+        inputs(self) != inputs(next)
+    }
+
     #[must_use]
     pub const fn source(&self) -> StackSource {
         match self {
@@ -579,6 +611,8 @@ pub struct RecreateStackOnNewCommitState {
     pub current_commit_sha: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<StackGitChange>,
     pub last_checked_at: DateTime<Utc>,
 }
 
@@ -595,6 +629,19 @@ pub struct ImageUpdateState {
 }
 
 impl StackUpdateState {
+    /// Keep the deployed revision and the independently observed image digests.
+    pub fn invalidate_git_check(&mut self) {
+        if let Self::Git {
+            recreate_stack_on_new_commit_state: commit,
+            ..
+        } = self
+        {
+            commit.remote_commit_sha = None;
+            commit.change = None;
+            commit.last_checked_at = DateTime::<Utc>::MIN_UTC;
+        }
+    }
+
     #[must_use]
     pub fn new(spec: &StackSpec) -> Self {
         match spec {
@@ -606,6 +653,7 @@ impl StackUpdateState {
                 recreate_stack_on_new_commit_state: RecreateStackOnNewCommitState {
                     current_commit_sha: commit_sha.clone().unwrap_or_default(),
                     remote_commit_sha: None,
+                    change: None,
                     last_checked_at: DateTime::<Utc>::MIN_UTC,
                 },
             },
@@ -647,6 +695,7 @@ impl StackUpdateState {
         }
         recreate_stack_on_new_commit_state.current_commit_sha = resolved_commit_sha.to_owned();
         recreate_stack_on_new_commit_state.remote_commit_sha = None;
+        recreate_stack_on_new_commit_state.change = None;
         recreate_stack_on_new_commit_state.last_checked_at = observed_at;
         true
     }
@@ -1007,9 +1056,29 @@ mod tests {
             recreate_stack_on_new_commit_state: RecreateStackOnNewCommitState {
                 current_commit_sha: "old".to_owned(),
                 remote_commit_sha: Some("new".to_owned()),
+                change: Some(StackGitChange::Configuration),
                 last_checked_at: previous,
             },
         };
+
+        let mut stored = state.to_storage_value().unwrap();
+        assert_eq!(
+            StackUpdateState::from_storage_value(stored.clone()).unwrap(),
+            state
+        );
+        stored["RecreateStackOnNewCommitState"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Change");
+        let StackUpdateState::Git {
+            recreate_stack_on_new_commit_state: previous_check,
+            ..
+        } = StackUpdateState::from_storage_value(stored).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(previous_check.change.is_none());
+        assert_eq!(previous_check.remote_commit_sha.as_deref(), Some("new"));
 
         assert!(state.record_applied_commit("new", observed));
         let StackUpdateState::Git {
@@ -1026,6 +1095,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(recreate_stack_on_new_commit_state.last_checked_at, observed);
+        assert!(recreate_stack_on_new_commit_state.change.is_none());
     }
 
     #[test]

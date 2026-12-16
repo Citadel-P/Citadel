@@ -9,7 +9,8 @@ use citadel_docker::client::DockerClient;
 use citadel_git::GitRepositoryExecutionService;
 use citadel_primitives::ActorId;
 use citadel_stacks::{
-    StackReleaseSource, StackRepository, StackSpec, StackUpdateScanner, StackUpdateState,
+    StackGitChange, StackReleaseSource, StackRepository, StackSpec, StackUpdateScanner,
+    StackUpdateState,
 };
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -23,6 +24,7 @@ pub async fn verify(
     repository: Uuid,
     applied: &str,
     remote: &str,
+    checkout: &std::path::Path,
 ) {
     let platform = Uuid::now_v7();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'http://localhost.docker','Local',0,0,0,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
@@ -61,6 +63,7 @@ pub async fn verify(
     let git_summary = catalog.catalog_git.as_ref().unwrap();
     assert_eq!(git_summary.branch.as_deref(), Some("main"));
     assert!(git_summary.has_matching_applied_commit);
+    assert!(!git_summary.is_pinned);
     assert!(
         catalog.spec.is_none() && catalog.source.is_none() && catalog.resource_bindings.is_none()
     );
@@ -73,8 +76,25 @@ pub async fn verify(
         git.clone(),
     );
     stack_git_inputs::verify(pool, &store, &scanner, &git, actor, stack.id).await;
-    for relevant in [false, true] {
-        if let Some(StackSpec::Git { watch_paths, .. }) = &mut stack.resource.spec {
+    // The real Git diff contains config/app.conf. A watched directory alone
+    // should not prompt a configuration redeploy until the file is a stack input.
+    for (relevant, configuration) in [(false, false), (true, true), (true, false)] {
+        let expected = relevant.then_some(if configuration {
+            StackGitChange::Configuration
+        } else {
+            StackGitChange::Watched
+        });
+        if let Some(StackSpec::Git {
+            watch_paths,
+            compose_env_files_from_repo,
+            ..
+        }) = &mut stack.resource.spec
+        {
+            *compose_env_files_from_repo = if configuration {
+                vec!["config/app.conf".into()]
+            } else {
+                vec![]
+            };
             *watch_paths = if relevant {
                 vec!["config/**".into()]
             } else {
@@ -102,6 +122,7 @@ pub async fn verify(
                 cached.remote_commit_sha.as_deref(),
                 relevant.then_some(remote)
             );
+            assert_eq!(cached.change, expected);
             assert_eq!(cached.last_checked_at, observed.last_synced_at);
             assert!(
                 !git.process_one(&token).await.unwrap(),
@@ -127,6 +148,7 @@ pub async fn verify(
             panic!("Expected Git update state")
         };
         assert_eq!(state.current_commit_sha, applied);
+        assert_eq!(state.change, expected);
         assert_eq!(
             state.remote_commit_sha.as_deref(),
             relevant.then_some(remote)
@@ -163,6 +185,53 @@ pub async fn verify(
     .execute(pool)
     .await
     .unwrap();
+    // Keep the Git update visible but distinguish removed inputs from edits.
+    super::git(checkout, &["mv", "compose.yaml", "renamed.yaml"]);
+    super::git(checkout, &["rm", "config/app.conf"]);
+    super::git(
+        checkout,
+        &["commit", "-m", "move compose and remove environment"],
+    );
+    git.request_sync(actor, repository, Some("main"))
+        .await
+        .unwrap();
+    let token = CancellationToken::new();
+    assert!(git.process_one(&token).await.unwrap());
+    for (compose, env) in [
+        ("compose.yaml", vec![]),
+        ("renamed.yaml", vec!["config/app.conf".into()]),
+    ] {
+        let mut edited = stack.resource.clone();
+        let Some(StackSpec::Git {
+            compose_paths,
+            compose_env_files_from_repo,
+            watch_paths,
+            ..
+        }) = &mut edited.spec
+        else {
+            unreachable!()
+        };
+        *compose_paths = vec![compose.into()];
+        *compose_env_files_from_repo = env;
+        *watch_paths = vec![
+            if compose == "compose.yaml" {
+                "compose.yaml"
+            } else {
+                "config/**"
+            }
+            .into(),
+        ];
+        let StackUpdateState::Git {
+            recreate_stack_on_new_commit_state: checked,
+            ..
+        } = scanner.scan_cached(&edited, &token).await.unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(checked.change, Some(StackGitChange::MissingConfiguration));
+        assert!(checked.remote_commit_sha.is_some());
+    }
+
     if let Some(StackSpec::Git { commit_sha, .. }) = &mut stack.resource.spec {
         *commit_sha = Some(applied.into());
     }
@@ -227,10 +296,8 @@ pub async fn verify(
             .unwrap(),
         1
     );
-    assert_eq!(
-        cache.get(registry, "nginx:alpine").unwrap().digest,
-        stack_images::remote_digest()
-    );
+    let cached = cache.get(registry, "nginx:alpine").unwrap();
+    assert_eq!(cached.digest, stack_images::remote_digest());
     let mut owners = vec![stack.id];
     owners.extend((1..25).map(|_| Uuid::now_v7()));
     let edge = citadel_adapters::connectors::edge::EdgeRegistry::default();
@@ -259,6 +326,7 @@ pub async fn verify(
     };
     let image = &recreate_stack_on_new_image_state.auto_update_states[0];
     assert!(image.update_available);
+    assert_eq!(image.last_checked_at, cached.checked_at);
     assert_eq!(image.current_digest, stack_images::deployed_digest());
     assert_eq!(
         image.remote_digest.as_deref(),
@@ -272,6 +340,26 @@ pub async fn verify(
         unreachable!()
     };
     assert_eq!(&recreate_stack_on_new_commit_state, prior);
+    // A cached result cannot undo a newer direct check after Apply.
+    let mut refreshed = stack.resource.clone();
+    let StackUpdateState::Git {
+        recreate_stack_on_new_image_state: refreshed_images,
+        ..
+    } = &mut refreshed.stack_update_state
+    else {
+        unreachable!()
+    };
+    let mut newer = image.clone();
+    newer.last_checked_at = cached.checked_at + chrono::Duration::seconds(1);
+    newer.remote_digest = Some(newer.current_digest.clone());
+    newer.update_available = false;
+    refreshed_images.auto_update_states = vec![newer];
+    assert!(matches!(
+        scanner
+            .scan_images_cached(&refreshed, &CancellationToken::new())
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
     // Each Stack keeps its own tag comparison. The bounded page shares just the two catalogs.
     for id in owners.into_iter().skip(1) {
         let mut other = stack.resource.clone();

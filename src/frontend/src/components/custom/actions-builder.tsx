@@ -30,6 +30,8 @@ export interface CommandAction<R, K extends KnownResourceName> {
   destructive?: boolean;
   emphasized?: boolean | ((resource: R) => boolean);
   pendingHint?: (resource: R) => string | undefined;
+  /** An external update can highlight the action without triggering a save reminder. */
+  updateHint?: (resource: R) => string | undefined;
   invalidate?: KnownResourceName;
   variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
   useVariables?: (resources: R[] | R) => UseMutateVariables<K>;
@@ -75,6 +77,7 @@ type ToggleConfig<R, K extends KnownResourceName> = {
   destructive?: boolean;
   emphasized?: CommandAction<R, K>['emphasized'];
   pendingHint?: CommandAction<R, K>['pendingHint'];
+  updateHint?: CommandAction<R, K>['updateHint'];
   resourceType?: ResourceType;
   requiredCapabilities?: CapabilityKey[];
 };
@@ -198,8 +201,9 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
 
   const Info: ButtonActionComponent<R> = ({ resource }) => {
     const { run, isPending, canExecute, disabledReason } = useExecutor(resource);
-    const pendingHint = act.pendingHint?.(resource);
-    useSaveNotice(title, act.confirm && canExecute && !isPending ? act.pendingHint : undefined, !!pendingHint);
+    const savedHint = act.pendingHint?.(resource);
+    useSaveNotice(title, act.confirm && canExecute && !isPending ? act.pendingHint : undefined, !!savedHint);
+    const pendingHint = savedHint ?? act.updateHint?.(resource);
     const emphasized =
       !!pendingHint || (typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized);
     const variant = act.variant || (act.destructive ? 'destructive' : emphasized && canExecute ? 'default' : 'outline');

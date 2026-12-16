@@ -64,6 +64,73 @@ pub fn can_queue_stack_webhook(spec: &StackSpec) -> bool {
         webhook: Some(webhook), .. } if commit_sha.as_deref().is_none_or(|sha|sha.trim().is_empty()) && webhook.config.enabled)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StackGitChange {
+    Watched,
+    Configuration,
+    MissingConfiguration,
+}
+
+/// Keep the same watch scope as webhooks. A truncated diff can signal an
+/// update, but only a confirmed file match warrants a configuration prompt.
+pub fn stack_git_change<'a>(
+    spec: &StackSpec,
+    source: &crate::StackReleaseSource,
+    mut paths: impl Iterator<Item = &'a str>,
+    mut removed: impl Iterator<Item = &'a str>,
+    truncated: bool,
+) -> Option<StackGitChange> {
+    let StackSpec::Git {
+        compose_paths,
+        compose_env_files_from_repo,
+        additional_env_file_from_repo,
+        ..
+    } = spec
+    else {
+        return None;
+    };
+    let env_files = if compose_env_files_from_repo.is_empty() {
+        additional_env_file_from_repo
+    } else {
+        compose_env_files_from_repo
+    };
+    // A missing file required by the saved spec takes precedence over
+    // other changes. Paths from an older release may already be replaced.
+    let mut inputs = compose_paths
+        .iter()
+        .chain(env_files)
+        .map(|path| path.replace('\\', "/"))
+        .collect::<std::collections::BTreeSet<_>>();
+    if removed.any(|path| inputs.contains(path)) {
+        return (truncated || paths.any(|path| stack_git_path_matches(spec, source, path)))
+            .then_some(StackGitChange::MissingConfiguration);
+    }
+    inputs.extend(
+        source
+            .compose_paths
+            .iter()
+            .chain(
+                source
+                    .compose_env_files_from_repo
+                    .as_ref()
+                    .unwrap_or(&source.env_file_paths),
+            )
+            .map(|path| path.replace('\\', "/")),
+    );
+    let mut relevant = truncated;
+    for path in paths {
+        // Git emits repository-relative paths with forward slashes.
+        let configuration = inputs.contains(path);
+        if (!relevant || configuration) && stack_git_path_matches(spec, source, path) {
+            if configuration {
+                return Some(StackGitChange::Configuration);
+            }
+            relevant = true;
+        }
+    }
+    relevant.then_some(StackGitChange::Watched)
+}
+
 pub fn stack_git_path_matches(
     spec: &StackSpec,
     source: &crate::StackReleaseSource,
@@ -103,13 +170,10 @@ pub fn stack_git_path_matches(
                     .strip_prefix(watch)
                     .is_some_and(|suffix| suffix.starts_with('/')))
     };
-    let explicit = if watch_paths.is_empty() {
-        source.watch_paths.as_deref().unwrap_or_default()
-    } else {
-        watch_paths
-    };
-    if !explicit.is_empty() {
-        return explicit.iter().any(|path| matches(path));
+    // Watch paths take effect on save. An empty list restores the defaults,
+    // even when the deployed release still records an explicit list.
+    if !watch_paths.is_empty() {
+        return watch_paths.iter().any(|path| matches(path));
     }
     let parent = compose_paths
         .first()
@@ -408,6 +472,72 @@ mod tests {
             spec.common_mut().post_deploy = None;
         }
         assert!(can_queue_stack_webhook(&spec));
+    }
+
+    #[test]
+    fn git_configuration_requires_a_confirmed_watched_input() {
+        let mut spec = spec();
+        let source = source();
+        let classify = |spec: &StackSpec, paths: &[&str], truncated| {
+            stack_git_change(
+                spec,
+                &source,
+                paths.iter().copied(),
+                std::iter::empty(),
+                truncated,
+            )
+        };
+        use StackGitChange::{Configuration, Watched};
+        assert_eq!(classify(&spec, &["docs/readme.md"], false), None);
+        assert_eq!(classify(&spec, &[], true), Some(Watched));
+        assert_eq!(
+            classify(&spec, &["apps/api/compose.yml.bak"], false),
+            Some(Watched)
+        );
+        assert_eq!(
+            classify(&spec, &["apps/api/readme", "apps/api/compose.yml"], false),
+            Some(Configuration)
+        );
+        assert_eq!(
+            classify(&spec, &["settings/app.env"], true),
+            Some(Configuration)
+        );
+
+        if let StackSpec::Git {
+            watch_paths,
+            compose_env_files_from_repo,
+            ..
+        } = &mut spec
+        {
+            *watch_paths = vec!["shared/**".into()];
+            *compose_env_files_from_repo = vec!["shared/api.env".into()];
+        }
+        assert_eq!(classify(&spec, &["apps/api/compose.yml"], false), None);
+        assert_eq!(
+            classify(&spec, &["shared/api.env"], false),
+            Some(Configuration)
+        );
+        assert_eq!(classify(&spec, &["shared/other.env"], false), Some(Watched));
+    }
+
+    #[test]
+    fn clearing_watch_paths_restores_default_matching_before_redeploy() {
+        let spec = spec();
+        let mut source = source();
+        source.watch_paths = Some(vec!["other/**".into()]);
+        assert_eq!(
+            stack_git_change(
+                &spec,
+                &source,
+                ["apps/api/compose.yml"].into_iter(),
+                std::iter::empty(),
+                false
+            ),
+            Some(StackGitChange::Configuration)
+        );
+        assert!(stack_git_path_matches(&spec, &source, "settings/app.env"));
+        assert!(stack_git_path_matches(&spec, &source, "apps/api/file.txt"));
+        assert!(!stack_git_path_matches(&spec, &source, "other/file.txt"));
     }
 
     #[test]

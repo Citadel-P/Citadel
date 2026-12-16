@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { StackSource, type StackView } from '@/api/generated/api.types';
+import { toast } from 'sonner';
+import { StackGitChange, StackSource, type StackView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { StackUpdateCheckButton } from './check-updates';
@@ -127,6 +128,36 @@ it.each([
   await waitFor(() => expect(checked).toHaveBeenCalledOnce());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(saved).not.toHaveBeenCalled();
+});
+
+it.each([
+  { pin: 'abc', missing: false, kind: 'info', title: 'No service images checked' },
+  { pin: undefined, missing: false, kind: 'success', title: 'Stack source is up to date' },
+  { pin: undefined, missing: true, kind: 'warning', title: 'Git configuration file missing' },
+] as const)('reports "$title" when no images qualify', async ({ pin, missing, kind, title }) => {
+  const resource = { ...git, spec: { ...git.spec, commitSha: pin, registryId: 'registry-1' } } as StackView;
+  const notification = vi.spyOn(toast, kind);
+  server.use(
+    http.post('http://localhost/api/v1/stacks/stack-1/check-updates', () =>
+      HttpResponse.json({
+        ...resource,
+        stackUpdateState: {
+          $type: 'Git',
+          recreateStackOnNewImageState: { autoUpdateStates: [] },
+          recreateStackOnNewCommitState: {
+            currentCommitSha: 'abc',
+            remoteCommitSha: missing ? 'new-head' : undefined,
+            change: missing ? StackGitChange.MissingConfiguration : undefined,
+            lastCheckedAt: '2026-07-26T12:00:00Z',
+          },
+        },
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<StackUpdateCheckButton resource={resource} />);
+  await user.click(screen.getByRole('button', { name: 'Check for updates' }));
+  await waitFor(() => expect(notification).toHaveBeenCalledWith(title, expect.anything()));
+  notification.mockRestore();
 });
 
 it('prompts for a Registry for pinned Git stacks without image checks configured', async () => {

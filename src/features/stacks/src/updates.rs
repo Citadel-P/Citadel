@@ -141,8 +141,7 @@ pub fn stack_checks_for_compose(
 pub fn evaluate_manual_stack_updates(
     previous: &StackUpdateState,
     checks: &[ManualStackImageCheck],
-    remote_digests: &BTreeMap<StackImageKey, String>,
-    checked_at: DateTime<Utc>,
+    remote_digests: &BTreeMap<StackImageKey, (String, DateTime<Utc>)>,
     deployed_digests: Option<&BTreeMap<String, String>>,
     content_changes: Option<&BTreeMap<String, bool>>,
 ) -> ManualStackUpdateEvaluation {
@@ -163,14 +162,20 @@ pub fn evaluate_manual_stack_updates(
     let mut newly_detected = Vec::new();
     let mut baselines = 0;
     for check in checks {
-        let Some(remote) = remote_digests
+        let Some((remote, checked_at)) = remote_digests
             .get(&check.key)
-            .filter(|value| !value.trim().is_empty())
+            .filter(|(value, _)| !value.trim().is_empty())
         else {
             continue;
         };
         let key = state_key(&check.service_name, &check.image_name);
         let previous = prior.get(&key).copied();
+        let same_remote = previous.filter(|state| {
+            state
+                .remote_digest
+                .as_deref()
+                .is_some_and(|digest| citadel_primitives::image_digests_equal(digest, remote))
+        });
         let deployed = deployed_digests
             .and_then(|values| values.get(&key))
             .filter(|value| !value.trim().is_empty());
@@ -196,7 +201,9 @@ pub fn evaluate_manual_stack_updates(
             image_name: check.image_name.clone(),
             current_digest: current.clone(),
             remote_digest: Some(remote.clone()),
-            last_checked_at: checked_at,
+            // A scheduled scan may reuse the same tag observed before a direct check.
+            last_checked_at: same_remote
+                .map_or(*checked_at, |state| state.last_checked_at.max(*checked_at)),
             update_available,
         });
         if update_available {
@@ -206,13 +213,7 @@ pub fn evaluate_manual_stack_updates(
                 current_digest: current,
                 remote_digest: remote.clone(),
             };
-            if !previous.is_some_and(|state| {
-                state.update_available
-                    && state
-                        .remote_digest
-                        .as_deref()
-                        .is_some_and(|value| citadel_primitives::image_digests_equal(value, remote))
-            }) {
+            if !same_remote.is_some_and(|state| state.update_available) {
                 newly_detected.push(item.clone());
             }
             available.push(item);
@@ -324,31 +325,23 @@ mod tests {
             false,
         );
         let checks = build_manual_stack_checks(&stack, false).unwrap();
-        let first = BTreeMap::from([(checks[0].key.clone(), "sha256:first".to_owned())]);
-        let baseline = evaluate_manual_stack_updates(
-            &stack.stack_update_state,
-            &checks,
-            &first,
-            Utc::now(),
-            None,
-            None,
-        );
+        let first = BTreeMap::from([(
+            checks[0].key.clone(),
+            ("sha256:first".to_owned(), Utc::now()),
+        )]);
+        let baseline =
+            evaluate_manual_stack_updates(&stack.stack_update_state, &checks, &first, None, None);
         assert_eq!(baseline.baselines_created, 1);
         assert!(baseline.available_updates.is_empty());
-        let second = BTreeMap::from([(checks[0].key.clone(), "sha256:second".to_owned())]);
-        let changed = evaluate_manual_stack_updates(
-            &baseline.state,
-            &checks,
-            &second,
-            Utc::now(),
-            None,
-            None,
-        );
+        let second = BTreeMap::from([(
+            checks[0].key.clone(),
+            ("sha256:second".to_owned(), Utc::now()),
+        )]);
+        let changed = evaluate_manual_stack_updates(&baseline.state, &checks, &second, None, None);
         assert_eq!(changed.baselines_created, 0);
         assert_eq!(changed.available_updates.len(), 1);
         assert_eq!(changed.newly_detected_updates.len(), 1);
-        let repeated =
-            evaluate_manual_stack_updates(&changed.state, &checks, &second, Utc::now(), None, None);
+        let repeated = evaluate_manual_stack_updates(&changed.state, &checks, &second, None, None);
         assert_eq!(repeated.available_updates.len(), 1);
         assert!(repeated.newly_detected_updates.is_empty());
     }
@@ -365,12 +358,12 @@ mod tests {
             state_key(&checks[0].service_name, &checks[0].image_name),
             "nginx@sha256:ABC".to_owned(),
         )]);
-        let remote = BTreeMap::from([(checks[0].key.clone(), "sha256:abc".to_owned())]);
+        let remote =
+            BTreeMap::from([(checks[0].key.clone(), ("sha256:abc".to_owned(), Utc::now()))]);
         let equal = evaluate_manual_stack_updates(
             &stack.stack_update_state,
             &checks,
             &remote,
-            Utc::now(),
             Some(&deployed),
             None,
         );
@@ -378,28 +371,45 @@ mod tests {
         assert!(equal.newly_detected_updates.is_empty());
         assert_eq!(equal.baselines_created, 0);
 
-        let changed_remote =
-            BTreeMap::from([(checks[0].key.clone(), "nginx@sha256:new".to_owned())]);
+        let checked_at = Utc::now();
+        let changed_remote = BTreeMap::from([(
+            checks[0].key.clone(),
+            ("nginx@sha256:new".to_owned(), checked_at),
+        )]);
         let changed = evaluate_manual_stack_updates(
             &equal.state,
             &checks,
             &changed_remote,
-            Utc::now(),
             Some(&deployed),
             None,
         );
         assert_eq!(changed.newly_detected_updates.len(), 1);
-        let bare_remote = BTreeMap::from([(checks[0].key.clone(), "sha256:NEW".to_owned())]);
+        let bare_remote = BTreeMap::from([(
+            checks[0].key.clone(),
+            (
+                "sha256:NEW".to_owned(),
+                checked_at - chrono::Duration::minutes(5),
+            ),
+        )]);
         let repeated = evaluate_manual_stack_updates(
             &changed.state,
             &checks,
             &bare_remote,
-            Utc::now(),
             Some(&deployed),
             None,
         );
         assert_eq!(repeated.available_updates.len(), 1);
         assert!(repeated.newly_detected_updates.is_empty());
+        let StackUpdateState::WebEditor {
+            recreate_stack_on_new_image_state,
+        } = repeated.state
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            recreate_stack_on_new_image_state.auto_update_states[0].last_checked_at,
+            checked_at
+        );
     }
 
     #[test]
@@ -412,13 +422,15 @@ mod tests {
         let checks = build_manual_stack_checks(&stack, false).unwrap();
         let key = state_key(&checks[0].service_name, &checks[0].image_name);
         let deployed = BTreeMap::from([(key.clone(), "sha256:old-index".into())]);
-        let remote = BTreeMap::from([(checks[0].key.clone(), "sha256:new-index".into())]);
+        let remote = BTreeMap::from([(
+            checks[0].key.clone(),
+            ("sha256:new-index".into(), Utc::now()),
+        )]);
         let content = BTreeMap::from([(key, false)]);
         let result = evaluate_manual_stack_updates(
             &stack.stack_update_state,
             &checks,
             &remote,
-            Utc::now(),
             Some(&deployed),
             Some(&content),
         );
@@ -459,16 +471,10 @@ mod tests {
         ]).unwrap();
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].image_name, "nginx:alpine");
-        let remote = BTreeMap::from([(checks[0].key.clone(), "sha256:new".into())]);
+        let remote = BTreeMap::from([(checks[0].key.clone(), ("sha256:new".into(), Utc::now()))]);
         let deployed = BTreeMap::from([(state_key("web", "nginx:alpine"), "sha256:old".into())]);
-        let result = evaluate_manual_stack_updates(
-            &original,
-            &checks,
-            &remote,
-            Utc::now(),
-            Some(&deployed),
-            None,
-        );
+        let result =
+            evaluate_manual_stack_updates(&original, &checks, &remote, Some(&deployed), None);
         let StackUpdateState::Git {
             recreate_stack_on_new_commit_state,
             recreate_stack_on_new_image_state,
@@ -496,6 +502,7 @@ mod tests {
             recreate_stack_on_new_commit_state: crate::RecreateStackOnNewCommitState {
                 current_commit_sha: "old".into(),
                 remote_commit_sha: Some("new".into()),
+                change: Some(crate::StackGitChange::Configuration),
                 last_checked_at: now,
             },
         };

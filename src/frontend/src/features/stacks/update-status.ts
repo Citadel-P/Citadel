@@ -87,13 +87,25 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
   };
 };
 
+export const missingGitInputMessage =
+  'A Compose or environment file was removed or renamed in Git. Restore it or update the file path before redeploying.';
+
+const isPinned = (stack: StackView) =>
+  stack.spec?.$type === 'Git' ? !!stack.spec.commitSha?.trim() : !!stack.catalogGit?.isPinned;
+
 export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewCommitState | null => {
+  if (isPinned(stack)) return null;
   const state = stack.stackUpdateState;
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
   const currentCommitSha = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
-  return gitState && currentCommitSha ? { ...gitState, currentCommitSha } : null;
+  if (!gitState || !currentCommitSha) return null;
+  if (!gitState.remoteCommitSha && !parseCitadelDate(gitState.lastCheckedAt)) return null;
+  // A file comparison only describes the revision it was made against.
+  return currentCommitSha === gitState.currentCommitSha
+    ? gitState
+    : { ...gitState, currentCommitSha, change: undefined };
 };
 
 export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {
@@ -104,7 +116,10 @@ export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {
 
   const states = getStackImageUpdateStates(stack);
   if (states.some((state) => state.updateAvailable)) return AutoUpdateStatus.UpdateAvailable;
-  if (states.length === 0 && !gitState?.currentCommitSha) return AutoUpdateStatus.Unknown;
+  // A cached image result cannot confirm the branch after the watch scope changes.
+  if (!gitState && (states.length === 0 || (stack.stackSource === StackSource.Git && !isPinned(stack)))) {
+    return AutoUpdateStatus.Unknown;
+  }
   return AutoUpdateStatus.UpToDate;
 };
 

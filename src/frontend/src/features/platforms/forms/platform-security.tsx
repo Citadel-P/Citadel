@@ -765,7 +765,6 @@ const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : va
 export function PlatformSecurityTab({ platform, canCheck }: { platform: PlatformView; canCheck: boolean }) {
   const { security: query, settings, findings } = usePlatformFindings(platform.id);
   const hostUpdates = useHostUpdates(platform);
-  const formatDateTime = useProfileDateTimeFormatter();
   const descriptor = platform.platformDescriptor;
   const info = descriptor?.$type === 'Docker' || descriptor?.$type === 'DockerSwarm' ? descriptor.security : undefined;
   const securityOptions = info?.securityOptions;
@@ -775,7 +774,6 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
       : securityOptions.some((option) => option.split(',').includes('name=' + name))
         ? 'Reported'
         : 'Not reported';
-  const recordedAt = descriptor && descriptor.$type !== 'Kubernetes' ? descriptor.securityObservedAt : undefined;
   const swarm = descriptor?.$type === 'DockerSwarm';
   const capacity = swarm
     ? undefined
@@ -825,23 +823,13 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
             title="Host & daemon"
             icon={Server}
             footer={
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p>
-                  Snapshot recorded{': '}
-                  {recordedAt ? (
-                    <Timestamp value={recordedAt} formatDateTime={formatDateTime} className="text-xs" />
-                  ) : (
-                    'at an unknown time'
-                  )}
-                </p>
-                <a
-                  className="table-link inline-flex items-center gap-1 font-medium text-foreground"
-                  href="https://docs.citadelplane.com/resources/platforms/security/"
-                  target="_blank"
-                  rel="noreferrer">
-                  <BookOpen className="size-3.5" aria-hidden="true" /> Platform security guide
-                </a>
-              </div>
+              <a
+                className="table-link inline-flex items-center gap-1 text-xs font-medium text-foreground"
+                href="https://docs.citadelplane.com/resources/platforms/security/"
+                target="_blank"
+                rel="noreferrer">
+                <BookOpen className="size-3.5" aria-hidden="true" /> Platform security guide
+              </a>
             }>
             <dl className="divide-y text-sm">
               {Object.entries({

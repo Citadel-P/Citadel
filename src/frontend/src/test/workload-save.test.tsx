@@ -7,10 +7,14 @@ import {
   ManagedSwarmServiceView,
   PlatformStatus,
   StackReleaseStatus,
+  StackSource,
+  StackGitChange,
+  StackUpdateBehavior,
   StackView,
 } from '@/api/generated/api.types';
 import { DeploymentActions } from '@/features/deployments/form/actions';
 import { StackFormComponents } from '@/features/stacks/form';
+import { StackActions } from '@/features/stacks/form/actions';
 import { SwarmServiceInfoActions } from '@/features/swarm-services/actions';
 import { SaveNoticeContext, type SaveNotice } from '@/lib/context/save-notice';
 import { useSaveResource } from '@/lib/hooks';
@@ -46,6 +50,37 @@ function Editor({ children, saved }: { children: React.ReactNode; saved: object 
     </SaveNoticeContext.Provider>
   );
 }
+
+it('keeps the Git pulse without asking for redeployment after saving only notification settings', async () => {
+  const resource = {
+    name: 'web',
+    status: StackReleaseStatus.Healthy,
+    stackSource: StackSource.Git,
+    platformStatus: PlatformStatus.Online,
+    hasPendingDesiredChanges: false,
+    spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main', updateBehavior: StackUpdateBehavior.Disabled },
+    stackUpdateState: {
+      $type: 'Git',
+      recreateStackOnNewImageState: {},
+      recreateStackOnNewCommitState: {
+        currentCommitSha: 'base',
+        remoteCommitSha: 'head',
+        change: StackGitChange.Configuration,
+        lastCheckedAt: '2026-01-01T00:00:00Z',
+      },
+    },
+  } as StackView;
+  const saved = { ...resource, spec: { ...resource.spec, updateBehavior: StackUpdateBehavior.Notify } };
+  const { user } = renderCitadel(
+    <Editor saved={saved}>
+      <StackActions.deployToggle resource={resource} />
+    </Editor>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Workload "web" saved successfully')).toBeVisible();
+  expect(screen.queryByText('Redeploy to apply your changes.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveClass('motion-safe:animate-pending-action');
+});
 
 it.each(['Deploy', 'Redeploy', 'Apply'])('resumes the %s reminder once prerequisites are met', async (title) => {
   const page = (platformStatus: PlatformStatus, bindingStatus: string | null = null) => {

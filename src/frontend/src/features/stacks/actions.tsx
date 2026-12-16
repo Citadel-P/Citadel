@@ -20,7 +20,7 @@ import {
   StackDriftReport,
   StackReconciliationResult,
   StackReconciliationStatus,
-  StackSource,
+  StackGitChange,
   StackView,
   PlatformType,
   LicenseCapability,
@@ -31,6 +31,7 @@ import {
   getStackGitUpdateState,
   getStackImageUpdateCheckMessage,
   getStackImageUpdateStates,
+  missingGitInputMessage,
 } from './update-status';
 
 export const useVariables = (resources: StackView | StackView[]) => ({
@@ -218,12 +219,16 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
 
       const gitState = getStackGitUpdateState(updated);
       if (gitState?.remoteCommitSha && gitState.remoteCommitSha !== gitState.currentCommitSha) {
-        toast.info('Git update available', {
-          description: getStackImageUpdateStates(updated).some((state) => state.updateAvailable)
-            ? 'A newer relevant commit and service images are available.'
-            : 'A newer relevant commit is available.',
-        });
-      } else if (updated.stackSource === StackSource.Git && getStackImageUpdateStates(updated).length === 0) {
+        if (gitState.change === StackGitChange.MissingConfiguration) {
+          toast.warning('Git configuration file missing', { description: missingGitInputMessage });
+        } else {
+          toast.info('Git update available', {
+            description: getStackImageUpdateStates(updated).some((state) => state.updateAvailable)
+              ? 'A newer relevant commit and service images are available.'
+              : 'A newer relevant commit is available.',
+          });
+        }
+      } else if (gitState && getStackImageUpdateStates(updated).length === 0) {
         toast.success('Stack source is up to date', {
           description: 'No newer relevant commit was found. No supported service images were checked.',
         });

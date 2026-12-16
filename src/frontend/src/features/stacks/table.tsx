@@ -11,6 +11,7 @@ import {
   RecreateStackOnNewCommitState,
   ResourceControlState,
   StackSource,
+  StackGitChange,
   StackView,
 } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -32,6 +33,7 @@ import {
   getStackGitUpdateState,
   getStackImageUpdateStates,
   getStackUpdateStatus,
+  missingGitInputMessage,
 } from './update-status';
 
 export const StacksTable = ({
@@ -240,6 +242,9 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
 
         <div className="space-y-3">
           {gitState && <StackGitUpdateStateRow stack={stack} state={gitState} />}
+          {gitState?.change === StackGitChange.MissingConfiguration && (
+            <p className="text-xs text-status-warning-foreground">{missingGitInputMessage}</p>
+          )}
           {states.slice(0, 4).map((state) => (
             <StackUpdateStateRow key={`${state.serviceName}:${state.imageName}`} state={state} />
           ))}
