@@ -307,6 +307,13 @@ impl ProcessRunner for Runner {
                     if self.mode == "evidence-during-check" {
                         fs::write(self.state.join("recovery.json"), b"preserve recovery").unwrap();
                     }
+                    if self.mode == "lock-replaced-during-check" {
+                        // Replace the path with another valid, unlocked file. The
+                        // original open description remains locked by the caller.
+                        fs::remove_file(self.state.join("installation.lock")).unwrap();
+                        let state = JournalDirectory::open(self.state.clone()).unwrap();
+                        drop(state.lock().unwrap());
+                    }
                     if self.mode == "registration-during-check" {
                         let state = JournalDirectory::open(self.state.clone()).unwrap();
                         let mut registration: RegisteredComposeInstallation =

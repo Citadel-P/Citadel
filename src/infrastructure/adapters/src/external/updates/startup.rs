@@ -10,7 +10,7 @@ pub fn check_startup_registration(
     path: &Path,
 ) -> Result<RegisteredComposeInstallation, UpdateError> {
     let state = JournalDirectory::open(path.into())?;
-    let _lock = state.existing_lock()?;
+    let lock = state.existing_lock()?;
     let registration: RegisteredComposeInstallation = state.read("installation.json")?;
     registration.validate()?;
     if registration.state_directory != path
@@ -21,6 +21,6 @@ pub fn check_startup_registration(
         ));
     }
     state.require_registration_only()?;
-    state.verify_location()?;
+    state.verify_lock(&lock)?;
     Ok(registration)
 }

@@ -29,7 +29,7 @@ pub async fn check_registered_compose_installation(
         return Err(UpdateError::Cancelled);
     }
     let state = JournalDirectory::open(state_directory.into())?;
-    let _lock = state.existing_lock()?;
+    let lock = state.existing_lock()?;
     let registered: RegisteredComposeInstallation = state.read(REGISTRATION)?;
     registered.validate()?;
     if registered.state_directory != state_directory
@@ -61,7 +61,7 @@ pub async fn check_registered_compose_installation(
         true,
     )
     .await?;
-    state.verify_location()?;
+    state.verify_lock(&lock)?;
     state.require_registration_only()?;
     let current: RegisteredComposeInstallation = state.read(REGISTRATION)?;
     if current != registered || observed != registered {
@@ -73,7 +73,7 @@ pub async fn check_registered_compose_installation(
     let source = source.ok_or_else(failed)?;
     let database = source.database;
     let checkpoint_storage = super::checkpoint::check_storage(&state, database.database_bytes)?;
-    state.verify_location()?;
+    state.verify_lock(&lock)?;
     state.require_registration_only()?;
     if state.read::<RegisteredComposeInstallation>(REGISTRATION)? != registered {
         return Err(UpdateError::Conflict(

@@ -36,6 +36,8 @@ async fn startup_observes_registration_without_repairing_or_holding_the_helper_l
     fs::remove_file(fixture.state.join("installation.lock")).unwrap();
     assert!(check_startup_registration(&fixture.state).is_err());
     assert!(!fixture.state.join("installation.lock").exists());
+    assert!(fixture.register().await.is_err());
+    assert!(!fixture.state.join("installation.lock").exists());
 }
 
 #[tokio::test]
@@ -460,6 +462,42 @@ async fn live_check_rejects_drift_and_ambiguity_without_rewriting_registration()
             );
         }
     }
+}
+
+#[tokio::test]
+async fn registration_preserves_evidence_that_appears_during_inspection() {
+    let mut fixture = Fixture::new();
+    fixture.runner.mode = "evidence-during-check";
+    assert!(fixture.register().await.is_err());
+    assert!(!fixture.state.join(REGISTRATION).exists());
+    assert_eq!(
+        fs::read(fixture.state.join("recovery.json")).unwrap(),
+        b"preserve recovery"
+    );
+
+    let mut fixture = Fixture::new();
+    fixture.register().await.unwrap();
+    fixture.runner.mode = "registration-during-check";
+    assert!(fixture.register().await.is_err());
+    let state = JournalDirectory::open(fixture.state.clone()).unwrap();
+    let changed: RegisteredComposeInstallation = state.read(REGISTRATION).unwrap();
+    assert_ne!(changed.instance_id.to_string(), INSTANCE);
+}
+
+#[tokio::test]
+async fn registration_and_live_checks_reject_lock_replacement_during_inspection() {
+    let mut fixture = Fixture::new();
+    fixture.runner.mode = "lock-replaced-during-check";
+    assert!(fixture.register().await.is_err());
+    assert!(!fixture.state.join(REGISTRATION).exists());
+
+    fixture.runner.mode = "normal";
+    fixture.register().await.unwrap();
+    let before = fs::read(fixture.state.join(REGISTRATION)).unwrap();
+    fixture.runner.mode = "lock-replaced-during-check";
+    assert!(fixture.check().await.is_err());
+    assert!(fixture.register().await.is_err());
+    assert_eq!(fs::read(fixture.state.join(REGISTRATION)).unwrap(), before);
 }
 
 #[tokio::test]

@@ -83,6 +83,12 @@ Repeating a successfully completed setup verifies it without restarting Core.
 
 ### Interrupted update setup
 
+Keep the original update directory intact. An empty `installation.lock` file
+is normal and can remain after the helper exits. If `installation.json` exists
+but the lock file is missing, neither Core nor the host utility will recreate
+the lock. Verify that the original directory is mounted and preserve the
+remaining files for recovery. Do not create a replacement lock by hand.
+
 For the supplied Compose installation, inspect `docker compose logs server`.
 Fix permissions or unsupported configuration, then run
 `docker compose restart server` to retry pending registration. Automatic setup

@@ -42,19 +42,27 @@ async fn register(
         return Err(refuse("Use a dedicated private update state directory."));
     }
     let state = JournalDirectory::open(state_directory.clone())?;
-    let _lock = state.lock()?;
-    // Invalid or unreadable existing evidence is never treated as missing.
+    // Never create a replacement lock beside an existing registration or
+    // orphaned recovery evidence. Recheck the snapshot under the lock.
     let existing: Option<RegisteredComposeInstallation> = state.read_optional(REGISTRATION)?;
-    if let Some(existing) = &existing {
-        existing.validate()?;
-    }
-    if refresh {
-        if existing.is_none() {
+    let lock = if existing.is_some() {
+        state.existing_lock()?
+    } else {
+        if refresh {
             return Err(UpdateError::NotFound);
         }
+        state.require_unregistered()?;
+        state.lock()?
+    };
+    if let Some(saved) = &existing {
+        saved.validate()?;
         state.require_registration_only()?;
-    }
-    if existing.is_none() {
+        if state.read::<RegisteredComposeInstallation>(REGISTRATION)? != *saved {
+            return Err(UpdateError::Conflict(
+                "Registration changed before inspection.".into(),
+            ));
+        }
+    } else {
         state.require_unregistered()?;
     }
     let registration = inspect_installation(
@@ -67,23 +75,27 @@ async fn register(
     )
     .await?
     .0;
-    state.verify_location()?;
+    if cancellation.is_cancelled() {
+        return Err(UpdateError::Cancelled);
+    }
+    state.verify_lock(&lock)?;
     if let Some(existing) = existing {
+        state.require_registration_only()?;
+        if state.read::<RegisteredComposeInstallation>(REGISTRATION)? != existing {
+            return Err(UpdateError::Conflict(
+                "Registration changed during inspection.".into(),
+            ));
+        }
         if refresh && existing != registration {
             let mut expected = existing.clone();
             expected.core_container_id = registration.core_container_id.clone();
             expected.configuration_sha256 = registration.configuration_sha256.clone();
             expected.runtime_sha256 = registration.runtime_sha256.clone();
-            if expected != registration
-                || state.read::<RegisteredComposeInstallation>(REGISTRATION)? != existing
-                || cancellation.is_cancelled()
-            {
+            if expected != registration {
                 return Err(UpdateError::Conflict(
                     "Registration refresh changed installation identity or was interrupted.".into(),
                 ));
             }
-            state.verify_lock(&_lock)?;
-            state.require_registration_only()?;
             state.write(REGISTRATION, &registration)?;
             return Ok(registration);
         }
@@ -95,6 +107,7 @@ async fn register(
         state.sync()?;
         return Ok(existing);
     }
+    state.require_unregistered()?;
     state.create(REGISTRATION, &registration)?;
     Ok(registration)
 }
