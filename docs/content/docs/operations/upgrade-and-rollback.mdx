@@ -27,9 +27,11 @@ Hover over **Administration** to see which components have updates. Open
 
 On eligible native Linux installations the supplied Compose file enables automatic
 registration after administrator account creation. See [manual updates](#manual-updates)
-before installing a proxy in the same project or adding certificate mounts. Use `docker compose up -d`. State is stored in `.citadel-updates` beside the Compose
-file. Registration verifies the installation without restarting Core or PostgreSQL.
-Keep this directory: it also holds update recovery evidence and checkpoints.
+before installing a proxy in the same project or adding certificate mounts.
+
+Registration verifies the installation without restarting Core or PostgreSQL.
+Keep the `.citadel-updates` directory beside the Compose file. It holds the
+registration, recovery evidence and checkpoints.
 
 For custom deployments without the supplied automatic state mount, the optional
 host utility below can configure updates after administrator setup. Release checks

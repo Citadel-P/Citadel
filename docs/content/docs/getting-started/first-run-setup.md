@@ -37,9 +37,9 @@ CITADEL_PASSWORDS_MINIMUM_LENGTH=15
 ```
 
 The minimum defaults to **15** and accepts values from **8 to 128**. The maximum
-password length remains **128** characters. After changing `.env`, run
-`docker compose up -d --wait` from your installation directory, including all proxy,
-TLS, and Edge overlays used by your installation, then reload the setup page.
+password length remains **128** characters. If Core is already running,
+[apply the setting change](/getting-started/configuration#apply-a-setting-change)
+and reload the setup page.
 
 ## Two-factor authentication
 
@@ -59,8 +59,9 @@ The available policies are:
 - `RequiredForAdministrators`
 - `RequiredForAllUsers`
 
-See [Two-factor authentication](/guides/two-factor-authentication) for enrollment and recovery-code
-instructions.
+After editing `.env` on a running installation, [apply the setting change](/getting-started/configuration#apply-a-setting-change).
+See [Two-factor authentication](/guides/two-factor-authentication) for enrollment
+and recovery codes.
 
 ## Unattended setup
 

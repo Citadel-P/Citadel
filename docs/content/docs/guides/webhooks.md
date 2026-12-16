@@ -3,16 +3,12 @@ title: "Webhooks"
 description: "Configure provider and shared-secret webhooks for supported Citadel resources."
 ---
 
-Webhooks let external systems notify Citadel through a public listener URL. Citadel uses webhooks to trigger resource-owned actions such as syncing a Git repository, deploying a Git stack, queuing a build, running a script, queuing a backup policy, or checking a managed Swarm Service image for updates.
-
-Citadel does not have a separate "Webhook" resource page. Webhook settings live on the resource that will be triggered.
+Configure each webhook on the resource it triggers. The sender needs access
+to the listener URL on your Citadel instance.
 
 ## Connect an external trigger
 
-A webhook lets another service request an operation in Citadel. The sender must
-reach your Citadel API address, not this documentation website.
-
-1. Open the target repository, Stack, Build Project, Action, backup policy, or managed Swarm Service.
+1. Open the target Git repository, Stack, Build Project, Script, backup policy or managed Swarm Service.
 2. Configure its webhook, choose the provider, and copy its listener URL and authentication settings.
 3. Add those settings to the sending service and select only the events you need.
 4. Send a test event and check Citadel's Activities or run history.
@@ -255,26 +251,16 @@ For build project setup, see [Builds](/resources/builds).
 
 ## Script Webhooks
 
-Script webhooks queue an action run.
+A Script webhook requires `Automated Operations`. After checking authentication
+and the optional branch filter, Citadel queues a run with the `Webhook` trigger.
+The Script runs as the configured **Run as** User or Service Account.
 
-Queueing the action requires `Automated Operations`.
-
-Use this when an external Git provider or another system should trigger a small Citadel script.
-
-Behavior:
-
-1. Citadel validates provider authentication and optional branch filter.
-2. Citadel queues the action run with trigger `Webhook`.
-3. The raw webhook body becomes the run arguments payload.
-4. The action runs as the configured **Run as** User or Service Account.
-
-If the payload is not a JSON object, Citadel wraps it as:
-
-```json
-{
-  "payload": "raw payload"
-}
-```
+| Request body | Script arguments |
+| --- | --- |
+| Empty or whitespace only | `{}` |
+| JSON object | The object itself |
+| Any other JSON value | The value under `payload`, preserving its JSON type |
+| Plain text | The text under `payload`, for example `{"payload":"build complete"}` |
 
 For script setup, see [Scripts](/resources/scripts).
 
