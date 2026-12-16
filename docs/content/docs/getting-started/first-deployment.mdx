@@ -13,20 +13,24 @@ Already deployed `hello-web` in the [Quick start](/getting-started/quick-start)?
 
 ## Create and deploy
 
+<section id="deploy-nginx-steps">
+
 Docker normally publishes this port on
 [all host addresses](https://docs.docker.com/engine/network/port-publishing/).
 If you only want the website available on the Docker host, use the
 [loopback Stack example](/getting-started/first-stack).
 
 1. Open **Deployments** and select **Add Deployment**.
-2. Name it `hello-web` and select your Platform.
-3. Choose **External** under **Image Source**, select **Docker Hub**, and enter `nginx:alpine`.
+2. Name it `hello-web` and select your Platform (`local-docker` in Quick start).
+3. Choose **External** under **Image Source**, select **Docker Hub**, and enter `nginx:alpine` in **Image**.
 4. Under **Networks**, select `bridge`.
 5. In the **Ports** editor, enter `8080:80/tcp` to publish host port `8080` to container port `80`. Choose another host port if `8080` is in use.
 6. Select **Save**, then **Deploy**. Enter `hello-web` in the confirmation dialog, select **Deploy**, and wait for the operation to finish.
 7. Open [http://localhost:8080](http://localhost:8080) on the Docker host. From another machine, replace `localhost` with the Docker host’s reachable address. If you changed the host port, use that port in the URL.
 
 You should see the Nginx welcome page.
+
+</section>
 
 ## View logs or change the application
 

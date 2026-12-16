@@ -46,26 +46,22 @@ for System containers. This prevents a bulk action or direct API request from
 disabling the control plane or remote connection that must report and recover
 the operation. Manage local Core and PostgreSQL containers from the Docker host
 with the Compose files used to install Citadel. Include the same project option
-and all proxy, TLS, and Edge overlays in each command:
+and all proxy, TLS, and Edge overlays in each command.
 
-```bash
-docker compose ps
-docker compose restart
-docker compose up -d
-docker compose down
-```
+| Task | Command |
+| --- | --- |
+| Inspect the installation | `docker compose ps` |
+| Restart Core with its current settings | `docker compose restart server` |
+| Pause the installation for maintenance | `docker compose stop` |
+| Resume the same containers | `docker compose start` |
 
-Manage regular and Edge Agent containers directly from their remote Docker
-host, using the installation method shown by Citadel. For example:
+**Removing the containers interrupts access and can invalidate update registration.**
+Use `docker compose down` only for an intentional [uninstall](/operations/uninstallation).
 
-```bash
-docker restart citadel-agent
-docker restart edge-agent
-```
-
-Use `docker compose down` only when intentionally stopping the complete
-installation. The System label is a safety boundary in Citadel, not a
-replacement for restricting access to the Docker host.
+Manage regular and Edge Agent containers on their remote hosts using the
+original deployment settings. Restart only the affected container, for example
+`docker restart citadel-agent` or `docker restart edge-agent`. Restrict access
+to the Docker host even when Citadel marks containers as System.
 
 ## Current availability
 
@@ -215,6 +211,15 @@ below, for both the original and recovery installations.
    above. If the recovery stack includes a proxy, resolve any host-port or static
    network-address conflicts with the original proxy before starting it.
 
+   In the **recovery copy only**, follow [manual update setup](/operations/upgrade-and-rollback#manual-updates)
+   to omit the update-state variable and bind mount before starting any services.
+   Keep the original installation's registration, journals and checkpoints intact.
+   A restored database is already initialized. Automatic setup refuses an empty
+   directory, and the original registration belongs to a different project and
+   containers. Either can leave Core in maintenance. This procedure assumes a
+   completed backup. For an unfinished in-app update, use
+   [checkpoint recovery](/operations/upgrade-and-rollback#recover-an-in-app-update-checkpoint).
+
 2. From the **original installation directory**, stop Core. Stop every other
    Core instance that uses that database too:
 
@@ -261,8 +266,13 @@ It never generates a replacement key. A new key cannot decrypt the restored
 secrets. Wait for `Citadel system recovery bundle restored successfully.`
 before continuing.
 
-5. Start the recovered installation, including its proxy if configured, and
-   check its status:
+### Start the recovered installation
+
+Before starting Core, confirm the recovery project uses the recorded source
+image, the restored database and keys, and [manual updates](/operations/upgrade-and-rollback#manual-updates).
+Keep the original Core stopped. In the recovery directory, use the new
+`recovery_project` name and include all required overlays. Start the recovered
+services, including the proxy if configured, and inspect startup.
 
 ```bash
 docker compose -p "$recovery_project" up -d --wait
@@ -270,17 +280,24 @@ docker compose -p "$recovery_project" ps
 docker compose -p "$recovery_project" logs --tail=100 server
 ```
 
-Keep using the recovery project name and its overlays for later commands.
-Leave the original Core stopped while checking the recovered instance.
-Starting Core also starts its background
-workers and schedules; review the restored scripts settings as part of recovery.
+Check **`/ready`** on the recovered Core address before signing in. For the
+default local HTTP port, run the following command on the recovery host.
+
+```bash
+curl --fail --show-error http://localhost:18000/ready
+```
+
+Use the configured HTTPS address and trusted certificate for TLS. If readiness
+returns 503, stop here. A successful `/health` check can still mean maintenance.
+Inspect the logs and preserve the database and all update evidence.
+Starting Core also starts workers and schedules. Review restored script settings.
 
 Confirm that:
 
 - an administrator can sign in;
 - the instance and license state are unchanged;
 - users, teams, roles, and resource access remain correct;
-- stored secrets can be used;
+- a saved credential can be decrypted and used against a safe test destination;
 - platforms, stacks, releases, Git repositories, backup history, activity, and
   schedules are present;
 - Agents reconnect without re-enrollment;
@@ -289,6 +306,13 @@ Confirm that:
 Compare current workloads with the restored configuration before running a
 deployment or automatic reconciliation. Changes made after the snapshot are
 absent from Citadel's recovered history, even if they are still running on Docker.
+
+Check **Administration → Updates**. The recovered installation uses manual
+updates until registration succeeds. For an eligible layout, follow
+[Enable in-app updates](/operations/upgrade-and-rollback#enable-in-app-updates)
+using the recovery directory, new project name, ordered Compose files and a new
+private state directory outside the installation. Run initial registration without `--refresh`. Verify readiness again after the utility restarts Core and
+select **Check now**. Keep the original evidence separate.
 
 ## Rehearse recovery
 

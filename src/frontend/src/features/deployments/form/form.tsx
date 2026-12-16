@@ -411,7 +411,7 @@ export const DeploymentForm = ({
     onUpdate: async (payload) => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
       const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: payload.spec };
-      return updateDeployment({ id, data });
+      return updateDeployment({ deploymentId: id, data });
     },
     onRefresh: () => reconcile(),
   });

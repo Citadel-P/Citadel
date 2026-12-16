@@ -311,29 +311,28 @@ For build setup and webhook-triggered builds, see [Builds](/resources/builds).
 
 ## Webhooks
 
-Repository webhooks trigger repository sync. Git stack webhooks trigger deploy for that stack.
+A repository webhook requests a sync. A Stack webhook follows the Stack's
+[update behavior and path filters](/guides/webhooks#git-stack-webhooks).
+That guide also covers the listener URL and authentication.
 
-Repository synchronization and pending-update detection remain Community.
-Applying the stack from the webhook requires `Automated Operations`.
+For filtered branches, unsupported events and pushes with no new commit or
+relevant changes, check the webhook response. To confirm a deployment, match
+the delivery ID in **Stack Webhook Received** and check for **Stack Applied**
+in [Activities](/guides/webhooks#activities-runs-and-alerts).
 
-For the shared listener model, authentication options, URL shape, and troubleshooting, see [Webhooks](/guides/webhooks).
+### Branch checks and retries
 
-For Git stacks, webhook deploy still validates:
-
-- provider authentication with the configured secret
-- repository identity
-- branch filter
-- stack is Git-backed
-- stack is not pinned
-- changed paths, when the provider payload includes them
-
-If the provider payload includes changed paths and they only touch unrelated monorepo paths, Citadel returns a no-op response without deploying or creating an activity entry.
-
-If the payload omits changed paths, Citadel compares the branch head with the last confirmed full Apply when the saved source matches that commit. During an Apply or after an unsuccessful attempt with a different source, Citadel passes the notification to the configured update behavior. For automatic deployment, the worker checks the commit again before starting work.
-
-Webhook activities record queued work, rejected requests, and configuration skips. Routine checks with no new commit or relevant changes, filtered branches, and unsupported events stay out of activity history; their reason remains in the webhook response. Recorded activity details include the request id, provider event, delivery id, branch, commit, repository identity, and skip reason when one exists.
-
-Citadel ignores a delayed notification for the commit from the last successful full Apply, even if the Stack has since stopped. It can retry a confirmed Apply failure up to two times, with a delay between attempts. A successful full Apply of the same commit and configuration clears its pending retry. For Generic or CI webhooks that omit a commit SHA, Citadel matches the revision it checked out for the failed attempt. Deliveries without a SHA share a pending branch check. A delivery during a successful lookup schedules a follow-up to catch changes made while Git was responding. If the branch still points to the commit of the last successful full Apply with the same configuration, Citadel closes the check without deploying, so a Stack stopped since then stays stopped. Otherwise Citadel deploys exactly the commit it checked, without syncing the branch again, so the repository's On Pull hook runs once. If the branch check fails, for example because the remote is unreachable, Citadel deploys nothing and retries the check after a delay. Equivalent deliveries, including repeated branch checks without a SHA, keep the retry time and attempt count. After three failed checks Citadel closes the job. If recovery cannot confirm an interrupted Apply, it closes the webhook job. Check the workload and its Activity before retrying.
+| Condition | What Citadel does |
+| --- | --- |
+| A delayed delivery matches the last successful full Apply's commit and configuration | Skips deployment. A Stack stopped since that Apply stays stopped. |
+| A Generic or CI webhook omits the commit SHA | Checks the branch head. Equivalent deliveries share a pending check. A delivery during a successful lookup schedules a follow-up check. |
+| The branch check finds an update to apply | Deploys the checked revision without syncing the branch again. The repository's On Pull hook runs once. |
+| The Platform is offline or no Apply slot is free | Waits until the Platform is online and a slot is available. If a manual Apply finishes during a branch check, Citadel rechecks the branch. |
+| A branch lookup fails | Deploys nothing and retries after a delay. After three failed checks, Citadel closes the job. |
+| An Apply fails and the failure is confirmed | Retries up to twice with a delay. A successful full Apply of the same commit and configuration clears the retry. For a delivery without a SHA, Citadel uses the checked-out revision to match the failed attempt. |
+| An equivalent delivery arrives during a retry delay | Keeps the scheduled retry time and attempt count, including for branch checks without a SHA. |
+| A retry without a SHA finds a new revision | Checks the branch again and gives the new revision its own retry budget. After a partial Apply, even a push back to the last successful commit can redeploy it. |
+| Recovery cannot confirm the outcome of an interrupted Apply | Closes the webhook job. Inspect the workload and its Activity before retrying. |
 
 ### Forgejo and Gitea
 

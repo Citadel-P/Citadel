@@ -42,9 +42,14 @@ existing repository allows editing that repository, not creating another one.
 
 | Backup execution | Supported repository |
 | --- | --- |
-| Citadel control plane or Local-connector workload | Core filesystem or S3-compatible |
-| Standalone Docker workload on Local, Direct Agent, or Edge Agent | Platform filesystem on the same host, or S3-compatible |
-| Docker Swarm workload | S3-compatible |
+| Citadel control plane | Core filesystem or S3-compatible |
+| Docker Standalone via Local | Core filesystem, Platform filesystem on the same host, or S3-compatible |
+| Docker Standalone via Direct Agent or Edge Agent | Platform filesystem on the same host or S3-compatible |
+| Docker Swarm via any connector, including Local | S3-compatible only |
+
+Use an **S3-compatible repository** if you need to restore a workload on a
+different Platform. Filesystem repositories restrict restores to the original
+Platform.
 
 The S3 endpoint must be reachable from the target's backup helper, not just your
 browser or Core. Keep the repository password separately accessible for recovery;
@@ -832,7 +837,7 @@ also require the current run-as identity to be an administrator before creating
 the bundle, including scheduled and webhook runs. Delegated workload-backup
 permissions do not grant control-plane export access.
 
-### Capacity and interrupted operations
+## Capacity and interrupted operations
 
 **Timeout** under **Execution** accepts a whole number from 60 to 86,400 seconds.
 

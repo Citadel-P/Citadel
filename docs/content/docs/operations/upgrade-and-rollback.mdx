@@ -25,10 +25,13 @@ Hover over **Administration** to see which components have updates. Open
 
 ## Enable in-app updates
 
-The supplied Compose file enables automatic registration after administrator
-account creation. Use `docker compose up -d`. State is stored in `.citadel-updates` beside the Compose
-file. Registration verifies the installation without restarting Core or PostgreSQL.
-Keep this directory: it also holds update recovery evidence and checkpoints.
+On eligible native Linux installations the supplied Compose file enables automatic
+registration after administrator account creation. See [manual updates](#manual-updates)
+before installing a proxy in the same project or adding certificate mounts.
+
+Registration verifies the installation without restarting Core or PostgreSQL.
+Keep the `.citadel-updates` directory beside the Compose file. It holds the
+registration, recovery evidence and checkpoints.
 
 For custom deployments without the supplied automatic state mount, the optional
 host utility below can configure updates after administrator setup. Release checks
@@ -42,10 +45,13 @@ as root and keep the installation files in a root-owned location such as
 `/opt/citadel`, with `.env` mode `0600`. Do not change ownership of Docker volumes.
 For rootless Docker, run as the daemon's host user without `sudo`; the installation
 files must belong to that user, and Core must already have the supported rootless
-socket and daemon-data mounts described below. Docker Desktop, external databases
-and unsupported custom layouts continue to use manual updates.
+[socket and daemon-data mounts](/getting-started/install#rootless-docker).
+Docker Desktop, external databases and unsupported custom layouts use
+[manual updates](#manual-updates).
 
-For a supported custom installation without automatic setup:
+For a supported custom installation without automatic setup, use the matching
+host utility after Core and PostgreSQL are healthy. The example uses a rootful
+installation in `/opt/citadel` and the Compose project `citadel`.
 
 ```bash
 cd /opt/citadel
@@ -77,6 +83,68 @@ updates can now be reviewed in the portal. PostgreSQL updates always require
 explicit approval; automatic Core/Agent schedules do not include the database.
 Repeating a successfully completed setup verifies it without restarting Core.
 
+### Manual updates
+
+You can check for releases without enabling in-app installation. Plan to
+[upgrade Core manually](#before-an-upgrade) if you use Docker Desktop, an external
+database, a custom Core image outside the official repositories, a proxy service
+in the Citadel Compose project, or the direct TLS certificate mount. A proxy
+outside the project can keep the supported Core and PostgreSQL layout.
+
+For a **new manual installation** or a **separate clean recovery project**, edit
+the copied installer before starting Core. Remove these two entries from
+`services.server` and leave the other settings and mounts intact.
+
+| Section | Entry to omit |
+| --- | --- |
+| `environment` | `CITADEL_UPDATE_STATE_DIRECTORY: /var/lib/citadel-updates` |
+| `volumes` | `- ./.citadel-updates:/var/lib/citadel-updates:ro` |
+
+Also omit `CITADEL_UPDATE_STATE_DIRECTORY` from the new project's `.env` and
+overlays. Run `docker compose config --quiet` with the selected project and files.
+Keep these choices when updating the Compose file later.
+
+**Existing installations** must preserve registration and recovery evidence.
+Never remove settings to bypass maintenance, a failed registration or an
+unfinished update. For a planned database replacement, follow the
+[separate procedure](#replace-the-database-container).
+
+### Refresh an existing registration
+
+Changing the installer `.env`, Compose files or Core container can invalidate
+the saved registration. This includes enabling PackageKit. For [rootless Core](/operations/host-package-updates-rootless),
+the updater accepts the optional read-only bind from `/var/lib/citadel-packagekit`
+to `/run/citadel-packagekit` with `CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus`.
+Keep the Docker socket, daemon data and update state mounts unchanged.
+A refresh can accept a new Core container and reviewed configuration changes.
+It cannot accept a [replacement PostgreSQL container](#replace-the-database-container),
+a new project, network or different volumes.
+
+Use the following procedure only for a **planned, reviewed change** on a healthy,
+already registered instance. Confirm that no update, deployment or recovery is in
+progress. Compare all inputs with the known-good configuration first. Stop if you
+find unexpected changes. A refresh accepts the current configuration as a whole.
+For CI-managed deployments use the installation owner's deployment workflow.
+
+After recreating Core with the intended configuration, use the matching
+[host utility](https://github.com/Citadel-P/Citadel/blob/main/deploy/install/enable-updates.py)
+from the installation directory. Run as root for rootful Docker or as the daemon
+owner for rootless Docker. Use the original project and pass each Compose file in
+its original order, including any overrides. For a single-file installation
+named `citadel`, run the following command.
+
+```bash
+python3 enable-updates.py --refresh --directory "$PWD" --project citadel \
+  --compose-file "$PWD/docker-compose.yml"
+```
+
+The utility uses the running Core image and the existing state directory, including
+`.citadel-updates` for automatic installations. It checks installation identity,
+storage and recovery evidence before refreshing, then verifies registration.
+It does not restart services. If either check fails, keep the original files,
+registration and recovery evidence. Review Core health, permissions and the
+project, socket and mount paths before retrying. Never delete state to force a refresh.
+
 ### Interrupted update setup
 
 For the supplied Compose installation, inspect `docker compose logs server`.
@@ -95,7 +163,7 @@ inspect Core health and the original Compose configuration first. Do not delete
 registration or roll back a database to clear the message.
 
 For an intentional configuration change or an interrupted activation, follow the
-[registration refresh procedure](https://github.com/Citadel-P/Citadel/blob/main/docs/DEVELOPMENT.md)
+[registration refresh procedure](/operations/upgrade-and-rollback#refresh-an-existing-registration)
 with the same directory, project, ordered files, socket and state path. A healthy
 Core must be using the configured state directory before refresh. Refresh refuses
 changed storage identity and active or orphaned recovery evidence. The setup
@@ -135,27 +203,69 @@ without stopping services. Citadel repeats these checks at approval and during
 preparation. Keep the Compose files and `.env` unchanged until the update finishes;
 an edit detected after shutdown stops replacement and requires recovery.
 
-If execution fails after shutdown, preserve the operation state, checkpoint and database. Do not click retry or restart a source against ambiguous data. Use explicit
-recovery below. The following commands are the operator-run alternative.
+If execution fails after shutdown, preserve the operation state, checkpoint and
+database. Do not retry or restart a source against ambiguous data. Follow
+[checkpoint recovery](#recover-an-in-app-update-checkpoint).
 
 Before maintenance, finish all Core/Agent updates and resolve any retained recovery
 state. Create and verify a [system backup](/operations/control-plane-recovery),
 including the Core recovery keys. Stop Core before stopping PostgreSQL. Do not run
 another updater or start another container against the same data during maintenance.
 
+### Replace the database container
+
+For an eligible registered installation, prefer the in-app PostgreSQL update.
+Manual replacement changes the database container ID even if the data volume
+is unchanged. This invalidates registration. The same applies to changing
+`shared_buffers` after setup or resuming after `docker compose down`.
+**Do not use `--refresh` to accept a new database container.**
+
+If manual replacement is necessary, complete the maintenance and backup checks
+above first. Proceed only from a known healthy installation with no pending update,
+helper, checkpoint cleanup or recovery. If an expected registration is missing
+or the previous operation's outcome is uncertain, stop and investigate first.
+
+1. Preserve the original Compose files, private `.env`, registration directory
+   and all recovery evidence together. Record the project, volumes and image
+   digests. Verify that the local Core reference still selects the installed image.
+2. For a registered installation, prepare a reviewed change to manual operation.
+   Omit the [update-state setting and automatic mount](#manual-updates) in the
+   active configuration. Keep the saved state directory intact. Retain the same
+   project, database storage and Core data volume.
+3. Apply the intended database change. For buffer tuning, change only
+   `pg_db.command` and skip the image change and pull below. Use the same
+   project and ordered files throughout. Start Core only after the database
+   passes its health check.
+4. Check readiness, sign-in and the database version before enabling further
+   updates. For a supported layout, [register the running installation](#enable-in-app-updates)
+   with the host utility. Pass `--state-directory` with a **new** private path outside
+   the installation and Docker data directories. Keep the old registration
+   separate. If the check fails, preserve both directories and investigate.
+
 ### Minor updates within PostgreSQL 19
+
+Read [Replace the database container](#replace-the-database-container) first.
+For a manual minor upgrade, follow these steps.
 
 Set `PG_IMAGE` in the existing `.env` to the approved official PostgreSQL 19 image
 **digest**, retaining the Alpine variant and data directory. Pull it before downtime:
 
 ```bash
 docker compose pull pg_db
-docker compose stop -t 60 server pg_db
-docker compose up -d --no-deps --wait pg_db
-docker compose up -d --no-deps server
 ```
 
-Check the database version, Core health, sign-in and important resources. Keep the
+After the pull succeeds, use the following sequence for the minor upgrade
+or a planned buffer change. Use the original project and ordered files.
+
+```bash
+docker compose stop -t 60 server &&
+  docker compose stop -t 60 pg_db &&
+  docker compose up -d --no-deps --pull never --wait pg_db &&
+  docker compose up -d --no-deps --pull never --wait server
+```
+
+Check the database version, Core readiness, sign-in and important resources.
+Complete step 4 of [database replacement](#replace-the-database-container). Keep the
 previous image digest and backup until validation finishes. Do not use a major-version
 image with the existing data directory.
 
@@ -293,16 +403,13 @@ operator recovery.
 
 A registered, supported Docker Compose installation can offer **Review and update**
 for an available release. This opens a review that verifies the installation and release before
-anything is approved. On rootless Docker, mount the host's
-`/run/user/<uid>/docker.sock` at `/var/run/docker.sock` inside Core and the registration
-container. Mount the daemon's data directory read-only at `/host` followed by its
-absolute host path (for example `/home/demo/.local/share/docker` at
-`/host/home/demo/.local/share/docker`). Keep the installer inputs and private update
-state outside that data directory, owned by the rootless daemon user. Run registration
-as `0:0` **inside a container on that daemon**; this maps to its unprivileged host user.
-Follow the [registration instructions](https://github.com/Citadel-P/Citadel/blob/main/docs/DEVELOPMENT.md)
-using the existing Compose project and ordered files. Enabling the setting alone does
-not create a registration. Citadel checks the release signature, architecture,
+anything is approved. Follow [Enable in-app updates](#enable-in-app-updates)
+with the existing Compose project and ordered files. On [rootless Docker](/getting-started/install#rootless-docker),
+use the daemon owner's account. The host utility runs registration as `0:0`
+inside a container on that daemon, which maps to the unprivileged host user.
+Enabling the setting alone does not create a registration.
+
+Citadel checks the release signature, architecture,
 migration history and protocol compatibility automatically. Review also checks that
 changing `CITADEL_IMAGE` in the installer `.env` selects the target image. If this
 check fails, inspect `services.server.image` in the registered Compose files,
@@ -335,17 +442,19 @@ retire its updater helper and reopen admission. It keeps the attempt in Activiti
 and archives its execution evidence. A timeout or an exited helper alone is not
 proof that the source can resume.
 
-If automatic verification cannot finish, run this inside the **original Core
-container**, with its original environment, keys and data mounts:
+If automatic verification cannot finish, use the **original Core container**
+with its original environment, keys and data mounts. Replace `OPERATION_UUID`
+with the operation ID from Activities and use the registered host state path.
+For automatic setup this is the absolute path to `.citadel-updates` beside
+the original Compose file. This example uses the host utility's default path.
 
 ```bash
 docker compose exec server /app/citadel-server recover-update-source \
   --state-directory /opt/citadel-update-state \
-  --operation-id <operation-id>
+  --operation-id OPERATION_UUID
 ```
 
-Use the registered state directory and the operation ID from Activities. After a
-successful result, restart the original Core. The command does not restore data,
+After a successful result, restart the original Core. The command does not restore data,
 retry replacement or bypass maintenance. It refuses recorded or ambiguous source
 shutdown/replacement; preserve the state and use checkpoint recovery in that case.
 Do not delete journals or change database ownership flags manually.
@@ -422,6 +531,12 @@ with a committed successful update can finish verified cleanup after a restart.
 
 ## Verify the upgrade
 
+Check `/ready` before signing in. For an intentional manual Core-only upgrade on
+a healthy registered installation, [refresh registration](#refresh-an-existing-registration)
+once the new Core is ready. Confirm **Administration → Updates → Config → Check now**
+succeeds before scheduling another in-app update. If PostgreSQL was replaced,
+complete step 4 of [database replacement](#replace-the-database-container).
+
 1. Confirm the intended Citadel version is running and an administrator can sign in.
 2. Check expected Platform and Agent connections, then open fresh container
    logs or statistics to verify live updates.
@@ -431,7 +546,8 @@ with a committed successful update can finish verified cleanup after a restart.
    **Alerts** for new failures. Review scheduled jobs as they resume.
 
 Update Agents to the matching current build from **Administration → Updates** when
-eligible, or use the generated installation commands for manual replacement. Check each connection after replacement; keep Agent image references
+eligible, or [replace Agents manually](/operations/agent) using their original runtime
+settings. Check each connection after replacement. Keep Agent image references
 with the corresponding Core version. Retain the pre-upgrade backup until the
 installation and its normal operations have been verified.
 
@@ -473,7 +589,10 @@ The command verifies the checkpoint and restored database before releasing the
 restored maintenance claim. It records the update as failed. It does not replace
 the original database, restart containers or clear the original journal. Restore
 the original keys and required Core data using the control-plane recovery procedure,
-then start the recorded source image with the recovered database and a new update-state
-directory. If verification fails, preserve the result for investigation; the command
+then use the [clean recovery startup steps](/operations/control-plane-recovery#start-the-recovered-installation)
+with the recorded source image and recovered database. Prepare the recovery
+project for [manual updates](#manual-updates) before startup. Do not run
+`restore-system` over the restored checkpoint or point automatic setup at an
+empty directory. If verification fails, preserve the result for investigation. The command
 will not overwrite a nonempty database. An incomplete checkpoint is not recoverable
 through this command; use a verified earlier control-plane backup.

@@ -622,6 +622,66 @@ async fn rootless_registration_and_preflight_bind_host_socket_and_storage() {
 }
 
 #[tokio::test]
+async fn rootless_packagekit_requires_explicit_refresh_and_a_matching_read_only_proxy() {
+    let mut fixture = Fixture::rootless();
+    let initial = fixture.register().await.unwrap();
+    let address = "unix:path=/run/citadel-packagekit/bus";
+    let setting = "CITADEL_PACKAGEKIT_DBUS_ADDRESS";
+    let env = fixture.inputs.directory.join(".env");
+    let original = fs::read_to_string(&env).unwrap();
+    fs::write(env, format!("{original}{setting}={address}\n")).unwrap();
+    let server = &mut fixture.runner.config["services"]["server"];
+    server["environment"][setting] = json!(address);
+    server["volumes"].as_array_mut().unwrap().insert(0, json!({
+        "type":"bind", "source":"/var/lib/citadel-packagekit", "target":"/run/citadel-packagekit",
+        "read_only":true, "bind":{"create_host_path":false}
+    }));
+    fixture.runner.core["Config"]["Env"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(format!("{setting}={address}")));
+    fixture.runner.core["Mounts"].as_array_mut().unwrap().push(json!({
+        "Type":"bind","Source":"/var/lib/citadel-packagekit","Destination":"/run/citadel-packagekit","RW":false
+    }));
+    assert!(fixture.check().await.is_err());
+    assert!(fixture.register().await.is_err());
+    let refreshed = refresh_compose_installation(
+        &fixture.inputs,
+        fixture.state.clone(),
+        &fixture.runner,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(initial.id, refreshed.id);
+    assert_ne!(initial.configuration_sha256, refreshed.configuration_sha256);
+    assert_eq!(fixture.check().await.unwrap().registration, refreshed);
+
+    for (field, invalid) in [
+        ("RW", json!(true)),
+        ("Source", json!("/run/dbus")),
+        ("Destination", json!("/run")),
+    ] {
+        let previous = fixture.runner.core["Mounts"][3][field].take();
+        fixture.runner.core["Mounts"][3][field] = invalid;
+        assert!(
+            refresh_compose_installation(
+                &fixture.inputs,
+                fixture.state.clone(),
+                &fixture.runner,
+                &CancellationToken::new()
+            )
+            .await
+            .is_err(),
+            "{field}"
+        );
+        fixture.runner.core["Mounts"][3][field] = previous;
+    }
+    fixture.runner.core["Mounts"].as_array_mut().unwrap().pop();
+    assert!(fixture.check().await.is_err());
+}
+
+#[tokio::test]
 async fn registration_checks_live_resource_limits() {
     let mut fixture = Fixture::new();
     fixture.runner.config["services"]["server"]["cpus"] = json!(0.75);

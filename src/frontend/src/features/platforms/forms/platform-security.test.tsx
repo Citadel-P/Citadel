@@ -208,6 +208,33 @@ it('shows HTTP failure details and removes cached security settings when access 
   expect(screen.queryByRole('button', { name: 'Add override' })).toBeNull();
 });
 
+it.each([
+  { options: ['name=seccomp,profile=builtin', 'name=rootless'], page: 'host-package-updates-rootless' },
+  { options: ['name=rootless,version=1', 'name=userns'], page: 'host-package-updates-rootless' },
+  { options: ['name=seccomp,profile=rootless'], page: 'host-package-updates' },
+  { options: null, page: 'host-package-updates' },
+])('links both security guides to $page for $options', async ({ options, page }) => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () => HttpResponse.json({ policy: { mode: 'Disabled', protections: [] } })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const platform = {
+    id: 'docker-1',
+    status: 'Online',
+    platformDescriptor: {
+      $type: 'Docker',
+      securityObservedAt: '2026-01-01T12:00:00Z',
+      security: { securityOptions: options },
+    },
+  } as PlatformView;
+  renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const url = `https://docs.citadelplane.com/operations/${page}/`;
+  expect(await screen.findByRole('link', { name: 'Host setup guide' })).toHaveAttribute('href', url);
+  expect(screen.getByRole('link', { name: 'Platform security guide' })).toHaveAttribute('href', url);
+  expect(screen.queryByText(/Snapshot recorded/i)).not.toBeInTheDocument();
+});
+
 it('displays every protection and keeps edits in a discardable draft', async () => {
   const platform = { id: 'docker-1', status: 'Online' } as PlatformView;
   const security = 'http://localhost/api/v1/platforms/:id/security';

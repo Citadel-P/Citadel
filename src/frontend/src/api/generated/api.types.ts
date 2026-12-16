@@ -14417,6 +14417,39 @@ export class Api<
      * No description
      *
      * @tags Deployments
+     * @name UpdateDeployment
+     * @summary Update Deployment configuration
+     * @request PATCH:/api/v1/deployments/{deploymentId}
+     * @secure
+     * @response `200` `DeploymentView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    updateDeployment: (
+      deploymentId: string,
+      data: PatchDeploymentInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<DeploymentView, ProblemDetails>({
+        path: `/api/v1/deployments/${deploymentId}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Deployments
      * @name GetDeploymentConfig
      * @summary Get Deployment configuration
      * @request GET:/api/v1/deployments/{deploymentId}/_cfg
@@ -14581,39 +14614,6 @@ export class Api<
       this.request<ResourceTagsResponse, ProblemDetails>({
         path: `/api/v1/deployments/${deploymentId}/tags`,
         method: "PUT",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Deployments
-     * @name UpdateDeployment
-     * @summary Update Deployment configuration
-     * @request PATCH:/api/v1/deployments/{id}
-     * @secure
-     * @response `200` `DeploymentView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    updateDeployment: (
-      id: string,
-      data: PatchDeploymentInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<DeploymentView, ProblemDetails>({
-        path: `/api/v1/deployments/${id}`,
-        method: "PATCH",
         body: data,
         secure: true,
         type: ContentType.Json,
@@ -22079,39 +22079,6 @@ export class Api<
      * No description
      *
      * @tags Stacks
-     * @name UpdateStack
-     * @summary Update Stack configuration
-     * @request PATCH:/api/v1/stacks/{id}
-     * @secure
-     * @response `200` `StackView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    updateStack: (
-      id: string,
-      data: PatchStackInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<StackView, ProblemDetails>({
-        path: `/api/v1/stacks/${id}`,
-        method: "PATCH",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Stacks
      * @name UpdateStackMetadata
      * @summary Update Stack metadata
      * @request PATCH:/api/v1/stacks/{id}/_metadata
@@ -22163,6 +22130,39 @@ export class Api<
         path: `/api/v1/stacks/${stackId}`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name UpdateStack
+     * @summary Update Stack configuration
+     * @request PATCH:/api/v1/stacks/{stackId}
+     * @secure
+     * @response `200` `StackView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    updateStack: (
+      stackId: string,
+      data: PatchStackInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<StackView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

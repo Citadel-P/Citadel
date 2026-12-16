@@ -127,7 +127,7 @@ Moving a Stack, including rolling back to a release on another Platform, clears 
 
 **Host updates** shows available packages from the last successful PackageKit check. Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. A failed refresh retains the last successful result and marks its status. On Swarm, expand a node to see its packages. Only reachable nodes with fresh results count as checked.
 
-Follow [Set up host update monitoring](/operations/host-package-updates) to install PackageKit on the Docker host, connect Core or an Agent through a filtered D-Bus socket, and verify the first check.
+Choose the setup guide for the Docker host that runs Core or the Agent. Use [rootless Docker](/operations/host-package-updates-rootless) when **Host & daemon → Rootless daemon** says **Reported**. For rootful Docker or to check which setup you have, see [Set up host update monitoring](/operations/host-package-updates). Both guides use a filtered D-Bus socket.
 
 For managed Swarm node Agents, set `CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED=true` on Core and install or repair the node Agent service. On each worker you want to monitor, expose the authorized host PackageKit proxy as a Unix socket named `bus` in the Agent’s local volume ending in `_packagekit`. Workers without the socket can still run their Agent.
 

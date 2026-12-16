@@ -8,22 +8,31 @@ description: Optional analytics on the Citadel documentation website.
 The published documentation at `docs.citadelplane.com` offers optional,
 self-hosted analytics to help us understand which guides people read,
 whether search helps them find a page, and which pages need improvement.
-Nothing is collected before a choice. **Reject non-essentials enables basic
-measurement**: public article views, installation copies, API download requests
-and helpfulness votes, without custom event properties. It excludes the privacy
-page and all search events. **Accept all** enables the existing wider measurement
-described below, including search and fixed event details.
+Before you choose, your browser requests the site's analytics configuration
+from `analytics.citadelplane.com`. This request omits credentials and the
+referring URL. The server receives connection information such as your IP
+address. Your browser sends no analytics events until you choose a level that
+allows them.
+
+**Reject non-essentials** enables Basic measurement of public article views,
+installation command copies, API download requests and helpfulness votes.
+Basic excludes the privacy page, search events and custom event properties.
+**Accept all** enables Full measurement, including search and the fixed event
+details described below.
 
 **Preferences** in the notice, or **Analytics preferences** in the
 documentation sidebar (or API reference header), opens a dialog with Basic, Full
-and **Off** choices. Basic is preselected if you have no saved choice, but nothing
-is collected until you confirm. Select a level and click **Save preferences**
+and **Off** choices. If you have no saved choice, Basic is preselected.
+This selection takes effect only after you confirm it. Select a level and click **Save preferences**
 to apply it. Closing the dialog leaves your current choice unchanged.
 None of these choices changes access to the documentation.
 
-We send only the public page path, its fixed documentation title, the docs
-hostname and a public website identifier to `analytics.citadelplane.com`.
-Both basic and full analytics can measure these interactions:
+Each analytics event sent to `analytics.citadelplane.com` includes the public page
+path, its fixed documentation title, the docs hostname and a public website
+identifier. Interaction events also include an event name, such as a helpful or
+unhelpful vote. Full mode can add fixed details about the interaction.
+
+Basic and Full both measure the following interactions.
 
 - Page helpfulness: your Yes/No response to **Was this page helpful?** on that page.
   This optional prompt appears only when the chosen level permits measurement on that page. It accepts
@@ -31,18 +40,18 @@ Both basic and full analytics can measure these interactions:
   basis and are not retried if collection fails.
 - Installation command copies: a successful copy from a marked installation or
   quick-start example. Full mode includes a fixed step label (download, start, or start with TLS);
-  basic mode omits it.
+  Basic mode omits it.
   We do not send the copied commands. A copy does not prove a successful installation.
 - API schema download requests: selecting **Download OpenAPI schema** in the API
   reference. This records the request, not a completed download.
 
-Full analytics additionally measures the privacy page and these search interactions:
+Full mode also measures the privacy page and the following search interactions.
 
-- A completed search: the final result count when you close the search dialog or
-  select a result, and whether it had no results. Empty, unfinished and failed
+- A completed search records the final result count (capped at 1,000) when you
+  close the search dialog or select a result, and whether it had no results. Empty, unfinished and failed
   searches are excluded.
-- A search result opened: only the selected public page path, without its query
-  string or heading fragment.
+- Opening a search result records the selected public page path without its
+  query string or heading fragment.
 
 We do not send search text, query strings, URL fragments, referring URLs,
 form values, account identifiers or the contents of your Citadel installation.

@@ -7,6 +7,10 @@ Use this setup when Nginx already runs as a system service on the same Linux
 host as Citadel. Core stays in Docker; Nginx connects to its published loopback
 ports. For a containerized proxy, use [Nginx in Docker](/operations/reverse-proxy-nginx).
 
+Host Nginx runs outside the Compose project, so a supported installation can
+retain in-app Core and database updates. [Plan the HTTPS change](/operations/tls-and-secure-agent-transport#plan-an-https-change)
+before editing your files.
+
 ## Before you start
 
 - Prepare the [standard Compose installation](/getting-started/quick-start#manual).
@@ -20,12 +24,36 @@ ports. For a containerized proxy, use [Nginx in Docker](/operations/reverse-prox
 
 ## 1. Configure Citadel
 
+Start with Core running on loopback. Keep the same Compose project and ordered
+files in every command. This example uses `docker-compose.yml` and
+`compose.edge.yml` for Edge Agents.
+
+- For a new installation without Edge Agents, run `docker compose up -d --wait`
+  and complete [administrator setup](/getting-started/quick-start#2-create-your-account)
+  on loopback before exposing Nginx.
+- For a new installation with Edge Agents, include the
+  [Edge overlay](/getting-started/configuration#edge-agent-access) from the
+  first local startup. In the installation directory, run
+  `docker compose -f docker-compose.yml -f compose.edge.yml up -d --wait`.
+  Complete [administrator setup](/getting-started/quick-start#2-create-your-account)
+  on loopback before exposing Nginx.
+- Without Edge Agents, omit `-f compose.edge.yml`, `CITADEL_EDGE_PORT` and the
+  gRPC location in Nginx. Keep the HTTPS `CITADEL_EDGE_PUBLIC_GRPC_URL`.
+- If a registered installation needs to add Edge access, keep its original
+  file list. A registration refresh cannot add another Compose file. Instead,
+  append the port entry from [the Edge overlay](https://github.com/Citadel-P/Citadel/blob/main/deploy/install/compose.edge.yml)
+  to the existing `services.server.ports` list, keep the loopback binding and
+  omit `-f compose.edge.yml` in these examples.
+
+On a new eligible installation, [verify automatic registration](/getting-started/install#automatic-update-setup)
+before editing the running configuration.
+
 Core must trust the proxy's address **as seen inside its container**. With a
 Linux Docker bridge, host connections commonly arrive from the bridge gateway.
 From the installation directory, inspect the running Core container:
 
 ```bash
-docker inspect "$(docker compose ps -q server)" \
+docker inspect "$(docker compose -f docker-compose.yml -f compose.edge.yml ps -q server)" \
   --format '{{range $name, $network := .NetworkSettings.Networks}}{{$name}} gateway={{$network.Gateway}}{{println}}{{end}}'
 ```
 
@@ -63,16 +91,13 @@ and OIDC callback URLs if configured; see
 [related URL settings](/operations/tls-and-secure-agent-transport#related-url-settings).
 Changing the JWT issuer or audience signs existing users out.
 
-Download the Edge overlay so host Nginx can reach the gRPC listener, then
-apply the settings and confirm the private HTTP listener works:
+With PostgreSQL healthy, recreate only Core and check the private listener.
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/compose.edge.yml -o compose.edge.yml
-docker compose -f docker-compose.yml -f compose.edge.yml up -d --wait
+docker compose -f docker-compose.yml -f compose.edge.yml up -d --wait --no-deps server &&
 curl --fail --header 'Host: citadel.example.com' http://127.0.0.1:18000/health
 ```
 
-Include both Compose files in later update commands.
 If your installation uses different host ports, keep the `.env` values and
 Nginx upstreams below consistent. Run Docker commands as the account that owns
 the installation's Docker engine, including for rootless deployments.
@@ -178,6 +203,9 @@ Open `https://citadel.example.com`, sign in, and check a container's **Logs** or
 For upstream errors, check Core health and `/var/log/nginx/error.log`. If only
 Edge enrollment fails, check the service route and HTTP/2 support.
 
+For an existing registered installation, [refresh and verify registration](/operations/upgrade-and-rollback#refresh-an-existing-registration)
+after confirming the final Core settings and before scheduling an update.
+
 ## Diagnose a rejected proxy address
 
 If Core reports **Invalid forwarded headers**, verify the peer instead of
@@ -202,23 +230,12 @@ with socket.socket() as listener:
 
 In another terminal on the same host, run `curl http://127.0.0.1:18002/`. The
 listener prints the peer and exits; Docker removes the temporary container.
-Set `CITADEL_HTTP_TRUSTED_PROXIES` to that address and recreate Core with `docker compose -f docker-compose.yml -f compose.edge.yml up -d`.
+Set `CITADEL_HTTP_TRUSTED_PROXIES` to that address and repeat the Core recreation
+and verification steps above.
 Verify it again if you recreate the Docker network or change rootless networking.
 
 ## Check Script API access
 
-`CITADEL_PUBLIC_URL` is the browser origin. Scripts call Core through
-`CITADEL_INTERNAL_BASE_URL`, which defaults to `http://127.0.0.1:8000` with this
-listener configuration. Keep `127.0.0.1` in `CITADEL_HTTP_ALLOWED_HOSTS` so that
-internal calls pass host validation; Core's private listener bindings remain in place.
-
-Create a manual Script using an identity with Platform Read access:
-
-```typescript
-const result = await citadel.api.listPlatforms();
-console.log("Accessible Platforms:", result.platforms.map(platform => platform.name));
-```
-
-Run it and confirm the Platform names (or an empty list) in the Action logs.
-A console-only Action does not test this connection. For HTTPS-only Core, follow
-[Direct TLS Script setup](/operations/tls-and-secure-agent-transport#script-api-access).
+Keep `127.0.0.1` in `CITADEL_HTTP_ALLOWED_HOSTS` for the default Script API
+address, `http://127.0.0.1:8000`. Run the [Script API check](/operations/tls-and-secure-agent-transport#script-api-access)
+to confirm Scripts can read Platforms through Core's local listener.

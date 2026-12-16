@@ -63,11 +63,15 @@ The application settings must reach the Core container; the supplied Compose
 file reads `.env` for this purpose. Recreate Core after editing it:
 
 ```bash
-docker compose up -d server
+docker compose up -d --no-deps --pull never --wait server
 ```
 
-Keep the installation's project and overlay options on that command. A container
-restart alone does not load a changed Compose environment.
+Use the original project and overlays. Check that the local image reference still
+selects your installed Core image before running the command. A restart alone
+keeps the previous environment. For registered installations, follow the
+[registration refresh steps](/operations/upgrade-and-rollback#refresh-an-existing-registration)
+for a planned Core-only change. [Replacing PostgreSQL](/operations/upgrade-and-rollback#replace-the-database-container)
+requires a separate procedure.
 
 ## Update checks
 

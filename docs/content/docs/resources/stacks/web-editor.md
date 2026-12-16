@@ -32,6 +32,10 @@ random-root-password flags can be restored.
 Try [your first Stack](/getting-started/first-stack) if you do not have a Compose file yet.
 On Swarm, Citadel checks whether the Compose fields can be represented by native Swarm services.
 
+Remove any Compose `pre_start` init containers before applying the Stack.
+Citadel rejects them in every policy mode because it cannot assess their
+separate container permissions.
+
 ## Compose example
 
 This example publishes a web service on port `8080` and keeps its content in a
@@ -279,7 +283,19 @@ The first redeploy after upgrading may also recreate these containers to record 
 
 ## Destroy Before Deploy
 
-The **Destroy** option stops and removes the Compose containers before redeploying the Stack. It retains the project networks. Citadel labels the default network and other project-managed networks so you can retry a failed replacement or delete the Stack after its last container has gone. When a network’s `external` setting uses an environment variable, the rendered value determines ownership. External networks remain under their existing owner.
+**Destroy** is available only for Docker Standalone Stacks. It stops and
+removes the Compose containers before redeploying the Stack, causing downtime.
+Enable it only when the application requires a full shutdown. Leave it disabled
+when you can update the project in place. Service-scoped auto-deploy does not
+use **Destroy**.
+
+**Destroy** retains the project networks. Citadel labels the default network
+and other project-managed networks so you can retry a failed replacement or
+delete the Stack after its last container has gone. When a network’s
+`external` setting uses an environment variable, the rendered value determines
+ownership. External networks remain under their existing owner.
+
+## Verify project identity after an import or failed Apply
 
 After a Stack has deployed or imported a Docker project, its project name and Platform are fixed. Use **Rename** to change the display name. To deploy under a different project identity, create a separate Stack. The same check applies to scoped Apply and rollback. An imported Stack can have a different display name from its Docker project. If the first Apply creates containers, Swarm services or networks and then fails during startup, convergence or a post-deploy command, Citadel keeps the original project identity for retry and Delete.
 
@@ -287,18 +303,18 @@ On upgrade, Citadel can recover an older import's missing project name from a si
 
 Citadel records the Docker IDs of imported containers and Swarm services. After a manager outage, an imported service must still match its recorded ID and Docker namespace for Apply or Delete. A stopped Compose container can verify its network through the configured network ID. A reimported workload with a former Stack label must match the recorded Docker ID, and the former Stack must still be absent.
 
-If an older, empty network blocks a retry because Citadel cannot verify ownership, open **Platform → Docker Resources → Networks**. Verify the network ID, Compose labels and attachments against the original Stack. An administrator can remove the confirmed unused network there and retry Apply. A project name alone is insufficient to identify its owner.
+## Troubleshoot an unverified network
 
-If you want to delete the Stack, you can leave that empty local Compose network in place.
-Citadel skips it during Stack deletion. Review it separately under [Networks](/resources/docker/networks).
+If an empty network blocks a retry because Citadel cannot verify ownership,
+open **Platform → Docker Resources → Networks**. Verify the network ID,
+Compose labels and attachments against the original Stack. A project name
+alone is insufficient to identify its owner.
 
-Citadel rejects Compose `pre_start` init containers in every policy mode. Remove those steps before applying the Stack. Their separate container permissions cannot currently be assessed.
-
-This option is available only for Docker Standalone Stacks. Enable it when the
-application requires a full shutdown before deployment and you accept the
-downtime. Leave it disabled when the Compose project can be updated in place.
-
-Service-scoped auto-deploy does not use destructive full-stack behavior.
+- To retry Apply, have an administrator remove the network after confirming
+  that it belongs to the project and is unused.
+- To delete the Stack, leave the empty local Compose network in place.
+  Citadel skips it during deletion. Review it separately under
+  [Networks](/resources/docker/networks).
 
 ## Drift Management
 

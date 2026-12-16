@@ -106,7 +106,7 @@ describe('Stack Registry requirements', () => {
     await user.click(saveButtons()[0]);
     await waitFor(() =>
       expect(updateStack).toHaveBeenCalledWith({
-        id: 'stack',
+        stackId: 'stack',
         data: expect.objectContaining({
           spec: expect.objectContaining({ updateBehavior: StackUpdateBehavior.Notify }),
         }),
@@ -131,7 +131,7 @@ describe('Stack Registry requirements', () => {
     await user.click(saveButtons()[0]);
     await waitFor(() =>
       expect(updateStack).toHaveBeenCalledWith({
-        id: 'stack',
+        stackId: 'stack',
         data: expect.objectContaining({
           spec: expect.objectContaining({
             updateBehavior: StackUpdateBehavior.Notify,
@@ -159,7 +159,7 @@ describe('Stack Registry requirements', () => {
     await user.click(saveButtons()[0]);
     await waitFor(() =>
       expect(updateStack).toHaveBeenCalledWith({
-        id: 'stack',
+        stackId: 'stack',
         data: expect.objectContaining({
           spec: expect.objectContaining({
             updateBehavior: StackUpdateBehavior.Disabled,
@@ -178,7 +178,7 @@ describe('Stack Registry requirements', () => {
     await user.click(saveButtons()[0]);
     await waitFor(() =>
       expect(updateStack).toHaveBeenCalledWith({
-        id: 'stack',
+        stackId: 'stack',
         data: expect.objectContaining({ spec: expect.objectContaining({ registryId: null }) }),
       }),
     );

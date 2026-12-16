@@ -134,7 +134,7 @@ def deployment_compose(source):
         '      - ./.citadel-updates:/var/lib/citadel-updates:ro\n', '')
 
 
-def compose_override(channel, rootless=None):
+def compose_override(channel, rootless=None, packagekit_address=None):
     # Memory is unlimited by default. Keep CPU ceilings independently tunable
     # through operator-owned .env settings; CI changes image pins, not resource limits.
     core_cpus, database_cpus = ("1.0", "0.5") if channel == "dev" else ("2.0", "1.0")
@@ -160,6 +160,10 @@ def compose_override(channel, rootless=None):
         mounts = [f"/run/user/{rootless['uid']}/docker.sock:/var/run/docker.sock",
                   "citadel_data:/app/data",
                   f"{home}/.local/share/docker:/host{home}/.local/share/docker:ro"]
+        if packagekit_address == "unix:path=/run/citadel-packagekit/bus":
+            mounts.append({"type": "bind", "source": "/var/lib/citadel-packagekit",
+                           "target": "/run/citadel-packagekit", "read_only": True,
+                           "bind": {"create_host_path": False}})
         services["server"]["volumes"] = "__ROOTLESS_MOUNTS__"
         override = {"services": services}
         if "network" in rootless:
@@ -255,7 +259,8 @@ def deploy(directory, payload):
                 raise ValueError("Installation environment changed during deployment")
             atomic(directory / ".env", contents)
             atomic(directory / "docker-compose.yml", deployment_compose(payload["compose"]))
-            atomic(directory / "demo.override.yml", compose_override(payload["channel"], rootless))
+            atomic(directory / "demo.override.yml", compose_override(
+                payload["channel"], rootless, settings.get("CITADEL_PACKAGEKIT_DBUS_ADDRESS")))
             atomic(directory / ".release.env", f"CITADEL_IMAGE={payload['core']}\nCITADEL_EDGE_AGENT_IMAGE={payload['agent']}\n")
             run("config", "--quiet", timeout=30)
             if setup.SETTING not in settings:

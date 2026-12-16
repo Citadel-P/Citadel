@@ -1,7 +1,7 @@
 import { FindingList } from '@/components/custom/finding-list';
 import { OpenWorkload, RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
-import { HostUpdatesSection, useHostUpdates } from './host-updates';
+import { dockerSecurityOption, HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useContext, useId, useState, type ReactNode } from 'react';
 import {
@@ -769,11 +769,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
   const info = descriptor?.$type === 'Docker' || descriptor?.$type === 'DockerSwarm' ? descriptor.security : undefined;
   const securityOptions = info?.securityOptions;
   const reportedOption = (name: string) =>
-    securityOptions == null
-      ? 'Unknown'
-      : securityOptions.some((option) => option.split(',').includes('name=' + name))
-        ? 'Reported'
-        : 'Not reported';
+    securityOptions == null ? 'Unknown' : dockerSecurityOption(securityOptions, name) ? 'Reported' : 'Not reported';
   const swarm = descriptor?.$type === 'DockerSwarm';
   const capacity = swarm
     ? undefined
@@ -825,7 +821,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
             footer={
               <a
                 className="table-link inline-flex items-center gap-1 text-xs font-medium text-foreground"
-                href="https://docs.citadelplane.com/resources/platforms/security/"
+                href={hostUpdates.guideUrl}
                 target="_blank"
                 rel="noreferrer">
                 <BookOpen className="size-3.5" aria-hidden="true" /> Platform security guide

@@ -1,5 +1,6 @@
 //! Supported Docker Compose installation layout, independent of installer text.
 //! This is an adapter policy, not the shared update protocol or a Compose schema.
+use super::super::layout::{PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, rootless_packagekit};
 use super::resolution::unsupported;
 use citadel_updates::UpdateError;
 use serde_json::Value;
@@ -180,6 +181,7 @@ pub(super) fn validate_resolved(config: &Value) -> Result<(), UpdateError> {
             .find(|m| {
                 m["type"] == "bind"
                     && m["source"] != socket
+                    && m["target"] != PACKAGEKIT_TARGET
                     && m["target"] != super::super::AUTOMATIC_STATE_MOUNT
             })
             .and_then(|m| m["source"].as_str())
@@ -215,6 +217,9 @@ pub(super) fn validate_resolved(config: &Value) -> Result<(), UpdateError> {
             return Err(invalid());
         }
         core_mounts.push(("bind", source, super::super::AUTOMATIC_STATE_MOUNT, true));
+    }
+    if rootless_packagekit(config, rootless) {
+        core_mounts.push(("bind", PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, true));
     }
     mounts(core, &core_mounts)?;
     mounts(
@@ -301,6 +306,11 @@ fn mounts(service: &Value, expected: &[(&str, &str, &str, bool)]) -> Result<(), 
         }
         if let Some(bind) = mount.get("bind") {
             fields(bind, &["create_host_path"])?;
+            if *target == PACKAGEKIT_TARGET
+                && bind.get("create_host_path").is_some_and(|v| v != false)
+            {
+                return Err(invalid());
+            }
         }
         if let Some(volume) = mount.get("volume") {
             // No subpaths or alternate copy semantics for the persistent roots.

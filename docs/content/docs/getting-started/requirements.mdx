@@ -5,14 +5,14 @@ description: "Check the machine, tools, storage, and network access you need."
 
 ## For a local trial
 
-- A Linux host running rootful Docker Standalone and access to `sudo`. On Windows, follow the [WSL 2 instructions in Quick start](/getting-started/quick-start#windows) to try Citadel with Docker Desktop.
+- A Linux host running Docker Standalone. Use `sudo` for rootful Docker or follow the [rootless installation](/getting-started/install#rootless-docker) as the daemon owner. On Windows, follow the [WSL 2 instructions in Quick start](/getting-started/quick-start#windows) to try Citadel with Docker Desktop.
 - Docker Compose **2.30 or newer** to read raw environment-file values.
 - curl for downloads. The Quick start installer also uses OpenSSL to generate a database password and `sha256sum` to verify the Compose file.
 - Internet access to download the installation files and container images.
 - Persistent disk space for PostgreSQL, Citadel settings, and your applications.
 
 If you’re unsure which tools are installed, run these optional checks. Use `sudo docker info`
-if Docker requires root access.
+only for rootful Docker that requires root access.
 
 ```bash
 docker info
@@ -28,8 +28,6 @@ You can choose other available ports in the walkthroughs.
 
 Citadel receives administrative access to the local Docker host through its
 Docker socket. Install it on a host you control and protect administrator access.
-
-For [rootless Docker](/operations/upgrade-and-rollback#enable-in-app-updates), use the daemon user’s directory and socket mounts without `sudo`. The automatic installer requires rootful Docker.
 
 ## For a shared installation
 

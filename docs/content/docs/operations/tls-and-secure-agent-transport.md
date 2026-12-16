@@ -62,6 +62,25 @@ https://citadel.example.com:8444
 Certificate DNS names or IP subject alternative names must match the addresses
 that clients actually use.
 
+### Plan an HTTPS change
+
+For a new installation, [protect the first sign-in](/getting-started/install#network-access)
+before opening the public address. For an existing installation, schedule a Core
+restart after updates and recovery have finished. Save the original configuration
+securely, pin `CITADEL_IMAGE` to the running release and keep the same Docker
+context, Compose project, volumes and update state. Include your existing
+Compose files in their original order. If changing a registered installation,
+check [update eligibility](/getting-started/install#network-access) before
+adding a proxy service, network or certificate mount. When the chosen layout
+requires [manual updates](/operations/upgrade-and-rollback#manual-updates),
+omit the automatic update setting and mount on a **new installation**. For a
+registered installation, use a host proxy to keep the supported layout.
+Verify registration after any planned Core change.
+
+Keep the [Direct Agent HTTPS policy](#secure-a-regular-agent) unchanged. After
+recreating Core, check **Administration → Instance → Config → Runtime** and
+verify that **Require HTTPS for Direct Agents** still has the intended value.
+
 ## Recommended: reverse proxy
 
 Use this mode when you already run Caddy, Traefik, nginx, HAProxy, or another
@@ -74,6 +93,11 @@ Choose the guide that matches where your proxy runs:
 | Caddy in Docker, with automatic HTTPS | [Reverse proxy with Caddy](/operations/reverse-proxy-caddy) |
 | Nginx in Docker, on a private proxy network | [Nginx in Docker](/operations/reverse-proxy-nginx) |
 | Nginx installed directly on the Docker host | [Nginx on the host](/operations/reverse-proxy-nginx-host) |
+
+The Docker examples add a proxy service and network to Citadel's Compose project.
+They require [manual updates](/operations/upgrade-and-rollback#manual-updates)
+for Core and bundled PostgreSQL. A proxy running on the host can keep the
+supported Compose layout. Release checks are available with either approach.
 
 Preserve API error responses through the proxy so Citadel can display their
 details. For nginx, use `proxy_intercept_errors off;` in the Citadel proxy
@@ -99,8 +123,6 @@ CITADEL_EDGE_PUBLIC_GRPC_URL=https://citadel.example.com
 CITADEL_HTTP_TRUSTED_PROXIES=172.30.0.2
 CITADEL_HTTP_FORWARDED_LIMIT=1
 CITADEL_HTTP_ALLOWED_HOSTS=citadel.example.com;localhost;127.0.0.1
-
-CITADEL_CORE_AGENT_ALLOW_INSECURE=true
 ```
 
 Set `CITADEL_HTTP_TRUSTED_PROXIES` to the stable address of the
@@ -153,18 +175,22 @@ listener.
 
 Place the certificate and key in `./tls`, or set
 `CITADEL_TLS_HOST_DIRECTORY` to another directory. The direct-TLS Compose
-overlay mounts it read-only at `/etc/citadel/tls`.
+overlay mounts it read-only at `/etc/citadel/tls`. This extra mount requires
+[manual updates](/operations/upgrade-and-rollback#manual-updates) for Core and
+bundled PostgreSQL. Release checks still work. [Plan the change](#plan-an-https-change)
+before editing your files or exposing ports.
 
-This example includes Edge Agent access. Download both overlays into your
-installation directory (omit `compose.edge.yml` from downloads and commands
-if you do not need Edge Agents, but keep an HTTPS `CITADEL_EDGE_PUBLIC_GRPC_URL`):
+This example includes Edge Agent access. Download only missing overlays into
+your installation directory. Without Edge Agents, omit `compose.edge.yml` from
+downloads and commands and use the browser URL for `CITADEL_EDGE_PUBLIC_GRPC_URL`.
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/compose.direct-tls.yml -o compose.direct-tls.yml
-curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/compose.edge.yml -o compose.edge.yml
+test -e compose.direct-tls.yml || curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/compose.direct-tls.yml -o compose.direct-tls.yml
+test -e compose.edge.yml || curl -fSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/compose.edge.yml -o compose.edge.yml
 ```
 
-Set:
+The example publishes both ports on all interfaces. Set `CITADEL_BIND_ADDRESS`
+to a specific host address if access should be limited to that interface.
 
 ```dotenv
 CITADEL_BIND_ADDRESS=0.0.0.0
@@ -182,20 +208,20 @@ CITADEL_HTTP_ALLOWED_HOSTS=citadel.example.com;localhost;127.0.0.1
 
 CITADEL_TLS_CERTIFICATE_PATH=/etc/citadel/tls/core-fullchain.pem
 CITADEL_TLS_PRIVATE_KEY_PATH=/etc/citadel/tls/core-key.pem
-
-CITADEL_CORE_AGENT_ALLOW_INSECURE=true
 ```
 
 From your installation directory, include the direct-TLS overlay to mount the certificates.
 The base Compose file publishes the browser port and checks listener health;
-the Edge overlay publishes the separate gRPC port:
+the Edge overlay publishes the separate gRPC port. For an existing installation
+with a healthy database, use `up -d --wait --no-deps server` on the last line to
+recreate only Core.
 
 ```bash
 docker compose \
   -f docker-compose.yml \
   -f compose.direct-tls.yml \
   -f compose.edge.yml \
-  up -d
+  up -d --wait
 ```
 
 Include these overlays in later Compose commands too.
@@ -231,15 +257,16 @@ Script API calls is not currently configurable through this path. Agent CA
 trust is a separate setting and does not establish Deno trust. Do not bypass
 certificate or hostname verification.
 
-After installation, run a manual Action as an identity allowed to read Platforms:
+Create a disabled [Script](/resources/scripts#test-run) with a **Run as** identity
+that can read Platforms. Save it and select **Test** to make a real API request.
 
 ```typescript
 const result = await citadel.api.listPlatforms();
 console.log("Accessible Platforms:", result.platforms.map(platform => platform.name));
 ```
 
-Confirm successful API output in the Action logs, including an empty list when
-no Platforms are accessible. `400 Invalid host` indicates the internal hostname
+In **Runs**, check for the expected Platform names or an empty list if no
+Platforms are accessible. `400 Invalid host` indicates the internal hostname
 is absent from the allowed-host list. TLS failures require a reachable HTTPS
 origin with a matching, publicly trusted certificate and chain.
 
@@ -253,9 +280,7 @@ CITADEL_PUBLIC_URL=http://localhost:18000
 CITADEL_HTTP_LISTEN_PORT=8000
 CITADEL_EDGE_GRPC_LISTEN_PORT=8001
 CITADEL_EDGE_PUBLIC_GRPC_URL=http://localhost:18001
-CITADEL_HTTP_ALLOWED_HOSTS=localhost;host.docker.internal
-
-CITADEL_CORE_AGENT_ALLOW_INSECURE=true
+CITADEL_HTTP_ALLOWED_HOSTS=localhost;127.0.0.1;host.docker.internal
 ```
 
 The source-development Compose setup maps both listeners to loopback host ports
@@ -268,9 +293,18 @@ an untrusted LAN or the internet.
 
 Regular Platform Agents and inbound self-managed Build Pool Agents are gRPC
 servers. They authenticate Core requests over HTTP by default and require no
-certificate variables. To require encrypted connections instead, set
-`CITADEL_CORE_AGENT_ALLOW_INSECURE=false` on Core and configure direct TLS on the
-Agent's existing port `9000`.
+certificate variables. Core's browser and Edge TLS modes do not change this policy.
+
+To require HTTPS, first configure TLS on every regular Agent and inbound Build Pool
+Agent and update their addresses to `https://`. Check any deployment-supplied
+`CITADEL_CORE_AGENT_ADDRESS` too. Enable **Require HTTPS for Direct Agents** in
+**Administration → Instance → Config → Runtime**, save and restart Core.
+
+If you manage this policy through the deployment, set
+`CITADEL_CORE_AGENT_ALLOW_INSECURE=false` and recreate Core. Setting it to
+`true` permits HTTP for all Direct Agents, even when the saved setting requires
+HTTPS. Either value [overrides the saved setting](/operations/instance-settings#deployment-overrides)
+and locks the control. Leave the variable unset to manage it in the UI.
 
 Copy `<generated-agent-id>` from this Platform’s Agent Setup command. Keep the
 same ID when changing its address or certificates. Example Agent environment:
@@ -284,9 +318,11 @@ CITADEL_CORE_PUBLIC_KEY=the-public-key-shown-by-citadel
 CITADEL_AGENT_ID=<generated-agent-id>
 ```
 
-Mount the files and publish the Agent. Replace `AGENT_IMAGE` with the complete
-image address from this Platform's generated installation command, and replace
-the example paths and public key with your own:
+For an existing Agent, [preserve its deployment settings](/operations/agent#prepare-to-replace-an-agent)
+and add the TLS mount and variables. For a new Agent, adapt the example below.
+Use the complete image reference from **Agent Setup**, your own paths, public key,
+Agent ID and a [restricted port binding](/operations/agent#restrict-the-published-port)
+reachable from Core.
 
 ```bash
 docker run -d \
@@ -294,7 +330,7 @@ docker run -d \
   --restart=always \
   --label com.citadel.system=true \
   --label com.citadel.system-role=agent \
-  -p 9000:9000 \
+  -p 192.168.1.25:9000:9000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /:/host:ro \
   -v /path/to/agent-tls:/etc/citadel/tls:ro \
@@ -319,7 +355,9 @@ Core still signs every Agent request. TLS does not replace `CITADEL_CORE_PUBLIC_
 ### Private CA for regular Agents
 
 If Agent certificates use a private CA, mount the CA's public certificate into
-Core:
+Core. Adding this bind mount requires
+[manual updates](/operations/upgrade-and-rollback#manual-updates) for Core and
+bundled PostgreSQL.
 
 ```yaml
 services:
@@ -451,9 +489,9 @@ alternative names. Changing only the URL scheme does not fix a name mismatch.
 
 ### Agent endpoint is rejected as insecure
 
-Use an `https://` Agent endpoint, or set
-`CITADEL_CORE_AGENT_ALLOW_INSECURE=true` when the Agent is reachable only through
-a trusted private network or VPN.
+Check the [Direct Agent HTTPS policy](#secure-a-regular-agent). If HTTPS is
+required, configure TLS on the Agent and use its `https://` endpoint. Changing
+Core's policy affects every Direct Agent.
 
 Citadel does not provide a certificate-validation bypass.
 

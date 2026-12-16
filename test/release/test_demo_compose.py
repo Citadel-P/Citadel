@@ -17,7 +17,8 @@ class PublicDeploymentComposeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "docker-compose.yml").write_text(remote.deployment_compose((ROOT / "deploy/install/docker-compose.yml").read_text()))
-            (path / "demo.override.yml").write_text(remote.compose_override(channel, rootless))
+            address = dict(line.split("=", 1) for line in extra.splitlines() if "=" in line).get("CITADEL_PACKAGEKIT_DBUS_ADDRESS")
+            (path / "demo.override.yml").write_text(remote.compose_override(channel, rootless, address))
             (path / ".env").write_text(
                 f"COMPOSE_PROJECT_NAME={project}\nCITADEL_HTTP_PORT={port}\nCITADEL_EDGE_PORT={port + 1}\n"
                 "PG_USER=fixture\nPG_PASSWORD=fixture-password\nPG_DATABASE=fixture\n" + extra)
@@ -82,6 +83,21 @@ class PublicDeploymentComposeTests(unittest.TestCase):
                 data = f"/home/{user}/.local/share/docker"
                 self.assertEqual(sources["/host" + data], data)
                 self.assertTrue(next(m for m in mounts if m["source"] == data)["read_only"])
+
+    def test_rootless_packagekit_opt_in_only_mounts_the_filtered_proxy(self):
+        target = {"user": "citadel-demo", "uid": 1102}
+        for path in ("/run/citadel-packagekit/bus", "/run/dbus/system_bus_socket"):
+            config = self.render("latest", "citadel-demo", 18000,
+                                 f"CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path={path}\n", target)
+            mounts = config["services"]["server"]["volumes"]
+            if path == "/run/dbus/system_bus_socket":
+                self.assertEqual(len(mounts), 3)
+                continue
+            self.assertEqual(len(mounts), 4)
+            proxy = next(m for m in mounts if m["target"] == "/run/citadel-packagekit")
+            self.assertEqual(proxy["source"], "/var/lib/citadel-packagekit")
+            self.assertTrue(proxy["read_only"])
+            self.assertFalse(proxy.get("bind", {}).get("create_host_path", False))
 
     def test_rootless_recreation_preserves_trusted_proxy_gateway(self):
         network = {"subnet": "172.19.0.0/16", "gateway": "172.19.0.1"}

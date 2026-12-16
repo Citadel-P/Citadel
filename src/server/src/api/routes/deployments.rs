@@ -438,7 +438,7 @@ async fn create_deployment(
 
 #[utoipa::path(
     patch,
-    path = "/api/v1/deployments/{id}",
+    path = "/api/v1/deployments/{deploymentId}",
     operation_id = "updateDeployment",
     tag = "Deployments",
     summary = "Update Deployment configuration",
@@ -450,7 +450,7 @@ async fn create_deployment(
         (status = 200, description = "Success", body = DeploymentView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
     ),
-    params(("id" = uuid::Uuid, Path)),
+    params(("deploymentId" = uuid::Uuid, Path)),
     security(("Bearer" = [])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]

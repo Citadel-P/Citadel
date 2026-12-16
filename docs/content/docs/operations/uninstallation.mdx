@@ -3,8 +3,18 @@ title: "Uninstall Citadel"
 description: "Remove Citadel while making an explicit decision about persistent control-plane state."
 ---
 
-From your installation directory, stop and remove the Citadel
-containers without deleting persistent volumes:
+For temporary downtime use `docker compose stop` and `docker compose start`.
+These commands keep the existing containers and network.
+
+**Uninstalling removes containers and the project network.** Even if you keep
+the volumes, this invalidates in-app update registration. Finish all updates
+and recovery first. Save a verified [control-plane backup](/operations/control-plane-recovery),
+the original installer inputs and the private update-state directory. If you
+plan to resume later, review [database replacement](/operations/upgrade-and-rollback#replace-the-database-container)
+before removing anything.
+
+To remove Citadel while retaining its persistent volumes, run this command
+from the installation directory.
 
 ```bash
 docker compose -f docker-compose.yml down
@@ -23,9 +33,10 @@ state; it is not a normal uninstall or upgrade step.
 
 Keep the original Compose files, private `.env`, external recovery keys, and
 image reference with a [control-plane backup](/operations/control-plane-recovery).
-To resume an installation whose volumes remain intact, use its original
-configuration and `docker compose up -d`; changing the project name can select
-different volumes.
+To resume with intact volumes, verify the original project name, volume
+identities, keys and image versions. Follow the [database replacement steps](/operations/upgrade-and-rollback#replace-the-database-container)
+for previously registered installations before starting the services with
+`docker compose up -d --wait`. Changing the project name can select empty volumes.
 
 Remove reverse-proxy routes, DNS, TLS files, Agent or Edge Agent installations,
 and firewall rules separately after confirming no other service uses them.

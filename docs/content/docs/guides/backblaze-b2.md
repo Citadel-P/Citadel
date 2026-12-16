@@ -109,7 +109,7 @@ location where you expect to find backups.
 
 Select **Run** and follow **Prepare → Snapshot → Retention**. During **Snapshot**,
 the **Current transfer** bar shows how much of the volume Restic has processed.
-In this example, Restic has processed 15 MB of 24 MB. Small backups can finish
+Small backups can finish
 before Restic reports an intermediate percentage, so you may see only the stages.
 
 ![Backup in progress with Snapshot active, the current transfer at 62% and Retention still ahead](../../../public/screenshots/backblaze-progress.png)

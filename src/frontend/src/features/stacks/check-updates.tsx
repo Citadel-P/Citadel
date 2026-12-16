@@ -88,7 +88,7 @@ function StackRegistryCheckDialog({
     try {
       if (!saved) {
         await update.mutateAsync({
-          id: stack.id,
+          stackId: stack.id,
           data: { rowVersion: stack.rowVersion, spec: { registryId: registry.id } },
         });
         setSaved(true);

@@ -244,13 +244,16 @@ blocked. See [Copy a workload with data](/resources/backups#copy-a-workload-with
 
 ## Backup coverage
 
-The backup icon (a database) at the far right of the main tab bar is available from every
-tab. Hover, focus, or click it to see coverage for each resolved Docker volume
-and bind mount, including the most recent successful backup when available.
-Use **Configure backup** to open the central policy form with the Stack or an
-uncovered storage target selected. Existing policy links also show coverage from
-shared-volume policies. See [Backups](/resources/backups#coverage-on-resource-pages)
-for status meanings and configuration.
+Use the **Backup** filter on the Stacks page to find Stacks by coverage status.
+On any Stack tab, hover over, focus, or click the **Backup** icon at the far
+right of the tab bar. It shows each resolved Docker volume and bind mount,
+linked policies (including shared-volume policies), and the most recent
+successful backup when available.
+
+Select **Configure backup** to open the policy form with the Stack or an
+uncovered storage target selected. A successful manual backup alone does not
+mean scheduled protection is active. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
+for status meanings.
 
 On standalone Docker, Stack policies discover actual volume names from owned,
 synchronized containers: named volumes, external volumes, and anonymous volumes
@@ -260,11 +263,6 @@ on their owning Nodes. Supported bind mounts discovered from owned containers
 are included in the same policy using actual host paths and exact Nodes.
 Host data requires Platform write access for both configuration and execution. Tmpfs, nested mounts, and
 container writable layers remain excluded.
-
-Use the **Backup** filter to find resources by coverage status. Open the **Backup**
-icon for policy details. See [Backup coverage](/resources/backups#coverage-on-resource-pages)
-for status meanings; a successful manual backup alone does not mean scheduled
-protection is active.
 
 ## Get started
 

@@ -7,6 +7,16 @@ use citadel_updates::UpdateError;
 use serde_json::Value;
 use std::path::Path;
 
+pub(super) const PACKAGEKIT_SOURCE: &str = "/var/lib/citadel-packagekit";
+pub(super) const PACKAGEKIT_TARGET: &str = "/run/citadel-packagekit";
+
+// Require the same explicit opt-in in the resolved profile and the live mount check.
+pub(super) fn rootless_packagekit(config: &Value, rootless: bool) -> bool {
+    rootless
+        && config["services"]["server"]["environment"]["CITADEL_PACKAGEKIT_DBUS_ADDRESS"]
+            == "unix:path=/run/citadel-packagekit/bus"
+}
+
 pub(super) fn rootless_socket(path: &Path) -> Result<bool, UpdateError> {
     validate_absolute(path)?;
     if path == Path::new(SOCKET) {
