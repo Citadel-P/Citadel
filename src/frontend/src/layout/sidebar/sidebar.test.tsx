@@ -22,7 +22,9 @@ vi.mock('@/lib/hooks', () => ({
     data:
       resource === 'getCurrentProfile'
         ? { data: { authorization: { isAdministrator: mocks.isAdministrator } } }
-        : { data: { version: '1.0.0' } },
+        : resource === 'getApplicationInfo'
+          ? { data: { version: '1.0.0', availableUpdate: mocks.availableUpdate } }
+          : undefined,
   }),
 }));
 
@@ -72,6 +74,28 @@ describe('Sidebar license link', () => {
     expect(screen.queryByRole('link', { name: 'Citadel home' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  });
+
+  it('toggles from the sidebar edge without tooltips on the edge or header controls', async () => {
+    const { user } = renderSidebar();
+    const edge = screen.getByRole('button', { name: 'Toggle Sidebar' });
+    expect(edge).not.toHaveAttribute('title');
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).not.toHaveAttribute('title');
+    await user.click(edge);
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).not.toHaveAttribute('title');
+    await user.click(edge);
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  });
+
+  it('keeps focus on the header toggle and announces the new state', async () => {
+    const { user } = renderSidebar();
+    const toggle = screen.getByRole('button', { name: 'Collapse sidebar', expanded: true });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Expand sidebar', expanded: false })).toHaveFocus();
+    await user.keyboard(' ');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('shows the license link to administrators', () => {

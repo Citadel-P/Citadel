@@ -57,6 +57,13 @@ struct Store {
     resume: Notify,
 }
 impl ReleaseCheckRepository for Store {
+    fn available_agent_updates<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>> {
+        Box::pin(async { Ok(0) })
+    }
+
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>> {
         Box::pin(async {
             if self.fail.load(Ordering::SeqCst) {

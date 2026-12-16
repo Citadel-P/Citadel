@@ -205,8 +205,15 @@ impl DeploymentService {
                             }
                         }
                         let after = self.store.get_authorized(actor, true, id).await?;
+                        // A stopped replacement is a success, but an immediate crash is not.
+                        let applied = after.status == crate::DeploymentStatus::Healthy
+                            || (after.status == crate::DeploymentStatus::Stopped
+                                && after.probe_health.members.iter().any(|member| {
+                                    member.state.eq_ignore_ascii_case("created")
+                                        && member.stop_requested_at.is_some()
+                                }));
                         Ok::<_, DeploymentError>(
-                            after.status == crate::DeploymentStatus::Healthy
+                            applied
                                 && after.auto_update_state.as_ref().is_some_and(|state| {
                                     state.status == AutoUpdateStatus::UpToDate
                                 }),

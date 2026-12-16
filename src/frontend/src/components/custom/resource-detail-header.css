@@ -1,5 +1,31 @@
 @reference "../../main.css";
 
+/* Keep both sets of actions in the same DOM subtree as the compact menu. */
+.resource-header-expanded {
+  @apply grid items-start;
+  grid-template-areas:
+    'icon title title'
+    '. tags secondary'
+    'actions actions actions';
+  grid-template-columns: 3rem auto minmax(min-content, 1fr);
+
+  @variant max-sm {
+    grid-template-columns: 3rem 0 minmax(0, 1fr);
+    grid-template-areas:
+      'icon title title'
+      '. tags tags'
+      '. secondary secondary'
+      'actions actions actions';
+  }
+
+  @variant lg {
+    grid-template-areas:
+      'icon title title actions'
+      '. tags secondary actions';
+    grid-template-columns: 3rem auto minmax(min-content, 1fr) fit-content(55%);
+  }
+}
+
 [data-header-overflow]:not([hidden]) {
   @apply absolute right-0 top-full z-40 mt-1.5 flex max-h-[60dvh] w-56 max-w-[calc(100vw-2rem)] flex-col gap-1 overflow-y-auto rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg;
 }

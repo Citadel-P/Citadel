@@ -1,7 +1,8 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { byteTransform } from '@/lib/bytes.helper';
 import type { PullLayer, useStreamProgress } from '@/lib/hooks';
 import { AlertMessage } from './alert-message';
+import { PolicyFindings } from './policy-findings';
 import { StepIndicator } from './step-indicator';
 import { TaskProgress, TechnicalLogs } from './task-progress';
 
@@ -70,30 +71,40 @@ const operations = {
 };
 export type DockerOperation = keyof typeof operations;
 type Progress = ReturnType<typeof useStreamProgress>;
+
+// Only simplify confirmed receipts. In particular, keep "Rollout in progress" verbatim.
+const policyReceipt =
+  /^(Stack applied|Stack rolled back|Deployment applied|Service rollout completed) with (\d+) policy findings?\.$/;
+
 export const DockerTaskProgress = memo(function DockerTaskProgress({
   operation,
   stage,
   reportedFailure,
   logs,
+  policyFindings,
+  warnings,
   layers,
   isPending,
   error,
   completionMessage,
-}: { operation: DockerOperation } & Pick<
+}: { operation?: DockerOperation } & Pick<
   Progress,
-  'stage' | 'reportedFailure' | 'logs' | 'layers' | 'isPending' | 'error' | 'completionMessage'
+  | 'stage'
+  | 'reportedFailure'
+  | 'warnings'
+  | 'policyFindings'
+  | 'logs'
+  | 'layers'
+  | 'isPending'
+  | 'error'
+  | 'completionMessage'
 >) {
-  const warnings = useMemo(
-    () => [
-      ...new Set(
-        logs.filter((log) => log.severity === 'warning' && log.message !== completionMessage).map((log) => log.message),
-      ),
-    ],
-    [logs, completionMessage],
-  );
-  const { steps, label } = operations[operation];
+  const receipt = completionMessage?.match(policyReceipt);
+  const result = error || (receipt ? `${receipt[1]} successfully.` : completionMessage);
+  const details = warnings.filter((message) => message !== completionMessage);
+  const notices = !operation ? logs.filter((log) => log.severity === 'info').map((log) => log.message) : [];
+  const stepper = operation && operations[operation];
   const current = logs.at(-1);
-  const result = error || completionMessage;
   const progress = completionMessage
     ? 'complete'
     : reportedFailure
@@ -109,16 +120,16 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
           <span role={error ? 'alert' : 'status'} className="font-medium wrap-anywhere text-foreground">
             {result}
           </span>
-          {!error && (operation === 'stack' || operation === 'rollback') && (
-            <p className="text-muted-foreground">
-              Health checks may still be running. Check the Services tab for current status.
-            </p>
-          )}
         </AlertMessage>
       )}
-      {progress && (
+      {stepper && progress && (
         <div className="space-y-3 rounded-lg border bg-background px-4 py-3">
-          <StepIndicator steps={steps} label={label} currentStep={stage ?? steps[0].id} progress={progress} />
+          <StepIndicator
+            steps={stepper.steps}
+            label={stepper.label}
+            currentStep={stage ?? stepper.steps[0].id}
+            progress={progress}
+          />
           {progress === 'active' &&
             (stage === 'register' ? (
               <TaskProgress label="Checking the image in Docker inventory..." />
@@ -139,13 +150,19 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
             ))}
         </div>
       )}
-      {warnings.length > 0 && (
+      <PolicyFindings findings={policyFindings} reportedCount={receipt ? Number(receipt[2]) : undefined} />
+      {details.length > 0 && (
         <AlertMessage type="warning" title="Warnings" defaultExpanded>
           <ul className="max-h-40 overflow-auto space-y-1 wrap-anywhere">
-            {warnings.map((message) => (
+            {details.map((message) => (
               <li key={message}>{message}</li>
             ))}
           </ul>
+        </AlertMessage>
+      )}
+      {notices.length > 0 && (
+        <AlertMessage type="info" title="Notice" defaultExpanded>
+          <div className="whitespace-pre-wrap wrap-anywhere">{notices.join('\n')}</div>
         </AlertMessage>
       )}
       {hasDetails && <TechnicalLogs logs={logs} live={isPending} />}

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Info, PanelLeft, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightFromLine, Info, X } from 'lucide-react';
 import LogoIcon from '@/assets/logo.svg?react';
 import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
@@ -28,8 +28,8 @@ export const Sidebar = () => {
     setOpenMobile(false);
   }, [locationKey, setOpenMobile]);
 
-  const ToggleIcon = isMobile ? X : PanelLeft;
   const sidebarMinimized = state === 'collapsed' && !isMobile;
+  const ToggleIcon = isMobile ? X : sidebarMinimized ? ArrowRightFromLine : ArrowLeftToLine;
   const { applicationInfo } = useAppContext();
   const { data: profileResponse } = useRead('getCurrentProfile');
   const { entitlements } = useLicenseEntitlements();
@@ -39,46 +39,45 @@ export const Sidebar = () => {
 
   return (
     <SidebarRoot collapsible="icon">
-      <SidebarHeader className="h-(--layout-header-height) shrink-0 justify-center border-b border-sidebar-border px-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-0">
-        {sidebarMinimized ? (
-          <button
-            type="button"
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-            onClick={toggleSidebar}
-            className="group/expand relative flex size-8 items-center justify-center rounded-md outline-hidden transition-colors motion-reduce:transition-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-            <LogoIcon
-              className="size-7 transition-opacity motion-reduce:transition-none group-hover/expand:opacity-0 group-focus-visible/expand:opacity-0"
-              aria-hidden="true"
-            />
-            <PanelLeft
-              className="absolute size-4 text-sidebar-foreground opacity-0 transition-opacity motion-reduce:transition-none group-hover/expand:opacity-100 group-focus-visible/expand:opacity-100"
-              aria-hidden="true"
-            />
-          </button>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            <Link
-              to="/"
-              aria-label="Citadel home"
-              className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-              <LogoIcon className="size-7 shrink-0" />
-              <b className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">Citadel</b>
-            </Link>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={isMobile ? 'Close sidebar' : 'Collapse sidebar'}
-              title={isMobile ? 'Close sidebar' : 'Collapse sidebar'}
-              onClick={toggleSidebar}
-              className={cn(
-                quietIconButtonClass,
-                'focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring/50',
-              )}>
-              <ToggleIcon className="size-4.5" aria-hidden="true" />
-            </Button>
-          </div>
+      <SidebarHeader className="group/header h-(--layout-header-height) shrink-0 flex-row items-center justify-center gap-2 border-b border-sidebar-border px-4 group-data-[collapsible=icon]:px-0">
+        {!sidebarMinimized && (
+          <Link
+            to="/"
+            aria-label="Citadel home"
+            className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+            <LogoIcon className="size-7 shrink-0" />
+            <b className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">Citadel</b>
+          </Link>
         )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={isMobile ? 'Close sidebar' : sidebarMinimized ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={isMobile ? undefined : !sidebarMinimized}
+          onClick={toggleSidebar}
+          className={cn(
+            quietIconButtonClass,
+            'group/toggle relative cursor-pointer focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring/50 motion-reduce:transition-none',
+            !isMobile &&
+              !sidebarMinimized &&
+              '[@media(hover:hover)]:opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100',
+          )}>
+          {sidebarMinimized && (
+            <LogoIcon
+              aria-hidden="true"
+              className="size-7 group-hover/toggle:opacity-0 group-focus-visible/toggle:opacity-0 motion-safe:transition-opacity"
+            />
+          )}
+          <ToggleIcon
+            aria-hidden="true"
+            className={cn(
+              'size-4.5',
+              sidebarMinimized &&
+                'absolute opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100 motion-safe:transition-opacity',
+            )}
+          />
+        </Button>
       </SidebarHeader>
 
       <SidebarContent

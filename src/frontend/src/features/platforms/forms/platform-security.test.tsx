@@ -87,7 +87,8 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
   await user.hover(trigger);
   const card = await screen.findByRole('dialog', { name: 'Platform protections' });
   expect(within(card).getByText('Enforced')).toHaveClass('bg-status-success-subtle');
-  expect(within(card).getByRole('status')).toHaveTextContent('2 protections active');
+  expect(within(card).getByRole('status')).toHaveTextContent('2 protections enabled');
+  expect(card.querySelector('svg.lucide-shield-check')).toHaveClass('text-muted-foreground');
   expect(within(card).getByText('Blocks operations that violate a protection.')).toBeVisible();
   const section = (name: string) => within(within(card).getByRole('region', { name })).getAllByRole('listitem');
   expect(section('Host access')).toHaveLength(2);
@@ -96,7 +97,7 @@ it("summarizes a saved workload's Platform protections in its tab actions", asyn
   expect(memory.getByText('512 MiB per container')).toBeVisible();
   expect(memory.getByText('Override')).toHaveAttribute('title', 'Platform 256 MiB');
   expect(within(card).getByText('Override Off')).toHaveAttribute('title', 'Platform On');
-  expect(within(within(card).getByRole('region', { name: 'Host access' })).getByLabelText('1 active')).toBeVisible();
+  expect(within(within(card).getByRole('region', { name: 'Host access' })).getByLabelText('1 enabled')).toBeVisible();
   expect(within(card).queryByRole('link')).toBeNull();
 });
 
@@ -124,7 +125,15 @@ it('shows the locked rule, its explanation and a link for a readable platform', 
   await user.click(await screen.findByRole('button', { name: 'Platform protections: Evaluate' }));
   const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
   expect(card.getByText('Evaluate')).toHaveClass('bg-status-warning-subtle');
-  expect(card.getByLabelText('Always on')).toBeVisible();
+  expect(card.getByRole('status')).toHaveTextContent('1 protection enabled');
+  const lock = card.getByRole('button', { name: 'Always on' });
+  expect(lock).toBeVisible();
+  expect(card.getByRole('heading', { name: /Host access/ })).not.toHaveClass('uppercase');
+  expect(card.getByRole('listitem').querySelector('svg.lucide-check')).toHaveClass('text-muted-foreground');
+  await user.hover(lock);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('You can’t disable it or override it for a workload.');
+  await user.unhover(lock);
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
   expect(card.getByRole('link', { name: 'View platform security' })).toHaveAttribute(
     'href',
     '/platforms/edit/p#security',
@@ -155,7 +164,10 @@ it('shows effective workload protections in Evaluate mode', async () => {
   const { user } = renderCitadel(<WorkloadProtectionsIndicator platformId="p" kind="Deployment" resourceId="d" />);
   await user.hover(await screen.findByRole('button', { name: 'Platform protections: Evaluate' }));
   const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));
-  expect(card.getByText(/Built-in safeguards can still block the operation/)).toBeVisible();
+  expect(card.getByText(/Built-in safeguards can still block operations/)).toBeVisible();
+  expect(
+    card.getByRole('heading', { name: 'Platform protections' }).parentElement?.querySelector('svg.lucide-shield-half'),
+  ).toHaveClass('text-muted-foreground');
   expect(card.getByText('Block privileged execution')).toBeVisible();
   expect(card.getByText('64 MiB per container')).toBeVisible();
   expect(card.getByText('No ceiling')).toBeVisible();
@@ -701,6 +713,10 @@ it('shows which policy was checked and labels capped results', async () => {
   expect(details).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('API finding')).toBeVisible();
   expect(screen.getByText('Worker finding')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open workload API and worker' })).toHaveAttribute(
+    'href',
+    '/stacks/edit/stack',
+  );
   await user.click(details);
   expect(screen.queryByText('API finding')).toBeNull();
   expect(screen.getAllByText('Latest check', { exact: false })).toHaveLength(2);
@@ -743,7 +759,14 @@ it('lists workload findings and failed verifications while counting clean checks
           complete: 3,
           deviations: 1,
           items: [
-            { ...row, resourceId: 'runtime', name: 'Runtime finding', findings: ['A protection was disabled.'] },
+            {
+              ...row,
+              resourceId: 'runtime',
+              name: 'Runtime finding',
+              findings: [
+                'No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy.',
+              ],
+            },
             { ...row, resourceId: 'operation', name: 'Operation rejected' },
             { ...row, resourceId: 'clean', name: 'Clean workload' },
             { ...row, resourceId: 'pending', name: 'Pending workload', state: 'Pending' },
@@ -758,7 +781,14 @@ it('lists workload findings and failed verifications while counting clean checks
   );
   expect(await screen.findByText('Checked 3 of 5 deployed managed workloads.')).toBeVisible();
   expect(screen.getByText('1 with current deviations · 2 awaiting verification')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Runtime finding' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Runtime finding' })).toHaveAttribute('href', '/deployments/edit/runtime');
+  await user.click(screen.getByRole('button', { name: 'Policy findings for Runtime finding' }));
+  expect(screen.getByRole('link', { name: 'Open security settings Runtime finding' })).toHaveAttribute(
+    'href',
+    '/deployments/edit/runtime?section=security#config',
+  );
+  expect(screen.queryByText('Redeploy to apply these changes.')).not.toBeInTheDocument();
+  expect(screen.getByText('Config → Advanced → Security')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Failed check' })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Clean workload' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Pending workload' })).toBeNull();
@@ -817,6 +847,7 @@ it('queues a runtime check on request and disables Run now while the platform is
   expect(screen.getByText('Unverified')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Policy findings for API stack' }));
   expect(screen.getByText(/Service worker: The expected runtime was not found/)).toBeVisible();
+  expect(screen.getByText('Previously observed findings')).toBeVisible();
   expect(screen.getByText('Previously observed finding')).toBeVisible();
   await user.click(button);
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
@@ -824,3 +855,126 @@ it('queues a runtime check on request and disables Run now while the platform is
   expect(await screen.findByText('Check in progress')).toBeVisible();
   expect(button).toBeDisabled();
 });
+
+it('shows only additional operation findings for current services without refetching', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  const stack = { resourceId: 'app', resourceType: 'Stack', name: 'Counter stack' };
+  const nnp =
+    'counter — No-new-privileges is off. For a Standalone Stack, add no-new-privileges to the service’s security_opt list and redeploy.';
+  const cgroup =
+    'counter — This container shares its cgroup namespace with the host. For a Standalone Stack, set cgroup: private on the service and redeploy.';
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      items: [
+        {
+          ...stack,
+          revision: 1,
+          evaluatedAt: '2026-12-01T10:00:00Z',
+          reasons: [
+            nnp,
+            'Service redis: Check the proposed CPU limit.',
+            'Service redis: security_opt: this service lacks no-new-privileges. Add "no-new-privileges:true" to its security_opt list.',
+            'Service counter: security_opt: Docker stack deploy cannot enforce no-new-privileges for a Swarm Stack.',
+          ],
+        },
+      ],
+      runtime: {
+        total: 1,
+        drafts: 0,
+        complete: 1,
+        deviations: 1,
+        items: [{ ...stack, state: 'Current', findings: [nnp, cgroup] }],
+      },
+    }),
+  );
+  server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get(security, () =>
+      HttpResponse.json({ revision: 2, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+    ),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.get(security + '/findings', read),
+  );
+  const { user } = renderCitadel(
+    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Policy findings for Counter stack' }));
+  expect(screen.getAllByText('2 findings').filter((el) => !el.closest('details'))).toHaveLength(1);
+  expect(screen.getByText('No-new-privileges is disabled.')).toBeVisible();
+  expect(screen.getByText('Cgroup namespace is shared with the host.')).toBeVisible();
+  expect(screen.getByText('no-new-privileges:true').tagName).toBe('CODE');
+  expect(screen.getByText('cgroup: private').tagName).toBe('CODE');
+  expect(screen.queryByText('Redeploy to apply these changes.')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open workload Counter stack' })).toHaveAttribute('href', '/stacks/edit/app');
+  const history = screen.getByText('Last operation check');
+  expect(screen.getByText('Check the proposed CPU limit.')).not.toBeVisible();
+  await user.click(history);
+  expect(screen.getByText('Check the proposed CPU limit.')).toBeVisible();
+  expect(screen.queryByText('No-new-privileges is off.')).toBeNull();
+  expect(screen.getByText('security_opt: this service lacks no-new-privileges.')).toBeVisible();
+  expect(
+    screen.getByText('security_opt: Docker stack deploy cannot enforce no-new-privileges for a Swarm Stack.'),
+  ).toBeVisible();
+  expect(screen.getByText(/Checked under policy revision 1/)).toBeVisible();
+  await user.click(history);
+  expect(screen.getByText('Check the proposed CPU limit.')).not.toBeVisible();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it.each(['Current', 'Stale', 'Unverified'])(
+  'compares the two Counter checks only with a current runtime observation (%s)',
+  async (state) => {
+    const security = 'http://localhost/api/v1/platforms/:id/security';
+    const stack = { resourceId: 'counter', resourceType: 'Stack', name: 'Counter stack' };
+    const reasons = [
+      'Service counter: cgroup: Citadel could not verify a private namespace for this service. Set `cgroup: private` in the Compose service definition.',
+      'Service counter: security_opt: this service lacks no-new-privileges. Add "no-new-privileges:true" to its security_opt list.',
+    ];
+    const findings = [
+      'counter — No-new-privileges is off. For a Standalone Stack, add no-new-privileges to the service’s security_opt list and redeploy.',
+      'counter — This container shares its cgroup namespace with the host. For a Standalone Stack, set cgroup: private on the service and redeploy.',
+    ];
+    server.use(
+      http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+      http.get(security, () =>
+        HttpResponse.json({ revision: 2, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+      ),
+      http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+      http.get(security + '/findings', () =>
+        HttpResponse.json({
+          items: [{ ...stack, reasons, revision: 2, evaluatedAt: '2026-12-01T10:00:00Z' }],
+          runtime: {
+            total: 1,
+            drafts: 0,
+            complete: 1,
+            deviations: 1,
+            items: [
+              {
+                ...stack,
+                findings,
+                state: state === 'Unverified' ? state : 'Current',
+                validUntil: state === 'Stale' ? new Date(Date.now() - 60000).toISOString() : null,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const { user } = renderCitadel(
+      <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Policy findings for Counter stack' }));
+    expect(screen.getByText('No-new-privileges is disabled.')).toBeVisible();
+    expect(screen.getByText('Cgroup namespace is shared with the host.')).toBeVisible();
+    expect(screen.queryByText('Redeploy to apply these changes.')).not.toBeInTheDocument();
+    if (state === 'Current') {
+      expect(screen.queryByText('Last operation check')).toBeNull();
+      expect(screen.getByText('counter')).toBeVisible();
+      expect(screen.getByText('2 findings')).toBeVisible();
+    } else {
+      await user.click(screen.getByText('Last operation check'));
+      expect(screen.getByText('cgroup: Citadel could not verify a private namespace for this service.')).toBeVisible();
+      expect(screen.getByText('security_opt: this service lacks no-new-privileges.')).toBeVisible();
+    }
+  },
+);

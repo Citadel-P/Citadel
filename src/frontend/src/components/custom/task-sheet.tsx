@@ -71,6 +71,8 @@ import { StateIndicator } from './state-indicator';
 import { useBackupRunCompletion, useBackupRunDetail } from '@/hooks/useBackupRunDetail';
 import { RunCancelButton } from './run-cancel-button';
 import { StepIndicator } from './step-indicator';
+import { FindingList } from './finding-list';
+import { PolicyFindings } from './policy-findings';
 import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
 import { BackupRunSheet } from './backup-run-sheet';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
@@ -180,12 +182,14 @@ function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages,
         </SheetDescription>
       </SheetHeader>
       {stages}
-      {dockerProgress ? (
+      {dockerProgress || state.policyFindings.length ? (
         <DockerTaskProgress
           operation={dockerProgress}
           stage={state.stage}
           reportedFailure={state.reportedFailure}
           logs={state.logs}
+          policyFindings={state.policyFindings}
+          warnings={state.warnings}
           layers={state.layers}
           error={state.error}
           completionMessage={state.completionMessage}
@@ -418,21 +422,6 @@ function MessageAlerts({
   );
 }
 
-function FindingsList({ findings, truncated }: { findings: string[]; truncated?: boolean }) {
-  return (
-    <>
-      <ul className="mt-1 list-disc space-y-1.5 pl-4 break-words marker:text-status-warning">
-        {findings.map((finding, index) => (
-          <li key={index} className="whitespace-pre-wrap">
-            {finding}
-          </li>
-        ))}
-      </ul>
-      {truncated && <p className="mt-2">Additional findings were omitted.</p>}
-    </>
-  );
-}
-
 function FindingsAlert({
   findings = [],
   runtime = false,
@@ -451,7 +440,8 @@ function FindingsAlert({
       title={`${label} ${count === 1 && !truncated ? 'finding' : 'findings'} · ${count}${truncated ? '+' : ''}`}
       className="my-1"
       defaultExpanded>
-      <FindingsList findings={findings} truncated={truncated} />
+      <FindingList reasons={findings} />
+      {truncated && <p className="mt-2">Additional findings were omitted.</p>}
     </AlertMessage>
   );
 }
@@ -1152,22 +1142,33 @@ export function ActivityAlertZone({
 }) {
   if (!activity || !info) return null;
   if (!(activity.status === ActivityStatus.Failure || activity.status === ActivityStatus.Warning)) return null;
+  if (
+    activity.status === ActivityStatus.Warning &&
+    (info.$type === 'StackApplied' || info.$type === 'StackRollback') &&
+    info.result.warnings?.length
+  ) {
+    const message = info.result.message;
+    return (
+      <PolicyFindings
+        title={title}
+        date={date}
+        findings={info.result.warnings}
+        expanded={!!expanded}
+        context={message && !/^Stack (deployment|rollback) completed\.$/.test(message) ? message : undefined}
+      />
+    );
+  }
   if ('findings' in info && info.findings.length) {
     const runtime = 'truncated' in info;
-    const truncated = runtime && info.truncated;
-    const count = info.findings.length;
     return (
-      <AlertMessage type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'} date={date} defaultExpanded>
-        <details open={expanded}>
-          <summary className="cursor-pointer">
-            <span className="font-medium text-foreground">{runtime ? 'Runtime security check' : title}</span>
-            {' · '}
-            {count}
-            {truncated ? '+' : ''} policy {count === 1 && !truncated ? 'finding' : 'findings'}
-          </summary>
-          <FindingsList findings={info.findings} truncated={truncated} />
-        </details>
-      </AlertMessage>
+      <PolicyFindings
+        type={activity.status === ActivityStatus.Failure ? 'error' : 'warning'}
+        date={date}
+        title={runtime ? 'Runtime security check' : title}
+        findings={info.findings}
+        truncated={runtime && info.truncated}
+        expanded={!!expanded}
+      />
     );
   }
   return (
@@ -1960,7 +1961,7 @@ function useApplyDeploymentProgress(params: DeployParams) {
       }
     },
     getCompletionMessage: (item) => (item.status === 'Completed' ? (item.progressMessage ?? undefined) : undefined),
-    getMessageSeverity: (item) => (item.policyViolation ? 'warning' : undefined),
+    getPolicyFinding: (item) => (item.policyViolation ? (item.progressMessage ?? undefined) : undefined),
     getError: (item) => item.errorMessage,
   });
 }
@@ -1980,7 +1981,12 @@ function useSwarmServiceProgress(params: SwarmServiceMutationParams) {
     errorMessageDefault: 'Swarm Service operation failed',
     getCompletionMessage: (item) => (item.isCompleted && !item.errorMessage ? (item.message ?? undefined) : undefined),
     getError: (item) => item.errorMessage,
-    getMessageSeverity: (item) => (item.isWarning ? 'warning' : item.isCompleted ? 'success' : undefined),
+    getPolicyFinding: (item) => (item.stage === 'PolicyFinding' ? item.message : undefined),
+    getMessageSeverity: (item) => {
+      if (item.isWarning) return 'warning';
+      if (item.stage === 'AdmissionNotice') return 'info';
+      if (item.isCompleted) return 'success';
+    },
     getIsComplete: (item) => item.isCompleted === true,
   });
 }
@@ -2031,13 +2037,28 @@ function useApplyStackProgress(params: StackDeployParams) {
         ? (item.progressMessage ?? undefined)
         : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
+    getPolicyFinding: getStackPolicyFinding,
   });
 
   return state;
 }
 
+function getStackPolicyFinding(item: StackStreamItem) {
+  if (item.type !== 'PolicyFinding') return;
+  const message = (item.progressMessage || item.message)?.trim();
+  if (!message) return;
+  // Core can mask a service inside the message. Never reconstruct a redacted prefix.
+  if (
+    !item.service ||
+    message.startsWith('Service ') ||
+    message.includes('********') ||
+    message.startsWith('Sensitive output hidden.')
+  )
+    return message;
+  return `Service ${item.service}: ${message}`;
+}
+
 function getStackStreamMessageSeverity(item: StackStreamItem) {
-  if (item.type === 'PolicyFinding' && (item.progressMessage || item.message)) return 'warning';
   if (
     item.stackStatus === StackReleaseStatus.Degraded ||
     item.stackStatus?.toString() === StackReleaseStatus.Degraded ||
@@ -2069,6 +2090,7 @@ function useRollbackStackProgress(params: StackRollbackParams) {
         ? (item.progressMessage ?? undefined)
         : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
+    getPolicyFinding: getStackPolicyFinding,
     pendingMessage: 'Preparing stack operation...',
     compactDockerComposeOutput: true,
     getStage: getStackStage,

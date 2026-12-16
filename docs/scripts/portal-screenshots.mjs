@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { openNetworkMap } from "./feature-screenshots.mjs";
-import { expectDashboardCapture, showSecurity, showStackFiles } from "./readme-screenshots.mjs";
+import { clearSidebarHover, expectDashboardCapture, showSecurity, showStackFiles } from "./readme-screenshots.mjs";
 import { saveScreenshot } from "./screenshot-output.mjs";
 
 export async function capturePortal({ page, origin, expect, data }) {
@@ -33,7 +33,7 @@ export async function capturePortal({ page, origin, expect, data }) {
       await expect(page.getByText("Live updates unavailable", { exact: false })).toHaveCount(0);
       await page.evaluate(() => document.fonts.ready);
       await expect(page.locator('div[style*="position: fixed"][style*="height: 2px"] > div').first()).toHaveCSS("width", "0px");
-      await page.mouse.move(0, 0);
+      await clearSidebarHover(page, expect);
       const basename = `${view}-blue-${theme}`;
       const pngPath = path.join(output, `${basename}.png`);
       await saveScreenshot(page, { path: pngPath });

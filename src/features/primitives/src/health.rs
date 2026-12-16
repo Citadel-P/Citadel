@@ -144,6 +144,11 @@ impl HealthMember {
         if self.state.eq_ignore_ascii_case("paused") {
             return true;
         }
+        if self.state.eq_ignore_ascii_case("created") {
+            return self
+                .stop_requested_at
+                .is_some_and(|requested| requested <= now);
+        }
         self.state.eq_ignore_ascii_case("exited")
             && self.stop_requested_at.is_some_and(|requested| {
                 requested <= now

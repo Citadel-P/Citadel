@@ -92,6 +92,9 @@ periods to keep the progress connection active. Closing the progress sheet does
 not cancel a claimed operation; check the Service status and activity history
 before retrying after a connection failure.
 
+The progress sheet lists advisory policy findings separately from the rollout
+result. Expand **Technical logs** to see the original messages.
+
 **Rollout in progress** means the manager accepted the operation. If a task
 fails later, check **Activities** for the reported cause. For a published port
 conflict, choose a free published port, keep the target port unchanged and

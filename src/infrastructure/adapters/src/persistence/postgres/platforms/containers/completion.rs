@@ -85,7 +85,7 @@ pub(super) async fn finish(
             .iter()
             .find(|c| c.get::<Option<Uuid>, _>("deploymentid") == Some(id));
         let next = container.map_or(DeploymentStatus::Degraded, |c| {
-            status::deployment_status(c.get("state"))
+            status::deployment_status(c.get("state"), row.get("status"))
         });
         if row
             .try_get::<&str, _>("status")
@@ -96,7 +96,7 @@ pub(super) async fn finish(
         {
             continue;
         }
-        sqlx::query("UPDATE deployments SET status=$2 WHERE id=$1 AND containeroperationid=$3")
+        sqlx::query("UPDATE deployments SET status=$2,applystoprequestedat=CASE WHEN $2 IN ('Healthy','Pending') THEN NULL ELSE applystoprequestedat END WHERE id=$1 AND containeroperationid=$3")
             .bind(id)
             .bind(next.as_str())
             .bind(claim)

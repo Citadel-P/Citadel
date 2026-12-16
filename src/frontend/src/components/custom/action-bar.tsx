@@ -254,22 +254,23 @@ export const GenericActionBarButtons = <T,>({
   resource: T;
 }) => {
   const compact = useContext(CompactHeader);
-  if (compact) {
-    return [...standaloneActions, ...actions]
-      .filter((Action) => Action !== compact.primaryAction?.type)
-      .map((Action, id) => <Action resource={resource} key={id} />);
-  }
+  const primary = compact?.primaryAction?.type;
   return (
     <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-      {standaloneActions.map((Action, id) => (
-        <div className="col-span-2 flex min-w-0 [&>*]:w-full sm:col-span-1 sm:[&>*]:w-auto" key={id}>
-          <Action resource={resource} />
-        </div>
-      ))}
-      <ButtonGroup className={cn('col-span-2', RESPONSIVE_BUTTON_GROUP_CLASS)}>
-        {actions.map((Action, id) => (
-          <Action resource={resource} key={id} />
-        ))}
+      {standaloneActions.map(
+        (Action, id) =>
+          Action !== primary && (
+            <div
+              className={compact ? undefined : 'col-span-2 flex min-w-0 [&>*]:w-full sm:col-span-1 sm:[&>*]:w-auto'}
+              key={id}>
+              <Action resource={resource} />
+            </div>
+          ),
+      )}
+      <ButtonGroup
+        orientation={compact ? null : undefined}
+        className={compact ? undefined : cn('col-span-2', RESPONSIVE_BUTTON_GROUP_CLASS)}>
+        {actions.map((Action, id) => Action !== primary && <Action resource={resource} key={id} />)}
       </ButtonGroup>
     </div>
   );

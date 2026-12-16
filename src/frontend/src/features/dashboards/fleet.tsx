@@ -43,7 +43,7 @@ import {
 } from '@/components/ui/sheet';
 import { PaginationPrevious } from '@/components/ui/pagination';
 import { PaginationControls, targetPath } from '@/components/custom/common';
-import { FindingList } from '@/components/custom/finding-list';
+import { deploymentSecurityPath, FindingList } from '@/components/custom/finding-list';
 import { StateBadge } from '@/components/custom/state-badge';
 import { resolveBadgeTone } from '@/components/custom/status-resolver';
 import { getStateIconAppearance, StateIndicator } from '@/components/custom/state-indicator';
@@ -305,13 +305,13 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
       : targetPath({ resourceType: row.kind as ActivityResourceType, resourceId: row.id, resourceName: row.name });
   return (
     <>
-      <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b pe-12">
-        <span className="grid size-10 shrink-0 place-items-center border bg-muted/30 text-muted-foreground">
+      <SheetHeader className="shrink-0 flex-row items-center gap-2 border-b pe-12 sm:gap-3">
+        <span className="grid size-8 shrink-0 place-items-center border bg-muted/30 text-muted-foreground sm:size-10">
           <Icon aria-hidden="true" className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
           <SheetTitle className="break-words">{row.name}</SheetTitle>
-          <SheetDescription className="truncate">
+          <SheetDescription className="wrap-anywhere sm:truncate">
             {[kind, row.platformName].filter(Boolean).join(' · ')}
           </SheetDescription>
         </div>
@@ -327,15 +327,38 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
         {groupReasons(row.reasons).map((reasons) => {
           const reason = reasons[0];
           if (reason.findings) {
+            const policy = reason.code === 'Policy findings';
+            const count = reason.findings.length;
+            const securityPath = policy && row.kind === 'Deployment' && deploymentSecurityPath(href, reason.findings);
             return (
-              <DetailSection key={reason.code} title={reason.code} icon={Shield}>
+              <DetailSection
+                key={reason.code}
+                title={reason.code}
+                icon={Shield}
+                footer={reason.observedAt || reason.occurrences > 1 ? <Observed reason={reason} checked /> : undefined}
+                actions={
+                  policy &&
+                  count > 0 && (
+                    <StateBadge
+                      kind="activity"
+                      value="Warning"
+                      label={`${count}${reason.truncated ? '+' : ''} ${count === 1 && !reason.truncated ? 'finding' : 'findings'}`}
+                    />
+                  )
+                }>
                 {reason.findings.length ? (
-                  <FindingList reasons={reason.findings} />
+                  <FindingList reasons={reason.findings} layout="sheet" />
                 ) : (
                   <p>Citadel could not verify the runtime settings.</p>
                 )}
                 {reason.truncated && <p>Additional findings were omitted.</p>}
-                <Observed reason={reason} checked />
+                {securityPath && (
+                  <Button asChild variant="outline" size="sm" className="font-normal">
+                    <Link to={securityPath}>
+                      Open security settings <ArrowUpRight aria-hidden />
+                    </Link>
+                  </Button>
+                )}
               </DetailSection>
             );
           }

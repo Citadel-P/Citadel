@@ -103,6 +103,13 @@ impl Fixture {
     }
 }
 impl ReleaseCheckRepository for Fixture {
+    fn available_agent_updates<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>> {
+        Box::pin(async { Ok(0) })
+    }
+
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>> {
         Box::pin(async { Ok(190000) })
     }

@@ -63,6 +63,7 @@ async fn fixture() -> Fixture {
     let runtime = DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), None);
 
     let mut command = RuntimeDeploymentCommand {
+        create_only: false,
         no_new_privileges: false,
         private_cgroup_namespace: false,
         deployment_id,

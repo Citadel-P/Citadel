@@ -22,6 +22,7 @@ message ApplyDeploymentRequest {
     bool no_new_privileges = 4;
     reserved 5;
     bool private_cgroup_namespace = 6;
+    bool create_only = 7;
 }
 
 message DeploymentSpec {

@@ -85,6 +85,7 @@ impl DockerClient {
         name: &str,
         image_id: &str,
         body: &serde_json::Value,
+        create_only: bool,
         cancellation: &CancellationToken,
     ) -> Result<RuntimeDeploymentResult, DeploymentError> {
         let container_id = tokio::select! {
@@ -103,6 +104,14 @@ impl DockerClient {
                     "Docker could not confirm a private cgroup namespace. The container was not started. Check that the target daemon supports private cgroup namespaces.".into()
                 ));
             }
+        }
+        if create_only {
+            return Ok(RuntimeDeploymentResult {
+                docker_container_id: container_id,
+                docker_image_id: image_id.to_owned(),
+                state: RuntimeContainerState::Created,
+                start_error: None,
+            });
         }
         let start_result = tokio::select! {
             biased;

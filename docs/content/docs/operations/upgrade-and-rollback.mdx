@@ -18,6 +18,11 @@ Use the matching current Core, Agent, and frontend build. See
 for baseline and recovery considerations.
 Never rewrite applied migration history or checksums to force an upgrade.
 
+Administrators see an amber dot beside **Administration → Updates** when
+a check finds an update for Core, a managed PostgreSQL database, or an Agent.
+Hover over **Administration** to see which components have updates. Open
+**Updates** to review current availability before installing.
+
 ## Enable in-app updates
 
 The supplied Compose file enables automatic registration after administrator

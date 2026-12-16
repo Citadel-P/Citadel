@@ -68,6 +68,13 @@ async fn instance_availability_uses_seeded_community_rules_and_existing_outbox()
         version: "0.1.2".into(),
         image: format!("ghcr.io/citadel-p/citadel.agent@sha256:{}", "a".repeat(64)),
     };
+    assert_eq!(
+        updates
+            .available_agent_updates(&release.version)
+            .await
+            .unwrap(),
+        0
+    );
     updates.save_release(Some(&release), None).await.unwrap();
     let mut targets = vec![
         target("one", "0.1.2"),
@@ -89,6 +96,14 @@ async fn instance_availability_uses_seeded_community_rules_and_existing_outbox()
     .await
     .unwrap();
     assert_eq!(alerts.get_event(event).await.unwrap().info["Count"], 1);
+    assert_eq!(
+        updates
+            .available_agent_updates(&release.version)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(updates.available_agent_updates("0.1.3").await.unwrap(), 0);
     let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM alertdeliveryoutbox")
         .fetch_one(&pool)
         .await
@@ -117,6 +132,13 @@ async fn instance_availability_uses_seeded_community_rules_and_existing_outbox()
     flush(&alerts).await;
     let info = alerts.get_event(event).await.unwrap().info;
     assert_eq!(info["Count"], 0);
+    assert_eq!(
+        updates
+            .available_agent_updates(&release.version)
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(info["PendingAgents"].as_array().unwrap().len(), 1);
     assert_eq!(counts(&pool, "AgentUpdatesAvailable").await, (1, 1));
     assert!(!info.to_string().contains("sha256:"));

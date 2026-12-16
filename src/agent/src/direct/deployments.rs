@@ -34,7 +34,7 @@ impl DeploymentService for Runtime {
         let body = create_body(&r)?;
         let result = self
             .docker
-            .apply_container_config(&r.name, &r.image_id, &body, &self.shutdown)
+            .apply_container_config(&r.name, &r.image_id, &body, r.create_only, &self.shutdown)
             .await
             .map_err(error)?;
         Ok(Response::new(ApplyDeploymentResponse {
@@ -160,6 +160,7 @@ mod tests {
     #[test]
     fn wire_units_mounts_and_presence_are_preserved() {
         let r = ApplyDeploymentRequest {
+            create_only: false,
             no_new_privileges: false,
             private_cgroup_namespace: false,
             image_id: "nginx".into(),

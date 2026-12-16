@@ -247,7 +247,10 @@ pub(crate) async fn container_event_in(
         ..Default::default()
     };
     if let Some(state) = state {
-        sqlx::query("UPDATE containers SET state=initcap($2),name=COALESCE($3,name),updated=$4,projectionobservedat=$4,projectionstalesince=NULL,projectionstalereason=NULL,rowversion=rowversion+1 WHERE id=$1")
+        sqlx::query("UPDATE containers SET state=initcap($2),
+        healthstoprequestedat=CASE WHEN lower($2) IN ('running','paused','restarting')
+            AND controlstate='Idle' AND lower(state) IN ('created','exited')
+            THEN NULL ELSE healthstoprequestedat END,name=COALESCE($3,name),updated=$4,projectionobservedat=$4,projectionstalesince=NULL,projectionstalereason=NULL,rowversion=rowversion+1 WHERE id=$1")
             .bind(id).bind(state).bind(name.map(|s|s.trim_start_matches('/'))).bind(observed).execute(&mut **tx).await?;
     } else {
         if !row.try_get::<bool, _>("isswarmtask")? {
@@ -437,7 +440,7 @@ async fn reconcile_deployment(
     if next == old {
         return Ok(false);
     }
-    sqlx::query("UPDATE deployments SET status=$2,rowversion=rowversion+1 WHERE id=$1")
+    sqlx::query("UPDATE deployments SET status=$2,applystoprequestedat=CASE WHEN $2 IN ('Healthy','Pending') THEN NULL ELSE applystoprequestedat END,rowversion=rowversion+1 WHERE id=$1")
         .bind(id)
         .bind(next.as_str())
         .execute(&mut *tx)
@@ -613,14 +616,7 @@ fn observed_deployment_status(
     has_applied: bool,
 ) -> DeploymentStatus {
     match state {
-        // A rejected Docker Start leaves the container in Created.
-        Some(state)
-            if old == DeploymentStatus::Failed.as_str()
-                && state.eq_ignore_ascii_case("created") =>
-        {
-            DeploymentStatus::Failed
-        }
-        Some(state) => deployment_status(state),
+        Some(state) => deployment_status(state, old),
         None if !activities && old == DeploymentStatus::Created.as_str() => {
             DeploymentStatus::Created
         }
@@ -633,11 +629,15 @@ fn observed_deployment_status(
     }
 }
 
-pub(super) fn deployment_status(state: &str) -> DeploymentStatus {
+pub(super) fn deployment_status(state: &str, old: &str) -> DeploymentStatus {
     match state.to_ascii_lowercase().as_str() {
         "running" => DeploymentStatus::Healthy,
         "exited" => DeploymentStatus::Stopped,
         "paused" | "restarting" => DeploymentStatus::Pending,
+        // Created alone cannot distinguish a stopped replacement from a failed
+        // initial Apply. A rejected Start leaves the previous state unchanged.
+        "created" if old == DeploymentStatus::Stopped.as_str() => DeploymentStatus::Stopped,
+        "created" if old == DeploymentStatus::Failed.as_str() => DeploymentStatus::Failed,
         "created" => DeploymentStatus::Created,
         "dead" | "offline" => DeploymentStatus::Degraded,
         _ => DeploymentStatus::Failed,
@@ -864,7 +864,10 @@ mod tests {
             ("offline", DeploymentStatus::Degraded),
             ("unexpected", DeploymentStatus::Failed),
         ] {
-            assert_eq!(deployment_status(state), expected);
+            assert_eq!(
+                deployment_status(state, DeploymentStatus::Unknown.as_str()),
+                expected
+            );
         }
     }
     #[test]

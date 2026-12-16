@@ -1,7 +1,7 @@
-import { FindingList } from '@/components/custom/finding-list';
-import { useEffect, useState } from 'react';
+import { additionalOperationFindings, deploymentSecurityPath, FindingList } from '@/components/custom/finding-list';
+import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ChevronDown, Clock, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Clock, Play } from 'lucide-react';
 import {
   ActivityResourceType,
   type RuntimeScanFinding,
@@ -10,17 +10,72 @@ import {
 } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { TargetCell } from '@/components/custom/common';
+import { TargetCell, targetPath } from '@/components/custom/common';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
 import { cn } from '@/lib/utils';
 
+export function OpenWorkload({ row, current }: { row: PlatformFinding | RuntimeScanFinding; current?: boolean }) {
+  const to = targetPath({
+    resourceType: row.resourceType as ActivityResourceType,
+    resourceId: row.resourceId,
+    resourceName: row.name,
+  });
+  if (!to) return null;
+  const security =
+    current && row.resourceType === 'Deployment' && 'findings' in row && deploymentSecurityPath(to, row.findings);
+  const label = security ? 'Open security settings' : 'Open workload';
+  return (
+    <Link
+      to={security || to}
+      className="table-link inline-flex items-center gap-1 text-foreground"
+      aria-label={`${label} ${row.name}`}>
+      {label} <ArrowUpRight aria-hidden className="size-3.5" />
+    </Link>
+  );
+}
+
+const LastOperationCheck = memo(function LastOperationCheck({
+  op,
+  current,
+  revision,
+  formatDateTime,
+}: {
+  op: PlatformFinding;
+  current?: string[];
+  revision: number;
+  formatDateTime: ReturnType<typeof useProfileDateTimeFormatter>;
+}) {
+  const reasons = current ? additionalOperationFindings(op.reasons, current) : op.reasons;
+  if (!reasons.length) return null;
+  return (
+    <details className="group/history space-y-2 border-t pt-2">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronDown aria-hidden className="size-3.5 -rotate-90 group-open/history:rotate-0" />
+        <span className="text-foreground">Last operation check</span>
+        <Timestamp className="text-xs text-muted-foreground" value={op.evaluatedAt} formatDateTime={formatDateTime} />
+      </summary>
+      <p>
+        This check may include proposed configuration.
+        {op.mixedRevisions
+          ? ' Some findings come from earlier policy revisions.'
+          : op.revision !== revision
+            ? ` Checked under policy revision ${op.revision}. Current revision is ${revision}.`
+            : ''}
+      </p>
+      <FindingList reasons={reasons} original />
+      {op.reasons.length === 64 && <p>The operation check reports up to 64 findings.</p>}
+    </details>
+  );
+});
+
 export function RuntimeFindings({
   runtime,
   issues,
   operations,
+  revision,
   platformId,
   canCheck,
   online,
@@ -28,6 +83,7 @@ export function RuntimeFindings({
   runtime: RuntimeScanSummary;
   issues: RuntimeScanFinding[];
   operations: PlatformFinding[];
+  revision: number;
   platformId: string;
   canCheck: boolean;
   online: boolean;
@@ -113,8 +169,6 @@ export function RuntimeFindings({
                 ? 'Stale'
                 : row.state;
             const current = state === 'Current';
-            const extra =
-              op?.reasons.filter((reason) => !row.findings.some((finding) => finding.startsWith(reason))) ?? [];
             return (
               <Collapsible asChild key={row.resourceType + row.resourceId}>
                 <li className="space-y-2 py-2.5 text-sm">
@@ -158,17 +212,18 @@ export function RuntimeFindings({
                     {row.template && (
                       <p>Checks cover the Service template. Individual replicas are outside this observation.</p>
                     )}
+                    {!current && row.findings.length > 0 && <p>Previously observed findings</p>}
                     {row.findings.length > 0 && <FindingList reasons={row.findings} />}
                     {row.truncated && <p>Showing the first 64 findings.</p>}
-                    {extra.length > 0 && op && (
-                      <div className="space-y-2 border-t pt-2">
-                        <p>
-                          Also reported by the last operation check{' '}
-                          <Timestamp className="text-xs" value={op.evaluatedAt} formatDateTime={formatDateTime} />
-                        </p>
-                        <FindingList reasons={extra} />
-                      </div>
+                    {op && (
+                      <LastOperationCheck
+                        op={op}
+                        current={current ? row.findings : undefined}
+                        revision={revision}
+                        formatDateTime={formatDateTime}
+                      />
                     )}
+                    <OpenWorkload row={row} current={current} />
                   </CollapsibleContent>
                 </li>
               </Collapsible>

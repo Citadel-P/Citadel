@@ -23,6 +23,8 @@ vi.mock('@/lib/hooks', async (original) => ({
     isSuccess: !mocks.failed,
     error: mocks.failed ? 'Failed' : undefined,
     logs: [],
+    policyFindings: [],
+    warnings: [],
     elapsedLabel: '1',
   }),
 }));

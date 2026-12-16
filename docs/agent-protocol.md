@@ -56,7 +56,15 @@ command completion (Edge), without the admission/completion receipts used by
 image builds. Cancellation releases the pending command; an ambiguous failure
 does not automatically replay the pull.
 
-For Deployment Apply, Direct and Edge inspect the created container after Start,
+For a Deployment that was intentionally stopped, Core sends `create_only` on
+`ApplyWithAdmission`. Direct and Edge create the replacement, verify any requested
+private cgroup namespace and return `Created` without issuing Start. Core accepts
+that state only for a matching stopped Apply claim with no start error.
+On recovery, Core inspects the exact replacement and verifies that it is still
+unstarted and has a private cgroup namespace when the deployment or enforced
+policy requires one. If inspection is unavailable, recovery retries later.
+
+For a normal Deployment Apply, Direct and Edge inspect the created container after Start,
 even when the Start response is lost. They never replay Start. If Docker rejects
 the start, `ApplyDeploymentResponse` carries the container ID, the observed state
 (including `Created`) and an optional `start_error`. Core masks resolved secrets

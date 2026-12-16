@@ -280,10 +280,15 @@ describe('Stack subheader', () => {
     expect(screen.queryByText('Last operation warning')).not.toBeInTheDocument();
     expect(screen.getByText('Runtime security check')).toBeVisible();
     const summary = screen.getByText(/2 policy findings/);
+    expect(summary.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(summary);
-    for (const message of findings) expect(screen.getByText(message)).toBeVisible();
+    for (const message of findings) {
+      const [service, reason] = message.split(' — ');
+      expect(screen.getByText(service)).toBeVisible();
+      expect(screen.getByText(reason)).toBeVisible();
+    }
     fireEvent.click(summary);
-    expect(screen.getByText(findings[0])).not.toBeVisible();
+    expect(screen.getByText('Set a memory limit.')).not.toBeVisible();
   });
 
   it('keeps policy findings in the last-operation warning', () => {
@@ -301,7 +306,7 @@ describe('Stack subheader', () => {
               stack: null,
               result: {
                 message: 'Stack deployment completed.',
-                warnings: ['web — Set a memory ceiling.'],
+                warnings: ['Service web: Set a memory ceiling.', 'Service web: Remove host devices.'],
                 notices: ['Citadel will leave no-new-privileges unchanged.'],
               },
             },
@@ -310,9 +315,16 @@ describe('Stack subheader', () => {
       />,
     );
     expect(screen.getByText('Last operation warning')).toBeVisible();
-    const detail = screen.getByText(/Stack deployment completed\./);
-    expect(detail).toHaveTextContent('web — Set a memory ceiling.');
-    expect(detail).not.toHaveTextContent('Citadel will leave no-new-privileges unchanged.');
+    const summary = screen.getByText('2 policy findings');
+    expect(summary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summary);
+    expect(screen.getByText('web')).toBeVisible();
+    expect(screen.getByText('Set a memory ceiling.')).toBeVisible();
+    expect(screen.getByText('Remove host devices.')).toBeVisible();
+    expect(screen.queryByText('Stack deployment completed.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Citadel will leave no-new-privileges unchanged.')).not.toBeInTheDocument();
+    fireEvent.click(summary);
+    expect(screen.getByText('Set a memory ceiling.')).not.toBeVisible();
   });
 
   it.each(['StackApplied', 'StackRollback', 'StackPolicyEvaluated', 'StackRuntimeFindingsChanged'] as const)(
@@ -344,7 +356,7 @@ describe('Stack subheader', () => {
       });
       rerender(<SubHeader resource={resource} />);
       expect(screen.queryByText(/Last operation warning|Runtime security check/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Service db:/)).not.toBeInTheDocument();
+      expect(screen.queryByText('set a private cgroup namespace.')).not.toBeInTheDocument();
     },
   );
 

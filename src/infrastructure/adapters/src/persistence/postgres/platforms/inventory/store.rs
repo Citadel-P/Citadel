@@ -731,6 +731,9 @@ WITH incoming AS (
         dockerimageid = EXCLUDED.dockerimageid,
         imageid = COALESCE(EXCLUDED.imageid, containers.imageid),
         state = EXCLUDED.state,
+        healthstoprequestedat=CASE WHEN lower(EXCLUDED.state) IN ('running','paused','restarting')
+            AND containers.controlstate='Idle' AND lower(containers.state) IN ('created','exited')
+            THEN NULL ELSE containers.healthstoprequestedat END,
         stack = EXCLUDED.stack,
         issystem = EXCLUDED.issystem,
         systemrole = EXCLUDED.systemrole,

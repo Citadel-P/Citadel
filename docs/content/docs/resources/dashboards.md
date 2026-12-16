@@ -41,6 +41,8 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 
 **Security** counts affected Deployments, Stacks and Swarm Services you can view. A Stack with six findings counts once. If it also has an update, it appears in both tabs and counts once in **All**.
 
+For a Deployment with a shared cgroup namespace or missing privilege protection, select **Open security settings** when available. Citadel opens **Config → Advanced → Security**. Save your changes and redeploy. If the Platform enforces a setting automatically, follow the redeploy instruction in the panel.
+
 The widget uses [runtime checks](/resources/platforms/security#check-deployed-workloads). A rejected configuration alone does not add a finding. After applying a fix, wait for the next check or select **Run now** under **Platform → Security** if you have permission.
 
 Disabled platforms are excluded. If all matching platforms have checks disabled, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the first check expires, the widget stops showing **No security findings**. Citadel sends the updated assessment over the dashboard’s realtime connection. While coverage is incomplete, only expiring findings trigger further timed updates. Both rules include workloads outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.

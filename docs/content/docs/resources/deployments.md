@@ -43,12 +43,19 @@ You need an online Docker Standalone Platform and an image name.
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).
 The sections below explain the other settings. Saving alone does not update the running container.
 
+If you used **Stop** in Citadel, **Redeploy** applies your changes and leaves the
+replacement stopped. Docker shows the new container as **Created** until you
+select **Start**. An unexpected exit alone does not count as a stop request.
+
 After a rename, select **Redeploy** to replace the container. Citadel first checks
 the name on the target Docker daemon. If another container already owns it, even
 a stopped one, Citadel leaves the linked container in place. Choose a free name
 and redeploy.
 
 ## Security
+
+The progress sheet shows advisory policy findings separately from the deployment
+result. If an enforced protection blocks the operation, the sheet shows the failure.
 
 The protection shield shows effective settings for this Deployment. See [workload overrides](/resources/platforms/security#workload-overrides).
 

@@ -1735,6 +1735,12 @@ export interface AlertRuleView {
 }
 
 export interface ApplicationInfoView {
+  /**
+   * @format int32
+   * @min 0
+   */
+  availableAgentUpdates?: number | null;
+  availableDatabaseUpdate?: string | null;
   availableUpdate?: AvailableUpdate | null;
   informationalVersion: string;
   name: string;

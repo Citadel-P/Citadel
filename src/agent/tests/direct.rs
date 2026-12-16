@@ -421,6 +421,42 @@ async fn container_inspection_preserves_nulls_false_zero_large_numbers_and_netwo
 }
 
 #[tokio::test]
+async fn deployment_create_only_verifies_protection_without_starting() {
+    use citadel_contracts::citadel::deployments::v1::*;
+    let host = Harness::start().await;
+    let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
+    let result = client
+        .apply_with_admission(signed(
+            &host.id,
+            ApplyDeploymentRequest {
+                create_only: true,
+                private_cgroup_namespace: true,
+                no_new_privileges: true,
+                name: "cache".into(),
+                image_id: "redis".into(),
+                ..Default::default()
+            },
+            "/citadel.deployments.v1.DeploymentService/ApplyWithAdmission",
+            [12; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        result.deployed_container_state,
+        DeployedContainerState::Created as i32
+    );
+    assert!(result.start_error.is_none());
+    let requests = host.state.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|(_, path, _)| path.ends_with("/containers/created-container/json"))
+    );
+    assert!(!requests.iter().any(|(_, path, _)| path.contains("/start")));
+}
+
+#[tokio::test]
 async fn deployment_apply_returns_start_failure_with_container_identity() {
     use citadel_contracts::citadel::deployments::v1::*;
     let host = Harness::start().await;
@@ -458,6 +494,7 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     let host = Harness::start().await;
     let mut client = deployment_service_client::DeploymentServiceClient::new(host.channel().await);
     let r = ApplyDeploymentRequest {
+        create_only: false,
         no_new_privileges: true,
         private_cgroup_namespace: true,
         image_id: "redis".into(),

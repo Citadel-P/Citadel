@@ -21,6 +21,13 @@ struct Store {
     writes: AtomicUsize,
 }
 impl ReleaseCheckRepository for Store {
+    fn available_agent_updates<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>> {
+        Box::pin(async { Ok(2) })
+    }
+
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>> {
         Box::pin(async { Ok(190000) })
     }
@@ -346,6 +353,7 @@ async fn application_info_only_exposes_updates_to_administrators() {
         };
         let response = crate::application_info_http::router(
             checker.clone(),
+            None,
             citadel_scripts::ScriptOptions::default(),
         )
         .layer(axum::Extension(principal))
@@ -363,6 +371,12 @@ async fn application_info_only_exposes_updates_to_administrators() {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json.get("availableUpdate").is_some(), expected);
+        assert_eq!(
+            json.get("availableAgentUpdates")
+                .and_then(serde_json::Value::as_u64),
+            expected.then_some(2)
+        );
+        assert!(json.get("availableDatabaseUpdate").is_none());
     }
 }
 

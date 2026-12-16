@@ -599,7 +599,20 @@ export async function showSecurity(page, expect) {
   await page.getByRole("button", { name: "Policy findings for Storefront" }).click();
   await expect(page.getByText(/No-new-privileges is off/)).toBeVisible();
   await expect(page.getByText("3/3 nodes checked", { exact: false })).toBeVisible();
-  await page.getByRole("tablist").first().evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await showPlatformTabs(page);
+}
+
+async function showPlatformTabs(page) {
+  // Keep the app header in view while scrolling past the platform details.
+  await page.getByRole("tablist").first().evaluate(el =>
+    el.scrollIntoView({ block: "start", behavior: "instant", container: "nearest" }),
+  );
+}
+
+export async function clearSidebarHover(page, expect) {
+  // The top-left corner reveals the header's collapse button.
+  await page.mouse.move(-1, -1);
+  await expect(page.locator('[data-slot="sidebar-header"] button')).toHaveCSS("opacity", "0");
 }
 
 export async function captureReadme({
@@ -631,6 +644,8 @@ export async function captureReadme({
     ["stack-files-dark", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
     ["platform-security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
     ["platform-security-dark", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
+    ["platform-stats", `/platforms/edit/${data.platforms[0].id}#stats`, "Production Docker"],
+    ["platform-stats-dark", `/platforms/edit/${data.platforms[0].id}#stats`, "Production Docker"],
   ]) {
     const dashboard = name.startsWith("dashboard");
     const containers = name.startsWith("platform-containers");
@@ -654,11 +669,15 @@ export async function captureReadme({
     }
     if (name.startsWith("stack-files")) await showStackFiles(page, expect);
     if (name.startsWith("platform-security")) await showSecurity(page, expect);
+    if (name.startsWith("platform-stats")) {
+      await expect(page.locator(".recharts-area-curve").first()).toBeVisible();
+      await showPlatformTabs(page);
+    }
     if (containers) {
       await expect(page.getByLabel("Host details")).toContainText("Up to date");
       await expect(page.getByText("storefront-postgres", { exact: true })).toBeInViewport({ ratio: 1 });
     }
-    await page.mouse.move(0, 0);
+    await clearSidebarHover(page, expect);
     expect(await page.locator("[data-sonner-toast]").count()).toBe(0);
     await expect(
       page.getByText("Live updates unavailable", { exact: false }),

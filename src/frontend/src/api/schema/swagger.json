@@ -1624,6 +1624,20 @@
       },
       "ApplicationInfoView": {
         "properties": {
+          "availableAgentUpdates": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "availableDatabaseUpdate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "availableUpdate": {
             "oneOf": [
               {

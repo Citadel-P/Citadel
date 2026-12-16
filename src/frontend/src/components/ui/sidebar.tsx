@@ -241,9 +241,8 @@ function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
       aria-label="Toggle Sidebar"
       tabIndex={-1}
       onClick={toggleSidebar}
-      title="Toggle Sidebar"
       className={cn(
-        'absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-border sm:flex',
+        'absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 cursor-pointer items-center justify-center after:h-10 after:w-0.75 after:rounded-full hover:after:bg-sidebar-foreground/30 motion-safe:after:transition-colors sm:flex',
         'in-data-[side=left]:left-full in-data-[side=right]:right-full in-data-[side=right]:translate-x-1/2',
         className,
       )}

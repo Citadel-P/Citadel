@@ -188,6 +188,7 @@ it('collapses metadata across edit pages without losing actions or a description
   );
   const button = (name: string) => screen.getByRole('button', { name });
   expect(button('Collapse resource header')).toHaveAttribute('aria-expanded', 'true');
+  const stop = button('Stop');
   await view.user.click(button('Edit description'));
   await view.user.type(screen.getByRole('textbox', { name: 'Description' }), 'My draft');
   await view.user.click(button('Collapse resource header'));
@@ -202,7 +203,8 @@ it('collapses metadata across edit pages without losing actions or a description
   await view.user.click(button('More actions'));
   expect(button('Redeploy')).toBeEnabled();
   expect(button('Duplicate')).toBeEnabled();
-  expect(button('Stop')).toBeDisabled();
+  expect(button('Stop')).toBe(stop);
+  expect(stop).toBeDisabled();
   await view.user.tab();
   expect(button('Duplicate')).toHaveFocus();
   await view.user.keyboard('{Escape}');
