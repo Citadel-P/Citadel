@@ -413,9 +413,10 @@ routes["/activities"] = {
 };
 routes[`/activities/${failedActivity.id}`] = failedActivity;
 const readmeMode = process.argv.includes("readme");
+const mobileMode = process.argv.includes("mobile");
 const portalMode = process.argv.includes("portal");
 const { prepareReadme, captureReadme, mockScreenshotRealtime } = await import("./readme-screenshots.mjs");
-const readmeData = readmeMode || portalMode
+const readmeData = readmeMode || portalMode || mobileMode
   ? prepareReadme({
       routes, lookups, fixture, id, caps,
       version, capturedAt,
@@ -427,8 +428,10 @@ const featureModes = ["network", "health", "volume"].filter(name =>
 const browser = await chromium.launch();
 const context = await browser.newContext({
   viewport: { width: MIN_SCREENSHOT_WIDTH, height: 2000 },
-  // Narrow guide dialogs need 4x density to retain detail at >= 1660px wide.
-  deviceScaleFactor: portalMode ? 1.2 : readmeMode ? 1 : 4,
+  isMobile: mobileMode,
+  hasTouch: mobileMode,
+  // Keep even 390px mobile screens and narrow guide dialogs at least 1660px wide.
+  deviceScaleFactor: mobileMode ? 5 : portalMode ? 1.2 : readmeMode ? 1 : 4,
   colorScheme: "light",
   reducedMotion: "reduce",
   timezoneId: "UTC",
@@ -523,6 +526,14 @@ async function captureThemes(path, render) {
 }
 
 try {
+  if (mobileMode) {
+    readmeData.stack.driftPolicy = { mode: "DetectOnly" };
+    routes[`/stacks/${readmeData.stack.id}/drift`] = fixture("StackDriftReport", {
+      stackId: readmeData.stack.id, platformId: readmeData.stack.platformId, drifts: [],
+    });
+    const { captureMobile } = await import("./portal-screenshots.mjs");
+    await captureMobile({ page, origin, root, expect, data: readmeData });
+  }
   if (portalMode) {
     const { prepareFeatures } = await import("./feature-screenshots.mjs");
     prepareFeatures({ routes, fixture, id, caps, capturedAt, snapshots, data: readmeData });
