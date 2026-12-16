@@ -20,7 +20,6 @@ import {
   StackDriftReport,
   StackReconciliationResult,
   StackReconciliationStatus,
-  StackSource,
   StackView,
   PlatformType,
   LicenseCapability,
@@ -31,6 +30,7 @@ import {
   getStackGitUpdateState,
   getStackImageUpdateCheckMessage,
   getStackImageUpdateStates,
+  getStackGitWarning,
 } from './update-status';
 
 export const useVariables = (resources: StackView | StackView[]) => ({
@@ -218,12 +218,17 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
 
       const gitState = getStackGitUpdateState(updated);
       if (gitState?.remoteCommitSha && gitState.remoteCommitSha !== gitState.currentCommitSha) {
-        toast.info('Git update available', {
-          description: getStackImageUpdateStates(updated).some((state) => state.updateAvailable)
-            ? 'A newer relevant commit and service images are available.'
-            : 'A newer relevant commit is available.',
-        });
-      } else if (updated.stackSource === StackSource.Git && getStackImageUpdateStates(updated).length === 0) {
+        const warning = getStackGitWarning(gitState);
+        if (warning) {
+          toast.warning(warning.title, { description: warning.description });
+        } else {
+          toast.info('Git update available', {
+            description: getStackImageUpdateStates(updated).some((state) => state.updateAvailable)
+              ? 'A newer relevant commit and service images are available.'
+              : 'A newer relevant commit is available.',
+          });
+        }
+      } else if (gitState && getStackImageUpdateStates(updated).length === 0) {
         toast.success('Stack source is up to date', {
           description: 'No newer relevant commit was found. No supported service images were checked.',
         });

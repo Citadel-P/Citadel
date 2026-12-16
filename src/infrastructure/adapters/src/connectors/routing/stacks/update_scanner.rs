@@ -3,7 +3,7 @@ use citadel_platforms::SwarmInventoryPort;
 use citadel_primitives::ActorId;
 use citadel_stacks::{
     StackSpec, StackUpdateScanner, StackUpdateState, build_stack_image_checks,
-    evaluate_manual_stack_updates, stack_git_path_matches, state_key,
+    evaluate_manual_stack_updates, stack_git_change, state_key,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -147,22 +147,49 @@ impl StackUpdateRuntime {
                         .map_err(git_failure)?;
                     (remote, chrono::Utc::now())
                 };
-                let relevant = if remote.eq_ignore_ascii_case(&source.resolved_commit_sha) {
-                    false
+                let change = if remote.eq_ignore_ascii_case(&source.resolved_commit_sha) {
+                    None
                 } else {
                     let changes = self
                         .git
                         .compare(*git_repo_id, &source.resolved_commit_sha, &remote, cancel)
                         .await
                         .map_err(git_failure)?;
-                    changes.is_truncated
+                    use citadel_git::GitChangedPathStatus;
+                    let removed = changes.files.iter().filter_map(|file| match file.status {
+                        GitChangedPathStatus::Deleted => Some(file.path.as_str()),
+                        GitChangedPathStatus::Renamed => file.previous_path.as_deref(),
+                        _ => None,
+                    });
+                    let paths = changes.files.iter().map(|file| file.path.as_str());
+                    let change = stack_git_change(
+                        spec,
+                        source,
+                        paths.chain(removed.clone()),
+                        removed,
+                        changes.is_truncated,
+                    );
+                    // A deployed tree contained only regular files. Additions and
+                    // type changes can introduce links even outside the watch paths.
+                    let check_tree = changes.is_truncated
                         || changes.files.iter().any(|file| {
-                            stack_git_path_matches(spec, source, &file.path)
-                                || file
-                                    .previous_path
-                                    .as_deref()
-                                    .is_some_and(|path| stack_git_path_matches(spec, source, path))
-                        })
+                            matches!(
+                                file.status,
+                                GitChangedPathStatus::Added | GitChangedPathStatus::TypeChanged
+                            )
+                        });
+                    if change.is_some()
+                        && check_tree
+                        && !self
+                            .git
+                            .stack_source_supported(*git_repo_id, &remote, cancel)
+                            .await
+                            .map_err(git_failure)?
+                    {
+                        Some(citadel_stacks::StackGitChange::UnsupportedSource)
+                    } else {
+                        change
+                    }
                 };
                 let mut next = stack.stack_update_state.clone();
                 let StackUpdateState::Git {
@@ -176,7 +203,8 @@ impl StackUpdateRuntime {
                 };
                 recreate_stack_on_new_commit_state.current_commit_sha =
                     source.resolved_commit_sha.clone();
-                recreate_stack_on_new_commit_state.remote_commit_sha = relevant.then_some(remote);
+                recreate_stack_on_new_commit_state.remote_commit_sha = change.map(|_| remote);
+                recreate_stack_on_new_commit_state.change = change;
                 recreate_stack_on_new_commit_state.last_checked_at = checked_at;
                 return Ok(next);
             }
@@ -198,7 +226,6 @@ impl StackUpdateRuntime {
                     &stack.stack_update_state,
                     &checks,
                     &BTreeMap::new(),
-                    chrono::Utc::now(),
                     None,
                     None,
                 )
@@ -340,21 +367,24 @@ impl StackUpdateRuntime {
             let mut remote = BTreeMap::new();
             for check in &checks {
                 if !remote.contains_key(&check.key) {
-                    let digest = if scheduled {
+                    let observation = if scheduled {
                         if !self.runtime.image_cache.wait_ready(cancel).await {
                             return Err(StackError::Cancelled);
                         }
-                        self.runtime
+                        let entry = self
+                            .runtime
                             .image_cache
                             .get(check.key.registry_id, &check.image_name)
                             .ok_or_else(|| {
                                 StackError::Conflict(
                                     "No recent registry observation is available.".into(),
                                 )
-                            })?
-                            .digest
+                            })?;
+                        // Reusing a cached tag does not make it a new registry observation.
+                        (entry.digest, entry.checked_at)
                     } else {
-                        crate::connectors::registries::digest::inspect(
+                        let checked_at = chrono::Utc::now();
+                        let digest = crate::connectors::registries::digest::inspect(
                             &self.runtime.pool,
                             &self.runtime.docker,
                             peer.clone(),
@@ -368,9 +398,10 @@ impl StackUpdateRuntime {
                             "Registry update check failed. Verify connectivity and credentials."
                                 .into(),
                         )
-                        })?
+                        })?;
+                        (digest, checked_at)
                     };
-                    remote.insert(check.key.clone(), digest);
+                    remote.insert(check.key.clone(), observation);
                 }
             }
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
@@ -379,11 +410,34 @@ impl StackUpdateRuntime {
                 cache: self.runtime.image_cache.clone(),
             };
             let platform = stack.platform_id.ok_or(StackError::NotFound)?;
+            let (StackUpdateState::Git {
+                recreate_stack_on_new_image_state,
+                ..
+            }
+            | StackUpdateState::WebEditor {
+                recreate_stack_on_new_image_state,
+            }) = &stack.stack_update_state;
+            let prior = &recreate_stack_on_new_image_state.auto_update_states;
             let mut content_changes = BTreeMap::new();
             for check in &checks {
                 let key = state_key(&check.service_name, &check.image_name);
                 let current = &deployed[&key];
-                let latest = &remote[&check.key];
+                let (latest, checked_at) = &remote[&check.key];
+                if scheduled
+                    && prior.iter().any(|image| {
+                        image.service_name == check.service_name
+                            && image.image_name == check.image_name
+                            && image.last_checked_at > *checked_at
+                            && image.remote_digest.as_deref().is_some_and(|digest| {
+                                !citadel_primitives::image_digests_equal(digest, latest)
+                            })
+                    })
+                {
+                    return Err(StackError::Conflict(
+                        "The cached registry observation predates a newer Stack image check."
+                            .into(),
+                    ));
+                }
                 if citadel_primitives::image_digests_equal(current, latest) {
                     content_changes.insert(key, false);
                     continue;
@@ -452,7 +506,6 @@ impl StackUpdateRuntime {
                 &stack.stack_update_state,
                 &checks,
                 &remote,
-                chrono::Utc::now(),
                 Some(&deployed),
                 Some(&content_changes),
             )
@@ -787,15 +840,16 @@ mod tests {
             deployed[&state_key("web", "nginx:alpine")],
             format!("sha256:{}", "a".repeat(64))
         );
-        let remote =
-            BTreeMap::from([(checks[0].key.clone(), format!("sha256:{}", "b".repeat(64)))]);
+        let remote = BTreeMap::from([(
+            checks[0].key.clone(),
+            (format!("sha256:{}", "b".repeat(64)), chrono::Utc::now()),
+        )]);
         let evaluation = evaluate_manual_stack_updates(
             &StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state: Default::default(),
             },
             &checks,
             &remote,
-            chrono::Utc::now(),
             Some(&deployed),
             None,
         );

@@ -1,6 +1,7 @@
 use super::*;
 use crate::persistence::postgres::identity::authorization_cache::{Impact, Mutation};
 use crate::persistence::postgres::platforms::runtime_index;
+use citadel_alerts::update_resolution::{AppliedImage, VerifiedUpdate};
 use citadel_platforms::jobs::{ProjectionKind, ProjectionWrite};
 impl PostgresDeploymentRepository {
     pub(super) fn claim_delete_impl<'a>(
@@ -430,9 +431,11 @@ impl PostgresDeploymentRepository {
                 crate::persistence::postgres::alerts::update_resolution::enqueue(
                     &mut tx,
                     claim.id,
-                    &citadel_alerts::update_resolution::VerifiedUpdate::DeploymentImage(
-                        digest.into(),
-                    ),
+                    &VerifiedUpdate::DeploymentImage(AppliedImage {
+                        digest: digest.into(),
+                        remote_digest: None,
+                        update_available: false,
+                    }),
                 )
                 .await
                 .map_err(storage)?;

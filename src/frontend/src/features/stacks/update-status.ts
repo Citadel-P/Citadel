@@ -4,6 +4,7 @@ import {
   ImageUpdateState,
   RecreateStackOnNewCommitState,
   ResourceControlState,
+  StackGitChange,
   StackReleaseStatus,
   StackSource,
   StackView,
@@ -87,13 +88,39 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
   };
 };
 
+export const getStackGitWarning = (state: RecreateStackOnNewCommitState | null) => {
+  switch (state?.change) {
+    case StackGitChange.MissingConfiguration:
+      return {
+        title: 'Git configuration file missing',
+        description:
+          'A required Compose or environment file is missing. Restore it in Git or update the file path before redeploying.',
+      };
+    case StackGitChange.UnsupportedSource:
+      return {
+        title: 'Unsupported Git source',
+        description:
+          'Citadel deploys the entire Git tree. Remove symlinks and submodules and keep the tree within 512 files and 12 MiB before redeploying.',
+      };
+  }
+};
+
+const isPinned = (stack: StackView) =>
+  stack.spec?.$type === 'Git' ? !!stack.spec.commitSha?.trim() : !!stack.catalogGit?.isPinned;
+
 export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewCommitState | null => {
+  if (isPinned(stack)) return null;
   const state = stack.stackUpdateState;
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
   const currentCommitSha = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
-  return gitState && currentCommitSha ? { ...gitState, currentCommitSha } : null;
+  if (!gitState || !currentCommitSha) return null;
+  if (!gitState.remoteCommitSha && !parseCitadelDate(gitState.lastCheckedAt)) return null;
+  // A file comparison only describes the revision it was made against.
+  return currentCommitSha === gitState.currentCommitSha
+    ? gitState
+    : { ...gitState, currentCommitSha, change: undefined };
 };
 
 export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {
@@ -104,7 +131,10 @@ export const getStackUpdateStatus = (stack: StackView): AutoUpdateStatus => {
 
   const states = getStackImageUpdateStates(stack);
   if (states.some((state) => state.updateAvailable)) return AutoUpdateStatus.UpdateAvailable;
-  if (states.length === 0 && !gitState?.currentCommitSha) return AutoUpdateStatus.Unknown;
+  // A cached image result cannot confirm the branch after the watch scope changes.
+  if (!gitState && (states.length === 0 || (stack.stackSource === StackSource.Git && !isPinned(stack)))) {
+    return AutoUpdateStatus.Unknown;
+  }
   return AutoUpdateStatus.UpToDate;
 };
 

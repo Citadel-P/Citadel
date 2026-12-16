@@ -67,8 +67,26 @@ the incident when it observes recovery. A historical failed operation can still
 need manual resolution after a successful retry.
 
 Stack and Deployment **update available** alerts resolve when Citadel verifies
-that the advertised image or Git commit has been applied. Stack image alerts
-require every listed service to match. Failed or incomplete updates remain open.
+that the advertised image or Git commit has been applied. An image check can
+confirm the same content on the workload's platforms even when the registry
+and deployed digests differ.
+Pulling an image alone does not update the workload.
+
+If a Git revision cannot be deployed because its configuration is missing or
+its source is unsupported, the warning closes when a later check or a successful
+branch deployment confirms that no Git update remains pending. The resolution
+note records that the unavailable revision is no longer pending. An image-only
+redeploy preserves a pending Git warning.
+
+A Stack image tag can move again before you redeploy. In that case, Citadel
+checks that the service still uses the same tag, its deployed digest has changed
+since the alert opened, and its image is up to date. Once Citadel verifies every
+service in the alert, it closes the alert and records that the target changed.
+If the check after redeployment fails, run **Check for updates** on the Stack
+to retry verification. Scheduled checks use the time the registry tag was
+observed. Reusing an older cached result cannot confirm that a tag changed again.
+If a rollback makes an advertised image pending again before the alert closes,
+the alert stays open.
 
 A newer pending target can supersede an older update alert. **Superseded by a newer
 available update** means the target changed, not that an update was installed.

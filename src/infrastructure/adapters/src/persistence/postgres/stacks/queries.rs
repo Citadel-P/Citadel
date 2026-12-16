@@ -78,6 +78,7 @@ const CATALOG: &str = stack_projection!(
     r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,
     CASE WHEN s.stacksource='Git' THEN jsonb_build_object(
         'gitRepositoryName',r.source->>'GitRepositoryName','branch',r.source->>'Branch',
+        'isPinned',COALESCE(btrim(r.spec->>'CommitSha'),'')<>'',
         'hasMatchingAppliedCommit',COALESCE(r.source->>'SourceType'='Git'
           AND pg_input_is_valid(r.source->>'GitRepositoryId','uuid') AND pg_input_is_valid(r.spec->>'GitRepoId','uuid')
           AND translate(lower(r.source->>'GitRepositoryId'),'{}-','')=translate(lower(r.spec->>'GitRepoId'),'{}-','')

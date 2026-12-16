@@ -239,6 +239,13 @@ export enum StackImportKind {
   SwarmStack = "SwarmStack",
 }
 
+export enum StackGitChange {
+  Watched = "Watched",
+  Configuration = "Configuration",
+  MissingConfiguration = "MissingConfiguration",
+  UnsupportedSource = "UnsupportedSource",
+}
+
 export enum StackDriftMode {
   Disabled = "Disabled",
   DetectOnly = "DetectOnly",
@@ -7277,6 +7284,7 @@ export interface RecentActivityView {
 }
 
 export interface RecreateStackOnNewCommitState {
+  change?: StackGitChange | null;
   currentCommitSha: string;
   /** @format date-time */
   lastCheckedAt: string;
@@ -8480,6 +8488,7 @@ export interface StackCatalogGit {
   branch?: string | null;
   gitRepositoryName?: string | null;
   hasMatchingAppliedCommit: boolean;
+  isPinned: boolean;
 }
 
 export interface StackCommand {

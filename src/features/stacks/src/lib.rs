@@ -77,8 +77,8 @@ pub use updates::{
 };
 
 pub use webhooks::{
-    StackEntitlements, StackWebhookJob, StackWebhookOutcome, can_queue_stack_webhook,
-    stack_git_path_matches, stack_webhook_fingerprint,
+    StackEntitlements, StackGitChange, StackWebhookJob, StackWebhookOutcome,
+    can_queue_stack_webhook, stack_git_change, stack_git_path_matches, stack_webhook_fingerprint,
 };
 
 use model::*;

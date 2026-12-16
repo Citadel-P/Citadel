@@ -300,8 +300,9 @@ impl PostgresStackRepository {
             {
                 super::files::discard_draft(&mut tx, id, old).await?;
             }
-            sqlx::query("UPDATE stacks SET name=$2,description=$3,driftpolicy=$4,rowversion=rowversion+1 WHERE id=$1")
+            sqlx::query("UPDATE stacks SET name=$2,description=$3,driftpolicy=$4,stackupdatestate=COALESCE($5::json,stackupdatestate),rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(next_name).bind(&next_description).bind(new_drift.to_storage_value()?)
+                .bind(update_checks::after_spec_change(&row, &old_spec, spec)?)
                 .execute(&mut *tx).await.map_err(database_error)?;
             let source = parse_stack_source(row.try_get("stacksource").map_err(storage)?)?;
             let old_snapshot = stack_snapshot(

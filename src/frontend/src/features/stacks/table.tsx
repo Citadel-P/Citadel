@@ -32,6 +32,7 @@ import {
   getStackGitUpdateState,
   getStackImageUpdateStates,
   getStackUpdateStatus,
+  getStackGitWarning,
 } from './update-status';
 
 export const StacksTable = ({
@@ -208,6 +209,7 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
   const states = getStackImageUpdateStates(stack);
   const gitState = getStackGitUpdateState(stack);
+  const warning = getStackGitWarning(gitState);
   const status = getStackUpdateStatus(stack);
   const { label } = UPDATE_STATUS_UI[status];
 
@@ -240,6 +242,7 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
 
         <div className="space-y-3">
           {gitState && <StackGitUpdateStateRow stack={stack} state={gitState} />}
+          {warning && <p className="text-xs text-status-warning-foreground">{warning.description}</p>}
           {states.slice(0, 4).map((state) => (
             <StackUpdateStateRow key={`${state.serviceName}:${state.imageName}`} state={state} />
           ))}

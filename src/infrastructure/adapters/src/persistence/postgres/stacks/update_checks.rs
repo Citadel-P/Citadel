@@ -1,5 +1,19 @@
 use super::*;
 
+pub(super) fn after_spec_change(
+    row: &PgRow,
+    previous: &StackSpec,
+    next: &StackSpec,
+) -> Result<Option<Value>, StackError> {
+    if !previous.git_tracking_changed(next) {
+        return Ok(None);
+    }
+    let mut state =
+        StackUpdateState::from_storage_value(row.try_get("stackupdatestate").map_err(storage)?)?;
+    state.invalidate_git_check();
+    state.to_storage_value().map(Some)
+}
+
 pub(super) async fn save(
     store: &PostgresStackRepository,
     actor: ActorId,
@@ -40,23 +54,13 @@ pub(super) async fn save(
     )
     .await
     .map_err(storage)?;
-    if let StackUpdateState::Git {
-        recreate_stack_on_new_commit_state,
-        ..
-    } = state
-    {
-        crate::persistence::postgres::alerts::update_resolution::enqueue(
-            &mut tx,
-            expected.id,
-            &citadel_alerts::update_resolution::VerifiedUpdate::StackGit(
-                recreate_stack_on_new_commit_state
-                    .current_commit_sha
-                    .clone(),
-            ),
-        )
-        .await
-        .map_err(storage)?;
-    }
+    crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
+        &mut tx,
+        expected.id,
+        state,
+    )
+    .await
+    .map_err(storage)?;
     tx.commit().await.map_err(storage)
 }
 pub(super) async fn candidates(

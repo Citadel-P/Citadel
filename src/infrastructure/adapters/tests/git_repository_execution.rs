@@ -472,6 +472,7 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
         repository_id,
         expected.trim(),
         updated.trim(),
+        &remote,
     )
     .await;
 
