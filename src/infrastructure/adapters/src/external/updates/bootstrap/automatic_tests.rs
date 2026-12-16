@@ -60,8 +60,41 @@ async fn pending_setup_is_atomic_resumable_and_never_recreates_lost_registration
 }
 
 #[tokio::test]
+async fn interrupted_setup_resumes_only_after_the_original_lock_is_released() {
+    let f = Fixture::new();
+    let setup = setup(&f);
+    let token = CancellationToken::new();
+    let state = super::super::JournalDirectory::open(f.state.clone()).unwrap();
+    let owner = state.lock().unwrap();
+    assert!(
+        prepare_automatic_setup(&setup, true, &f.runner, &token)
+            .await
+            .is_err()
+    );
+    drop(owner);
+    assert!(
+        prepare_automatic_setup(&setup, false, &f.runner, &token)
+            .await
+            .is_err()
+    );
+    assert!(!f.state.join("installation.json").exists());
+    assert!(
+        prepare_automatic_setup(&setup, true, &f.runner, &token)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(f.state.join("installation.json").exists());
+}
+
+#[tokio::test]
 async fn automatic_setup_preserves_corrupt_or_orphaned_evidence_and_permissions() {
-    for evidence in ["installation.json", "operation.json", "unrecognized"] {
+    for evidence in [
+        "installation.json",
+        "installation.lock",
+        "operation.json",
+        "unrecognized",
+    ] {
         let f = Fixture::new();
         fs::write(f.state.join(evidence), b"corrupt evidence").unwrap();
         fs::set_permissions(f.state.join(evidence), fs::Permissions::from_mode(0o600)).unwrap();
@@ -70,6 +103,7 @@ async fn automatic_setup_preserves_corrupt_or_orphaned_evidence_and_permissions(
                 .await
                 .is_err()
         );
+        assert_eq!(fs::read_dir(&f.state).unwrap().count(), 1);
         assert_eq!(
             fs::read(f.state.join(evidence)).unwrap(),
             b"corrupt evidence"

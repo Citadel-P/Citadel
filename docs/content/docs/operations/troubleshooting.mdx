@@ -37,7 +37,7 @@ without running the installer again.
 
 ### Docker inspection fails during startup
 
-If Core logs **Automatic update registration deferred**, a new installation
+If **Updates** or the Core logs show **Automatic update registration deferred**, a new installation
 can still complete administrator setup when Docker and PostgreSQL are reachable.
 In-app Core and PostgreSQL installation stays unavailable until registration
 succeeds. Check the reason in the server log.
@@ -47,7 +47,10 @@ succeeds. Check the reason in the server log.
 - Keep `.citadel-updates` beside the Compose file and mounted read-only at `/var/lib/citadel-updates`. On Docker Desktop, use [manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
 
 After correcting the configuration, [apply the change](/getting-started/configuration#apply-a-setting-change).
-Core retries registration on startup.
+Core retries registration on startup. If registration was interrupted, keep
+the directory permissions and any lock file intact. The helper checks them
+before it resumes. Do not run `enable-updates.py` with the supplied automatic
+registration mount.
 
 If Core reports **update maintenance**, preserve the volumes, keys and update
 directory. Follow [update recovery](/operations/upgrade-and-rollback#interrupted-update-setup).

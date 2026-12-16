@@ -430,7 +430,8 @@ class Fixture:
         # changing only the Core hostname.
         path = f"{directory}/docker-compose.yml"
         original = self.read(path)
-        self.write(path, original.replace(b"  server:\n", b"  server:\n    hostname: custom-core\n", 1))
+        custom_hostname = original.replace(b"  server:\n", b"  server:\n    hostname: custom-core\n", 1)
+        self.write(path, custom_hostname)
         self.execute("mkdir", "-m", "755", state)
         if self.rootless:
             self.execute("chown", "1000:1000", state)
@@ -440,14 +441,18 @@ class Fixture:
         self.write(sentinel, "preserve")
         self.docker(*compose, "up", "-d", "--pull", "never")
         core = self.docker(*compose, "ps", "-q", "server").stdout.decode().strip()
-        deadline = time.monotonic() + 60
-        while True:
-            output = self.docker("logs", core)
-            logs = output.stdout + output.stderr
-            if b"Core is in update maintenance" in logs:
-                break
-            require(time.monotonic() < deadline, "Orphan evidence allowed fresh Core startup")
-            time.sleep(1)
+
+        def wait_for_maintenance(container):
+            deadline = time.monotonic() + 60
+            while True:
+                output = self.docker("logs", container)
+                logs = output.stdout + output.stderr
+                if b"Core is in update maintenance" in logs:
+                    return logs
+                require(time.monotonic() < deadline, "Core skipped required registration checks")
+                time.sleep(1)
+
+        logs = wait_for_maintenance(core)
         require(password.encode() not in logs and b"hostname" in logs and b"Target startup" not in logs,
                 "Failed discovery must report a safe, specific diagnostic")
         self.docker(*compose, "stop", "server")
@@ -470,14 +475,33 @@ class Fixture:
                                                             "password": secrets.token_hex(24)}),
                                 f"{url}/setup/initialize")
         token = json.loads(response.stdout)["accessToken"]
-        self.docker(*compose, "restart", "server")
+        # Restore the default hostname so Core can identify bundled PostgreSQL,
+        # but use a different empty bind source to keep registration deferred.
+        self.write(path, original.replace(b"./.citadel-updates:", b"./.fixture-updates:", 1))
         self.docker(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=150)
         status = json.loads(self.execute("wget", "-qO-", "--header=Authorization: Bearer " + token,
                                          f"{url}/updates").stdout)
         require(not status["databaseManaged"] and status["installationUnavailableReason"],
                 "Unregistered installation offered in-app updates")
+        reason = status["installationUnavailableReason"]
+        require("Automatic update registration deferred" in reason and "restart Core" in reason,
+                "Core did not explain how to retry automatic registration")
+        require(status["databaseInstallation"] == "Bundled" and status["databaseUpdateReason"] == reason,
+                "Bundled PostgreSQL did not explain deferred registration")
         flag = "SELECT updateregistrationdeferred FROM instancesetupstates WHERE id=1"
         require(query(flag) == b"t", "Deferred setup was lost on restart")
+
+        # Simulate the helper stopping after securing the directory and taking
+        # its lock, before writing installation.json. Core cannot inspect this
+        # mount itself and must wait for a successful helper retry.
+        self.docker(*compose, "stop", "server")
+        self.write(path, custom_hostname)
+        self.execute("chmod", "700", state)
+        self.write(f"{state}/installation.lock", b"")
+        self.docker(*compose, "up", "-d", "--pull", "never", "--force-recreate", "--no-deps", "server")
+        blocked = self.docker(*compose, "ps", "-q", "server").stdout.decode().strip()
+        wait_for_maintenance(blocked)
+        require(query(flag) == b"t", "Failed discovery lost the deferred registration")
         self.write(path, original)
         self.docker(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=150)
         require(query(flag) == b"f", "Registration retry did not restore normal startup checks")

@@ -174,7 +174,7 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
         return Err(UpdateError::Cancelled);
     }
     // Compose creates a bind directory with 0755. Tighten only an empty, owned
-    // directory on an uninitialized database; never repair existing evidence.
+    // directory for a new or explicitly deferred setup. Never repair evidence.
     let directory = open_secure(&setup.state_directory, true)?;
     let metadata = directory.metadata().map_err(|_| failed())?;
     if metadata.uid() != rustix::process::geteuid().as_raw() {
@@ -203,6 +203,8 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
         if !allow_initialize {
             return Err(UpdateError::Conflict("Update registration is missing from an initialized installation. Preserve update state and use the explicit setup or recovery command.".into()));
         }
+        // Do not create a lock alongside orphaned evidence. Recheck under lock below.
+        state.require_unregistered()?;
         state.lock()?
     };
     if state.read_optional::<serde_json::Value>("installation.json")? != saved {

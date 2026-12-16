@@ -97,7 +97,7 @@ export function CoreUpdateAvailability({
               href="https://docs.citadelplane.com/operations/upgrade-and-rollback/#enable-in-app-updates"
               target="_blank"
               rel="noreferrer">
-              Set up in-app updates
+              Update setup guide
             </a>
           )}
         </AlertMessage>
@@ -133,7 +133,7 @@ export function DatabaseUpdateAvailability({ data }: { data?: UpdateStatusView }
           target="_blank"
           rel="noreferrer">
           {data?.databaseInstallation === 'Bundled' && data.installationUnavailableReason
-            ? 'Set up in-app updates'
+            ? 'Update setup guide'
             : 'PostgreSQL maintenance'}
         </a>
       </p>

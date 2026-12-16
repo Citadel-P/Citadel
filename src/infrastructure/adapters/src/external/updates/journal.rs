@@ -160,6 +160,7 @@ impl JournalDirectory {
         );
         let metadata = file.metadata().map_err(|_| unavailable_input())?;
         if !metadata.is_file()
+            || metadata.len() != 0
             || metadata.nlink() != 1
             || metadata.mode() & 0o077 != 0
             || metadata.uid() != rustix::process::geteuid().as_raw()

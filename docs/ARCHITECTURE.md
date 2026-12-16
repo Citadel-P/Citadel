@@ -261,7 +261,10 @@ state, daemon, configuration, storage and key identities. Packaged installations
 can register automatically after setup; CI-managed deployments retain their
 explicit registration/refresh workflow. If discovery fails on a new database with
 a verified empty read-only update mount, Core can defer automatic registration.
-It records that decision before administrator setup and retries at startup.
+This includes a verified, interrupted migration prefix before the update table
+exists. Core records the decision before administrator setup and retries at
+startup. The helper can resume in a private directory containing only its
+released lock. Core itself still needs a verified empty mount to defer again.
 Pending or completed registration clears the flag before workers start. Retained
 claims, unreadable state or evidence cannot use this fallback.
 Registration does not recreate volumes or

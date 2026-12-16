@@ -85,37 +85,84 @@ async fn has_update_owner(tx: &mut Transaction<'_, Postgres>) -> Result<bool, Up
     Ok(false)
 }
 
-/// Only a new installation or one which explicitly deferred registration
-/// before administrator setup can start with an empty automatic state mount.
-pub async fn can_initialize_registration(
-    pool: &PgPool,
-    empty_mount: bool,
-) -> Result<bool, UpdateError> {
+/// Database permission to initialize registration. The host helper must still
+/// check the directory and lock. Deferring without a helper additionally
+/// requires Core to verify an empty read-only mount.
+pub async fn can_initialize_registration(pool: &PgPool) -> Result<bool, UpdateError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
     let (setup, history, updates, identity): (bool, bool, bool, bool) = sqlx::query_as(
         "SELECT to_regclass('public.instancesetupstates') IS NOT NULL,
                 to_regclass('public.citadel_schema_migrations') IS NOT NULL,
                 to_regclass('public.instanceupdates') IS NOT NULL,
                 to_regclass('public.citadelinstanceidentity') IS NOT NULL",
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(storage)?;
-    if !setup {
-        return Ok(!history && !updates && !identity);
-    }
-    if !history || !identity || !updates {
+    let allowed = if !history {
+        !setup && !updates && !identity
+    } else if setup != identity {
+        false
+    } else if !updates {
+        interrupted_first_install(&mut tx, setup).await?
+    } else if setup {
+        // Before migration 0015 there is no deferred flag. Never infer one from
+        // missing registration files or a lack of recent update activity.
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates s WHERE id=1
+               AND ((initializedat IS NULL AND initialadministratoractorid IS NULL)
+                    OR to_jsonb(s)->'updateregistrationdeferred' = 'true'::jsonb))
+             AND NOT EXISTS(SELECT 1 FROM public.instanceupdates)",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?
+    } else {
+        false
+    };
+    tx.rollback().await.map_err(storage)?;
+    Ok(allowed)
+}
+
+/// The runner journals each attempt before committing the schema and its
+/// completion together. Only the last attempt may still be incomplete.
+async fn interrupted_first_install(
+    tx: &mut Transaction<'_, Postgres>,
+    setup: bool,
+) -> Result<bool, UpdateError> {
+    let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, checksum, completed_at IS NOT NULL, failure IS NOT NULL
+         FROM public.citadel_schema_migrations ORDER BY id LIMIT 3",
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let expected = citadel_database::expected_checksums().map_err(|_| {
+        UpdateError::Conflict("Cannot verify the embedded migration catalog.".into())
+    })?;
+    if rows.iter().any(|(id, checksum, completed, failed)| {
+        expected.get(id) != Some(checksum) || (*completed && *failed)
+    }) {
         return Ok(false);
     }
-    // Before migration 0015 there is no deferred flag. Never infer one from
-    // missing registration files or a lack of recent update activity.
+    match rows.as_slice() {
+        [] => return Ok(!setup),
+        [(id, _, false, _)] => return Ok(!setup && id == "0001"),
+        [(id, _, true, _)] if setup && id == "0001" => {}
+        [(first, _, true, _), (second, _, false, _)]
+            if setup && first == "0001" && second == "0002" => {}
+        _ => return Ok(false),
+    }
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates s WHERE id=1
-           AND ((initializedat IS NULL AND initialadministratoractorid IS NULL)
-                OR ($1 AND to_jsonb(s)->'updateregistrationdeferred' = 'true'::jsonb)))
-         AND NOT EXISTS(SELECT 1 FROM public.instanceupdates)",
+        "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates WHERE id=1
+            AND initializedat IS NULL AND initialadministratoractorid IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM public.citadelinstanceidentity)",
     )
-    .bind(empty_mount)
-    .fetch_one(pool)
+    .fetch_one(&mut **tx)
     .await
     .map_err(storage)
 }

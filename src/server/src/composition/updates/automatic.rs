@@ -69,7 +69,7 @@ pub(crate) async fn prepare(config: &mut Config) -> Result<AutomaticStartup, Upd
     let empty_mount = empty_automatic_mount();
     let eligible = tokio::time::timeout(Duration::from_secs(5), async {
         check_startup_updates(&pool, None).await?;
-        can_initialize_registration(&pool, empty_mount).await
+        can_initialize_registration(&pool).await
     })
     .await;
     tokio::time::timeout(Duration::from_secs(5), pool.close())

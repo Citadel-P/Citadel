@@ -27,6 +27,7 @@ pub struct UpdateHttpState {
     pub instance: Arc<citadel_instance::InstanceService>,
     pub checker: ReleaseCheckService,
     pub installer: Option<citadel_updates::UpdateInstallService>,
+    pub registration_deferred: bool,
     pub agents: Option<citadel_updates::AgentUpdateService>,
     pub licenses: Arc<LicenseService>,
 }
@@ -125,7 +126,13 @@ async fn respond(
             citadel_updates::DatabaseInstallation::External => "PostgreSQL is managed outside this Citadel Compose installation. Update it using its own deployment or provider.",
             citadel_updates::DatabaseInstallation::Unknown => "Could not verify how PostgreSQL is deployed. Check Core’s local Docker access and Compose configuration.",
         }.into());
-        if let Some(installer) = &state.installer {
+        if state.registration_deferred {
+            let reason = "Automatic update registration deferred. Check Core logs, correct the Docker or Compose configuration, then restart Core to retry.";
+            view.installation_unavailable_reason = Some(reason.into());
+            if database == citadel_updates::DatabaseInstallation::Bundled {
+                view.database_update_reason = Some(reason.into());
+            }
+        } else if let Some(installer) = &state.installer {
             view.operation = installer.active().await?.map(Into::into);
             // Registration is verified at startup or by the supervised setup task.
             // An active Core operation must not make its bundled database look external.

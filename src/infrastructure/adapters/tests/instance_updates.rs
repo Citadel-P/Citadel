@@ -73,16 +73,17 @@ async fn update_state_activities_and_receipts_commit_atomically() {
     );
     check_startup_updates(&pool, None).await.unwrap();
     assert!(!startup_update_owned(&pool).await.unwrap());
-    assert!(can_initialize_registration(&pool, true).await.unwrap());
+    assert!(can_initialize_registration(&pool).await.unwrap());
     assert!(
         check_startup_updates(&pool, Some(Uuid::now_v7()))
             .await
             .is_err()
     );
+    check_interrupted_first_install(&pool).await;
     MigrationRunner::migrate(&url).await.unwrap();
     check_startup_updates(&pool, None).await.unwrap();
     assert!(!startup_update_owned(&pool).await.unwrap());
-    assert!(can_initialize_registration(&pool, true).await.unwrap());
+    assert!(can_initialize_registration(&pool).await.unwrap());
     use citadel_adapters::persistence::postgres::updates::read_instance_identity;
     assert!(read_instance_identity(&pool).await.is_err());
     assert_eq!(
@@ -114,10 +115,9 @@ async fn update_state_activities_and_receipts_commit_atomically() {
     assert!(read_instance_identity(&pool).await.is_err());
     sqlx::query("UPDATE instancesetupstates SET initializedat=CURRENT_TIMESTAMP,initialadministratoractorid=$1 WHERE id=1").bind(actor.actor_id.value()).execute(&pool).await.unwrap();
     assert_eq!(read_instance_identity(&pool).await.unwrap(), instance);
-    assert!(can_initialize_registration(&pool, true).await.unwrap());
-    assert!(!can_initialize_registration(&pool, false).await.unwrap());
+    assert!(can_initialize_registration(&pool).await.unwrap());
     set_registration_deferred(&pool, false).await.unwrap();
-    assert!(!can_initialize_registration(&pool, true).await.unwrap());
+    assert!(!can_initialize_registration(&pool).await.unwrap());
     assert!(set_registration_deferred(&pool, true).await.is_err());
     check_startup_updates(&pool, Some(instance)).await.unwrap();
     assert!(
@@ -706,7 +706,7 @@ async fn update_state_activities_and_receipts_commit_atomically() {
         .unwrap();
     assert!(check_startup_updates(&pool, None).await.is_err());
     assert!(startup_update_owned(&pool).await.unwrap());
-    assert!(!can_initialize_registration(&pool, true).await.unwrap());
+    assert!(!can_initialize_registration(&pool).await.unwrap());
     // A missing table after a completed migration is corruption, not a new install.
     sqlx::query("ALTER TABLE instanceupdates RENAME TO instanceupdates_fixture_missing")
         .execute(&pool)
@@ -714,8 +714,72 @@ async fn update_state_activities_and_receipts_commit_atomically() {
         .unwrap();
     assert!(check_startup_updates(&pool, None).await.is_err());
     assert!(startup_update_owned(&pool).await.is_err());
-    assert!(!can_initialize_registration(&pool, true).await.unwrap());
+    assert!(!can_initialize_registration(&pool).await.unwrap());
     pool.close().await;
+}
+
+// Leave an interrupted 0002 for the real runner to resume in the same fixture.
+async fn check_interrupted_first_install(pool: &sqlx::PgPool) {
+    let checksums = citadel_database::expected_checksums().unwrap();
+    sqlx::query(
+        "CREATE TABLE citadel_schema_migrations (
+        id text PRIMARY KEY, name text NOT NULL, checksum text NOT NULL,
+        started_at timestamptz NOT NULL, completed_at timestamptz, failure text)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+
+    sqlx::query(
+        "INSERT INTO citadel_schema_migrations (id,name,checksum,started_at)
+        VALUES ('0001','initial','incorrect',now())",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(!can_initialize_registration(pool).await.unwrap());
+    sqlx::query("UPDATE citadel_schema_migrations SET checksum=$1 WHERE id='0001'")
+        .bind(&checksums["0001"])
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+
+    sqlx::raw_sql(include_str!("../../database/generated/0001_initial.sql"))
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(!can_initialize_registration(pool).await.unwrap());
+    sqlx::query("UPDATE citadel_schema_migrations SET completed_at=now() WHERE id='0001'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+    sqlx::query(
+        "INSERT INTO citadel_schema_migrations (id,name,checksum,started_at)
+        VALUES ('0002','instance_updates',$1,now())",
+    )
+    .bind(&checksums["0002"])
+    .execute(pool)
+    .await
+    .unwrap();
+    check_startup_updates(pool, None).await.unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+    sqlx::query(
+        "UPDATE instancesetupstates SET initializedat=now(), initialadministratoractorid=$1",
+    )
+    .bind(SYSTEM_ACTOR_ID)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(!can_initialize_registration(pool).await.unwrap());
+    sqlx::query(
+        "UPDATE instancesetupstates SET initializedat=NULL, initialadministratoractorid=NULL",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn count(pool: &sqlx::PgPool, event: &str) -> i64 {

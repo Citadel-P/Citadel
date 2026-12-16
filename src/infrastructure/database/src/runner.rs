@@ -297,7 +297,8 @@ async fn record_failure(
     })
 }
 
-pub(crate) fn expected_checksums() -> Result<BTreeMap<String, String>, MigrationError> {
+/// Checksums of the validated embedded migrations, keyed by journal ID.
+pub fn expected_checksums() -> Result<BTreeMap<String, String>, MigrationError> {
     Ok(validate_manifest()?
         .into_iter()
         .map(|(id, entry)| (id, entry.sha256))
