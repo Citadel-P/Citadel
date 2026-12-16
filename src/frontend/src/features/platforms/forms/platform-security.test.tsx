@@ -222,12 +222,17 @@ it.each([
   const platform = {
     id: 'docker-1',
     status: 'Online',
-    platformDescriptor: { $type: 'Docker', security: { securityOptions: options } },
+    platformDescriptor: {
+      $type: 'Docker',
+      securityObservedAt: '2026-01-01T12:00:00Z',
+      security: { securityOptions: options },
+    },
   } as PlatformView;
   renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
   const url = `https://docs.citadelplane.com/operations/${page}/`;
   expect(await screen.findByRole('link', { name: 'Host setup guide' })).toHaveAttribute('href', url);
   expect(screen.getByRole('link', { name: 'Platform security guide' })).toHaveAttribute('href', url);
+  expect(screen.queryByText(/Snapshot recorded/i)).not.toBeInTheDocument();
 });
 
 it('displays every protection and keeps edits in a discardable draft', async () => {
