@@ -1736,7 +1736,7 @@ async fn deployment_managed_config_survives_recreation_and_failed_preparation() 
             .await
             .unwrap();
         let deployed = client
-            .apply_container_config(&name, image, &body, &cancel)
+            .apply_container_config(&name, image, &body, false, &cancel)
             .await
             .unwrap();
         let id = &deployed.docker_container_id;

@@ -18,6 +18,12 @@ pub struct UpdateActor {
 }
 
 pub trait ReleaseCheckRepository: Send + Sync {
+    /// Count of eligible installations from the last completed Agent check for this Core.
+    fn available_agent_updates<'a>(
+        &'a self,
+        version: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>>;
+
     /// Version of the connected PostgreSQL server, never the client binary or image tag.
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>>;
 

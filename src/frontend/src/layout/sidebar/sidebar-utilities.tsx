@@ -11,17 +11,40 @@ import {
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
 import { UtilityItems, type ISubMenuItem } from './menu-items';
 import { isSidebarRouteActive } from './sidebar-routes';
-import { useAvailableUpdate } from '../update-notice';
+import { statusIndicatorClass } from '@/components/custom/status-tone';
 
-const updateDotClassName = 'size-1.5 shrink-0 rounded-full bg-sidebar-foreground';
+const updateDotClassName = cn('size-1.5 shrink-0 rounded-full', statusIndicatorClass.warning);
+const componentList = new Intl.ListFormat('en');
+
+function useUpdateLabel(administrator: boolean) {
+  // Observe only. The app shell loads the summary and the Updates page owns live inspections.
+  const options = { enabled: false, subscribed: administrator };
+  const summary = useRead('getApplicationInfo', undefined, options);
+  const instance = useRead('getInstanceUpdates', undefined, options);
+  const agents = useRead('getAgentUpdates', undefined, options);
+  if (!administrator) return;
+
+  const info = summary.data?.data;
+  const status = instance.dataUpdatedAt >= summary.dataUpdatedAt ? instance.data?.data : undefined;
+  const targets = agents.dataUpdatedAt >= summary.dataUpdatedAt ? agents.data?.data.targets : undefined;
+  const core = status ? status.available : info?.availableUpdate;
+  const database = status ? status.databaseManaged && status.databaseAvailable : info?.availableDatabaseUpdate;
+  const count = targets ? targets.filter((agent) => agent.status === 'Available').length : info?.availableAgentUpdates;
+  if (core && !database && !count) return `Citadel ${core.version} available`;
+
+  const components = [];
+  if (core) components.push('Citadel Core');
+  if (database) components.push('PostgreSQL');
+  if (count) components.push(`${count} Agent${count === 1 ? '' : 's'}`);
+  if (components.length) return `Updates available for ${componentList.format(components)}`;
+}
 
 export function SidebarUtilities() {
   const { pathname } = useLocation();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
   const { data } = useRead('getCurrentProfile');
   const authorization = data?.data?.authorization;
-  const update = useAvailableUpdate();
-  const updateLabel = update && `Citadel ${update.version} available`;
+  const updateLabel = useUpdateLabel(authorization?.isAdministrator === true);
   const canDisplay = (item: ISubMenuItem) => {
     switch (item.access) {
       case 'administrator':
@@ -53,7 +76,14 @@ export function SidebarUtilities() {
             <SidebarMenuItem key={menu.label}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton aria-label={menuLabel} tooltip={menuLabel} isActive={active}>
+                  <SidebarMenuButton
+                    aria-label={menuLabel}
+                    tooltip={
+                      flagged
+                        ? { children: state === 'collapsed' ? menuLabel : updateLabel, hidden: isMobile }
+                        : menuLabel
+                    }
+                    isActive={active}>
                     <span
                       data-sidebar-icon
                       className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.75">
@@ -96,7 +126,10 @@ export function SidebarUtilities() {
                         onSelect={() => {
                           if (isMobile) setOpenMobile(false);
                         }}>
-                        <Link to={item.route!} aria-current={selected ? 'page' : undefined}>
+                        <Link
+                          to={item.route!}
+                          title={item.route === '/updates' ? updateLabel : undefined}
+                          aria-current={selected ? 'page' : undefined}>
                           {item.icon}
                           <span className="flex-1">{item.label}</span>
                           {updateLabel && item.route === '/updates' && (

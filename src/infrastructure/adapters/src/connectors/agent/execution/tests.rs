@@ -182,60 +182,64 @@ async fn edge_deployment_uses_the_direct_agent_request_and_result_mapping() {
         .register(EdgeTarget::platform(Uuid::now_v7()), Uuid::now_v7())
         .unwrap();
     let client = AgentExecutionClient::Edge(session.clone());
-    let command = citadel_deployments::RuntimeDeploymentCommand {
-        no_new_privileges: false,
-        private_cgroup_namespace: false,
-        deployment_id: Uuid::now_v7(),
-        name: "nginx".into(),
-        image_id: "sha256:abc".into(),
-        spec: serde_json::from_value(serde_json::json!({
-            "image": {"$type":"External", "registryId":Uuid::nil(), "imageTag":"nginx"},
-            "ports":["8080:80"], "networks":["bridge"], "labels":{"com.citadel.managed":"true"}
-        }))
-        .unwrap(),
-        environment_variables: vec!["TOKEN=resolved-secret".into()],
-    };
-    let cancellation = CancellationToken::new();
-    let agent = async {
-        let envelope = receiver.recv().await.unwrap();
-        let id = Uuid::parse_str(&envelope.command_id).unwrap();
-        let Some(core_envelope::Body::Command(request)) = envelope.body else {
-            panic!("expected command")
+    for create_only in [false, true] {
+        let command = citadel_deployments::RuntimeDeploymentCommand {
+            create_only,
+            no_new_privileges: false,
+            private_cgroup_namespace: false,
+            deployment_id: Uuid::now_v7(),
+            name: "nginx".into(),
+            image_id: "sha256:abc".into(),
+            spec: serde_json::from_value(serde_json::json!({
+                "image": {"$type":"External", "registryId":Uuid::nil(), "imageTag":"nginx"},
+                "ports":["8080:80"], "networks":["bridge"], "labels":{"com.citadel.managed":"true"}
+            }))
+            .unwrap(),
+            environment_variables: vec!["TOKEN=resolved-secret".into()],
         };
+        let cancellation = CancellationToken::new();
+        let agent = async {
+            let envelope = receiver.recv().await.unwrap();
+            let id = Uuid::parse_str(&envelope.command_id).unwrap();
+            let Some(core_envelope::Body::Command(request)) = envelope.body else {
+                panic!("expected command")
+            };
+            assert_eq!(
+                request.kind,
+                EdgeCommandKind::DeploymentApplyWithAdmission as i32
+            );
+            let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
+            assert_eq!(
+                request,
+                crate::connectors::agent::client::workloads::deployment_request(&command)
+            );
+            assert_eq!(request.create_only, create_only);
+            assert_eq!(request.spec.unwrap().env_vars, ["TOKEN=resolved-secret"]);
+            session.output(
+                id,
+                ApplyDeploymentResponse {
+                    container_id: "container".into(),
+                    deployed_container_state: DeployedContainerState::Created as i32,
+                    start_error: (!create_only).then(|| "Host port 8080 is already in use.".into()),
+                }
+                .encode_to_vec(),
+            );
+            session.complete(id, true);
+        };
+        let (result, ()) = tokio::join!(client.apply_deployment(&command, &cancellation), agent);
+        let result = result.unwrap();
+        assert_eq!(result.docker_container_id, "container");
+        assert_eq!(result.docker_image_id, "sha256:abc");
         assert_eq!(
-            request.kind,
-            EdgeCommandKind::DeploymentApplyWithAdmission as i32
+            result.state,
+            citadel_deployments::RuntimeContainerState::Created
         );
-        let request = ApplyDeploymentRequest::decode(request.payload.as_slice()).unwrap();
         assert_eq!(
-            request,
-            crate::connectors::agent::client::workloads::deployment_request(&command)
+            result.start_error.as_deref(),
+            (!create_only).then_some("Host port 8080 is already in use.")
         );
-        assert_eq!(request.spec.unwrap().env_vars, ["TOKEN=resolved-secret"]);
-        session.output(
-            id,
-            ApplyDeploymentResponse {
-                container_id: "container".into(),
-                deployed_container_state: DeployedContainerState::Created as i32,
-                start_error: Some("Host port 8080 is already in use.".into()),
-            }
-            .encode_to_vec(),
-        );
-        session.complete(id, true);
-    };
-    let (result, ()) = tokio::join!(client.apply_deployment(&command, &cancellation), agent);
-    let result = result.unwrap();
-    assert_eq!(result.docker_container_id, "container");
-    assert_eq!(result.docker_image_id, "sha256:abc");
-    assert_eq!(
-        result.state,
-        citadel_deployments::RuntimeContainerState::Created
-    );
-    assert_eq!(
-        result.start_error.as_deref(),
-        Some("Host port 8080 is already in use.")
-    );
-    assert_eq!(session.pending_count(), 0);
+        assert_eq!(session.pending_count(), 0);
+    }
 }
 
 #[tokio::test]

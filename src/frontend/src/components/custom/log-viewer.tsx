@@ -763,6 +763,7 @@ function isTaskSuccessMessage(message: string): boolean {
   return (
     message === 'Stack is now running.' ||
     message === 'Deployment is now running.' ||
+    message === 'Deployment updated and remains stopped.' ||
     message === 'Stack rolled back successfully.' ||
     message === 'Stack applied successfully.'
   );

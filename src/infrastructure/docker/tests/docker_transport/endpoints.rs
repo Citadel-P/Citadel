@@ -75,6 +75,7 @@ async fn deployment_apply_checks_the_created_namespace_before_start() {
             "test",
             "image-id",
             &serde_json::json!({"HostConfig":{"CgroupnsMode":"private"}}),
+            false,
             &tokio_util::sync::CancellationToken::new(),
         )
         .await
@@ -151,7 +152,7 @@ async fn deployment_apply_keeps_the_container_and_reports_docker_start_failures(
         };
         let cancel = tokio_util::sync::CancellationToken::new();
         let body = serde_json::json!({});
-        let apply = docker.apply_container_config("web", "image", &body, &cancel);
+        let apply = docker.apply_container_config("web", "image", &body, false, &cancel);
         let ((), result) = tokio::time::timeout(Duration::from_secs(3), async {
             tokio::join!(server, apply)
         })
@@ -238,6 +239,7 @@ async fn observe_ambiguous_start(status: &'static str, body: &'static str) {
             "test",
             "image-id",
             &serde_json::json!({"Image":"test:v1","HostConfig":{"Memory":104857600}}),
+            false,
             &cancel,
         )
         .await
@@ -252,7 +254,7 @@ async fn observe_ambiguous_start(status: &'static str, body: &'static str) {
     cancel.cancel();
     assert!(matches!(
         docker
-            .apply_container_config("test", "image-id", &serde_json::json!({}), &cancel)
+            .apply_container_config("test", "image-id", &serde_json::json!({}), false, &cancel)
             .await,
         Err(citadel_deployments::DeploymentError::Cancelled)
     ));

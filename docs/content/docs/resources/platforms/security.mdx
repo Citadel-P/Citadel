@@ -3,7 +3,7 @@ title: "Platform security"
 description: "Set workload protections, review denied operations, configure workload overrides, and check host updates."
 ---
 
-Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. On a saved workload, open the **Platform protections** shield in the tab bar to see its effective settings. The shield is hidden while the Platform's policy mode is **Disabled**.
+Open **Platforms**, select a Platform, and choose **Security**. Its policy applies to Deployments, Stacks, and Swarm Services on that Platform. On a saved workload, open the **Platform protections** shield in the tab bar to see its effective settings. Checkmarks identify enabled protections. To see which checks found issues, open **Platform → Security → Policy findings**. The lock marks a built-in protection that cannot be disabled or overridden. The shield is hidden while the Platform's policy mode is **Disabled**.
 
 The shield lists active rules by group and shows CPU and memory limits per container. A lock marks a mandatory rule. **Override Off** keeps a disabled rule visible without counting it as active. Hover over a rule or focus it with the keyboard to read its description when available. If you have Platform read access, **View platform security** opens the full policy.
 
@@ -44,7 +44,9 @@ Expand a workload to see which check failed. Here Citadel checked three workload
 ![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](../../../../public/screenshots/runtime-findings.png)
 ![Expanded Storefront API finding for no-new-privileges on a Service template, with Run now beside the next check in 12 minutes](../../../../public/screenshots/runtime-findings-dark.png)
 
-A runtime finding describes observed Docker settings. A **Last operation check** can describe a proposed configuration from a rejected Apply. Runtime checks and workload operations use the same effective policy. A changed set of confirmed runtime findings appears in the workload’s **Activities**.
+Expand a workload to review runtime findings grouped by service. When the runtime check is current, **Last operation check** shows only additional findings, including issues in a proposed configuration from a rejected Apply. If all findings match, this section stays hidden. When runtime evidence is unavailable or out of date, the full operation check remains available. Select **Open workload** to review the configuration. For current Deployment findings that suggest changing **Cgroup namespace** or **Prevent privilege escalation**, **Open security settings** takes you directly to both controls. Runtime checks and workload operations use the same effective policy.
+
+When confirmed runtime findings change, Citadel records an event in **Activities**. Expand **Runtime security check** in the workload header to see the affected services and suggested fixes.
 
 One successful Apply can produce two warnings. **Stack Applied** reports issues in the proposed Compose configuration. **Stack Runtime Findings Changed** reports what Citadel observed in Docker when the findings changed. Open either event to see the affected services and suggested fixes. When a later runtime check clears the findings, Citadel records a successful event.
 

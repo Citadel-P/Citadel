@@ -146,7 +146,7 @@ export function DashboardHeader({
       tags={filters}
       secondaryActions={secondary}
       actions={
-        <ButtonGroup aria-label="Dashboard actions" className="dashboard-actions flex-wrap">
+        <ButtonGroup aria-label="Dashboard actions" className="dashboard-actions flex-wrap lg:min-w-max">
           {edit && (
             <Button variant="outline" onClick={edit}>
               <Pencil /> Edit dashboard

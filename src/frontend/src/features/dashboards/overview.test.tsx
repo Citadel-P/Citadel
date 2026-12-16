@@ -1016,6 +1016,82 @@ it('explains a failed backup from the attention page without another request', a
   expect(onRead).toHaveBeenCalledTimes(1);
 });
 
+it('shows one settings path and a direct link for Deployment security findings without another fleet read', async () => {
+  const onRead = vi.fn();
+  const { user } = renderAttention(
+    {
+      total: 1,
+      security: 1,
+      rows: [
+        {
+          id: 'web',
+          name: 'nginx-01',
+          kind: 'Deployment',
+          state: 'Running',
+          reasons: [
+            {
+              code: 'Policy findings',
+              occurrences: 1,
+              observedAt: '2026-12-01T10:00:00Z',
+              findings: [
+                'No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy.',
+                'This container shares its cgroup namespace with the host. Select Private under Config → Security, then redeploy.',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    false,
+    onRead,
+  );
+  await user.click(await screen.findByRole('button', { name: /nginx-01.*2 policy findings/ }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'nginx-01' }));
+  expect(sheet.getByText('2 findings')).toBeVisible();
+  expect(sheet.getByText('Prevent privilege escalation').parentElement).toHaveTextContent(
+    'Enable Prevent privilege escalation.',
+  );
+  expect(sheet.getByText('Cgroup namespace').parentElement).toHaveTextContent('Set Cgroup namespace to Private.');
+  expect(sheet.getByText('Config → Advanced → Security')).toBeVisible();
+  expect(sheet.queryByText('Redeploy to apply these changes.')).not.toBeInTheDocument();
+  expect(sheet.getByRole('link', { name: 'Open security settings' })).toHaveAttribute(
+    'href',
+    '/deployments/edit/web?section=security#config',
+  );
+  expect(sheet.getByRole('link', { name: 'Open deployment' })).toHaveAttribute('href', '/deployments/edit/web');
+  expect(sheet.getByText('Checked')).toBeVisible();
+  expect(onRead).toHaveBeenCalledOnce();
+});
+
+it('retains truncation and the redeploy instruction for an enforced Deployment protection', async () => {
+  const { user } = renderAttention({
+    total: 1,
+    security: 1,
+    rows: [
+      {
+        id: 'api',
+        name: 'API',
+        kind: 'Deployment',
+        state: 'Running',
+        reasons: [
+          {
+            code: 'Policy findings',
+            occurrences: 1,
+            truncated: true,
+            findings: ['No-new-privileges is off. Select Redeploy to enable it.'],
+          },
+        ],
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('button', { name: /API.*1\+ policy findings/ }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'API' }));
+  expect(sheet.getByText('1+ findings')).toBeVisible();
+  expect(sheet.getByText('Additional findings were omitted.')).toBeVisible();
+  expect(sheet.getByText('Select Redeploy to enable it.')).toBeVisible();
+  expect(sheet.queryByRole('link', { name: 'Open security settings' })).toBeNull();
+});
+
 it('shows the security reason for a failed stack and groups findings by service', async () => {
   const { user } = renderAttention({
     total: 2,
@@ -1052,9 +1128,17 @@ it('shows the security reason for a failed stack and groups findings by service'
   const sheet = within(await screen.findByRole('dialog', { name: 'Counter' }));
   expect(sheet.getByText('No diagnostic message is available for this status.')).toBeVisible();
   expect(sheet.getByText(/review the last operation in Activities/)).toBeVisible();
+  expect(sheet.getByText('Service').parentElement).toContainElement(sheet.getByText('redis'));
   expect(sheet.getByText('redis')).toBeVisible();
   expect(sheet.getByText('Set a limit.')).toBeVisible();
   expect(sheet.getByText('Private namespace required.')).toBeVisible();
+  expect(sheet.queryByRole('link', { name: 'Open security settings' })).toBeNull();
+  await user.keyboard('{Escape}');
+  await user.click(await screen.findByRole('button', { name: /Web.*Security check unverified/ }));
+  const unverified = within(await screen.findByRole('dialog', { name: 'Web' }));
+  expect(unverified.getByText('Missing container.')).toBeVisible();
+  expect(unverified.queryByText('1 finding')).toBeNull();
+  expect(unverified.queryByRole('link', { name: 'Open security settings' })).toBeNull();
 });
 
 it('clears a finding on the saved Security tab when the dashboard receives a clean snapshot', async () => {

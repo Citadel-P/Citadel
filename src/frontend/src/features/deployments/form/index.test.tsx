@@ -63,6 +63,37 @@ it('puts Environment before Configuration Files and Auto Update', () => {
   ]);
 });
 
+it('scrolls a security settings link to the group containing both Deployment protections', async () => {
+  const original = window.location.href;
+  const path = '/deployments/edit/web?section=security#config';
+  const scroll = vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  server.use(
+    http.get('*/api/v1/deployments/web/_cfg', () =>
+      HttpResponse.json({
+        id: 'web',
+        name: 'web',
+        platformId: 'host',
+        rowVersion: 1,
+        spec: { image: { $type: 'Local', imageId: 'nginx' } },
+      }),
+    ),
+    http.get('*/api/v1/lookup', () => HttpResponse.json([])),
+    http.get('*/api/v1/buildProjects', () => HttpResponse.json({ projects: [] })),
+    http.get('*/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
+    http.get('*/api/v1/images/:platform/nginx/_ports', () => HttpResponse.json({ ports: [] })),
+    http.get('*/api/v1/platforms/:platform/security/workloads/Deployment/:id', () => HttpResponse.json(null)),
+  );
+  try {
+    window.history.replaceState(null, '', path);
+    renderCitadelRoutes([{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" /> }], { route: path });
+    const group = (await screen.findByText('Prevent privilege escalation')).closest('#security');
+    expect(group).toContainElement(screen.getByText('Cgroup namespace'));
+    await waitFor(() => expect(scroll.mock.contexts).toContain(group));
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
+
 it('restores a port edit and handles a live save notification before the PATCH response', async () => {
   const id = '019f0000-0000-7000-8000-000000000010';
   const config = {

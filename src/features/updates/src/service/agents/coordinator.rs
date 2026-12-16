@@ -85,39 +85,31 @@ impl AgentUpdateService {
         }
         let observed_at = Utc::now();
         let targets = self.targets(None, cancellation).await?;
-        if targets.is_empty() {
-            self.repository.save_release(None, None).await?;
-            self.notifier.changed();
-            // Retain verified release evidence so removed targets can resolve availability alerts.
-            if let Some(release) = self.repository.state().await?.release {
-                self.repository
-                    .observe_agent_availability(&release, &targets, observed_at)
-                    .await?;
-            }
-            return Ok(());
-        }
-        if let Some(release) = self
-            .repository
-            .state()
-            .await?
-            .release
-            .filter(|release| release.version == self.core_version)
-            && targets
-                .iter()
-                .all(|target| target.eligibility(Some(&release)) == AgentUpdateEligibility::Current)
+        let release = self.repository.state().await?.release;
+        if targets.is_empty()
+            || release.as_ref().is_some_and(|release| {
+                release.version == self.core_version
+                    && targets.iter().all(|target| {
+                        target.eligibility(Some(release)) == AgentUpdateEligibility::Current
+                    })
+            })
         {
             if cancellation.is_cancelled() {
                 return Err(UpdateError::Cancelled);
             }
-            // Already-current Agents need an observation, not another artifact
-            // download and verifier process. Retain the previously verified
-            // release; any non-current target still takes the verification path.
+            // Current Agents reuse verified evidence. An empty inventory can also
+            // resolve availability for installations removed since the last check.
             self.repository.save_release(None, None).await?;
+            let result = match release {
+                Some(release) => {
+                    self.repository
+                        .observe_agent_availability(&release, &targets, observed_at)
+                        .await
+                }
+                None => Ok(()),
+            };
             self.notifier.changed();
-            self.repository
-                .observe_agent_availability(&release, &targets, observed_at)
-                .await?;
-            return Ok(());
+            return result;
         }
         let release = self.runtime.release(&self.core_version, cancellation).await;
         match release {
@@ -136,8 +128,9 @@ impl AgentUpdateService {
                 return Ok(());
             }
         }
+        let result = self.refresh_availability(cancellation).await;
         self.notifier.changed();
-        self.refresh_availability(cancellation).await
+        result
     }
 
     async fn refresh_availability(
@@ -404,10 +397,10 @@ impl AgentUpdateService {
             operation.finished = true;
             operation.updated_at = Utc::now();
             self.repository.save_operation(&operation).await?;
+            // The claim is already complete. Publish even if the availability refresh fails.
+            let result = self.refresh_availability(cancellation).await;
             self.notifier.changed();
-            // Alert observation failures must not retain a completed update claim.
-            self.refresh_availability(cancellation).await?;
-            return Ok(());
+            return result;
         }
         self.tick_schedule(state, cancellation).await
     }

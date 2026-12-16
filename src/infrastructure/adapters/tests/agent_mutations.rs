@@ -860,6 +860,7 @@ fn network_input() -> CreateRuntimeNetwork {
 fn deployment_command() -> RuntimeDeploymentCommand {
     let revision = uuid::Uuid::now_v7();
     RuntimeDeploymentCommand {
+        create_only: false,
         no_new_privileges: false,
         private_cgroup_namespace: false,
         deployment_id: uuid::Uuid::now_v7(),

@@ -122,6 +122,33 @@ async fn empty_agent_inventory_can_resolve_alerts_for_the_previous_core_release(
 }
 
 #[tokio::test]
+async fn publishes_agent_status_after_saving_the_availability_count() {
+    struct Notifier(Arc<Fixture>, AtomicUsize);
+    impl UpdateChangeNotifier for Notifier {
+        fn changed(&self) {
+            assert_eq!(
+                self.0.availability_observations.lock().unwrap().len(),
+                self.1.fetch_add(1, Ordering::SeqCst) + 1
+            );
+        }
+    }
+
+    let fixture = Fixture::new();
+    let mut service = fixture.service();
+    let notifier = Arc::new(Notifier(fixture.clone(), AtomicUsize::new(0)));
+    service.notifier = notifier.clone();
+    for targets in [
+        vec![target("A", "0.1.1")],
+        vec![target("A", "0.1.2")],
+        vec![],
+    ] {
+        *fixture.targets.lock().unwrap() = targets;
+        service.check(&CancellationToken::new()).await.unwrap();
+    }
+    assert_eq!(notifier.1.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
 async fn current_agents_reuse_verified_release_without_relaunching_verification() {
     let fixture = Fixture::new();
     *fixture.targets.lock().unwrap() = vec![target("A", "0.1.2"), target("B", "0.1.2")];
@@ -1172,6 +1199,13 @@ impl ReleaseSource for Fixture {
     }
 }
 impl ReleaseCheckRepository for Fixture {
+    fn available_agent_updates<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>> {
+        Box::pin(async { Ok(0) })
+    }
+
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>> {
         Box::pin(async { Ok(190000) })
     }

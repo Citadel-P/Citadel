@@ -215,10 +215,36 @@ describe('TaskSheet activity details', () => {
     expect(alert).toBeVisible();
     expect(alert?.querySelectorAll('li')).toHaveLength(2);
     for (const message of findings) {
-      expect(alert).toContainElement(screen.getByText(message));
+      const [service, reason] = message.split(' — ');
+      expect(alert).toContainElement(screen.getByText(service));
+      expect(alert).toContainElement(screen.getByText(reason));
     }
     expect(alert).toContainElement(screen.getByText('Additional findings were omitted.'));
     expect(screen.queryByText('Activity details')).not.toBeInTheDocument();
+  });
+
+  it('shows Deployment-specific fixes once and preserves other instructions', () => {
+    const findings = [
+      'No-new-privileges is off. Enable Prevent privilege escalation under Config → Security, then redeploy.',
+      'This container shares its cgroup namespace with the host. Select Private under Config → Security, then redeploy.',
+      'Select Redeploy to apply the enforced memory limit.',
+    ];
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Deployment',
+      eventType: 'DeploymentRuntimeFindingsChanged',
+      status: 'Warning',
+      info: { $type: 'DeploymentRuntimeFindingsChanged', revision: 8, findings, truncated: false },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Prevent privilege escalation').parentElement).toHaveTextContent(
+      'Enable Prevent privilege escalation.',
+    );
+    expect(screen.getByText('Cgroup namespace').parentElement).toHaveTextContent('Set Cgroup namespace to Private.');
+    expect(screen.getByText('Config → Advanced → Security')).toBeVisible();
+    expect(screen.queryByText('Redeploy to apply these changes.')).not.toBeInTheDocument();
+    expect(screen.getByText(findings[2])).toBeVisible();
+    expect(screen.queryByText('security_opt')).not.toBeInTheDocument();
   });
 
   it('explains when a runtime check clears the previous findings', () => {
@@ -435,7 +461,11 @@ describe('Stack activity admission messages', () => {
       renderCitadel(<TaskSheet type="Activity" />);
       const alert = screen.getByText('Policy findings · 2').closest('.bg-status-warning-subtle');
       expect(alert).toBeVisible();
-      for (const message of result.warnings) expect(alert).toContainElement(screen.getByText(message));
+      for (const message of result.warnings) {
+        const [service, reason] = message.split(' — ');
+        expect(alert).toContainElement(screen.getByText(service));
+        expect(alert).toContainElement(screen.getByText(reason));
+      }
       expect(
         screen.getByText('Citadel will leave no-new-privileges unchanged.').closest('.bg-status-info-subtle'),
       ).not.toBeNull();

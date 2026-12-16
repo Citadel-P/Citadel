@@ -264,6 +264,7 @@ impl DeploymentRuntimeRouter {
                 &command.name,
                 &command.image_id,
                 &docker_create_body(command)?,
+                command.create_only,
                 cancellation,
             )
             .await
@@ -375,9 +376,8 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 Ok::<_, DeploymentError>(())
             };
             let policy = &admission.policy;
+            command.private_cgroup_namespace |= enforces_private_cgroup(policy);
             if policy.mode == PolicyMode::Enforced {
-                command.private_cgroup_namespace |=
-                    policy.protections.contains(&Protection::HostNamespaces);
                 command.no_new_privileges |=
                     policy.protections.contains(&Protection::NoNewPrivileges);
             }
@@ -681,6 +681,45 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         .boxed()
     }
 
+    fn verify_stopped_replacement<'a>(
+        &'a self,
+        claim: &'a citadel_deployments::ApplyClaim,
+        actor: Uuid,
+        container_id: &'a str,
+        cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+        use citadel_platforms::containers::ContainerInspectionPort;
+        Box::pin(async move {
+            // The outstanding Apply claim fences policy and override edits. Read the
+            // effective protections without repeating admission's config preparation.
+            let (_, admission) =
+                crate::persistence::postgres::platforms::security::execution_admission(
+                    &self.pool,
+                    claim.platform_id,
+                    citadel_primitives::ResourceType::Deployment,
+                    claim.id,
+                    actor,
+                )
+                .await
+                .map_err(|error| DeploymentError::Storage(error.to_string()))?;
+            let inspection = self
+                .runtime
+                .container_inspection(claim.platform_id, None, cancellation)
+                .await
+                .map_err(agent_runtime)?
+                .inspection(container_id, cancellation)
+                .await
+                .map_err(agent_runtime)?;
+            let private = claim
+                .spec
+                .security_spec
+                .unwrap_or_default()
+                .private_cgroup_namespace
+                || enforces_private_cgroup(&admission.policy);
+            Ok(verified_stopped_container(&inspection, private))
+        })
+    }
+
     fn observe_deployment<'a>(
         &'a self,
         platform_id: Uuid,
@@ -730,8 +769,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     docker_container_id: container.id,
                     docker_image_id: container.image_id,
                     start_error: None,
-                    state: observed_container_state(&inspect.state)
-                        .unwrap_or(RuntimeContainerState::Timeout),
+                    state: if !inspect.state.running
+                        && inspect.state.status.eq_ignore_ascii_case("created")
+                    {
+                        RuntimeContainerState::Created
+                    } else {
+                        observed_container_state(&inspect.state)
+                            .unwrap_or(RuntimeContainerState::Timeout)
+                    },
                 }));
             }
             if matches!(
@@ -971,6 +1016,21 @@ fn normalize_resource_limits(command: &mut RuntimeDeploymentCommand) {
     }
 }
 
+fn enforces_private_cgroup(policy: &citadel_platforms::security::WorkloadPolicy) -> bool {
+    use citadel_platforms::security::{PolicyMode, Protection};
+    policy.mode == PolicyMode::Enforced && policy.protections.contains(&Protection::HostNamespaces)
+}
+
+fn verified_stopped_container(inspection: &Value, private: bool) -> bool {
+    let state = &inspection["state"];
+    state["status"] == "Created"
+        && state["running"] == false
+        && state["error"]
+            .as_str()
+            .is_none_or(|error| error.trim().is_empty())
+        && (!private || inspection["hostConfig"]["cgroupnsMode"] == "private")
+}
+
 fn matches_apply(
     owner: Option<&String>,
     version: Option<&String>,
@@ -1044,6 +1104,38 @@ mod tests {
     use citadel_docker::client::deployments::observed_container_state;
 
     #[test]
+    fn stopped_recovery_checks_docker_and_agent_inspections() {
+        use citadel_docker::containers::inspection::map_inspection;
+        use citadel_platforms::security::{PolicyMode, WorkloadPolicy};
+        use serde_json::json;
+
+        let mut policy = WorkloadPolicy::default();
+        assert!(enforces_private_cgroup(&policy));
+        policy.mode = PolicyMode::Evaluate;
+        assert!(!enforces_private_cgroup(&policy));
+        for raw in [
+            json!({"Id":"id","State":{"Status":"created","Running":false,"Error":""},"HostConfig":{"CgroupnsMode":"private"}}),
+            json!({"id":"id","state":{"status":1,"running":false},"host_config":{"cgroupns_mode":"private"}}),
+        ] {
+            let mut inspection = map_inspection(raw, "id").unwrap();
+            assert!(
+                verified_stopped_container(&inspection, true),
+                "{inspection}"
+            );
+            inspection["hostConfig"]["cgroupnsMode"] = json!("host");
+            assert!(!verified_stopped_container(&inspection, true));
+            assert!(verified_stopped_container(&inspection, false));
+            inspection["hostConfig"] = Value::Null;
+            assert!(!verified_stopped_container(&inspection, true));
+            inspection["state"]["error"] = json!("start failed");
+            assert!(!verified_stopped_container(&inspection, false));
+            inspection["state"]["error"] = Value::Null;
+            inspection["state"]["running"] = json!(true);
+            assert!(!verified_stopped_container(&inspection, false));
+        }
+    }
+
+    #[test]
     fn recovery_requires_both_the_deployment_and_this_apply_version() {
         let owner = String::from("deployment");
         let previous = String::from("11");
@@ -1066,6 +1158,7 @@ mod tests {
 
     fn command() -> RuntimeDeploymentCommand {
         RuntimeDeploymentCommand {
+            create_only: false,
             no_new_privileges: false,
             private_cgroup_namespace: false,
             deployment_id: Uuid::from_u128(0x1234),

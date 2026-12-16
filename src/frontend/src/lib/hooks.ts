@@ -441,10 +441,15 @@ type StreamLogSeverity = 'info' | 'success' | 'warning' | 'error';
 type StreamLogEntry = {
   message: string;
   composeKey?: string;
+  policyFinding?: boolean;
   severity?: StreamLogSeverity;
 };
 
 const MAX_STREAM_HISTORY_ENTRIES = 2000;
+
+function appendStreamMessages(previous: string[], incoming: string[]) {
+  return [...new Set([...previous, ...incoming])].slice(0, MAX_STREAM_HISTORY_ENTRIES);
+}
 const MAX_STREAM_BUFFERED_CHARACTERS = 1024 * 1024;
 
 export type PullLayer = {
@@ -462,6 +467,8 @@ interface StreamProgressState {
   layers?: PullLayer[];
   completionMessage?: string;
   logs: StreamLogEntry[];
+  policyFindings: string[];
+  warnings: string[];
   isPending: boolean;
   isSuccess: boolean;
   status: StreamStatus;
@@ -486,6 +493,7 @@ interface UseStreamProgressOptions<TRequest, TItem> {
   unconfirmedMessage?: string;
   // A predicate to check if an item in the stream represents an error
   getError?: (item: TItem) => string | undefined | null;
+  getPolicyFinding?: (item: TItem) => string | undefined;
   getMessageSeverity?: (item: TItem) => StreamLogSeverity | undefined | null;
   getCompletionMessage?: (item: TItem) => string | undefined;
   getIsComplete?: (item: TItem) => boolean;
@@ -686,11 +694,14 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   unconfirmedMessage,
   getError,
   getMessageSeverity,
+  getPolicyFinding,
   getIsComplete,
   getCompletionMessage,
   method,
 }: UseStreamProgressOptions<TRequest, TItem>): StreamProgressState {
   const [history, setHistory] = useState<StreamLogEntry[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [policyFindings, setPolicyFindings] = useState<string[]>([]);
   const [activeItems, setActiveItems] = useState<Map<string, string>>(new Map());
   const [internalError, setInternalError] = useState<string | undefined>();
 
@@ -712,6 +723,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
       let braceCount = 0;
       let startIndex = -1;
       const newHistory: StreamLogEntry[] = [];
+      const newFindings: string[] = [];
       const updatedActive = new Map<string, string>();
       let processedIndex = 0;
       let inString = false;
@@ -867,6 +879,17 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
                 continue;
               }
 
+              const policyFinding = getPolicyFinding?.(item);
+              if (policyFinding) {
+                newFindings.push(policyFinding);
+                newHistory.push({
+                  message: progressMessage || message || policyFinding,
+                  severity: 'warning',
+                  policyFinding: true,
+                });
+                continue;
+              }
+
               // Handle simple log messages
               if (
                 addText(progressMessage, messageSeverity) ||
@@ -935,7 +958,15 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
 
       // Stage changes survive bounded history eviction and do not depend on log ordering.
       if (nextStage) setStage(nextStage);
+      // Preserve diagnostics even when verbose Docker output evicts the original log lines.
+      if (newFindings.length) {
+        setPolicyFindings((previous) => appendStreamMessages(previous, newFindings));
+      }
       if (newHistory.length > 0) {
+        const newWarnings = newHistory
+          .filter((entry) => entry.severity === 'warning' && !entry.policyFinding)
+          .map((entry) => entry.message);
+        if (newWarnings.length) setWarnings((previous) => appendStreamMessages(previous, newWarnings));
         setHistory((previous) => {
           const next = [...previous];
           for (const entry of newHistory) {
@@ -981,6 +1012,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
       getStage,
       getCompletionMessage,
       getMessageSeverity,
+      getPolicyFinding,
       onStatus,
       streamFieldIsMetadata,
     ],
@@ -994,6 +1026,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     setStage(undefined);
     setReportedFailure(false);
     setTerminalMessage(undefined);
+    setPolicyFindings((previous) => (previous.length ? [] : previous));
+    setWarnings((previous) => (previous.length ? [] : previous));
     setElapsedMs(0);
   }, []);
 
@@ -1021,7 +1055,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     return combined;
   }, [history, activeItems, isPending, outcomeError, pendingMessage]);
 
-  const hasWarning = useMemo(() => logs.some((log) => log.severity === 'warning'), [logs]);
+  // Advisory findings are displayed separately from the operation outcome.
+  const hasWarning = warnings.length > 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1073,6 +1108,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
 
   return {
     logs,
+    warnings,
+    policyFindings,
     layers,
     stage,
     reportedFailure,

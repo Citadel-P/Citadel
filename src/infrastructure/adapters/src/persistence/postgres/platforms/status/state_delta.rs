@@ -259,6 +259,9 @@ WITH incoming AS (
     ORDER BY c.id FOR UPDATE OF c
 ), updated AS (
     UPDATE containers c SET state=initcap(r.next_state), health=NULL,
+        healthstoprequestedat=CASE WHEN r.next_state IN ('running','paused','restarting')
+            AND c.controlstate='Idle' AND lower(c.state) IN ('created','exited')
+            THEN NULL ELSE c.healthstoprequestedat END,
         updated=CASE WHEN r.semantic_change THEN r.observed ELSE c.updated END,
         projectionobservedat=GREATEST(COALESCE(c.projectionobservedat,0),r.observed),
         projectionstalesince=NULL, projectionstalereason=NULL,

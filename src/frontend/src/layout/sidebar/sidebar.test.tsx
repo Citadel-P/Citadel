@@ -22,7 +22,9 @@ vi.mock('@/lib/hooks', () => ({
     data:
       resource === 'getCurrentProfile'
         ? { data: { authorization: { isAdministrator: mocks.isAdministrator } } }
-        : { data: { version: '1.0.0' } },
+        : resource === 'getApplicationInfo'
+          ? { data: { version: '1.0.0', availableUpdate: mocks.availableUpdate } }
+          : undefined,
   }),
 }));
 

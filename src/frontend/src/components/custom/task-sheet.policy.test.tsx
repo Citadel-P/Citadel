@@ -51,3 +51,44 @@ it.each([
   else expect(warning).not.toHaveBeenCalled();
   expect(success).not.toHaveBeenCalled();
 });
+
+it('distinguishes a completed Swarm rollout with advisory findings from acceptance', async () => {
+  const success = vi.spyOn(toast, 'success').mockClear();
+  server.use(
+    http.post('*/api/v1/swarmServices/api/scale', () =>
+      HttpResponse.json([
+        { stage: 'PolicyFinding', message: violation, isWarning: true },
+        { stage: 'Completed', message: 'Service rollout completed with 1 policy finding.', isCompleted: true },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="SwarmService" />);
+  expect(
+    (await screen.findByText('Service rollout completed successfully.')).closest('.bg-status-success-subtle'),
+  ).toBeVisible();
+  expect(screen.getByText(violation).closest('.bg-status-warning-subtle')).toBeVisible();
+  await waitFor(() => expect(success).toHaveBeenCalledWith('Service rollout completed with 1 policy finding.'));
+});
+
+it('keeps Swarm operational warnings and notices visible alongside findings', async () => {
+  const warning = vi.spyOn(toast, 'warning').mockClear();
+  const outcome = 'Service rollout completed with 1 policy finding.';
+  server.use(
+    http.post('*/api/v1/swarmServices/api/scale', () =>
+      HttpResponse.json([
+        { stage: 'AdmissionNotice', message: 'A memory limit was applied.' },
+        { stage: 'PolicyFinding', message: violation, isWarning: true },
+        { stage: 'Warning', message: 'Image digest unavailable.', isWarning: true },
+        { stage: 'Completed', message: outcome, isCompleted: true },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="SwarmService" />);
+  expect(
+    (await screen.findByText('Service rollout completed successfully.')).closest('.bg-status-warning-subtle'),
+  ).toBeVisible();
+  expect(screen.getByText('Image digest unavailable.')).toBeVisible();
+  expect(screen.getByText('A memory limit was applied.')).toBeVisible();
+  expect(screen.getByText(violation)).toBeVisible();
+  await waitFor(() => expect(warning).toHaveBeenCalledWith(outcome));
+});

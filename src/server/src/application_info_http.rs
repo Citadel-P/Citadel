@@ -22,6 +22,10 @@ const INFORMATIONAL_VERSION: &str = env!("CITADEL_BUILD_INFORMATIONAL_VERSION");
 pub struct ApplicationInfoView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available_update: Option<crate::api::resources::updates::AvailableUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_agent_updates: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_database_update: Option<String>,
     pub name: &'static str,
     pub version: &'static str,
     pub informational_version: &'static str,
@@ -39,12 +43,14 @@ pub struct ScriptExecutionDefaults {
 
 pub fn router(
     updates: citadel_updates::ReleaseCheckService,
+    installer: Option<citadel_updates::UpdateInstallService>,
     scripts: citadel_scripts::ScriptOptions,
 ) -> Router {
     documented_routes()
         .split_for_parts()
         .0
         .layer(Extension(updates))
+        .layer(Extension(installer))
         .layer(Extension(scripts))
 }
 
@@ -64,6 +70,7 @@ pub fn router(
 async fn get_application_info(
     principal: Option<Extension<ActorPrincipal>>,
     Extension(updates): Extension<citadel_updates::ReleaseCheckService>,
+    Extension(installer): Extension<Option<citadel_updates::UpdateInstallService>>,
     Extension(scripts): Extension<citadel_scripts::ScriptOptions>,
     headers: HeaderMap,
 ) -> Response {
@@ -77,6 +84,15 @@ async fn get_application_info(
     });
     if principal.is_administrator() {
         info.available_update = updates.available().map(Into::into);
+        info.available_agent_updates = updates.available_agent_updates().await;
+        if let Some(installer) = installer.filter(|service| service.registered()) {
+            info.available_database_update = installer
+                .database_update(&tokio_util::sync::CancellationToken::new())
+                .await
+                .ok()
+                .flatten()
+                .map(|plan| plan.target_display());
+        }
     }
     no_store(Json(info).into_response())
 }
@@ -85,6 +101,8 @@ async fn get_application_info(
 pub const fn application_info() -> ApplicationInfoView {
     ApplicationInfoView {
         available_update: None,
+        available_agent_updates: None,
+        available_database_update: None,
         script_execution: None,
         name: NAME,
         version: VERSION,

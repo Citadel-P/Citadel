@@ -110,6 +110,13 @@ impl ReleaseCheckService {
         }
     }
 
+    pub async fn available_agent_updates(&self) -> Option<u32> {
+        self.repository
+            .available_agent_updates(&self.current_version)
+            .await
+            .ok()
+    }
+
     pub fn available(&self) -> Option<ReleaseNotice> {
         self.available
             .read()

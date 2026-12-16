@@ -90,6 +90,18 @@ pub trait DeploymentRuntime: Send + Sync {
         })
     }
 
+    /// Recovery must confirm the replacement's protections before accepting Created.
+    /// An unavailable inspection leaves the claim pending for the recovery worker.
+    fn verify_stopped_replacement<'a>(
+        &'a self,
+        _claim: &'a ApplyClaim,
+        _actor: Uuid,
+        _container_id: &'a str,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn observe_deployment<'a>(
         &'a self,
         platform_id: Uuid,

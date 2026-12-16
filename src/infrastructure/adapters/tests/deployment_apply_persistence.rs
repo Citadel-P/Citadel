@@ -127,6 +127,364 @@ async fn failed_first_apply_survives_inventory_and_rename_until_retry() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stopped_redeploy_survives_security_edits_recovery_and_inventory_until_start() {
+    use citadel_adapters::persistence::postgres::platforms::{
+        containers::repository::PostgresContainerRepository, status::reconcile_deployments,
+    };
+    use citadel_platforms::containers::{
+        ContainerAction, ContainerRepository, ContainerSelectionKind,
+    };
+
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let containers = PostgresContainerRepository::new(pool.clone());
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let platform = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',1,0,1048576,$2,0,'{"$type":"Docker"}','Online',0)"#)
+        .bind(platform).bind(format!("stopped-{platform}")).execute(&pool).await.unwrap();
+    let id = store
+        .create(actor, true, &create_input(platform, "redis"))
+        .await
+        .unwrap()
+        .id;
+    let initial = store.claim_apply(actor, true, id).await.unwrap();
+    assert_eq!(initial.stop_requested_at, None);
+    let mut runtime = RuntimeDeploymentResult {
+        docker_container_id: format!("old-{id}"),
+        docker_image_id: "sha256:test".into(),
+        state: RuntimeContainerState::Running,
+        start_error: None,
+    };
+    store
+        .complete_apply(actor, &initial, &runtime, None, &[])
+        .await
+        .unwrap();
+    let stop = containers
+        .claim_selection(
+            actor,
+            true,
+            &[id],
+            ContainerAction::Stop,
+            ContainerSelectionKind::Deployments,
+        )
+        .await
+        .unwrap();
+    containers
+        .observed(stop.operation_id, &stop.targets[0], Some("Exited"))
+        .await
+        .unwrap();
+    containers
+        .finish_committed(stop.operation_id)
+        .await
+        .unwrap();
+    let stopped = store.get_authorized(actor, true, id).await.unwrap();
+    assert_eq!(
+        stopped.status,
+        citadel_deployments::DeploymentStatus::Stopped
+    );
+    let mut spec = stopped.spec.clone();
+    spec.security_spec = Some(citadel_deployments::DeploymentSecuritySpec {
+        private_cgroup_namespace: true,
+        no_new_privileges: true,
+    });
+    store
+        .update_config(actor, true, id, stopped.row_version, &spec)
+        .await
+        .unwrap();
+    let claim = store.claim_apply(actor, true, id).await.unwrap();
+    assert!(claim.stop_requested_at.is_some());
+    // Simulate Core restarting after Docker removed the original container.
+    sqlx::query("DELETE FROM containers WHERE deploymentid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, recovered) = store
+        .stale_apply_claims(i64::MAX, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, c)| c.id == id)
+        .unwrap();
+    assert_eq!(recovered.stop_requested_at, claim.stop_requested_at);
+    runtime.docker_container_id = format!("new-{id}");
+    runtime.state = RuntimeContainerState::Created;
+    for _ in 0..2 {
+        store
+            .complete_apply(actor, &recovered, &runtime, None, &[])
+            .await
+            .unwrap();
+    }
+    for activities in [true, false] {
+        assert_eq!(
+            reconcile_deployments(&pool, platform, None, activities)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+    let saved = store.get_authorized(actor, true, id).await.unwrap();
+    assert_eq!(saved.status, citadel_deployments::DeploymentStatus::Stopped);
+    assert!(!saved.has_pending_desired_changes);
+    assert_eq!(saved.spec.security_spec, spec.security_spec);
+    assert_eq!(
+        saved.probe_health.status,
+        citadel_primitives::health::WorkloadHealthStatus::NotRunning
+    );
+    assert!(saved.probe_health.attention.is_empty());
+
+    // A preflight failure leaves the previously verified replacement startable.
+    let rejected = store.claim_apply(actor, true, id).await.unwrap();
+    store
+        .fail_apply(actor, &rejected, "image unavailable", None, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Stopped".into(), "Idle".into())
+    );
+    assert_activity(&pool, id, "Failure", Some("image unavailable")).await;
+    assert_eq!(
+        reconcile_deployments(&pool, platform, None, false)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // Docker removed the old container but inventory has not seen its removal.
+    // The Create response is lost, then inventory discovers a new, unverified row.
+    let mut lost = store.claim_apply(actor, true, id).await.unwrap();
+    lost.previous_container_removed = true;
+    store
+        .fail_apply(actor, &lost, "reply lost", None, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Failed".into(), "Idle".into())
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM containers WHERE deploymentid=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("INSERT INTO containers(id,created,deploymentid,dockercontainerid,dockerimageid,hascitadelownershiplabels,isswarmtask,issystem,name,platformid,ports,rowversion,state,updated,projectionobservedat)
+        VALUES($1,1,$2,'discovered','sha256:test',TRUE,FALSE,FALSE,'redis',$3,'{}'::json,0,'Created',1,1)")
+        .bind(Uuid::now_v7()).bind(id).bind(platform).execute(&pool).await.unwrap();
+    assert_eq!(
+        reconcile_deployments(&pool, platform, None, false)
+            .await
+            .unwrap(),
+        0
+    );
+    let second = store.claim_apply(actor, true, id).await.unwrap();
+    assert_eq!(second.stop_requested_at, claim.stop_requested_at);
+    runtime.docker_container_id = format!("again-{id}");
+    store
+        .complete_apply(actor, &second, &runtime, None, &[])
+        .await
+        .unwrap();
+    let start = containers
+        .claim_selection(
+            actor,
+            true,
+            &[id],
+            ContainerAction::Start,
+            ContainerSelectionKind::Deployments,
+        )
+        .await
+        .unwrap();
+    containers
+        .observed(start.operation_id, &start.targets[0], Some("Running"))
+        .await
+        .unwrap();
+    containers
+        .finish_committed(start.operation_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Healthy".into(), "Idle".into())
+    );
+    let marker = || {
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT healthstoprequestedat FROM containers WHERE deploymentid=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+    };
+    assert_eq!(marker().await.unwrap(), None);
+
+    // A fresh external start supersedes a new Stop, even if the container
+    // crashes before the next health inspection. A stale event cannot clear it.
+    use citadel_adapters::persistence::postgres::platforms::status::container_state_deltas_committed;
+    use citadel_platforms::jobs::{ContainerLifecycleState as State, ContainerStateDelta};
+    let now = chrono::Utc::now().timestamp();
+    sqlx::query("UPDATE containers SET state='Exited',healthstoprequestedat=$2,projectionobservedat=$3 WHERE deploymentid=$1")
+        .bind(id).bind(now * 1000).bind(now).execute(&pool).await.unwrap();
+    for (state, observed_at) in [
+        (State::Running, now - 1),
+        (State::Running, now + 1),
+        (State::Exited, now + 2),
+    ] {
+        container_state_deltas_committed(
+            &pool,
+            platform,
+            None,
+            &[ContainerStateDelta {
+                docker_id: runtime.docker_container_id.clone(),
+                state,
+                observed_at,
+                observed_at_millis: observed_at * 1000,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            marker().await.unwrap(),
+            (observed_at < now).then_some(now * 1000)
+        );
+    }
+    let retry = store.claim_apply(actor, true, id).await.unwrap();
+    assert_eq!(retry.stop_requested_at, None);
+    store
+        .fail_apply(actor, &retry, "fixture", None, &[])
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+async fn stopped_replacement_fixture() -> (sqlx::PgPool, ActorId, Uuid, Uuid) {
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let actor = ActorId::new(SYSTEM_ACTOR_ID);
+    let platform = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',1,0,1048576,$2,0,'{"$type":"Docker"}','Online',0)"#)
+        .bind(platform).bind(format!("replaced-{platform}")).execute(&pool).await.unwrap();
+    let id = store
+        .create(actor, true, &create_input(platform, "redis"))
+        .await
+        .unwrap()
+        .id;
+    sqlx::query("UPDATE deployments SET status='Stopped' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO containers(id,platformid,deploymentid,dockercontainerid,dockerimageid,name,created,updated,state,ports,healthstoprequestedat)
+        VALUES($1,$2,$3,'old','image','redis',1,1,'Created','[]',1000)")
+        .bind(Uuid::now_v7()).bind(platform).bind(id).execute(&pool).await.unwrap();
+    (pool, actor, platform, id)
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stopped_replacement_start_can_be_retried_after_docker_rejection() {
+    use citadel_adapters::persistence::postgres::platforms::containers::repository::PostgresContainerRepository;
+    use citadel_platforms::containers::{
+        ContainerAction, ContainerRepository, ContainerSelectionKind,
+    };
+    let (pool, actor, _, id) = stopped_replacement_fixture().await;
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let preflight = store.claim_apply(actor, true, id).await.unwrap();
+    store
+        .fail_apply(actor, &preflight, "unavailable image", None, &[])
+        .await
+        .unwrap();
+    let containers = PostgresContainerRepository::new(pool.clone());
+    let start = containers
+        .claim_selection(
+            actor,
+            true,
+            &[id],
+            ContainerAction::Start,
+            ContainerSelectionKind::Deployments,
+        )
+        .await
+        .unwrap();
+    // Docker rejected Start (e.g. port collision). Recovery still observes Created.
+    containers
+        .observed(start.operation_id, &start.targets[0], Some("Created"))
+        .await
+        .unwrap();
+    containers
+        .finish_committed(start.operation_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        deployment_state(&pool, id).await,
+        ("Stopped".into(), "Idle".into())
+    );
+    // An explicit Start superseded Stop. A previous preflight failure must not
+    // cause a retry with a corrected port to skip Start again.
+    let retry = store.claim_apply(actor, true, id).await.unwrap();
+    assert_eq!(retry.stop_requested_at, None);
+    store
+        .fail_apply(actor, &retry, "fixture", None, &[])
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn stopped_replacement_arrives_before_the_old_removal_event() {
+    let (pool, actor, platform, id) = stopped_replacement_fixture().await;
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let mut claim = store.claim_apply(actor, true, id).await.unwrap();
+    claim.previous_container_removed = true;
+    sqlx::query("INSERT INTO containers(id,platformid,deploymentid,dockercontainerid,dockerimageid,name,created,updated,state,ports)
+        VALUES($1,$2,$3,'new','image','redis',2,2,'Created','[]')")
+        .bind(Uuid::now_v7()).bind(platform).bind(id).execute(&pool).await.unwrap();
+    let result = RuntimeDeploymentResult {
+        docker_container_id: "new".into(),
+        docker_image_id: "image".into(),
+        state: RuntimeContainerState::Created,
+        start_error: None,
+    };
+    store
+        .complete_apply(actor, &claim, &result, None, &[])
+        .await
+        .unwrap();
+    let linked: Vec<String> =
+        sqlx::query_scalar("SELECT dockercontainerid FROM containers WHERE deploymentid=$1")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(linked, ["new"]);
+
+    // A changed identity is not evidence that the new occupant was removed.
+    let mut next = store.claim_apply(actor, true, id).await.unwrap();
+    next.previous_container_removed = true;
+    sqlx::query("UPDATE containers SET dockercontainerid='other' WHERE id=$1")
+        .bind(next.existing_container_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store
+        .fail_apply(actor, &next, "reply lost", None, &[])
+        .await
+        .unwrap();
+    let remaining: String =
+        sqlx::query_scalar("SELECT dockercontainerid FROM containers WHERE deploymentid=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, "other");
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn apply_completion_does_not_block_unrelated_inventory_on_the_same_platform() {
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();

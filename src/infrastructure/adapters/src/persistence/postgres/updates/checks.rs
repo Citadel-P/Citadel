@@ -1,6 +1,24 @@
 use super::*;
 
 impl ReleaseCheckRepository for PostgresUpdateRepository {
+    fn available_agent_updates<'a>(
+        &'a self,
+        version: &'a str,
+    ) -> BoxFuture<'a, Result<u32, UpdateError>> {
+        Box::pin(async move {
+            // Count excludes pending/offline installations, even when the alert remains open.
+            let count = sqlx::query_scalar::<_, i32>(
+                "SELECT (availability->'info'->>'Count')::int FROM agentupdatesettings
+                 WHERE id=1 AND availability->'info'->>'TargetVersion'=$1",
+            )
+            .bind(version)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
+            Ok(count.unwrap_or_default().max(0) as u32)
+        })
+    }
+
     fn database_version(&self) -> BoxFuture<'_, Result<u32, UpdateError>> {
         Box::pin(async {
             let read =

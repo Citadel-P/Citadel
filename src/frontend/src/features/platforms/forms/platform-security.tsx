@@ -1,18 +1,17 @@
-import { FindingReason } from '@/components/custom/finding-list';
-import { RuntimeFindings } from './runtime-findings';
+import { FindingList } from '@/components/custom/finding-list';
+import { OpenWorkload, RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
 import { HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useContext, useId, useState, type ReactNode } from 'react';
 import {
-  ArrowRight,
+  ArrowUpRight,
   BookOpen,
   Check,
   LockKeyhole,
   Minus,
   ChevronDown,
   ClipboardList,
-  CornerDownRight,
   Cpu,
   MemoryStick,
   ShieldHalf,
@@ -61,7 +60,7 @@ const baselines = [
 
 const modeDescription: Record<PlatformPolicyMode, string> = {
   Enforced: 'Blocks operations that violate a protection.',
-  Evaluate: 'Violations generate warnings. Built-in safeguards can still block the operation.',
+  Evaluate: 'Policy violations generate warnings. Built-in safeguards can still block operations.',
   Disabled: 'Skips configurable rules and resource limits.',
 };
 
@@ -134,7 +133,7 @@ function ProtectionDetails({ settings }: { settings: InheritedProtections }) {
           <section className="py-2.5" key={group.title} aria-label={group.title}>
             <h3 className={groupHeadingClassName}>
               {group.title}
-              <span className="tabular-nums" aria-label={`${active.length} active`}>
+              <span className="font-normal tabular-nums text-muted-foreground" aria-label={`${active.length} enabled`}>
                 {active.length}
               </span>
             </h3>
@@ -146,10 +145,7 @@ function ProtectionDetails({ settings }: { settings: InheritedProtections }) {
                 const description = ruleDescriptions[rule];
                 return (
                   <li key={rule} className={cardRowClassName}>
-                    <Icon
-                      className={cn('size-3.5 shrink-0', enabled ? 'text-status-success' : 'text-muted-foreground')}
-                      aria-hidden="true"
-                    />
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     {description ? (
                       <Tooltip delayDuration={300}>
                         <TooltipTrigger
@@ -165,7 +161,17 @@ function ProtectionDetails({ settings }: { settings: InheritedProtections }) {
                       <span>{rules[rule]}</span>
                     )}
                     {rule === lockedProtection && (
-                      <LockKeyhole className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label="Always on" />
+                      <Tooltip delayDuration={300} disableHoverableContent>
+                        <TooltipTrigger
+                          type="button"
+                          aria-label="Always on"
+                          className="ml-auto grid size-6 shrink-0 cursor-help place-items-center rounded-sm text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+                          <LockKeyhole className="size-3.5" aria-hidden="true" />
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-64">
+                          This built-in protection is always on. You can’t disable it or override it for a workload.
+                        </TooltipContent>
+                      </Tooltip>
                     )}
                     {override && (
                       <StateBadge
@@ -245,14 +251,12 @@ const modeAppearance: Record<PlatformPolicyMode, StatusAppearance> = {
   Enforced: {
     Icon: ShieldCheck,
     className: 'text-muted-foreground',
-    cardClassName: 'text-status-success',
     badgeTone: 'success',
     label: 'Enforced',
   },
   Evaluate: {
     Icon: ShieldHalf,
     className: 'text-muted-foreground',
-    cardClassName: 'text-status-warning',
     badgeTone: 'warning',
     label: 'Evaluate',
   },
@@ -294,9 +298,9 @@ export function WorkloadProtectionsIndicator({
           {platforms?.some((platform) => platform.id === platformId) && (
             <div className="pt-2.5">
               <Link
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                className="table-link inline-flex items-center gap-1.5 text-xs font-medium text-foreground"
                 to={`/platforms/edit/${platformId}#security`}>
-                View platform security <ArrowRight className="size-3.5" aria-hidden="true" />
+                View platform security <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
             </div>
           )}
@@ -315,10 +319,9 @@ export function WorkloadProtectionsIndicator({
 }
 
 const protectionCount = (count: number) =>
-  count ? `${count} ${count === 1 ? 'protection' : 'protections'} active` : 'No protections active';
+  count ? `${count} ${count === 1 ? 'protection' : 'protections'} enabled` : 'No protections enabled';
 
-const groupHeadingClassName =
-  'mb-1 flex items-center justify-between text-2xs font-medium uppercase tracking-wide text-muted-foreground';
+const groupHeadingClassName = 'mb-1.5 flex items-center justify-between text-xs font-semibold text-foreground';
 const ruleListClassName = 'divide-y overflow-hidden rounded-md border';
 const ruleRowClassName = 'px-3 py-2';
 const limitInputClassName = 'text-xs text-muted-foreground [&_input]:text-foreground';
@@ -635,6 +638,7 @@ function PolicyFindings({
           runtime={findings.runtime}
           issues={runtimeIssues}
           operations={findings.items}
+          revision={revision}
           platformId={platform.id}
           canCheck={canCheck}
           online={platform.status === 'Online'}
@@ -708,20 +712,9 @@ function PolicyFindings({
                     </Button>
                   </CollapsibleTrigger>
                 </div>
-                <CollapsibleContent asChild>
-                  <ul className="space-y-1.5">
-                    {row.reasons.map((reason) => (
-                      <li key={reason} className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-                        <CornerDownRight
-                          aria-hidden="true"
-                          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                        />
-                        <span className="min-w-0">
-                          <FindingReason reason={reason} />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                <CollapsibleContent className="space-y-3 pl-5 text-xs leading-relaxed text-muted-foreground">
+                  <FindingList reasons={row.reasons} />
+                  <OpenWorkload row={row} />
                 </CollapsibleContent>
               </li>
             </Collapsible>

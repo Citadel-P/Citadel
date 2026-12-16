@@ -108,15 +108,35 @@ impl DeploymentService {
                     &cancellation,
                 )
                 .await;
+            let verified = match &observed {
+                Ok(Some(result))
+                    if claim.stop_requested_at.is_some() && claim.accepts_result(result) =>
+                {
+                    self.runtime
+                        .verify_stopped_replacement(
+                            &claim,
+                            actor_id.value(),
+                            &result.docker_container_id,
+                            &cancellation,
+                        )
+                        .await
+                }
+                _ => Ok(true),
+            };
             cancellation.cancel();
+            let Ok(verified) = verified else { continue };
             match observed {
-                Ok(Some(result)) if result.state == RuntimeContainerState::Running => {
+                Ok(Some(result)) if verified && claim.accepts_result(&result) => {
                     self.store
                         .complete_apply(actor_id, &claim, &result, None, &[])
                         .await?;
                 }
                 Ok(Some(result)) => {
-                    let message = "Deployment Apply was interrupted and the recovered container is not running.";
+                    let message = if verified {
+                        "Deployment Apply was interrupted and the recovered container is not in the requested state."
+                    } else {
+                        "Citadel could not verify the stopped replacement and its required protections. Review the container and redeploy."
+                    };
                     self.store
                         .fail_apply(actor_id, &claim, message, Some(&result), &[])
                         .await?;
@@ -170,7 +190,11 @@ impl ApplyOperation {
             if self.runtime_applied {
                 self.send(DeploymentProgress::failure(
                     deployment_error_code(&error),
-                    format!("Container is running, but saving the deployment result failed. Recovery will check the running container: {error}"),
+                    if self.claim.stop_requested_at.is_some() {
+                        format!("Container created without starting, but saving the deployment result failed. Recovery will check the container: {error}")
+                    } else {
+                        format!("Container is running, but saving the deployment result failed. Recovery will check the running container: {error}")
+                    },
                 ));
                 self.notifier.changed(self.claim.id, "updated");
                 // Keep successful Docker work out of the failure path. The
@@ -278,6 +302,7 @@ impl ApplyOperation {
                 .map_err(DeploymentError::Validation)?;
         }
         let mut command = RuntimeDeploymentCommand {
+            create_only: self.claim.stop_requested_at.is_some(),
             no_new_privileges: false,
             private_cgroup_namespace: false,
             deployment_id: self.claim.id,
@@ -324,6 +349,8 @@ impl ApplyOperation {
             self.send(DeploymentProgress::info(format!(
                 "Container deleted: {container_id}"
             )));
+            // A delayed inventory event can leave the old row visible after deletion.
+            self.claim.previous_container_removed = true;
             let messages = self.runtime
                 .admit_container(self.claim.platform_id, self.actor_id.value(), &mut command, cancellation)
                 .await
@@ -350,8 +377,7 @@ impl ApplyOperation {
             .await
             .map_err(|error| {
                 let mut error = redact_error(error, &environment.redaction_values);
-                if self.recreate
-                    && self.claim.existing_docker_container_id.is_some()
+                if self.claim.previous_container_removed
                     && let DeploymentError::Runtime(message) | DeploymentError::Conflict(message) =
                         &mut error
                 {
@@ -363,10 +389,11 @@ impl ApplyOperation {
             "Container created: {}",
             runtime_result.docker_container_id
         )));
-        if runtime_result.state != RuntimeContainerState::Running {
+        if !self.claim.accepts_result(&runtime_result) {
             let mut reason = runtime_result.start_error.take()
                 .filter(|message| !message.trim().is_empty())
                 .unwrap_or_else(|| match runtime_result.state {
+                    RuntimeContainerState::Running => "The replacement started unexpectedly. Check the container and stop it if needed.".into(),
                     RuntimeContainerState::Timeout => "Timed out waiting for the container to start or pass its health check. Check the container logs.".into(),
                     RuntimeContainerState::Exited => "The container exited or failed its health check. Check the container logs.".into(),
                     _ => "Docker could not start the container. Check the Docker daemon logs.".into(),
@@ -420,6 +447,7 @@ impl ApplyOperation {
             .filter(|item| item.is_violation())
             .count()
         {
+            0 if command.create_only => "Deployment updated and remains stopped.".into(),
             0 => "Deployment is now running.".into(),
             1 => "Deployment applied with 1 policy finding.".into(),
             n => format!("Deployment applied with {n} policy findings."),

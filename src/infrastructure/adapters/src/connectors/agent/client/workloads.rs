@@ -120,6 +120,7 @@ pub(crate) fn deployment_request(command: &RuntimeDeploymentCommand) -> ApplyDep
             memory_limit: resource.memory_limit,
         });
     ApplyDeploymentRequest {
+        create_only: command.create_only,
         no_new_privileges: command.no_new_privileges,
         private_cgroup_namespace: command.private_cgroup_namespace,
         image_id: command.image_id.clone(),

@@ -80,6 +80,7 @@ pub const APPLY_VERSION_LABEL: &str = "com.citadel.apply-version";
 
 #[derive(Debug, Clone)]
 pub struct ApplyClaim {
+    pub stop_requested_at: Option<i64>,
     pub admission_messages: Vec<DeploymentAdmissionMessage>,
     pub id: Uuid,
     pub platform_id: Uuid,
@@ -90,6 +91,18 @@ pub struct ApplyClaim {
     pub spec: DeploymentSpec,
     pub existing_container_id: Option<Uuid>,
     pub existing_docker_container_id: Option<String>,
+    /// Only the live operation can confirm removal of the exact claimed container.
+    pub previous_container_removed: bool,
+}
+
+impl ApplyClaim {
+    pub fn accepts_result(&self, result: &RuntimeDeploymentResult) -> bool {
+        if self.stop_requested_at.is_some() {
+            result.state == RuntimeContainerState::Created && result.start_error.is_none()
+        } else {
+            result.state == RuntimeContainerState::Running
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +121,7 @@ pub struct ResolvedDeploymentBuild {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeDeploymentCommand {
+    pub create_only: bool,
     pub no_new_privileges: bool,
     pub private_cgroup_namespace: bool,
     pub deployment_id: Uuid,

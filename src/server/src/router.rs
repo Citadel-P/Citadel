@@ -131,14 +131,18 @@ pub fn router(
             instance: instance.clone(),
             licenses: licenses.clone(),
             checker: updates.clone(),
-            installer: update_installation,
+            installer: update_installation.clone(),
             agents: Some(agent_updates),
         },
     ))
     .merge(citadel_server::api::routes::instance::router(
         citadel_server::api::routes::instance::InstanceHttpState { instance },
     ))
-    .merge(application_info_http::router(updates, scripts.options()))
+    .merge(application_info_http::router(
+        updates,
+        update_installation,
+        scripts.options(),
+    ))
     .merge(citadel_server::api::routes::search::router(search))
     .merge(citadel_server::api::routes::actors::router(actors))
     .merge(license_http::router(license_http::LicenseHttpState {

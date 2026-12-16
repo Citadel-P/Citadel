@@ -95,9 +95,10 @@ it.each([
   stream.close();
   const result = await screen.findByText('Operation finished.');
   expect(result).toBeVisible();
-  const healthHint = screen.queryByText(/Health checks may still be running/);
-  if (deploy) expect(healthHint).not.toBeInTheDocument();
-  else expect(healthHint).toBeVisible();
+  expect(screen.queryByText(/Health checks may still be running/)).not.toBeInTheDocument();
+  expect(result.closest('.bg-status-success-subtle')).toBeVisible();
+  expect(screen.getByText('1 policy finding')).toBeVisible();
+  expect(screen.queryByText('Warnings')).not.toBeInTheDocument();
   expect(result).toAppearBefore(stages);
   expect(stages).toAppearBefore(logs);
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
@@ -144,4 +145,153 @@ it('marks a failed save without retrying the deployment', async () => {
   expect(stages).toHaveTextContent('Deploy — completed');
   expect(stages).toHaveTextContent('Save — failed');
   expect(deploy).toHaveBeenCalledOnce();
+});
+
+it('separates a successful Stack apply from grouped, collapsible policy findings', async () => {
+  task.kind = 'stack';
+  const cgroup =
+    'cgroup: Citadel could not verify a private namespace for this service. Set `cgroup: private` in the Compose service definition.';
+  const privileges =
+    'security_opt: this service lacks no-new-privileges. Add "no-new-privileges:true" to its security_opt list.';
+  const findings = ['counter', 'redis'].flatMap((service) => [
+    { type: 'PolicyFinding', service, progressMessage: `Service ${service}: ${cgroup}`, severity: 'warning' },
+    { type: 'PolicyFinding', service, progressMessage: privileges, severity: 'warning' },
+  ]);
+  server.use(
+    http.post('*/api/v1/stacks/apply', () =>
+      HttpResponse.json([
+        ...findings,
+        findings[0],
+        {
+          type: 'CommandCompleted',
+          exitCode: 0,
+          stackStatus: 'Healthy',
+          progressMessage: 'Stack applied with 4 policy findings.',
+        },
+      ]),
+    ),
+  );
+  const { user } = renderCitadel(<TaskSheet type="Stack" />);
+  const result = await screen.findByText('Stack applied successfully.');
+  expect(result.closest('.bg-status-success-subtle')).toBeVisible();
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.querySelectorAll('.bg-status-warning-subtle')).toHaveLength(1);
+  expect(screen.getByText('Application').parentElement?.querySelector('.text-status-success')).toBeVisible();
+  const summary = screen.getByText('4 policy findings across 2 services');
+  expect(screen.getAllByText('2 findings')).toHaveLength(2);
+  expect(screen.getByText('counter')).toAppearBefore(screen.getByText('redis'));
+  expect(screen.getAllByText('cgroup: private')).toHaveLength(2);
+  expect(screen.getAllByText('no-new-privileges:true')).toHaveLength(2);
+  await user.click(summary);
+  expect(screen.getByText('redis')).not.toBeVisible();
+  await user.click(summary);
+  expect(screen.getByText('redis')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Technical logs' }));
+  expect(await screen.findAllByText(/Citadel could not verify a private namespace/)).not.toHaveLength(0);
+});
+
+it('preserves a blocked apply and Swarm-specific guidance', async () => {
+  task.kind = 'stack';
+  const warning = 'security_opt: Docker stack deploy cannot enforce no-new-privileges for a Swarm Stack.';
+  server.use(
+    http.post('*/api/v1/stacks/apply', () =>
+      HttpResponse.json([
+        { type: 'PolicyFinding', progressMessage: 'Service worker: ' + warning },
+        { type: 'CommandCompleted', exitCode: 1, stackStatus: 'Failed', message: 'Blocked by policy.' },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Stack" />);
+  expect((await screen.findByText('Blocked by policy.')).closest('.bg-status-danger-subtle')).toBeVisible();
+  expect(screen.getByText(warning)).toBeVisible();
+  expect(screen.queryByText('no-new-privileges:true')).toBeNull();
+});
+
+it('retains early findings through long Compose output and keeps unrelated warnings visible', async () => {
+  task.kind = 'stackRollback';
+  server.use(
+    http.post('*/api/v1/stacks/rollback', () =>
+      HttpResponse.json([
+        { type: 'PolicyFinding', service: 'api', progressMessage: 'Set a CPU limit.' },
+        { type: 'StdErr', severity: 'warning', progressMessage: 'Image pull skipped.' },
+        ...Array.from({ length: 2010 }, (_, i) => ({ type: 'StdOut', progressMessage: 'log ' + i })),
+        { type: 'StdErr', severity: 'warning', progressMessage: 'Image metadata unavailable.' },
+        {
+          type: 'CommandCompleted',
+          exitCode: 0,
+          stackStatus: 'Healthy',
+          progressMessage: 'Stack rolled back with 1 policy finding.',
+        },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Stack" />);
+  expect(await screen.findByText('Stack rolled back successfully.')).toBeVisible();
+  expect(screen.getByText('Set a CPU limit.')).toBeVisible();
+  expect(screen.getByText('Image pull skipped.')).toBeVisible();
+  expect(screen.getByText('Image metadata unavailable.')).toBeVisible();
+  expect(screen.getByText('Application').parentElement?.querySelector('.text-status-warning')).toBeVisible();
+});
+
+it('respects masked service names in Stack findings', async () => {
+  task.kind = 'stack';
+  server.use(
+    http.post('*/api/v1/stacks/apply', () =>
+      HttpResponse.json([
+        { type: 'PolicyFinding', service: 'private-api', progressMessage: 'Service ********: Set a CPU limit.' },
+        { type: 'PolicyFinding', service: 'private-db', progressMessage: 'Sensitive output hidden.' },
+        {
+          type: 'CommandCompleted',
+          exitCode: 0,
+          stackStatus: 'Healthy',
+          progressMessage: 'Stack applied with 2 policy findings.',
+        },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Stack" />);
+  expect(await screen.findByText('Stack applied successfully.')).toBeVisible();
+  expect(screen.getByText('********')).toBeVisible();
+  expect(screen.getByText('Set a CPU limit.')).toBeVisible();
+  expect(screen.queryByText(/private-api|private-db/)).toBeNull();
+});
+
+it('separates unscoped findings from the preceding service', async () => {
+  task.kind = 'stack';
+  server.use(
+    http.post('*/api/v1/stacks/apply', () =>
+      HttpResponse.json([
+        { type: 'PolicyFinding', service: 'api', progressMessage: 'Set a CPU limit.' },
+        { type: 'PolicyFinding', progressMessage: 'Check stack permissions.' },
+        {
+          type: 'CommandCompleted',
+          exitCode: 0,
+          stackStatus: 'Healthy',
+          progressMessage: 'Stack applied with 2 policy findings.',
+        },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Stack" />);
+  expect(await screen.findByText('Stack applied successfully.')).toBeVisible();
+  expect(screen.getByText('Other findings').parentElement?.nextElementSibling).toHaveTextContent(
+    'Check stack permissions.',
+  );
+});
+
+it.each([0, 1])('keeps the reported finding count when only %i details arrive', async (received) => {
+  task.kind = 'deploy';
+  server.use(
+    http.post('*/api/v1/deployments/apply', () =>
+      HttpResponse.json([
+        ...Array.from({ length: received }, () => ({ policyViolation: true, progressMessage: 'Set a CPU limit.' })),
+        { status: 'Completed', progressMessage: 'Deployment applied with 2 policy findings.' },
+      ]),
+    ),
+  );
+  renderCitadel(<TaskSheet type="Deployment" />);
+  expect(await screen.findByText('Deployment applied successfully.')).toBeVisible();
+  expect(screen.getByText('2 policy findings').closest('.bg-status-warning-subtle')).toBeVisible();
+  expect(screen.getByText(/Open Activities/)).toBeVisible();
+  if (received) expect(screen.getByText('Set a CPU limit.')).toBeVisible();
 });

@@ -763,6 +763,24 @@ async fn deployment_status_tracks_container_inventory_without_overwriting_active
             .await
             .unwrap();
         assert_eq!(status, expected, "container state {state}");
+        if state == "exited" {
+            sqlx::query("UPDATE containers SET healthstoprequestedat=1000 WHERE deploymentid=$1")
+                .bind(deployment)
+                .execute(&pool)
+                .await
+                .unwrap();
+        } else if state == "running" {
+            assert_eq!(
+                sqlx::query_scalar::<_, Option<i64>>(
+                    "SELECT healthstoprequestedat FROM containers WHERE deploymentid=$1"
+                )
+                .bind(deployment)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                None
+            );
+        }
     }
     sqlx::query("UPDATE deployments SET status='Applying',controlstate='Processing' WHERE id=$1")
         .bind(deployment)

@@ -727,7 +727,7 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
             Ok(RuntimeDeploymentResult {
                 docker_container_id: "container".to_owned(),
                 docker_image_id: "sha256:image".to_owned(),
-                state: if self.start_error.is_some() {
+                state: if command.create_only || self.start_error.is_some() {
                     RuntimeContainerState::Created
                 } else {
                     RuntimeContainerState::Running
@@ -790,7 +790,7 @@ impl DeploymentRuntime for PendingApplyRuntime {
     }
 }
 
-struct ObservedApplyRuntime(Option<RuntimeDeploymentResult>);
+struct ObservedApplyRuntime(Option<RuntimeDeploymentResult>, Option<bool>);
 
 impl DeploymentRuntime for ObservedApplyRuntime {
     fn admit_container<'a>(
@@ -813,6 +813,20 @@ impl DeploymentRuntime for ObservedApplyRuntime {
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         async { Ok(()) }.boxed()
+    }
+
+    fn verify_stopped_replacement<'a>(
+        &'a self,
+        _: &'a ApplyClaim,
+        _: Uuid,
+        id: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+        assert_eq!(id, "recovered");
+        Box::pin(async {
+            self.1
+                .ok_or_else(|| DeploymentError::Runtime("offline".into()))
+        })
     }
 
     fn observe_deployment<'a>(
@@ -1156,6 +1170,43 @@ async fn recreate_requires_admission_before_delete_and_again_before_create() {
 }
 
 #[tokio::test]
+async fn redeploy_of_an_intentionally_stopped_container_does_not_request_start() {
+    let id = Uuid::now_v7();
+    let completions = Arc::new(AtomicUsize::new(0));
+    let failures = Arc::new(AtomicUsize::new(0));
+    let mut store = apply_store(id, completions.clone(), failures.clone());
+    let claim = store.apply_claim.as_mut().unwrap();
+    claim.existing_docker_container_id = Some("old".into());
+    claim.stop_requested_at = Some(1234);
+    let runtime = Arc::new(SuccessfulApplyRuntime::default());
+    let service = DeploymentService::new(
+        Arc::new(TestTasks::default()),
+        Arc::new(store),
+        runtime.clone(),
+        Arc::new(AllowEntitlements),
+        Arc::new(crate::EmptyDeploymentBindingResolver),
+        CancellationToken::new(),
+    );
+    let mut progress = service
+        .apply(ActorId::new(Uuid::now_v7()), true, id, true)
+        .await
+        .unwrap();
+    let mut terminal = None;
+    while let Some(item) = progress.recv().await {
+        assert!(item.error.is_none());
+        terminal = item.progress_message;
+    }
+    assert_eq!(
+        terminal.as_deref(),
+        Some("Deployment updated and remains stopped.")
+    );
+    assert_eq!(runtime.deletions.load(Ordering::Relaxed), 1);
+    assert!(runtime.commands.lock().unwrap()[0].create_only);
+    assert_eq!(completions.load(Ordering::Relaxed), 1);
+    assert_eq!(failures.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
 async fn dropping_apply_progress_does_not_cancel_the_claimed_operation() {
     let deployment_id = Uuid::now_v7();
     let completions = Arc::new(AtomicUsize::new(0));
@@ -1230,31 +1281,45 @@ async fn timed_out_apply_leaves_the_claim_for_bounded_reconciliation() {
 }
 
 #[tokio::test]
-async fn stale_apply_reconciliation_finishes_only_a_running_container() {
-    let deployment_id = Uuid::now_v7();
-    let completions = Arc::new(AtomicUsize::new(0));
-    let failures = Arc::new(AtomicUsize::new(0));
-    let service = DeploymentService::new(
-        Arc::new(TestTasks::default()),
-        Arc::new(apply_store(
-            deployment_id,
-            Arc::clone(&completions),
-            Arc::clone(&failures),
-        )),
-        Arc::new(ObservedApplyRuntime(Some(RuntimeDeploymentResult {
-            docker_container_id: "recovered".to_owned(),
-            docker_image_id: "sha256:image".to_owned(),
-            state: RuntimeContainerState::Running,
-            start_error: None,
-        }))),
-        Arc::new(AllowEntitlements),
-        Arc::new(crate::EmptyDeploymentBindingResolver),
-        CancellationToken::new(),
-    );
+async fn stale_apply_reconciliation_requires_the_claimed_runtime_state() {
+    use RuntimeContainerState::{Created, Running};
+    for (stop, state, verified, completions_expected, failures_expected) in [
+        (None, Running, None, 1, 0),
+        (None, Created, None, 0, 1),
+        (Some(1234), Created, Some(true), 1, 0),
+        (Some(1234), Created, Some(false), 0, 1),
+        (Some(1234), Created, None, 0, 0),
+        (Some(1234), Running, None, 0, 1),
+    ] {
+        let deployment_id = Uuid::now_v7();
+        let completions = Arc::new(AtomicUsize::new(0));
+        let failures = Arc::new(AtomicUsize::new(0));
+        let mut store = apply_store(deployment_id, completions.clone(), failures.clone());
+        store.apply_claim.as_mut().unwrap().stop_requested_at = stop;
+        let service = DeploymentService::new(
+            Arc::new(TestTasks::default()),
+            Arc::new(store),
+            Arc::new(ObservedApplyRuntime(
+                Some(RuntimeDeploymentResult {
+                    docker_container_id: "recovered".to_owned(),
+                    docker_image_id: "sha256:image".to_owned(),
+                    state,
+                    start_error: None,
+                }),
+                verified,
+            )),
+            Arc::new(AllowEntitlements),
+            Arc::new(crate::EmptyDeploymentBindingResolver),
+            CancellationToken::new(),
+        );
 
-    assert_eq!(service.reconcile_stale_applies(1, 10).await.unwrap(), 1);
-    assert_eq!(completions.load(Ordering::Relaxed), 1);
-    assert_eq!(failures.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            service.reconcile_stale_applies(1, 10).await.unwrap(),
+            completions_expected + failures_expected
+        );
+        assert_eq!(completions.load(Ordering::Relaxed), completions_expected);
+        assert_eq!(failures.load(Ordering::Relaxed), failures_expected);
+    }
 }
 
 #[tokio::test]
@@ -1269,7 +1334,7 @@ async fn stale_apply_reconciliation_fails_an_unconfirmed_runtime_outcome() {
             Arc::clone(&completions),
             Arc::clone(&failures),
         )),
-        Arc::new(ObservedApplyRuntime(None)),
+        Arc::new(ObservedApplyRuntime(None, None)),
         Arc::new(AllowEntitlements),
         Arc::new(crate::EmptyDeploymentBindingResolver),
         CancellationToken::new(),
@@ -1298,6 +1363,8 @@ fn apply_store(
         },
         releases: Arc::new(AtomicUsize::new(0)),
         apply_claim: Some(ApplyClaim {
+            previous_container_removed: false,
+            stop_requested_at: None,
             admission_messages: Vec::new(),
             id: deployment_id,
             platform_id: Uuid::now_v7(),

@@ -4359,3 +4359,5 @@ SET plan_cache_mode = force_generic_plan AS $$
             ON lower(b.name)=old.key
     ) END
 $$;
+
+ALTER TABLE deployments ADD COLUMN applystoprequestedat bigint;

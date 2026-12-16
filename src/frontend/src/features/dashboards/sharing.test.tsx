@@ -117,13 +117,14 @@ it.each([
 
 it('groups board actions and marks the current board in the switcher', async () => {
   localStorage.removeItem('resource-header-open');
-  const { list } = setup(true, true);
+  const { list, profile } = setup(true, true);
   const { user } = openPage('/dashboards/board');
   const actions = await screen.findByRole('group', { name: 'Dashboard actions' });
-  for (const name of ['Edit dashboard', 'Set as home', 'Delete']) {
+  for (const name of ['Edit dashboard', 'Set as home', 'Sharing', 'Delete']) {
     expect(await within(actions).findByRole('button', { name })).toBeVisible();
   }
   expect(within(actions).queryByRole('button', { name: 'Duplicate' })).toBeNull();
+  profile.mockClear();
   await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
   expect(screen.queryByRole('button', { name: 'Duplicate' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
@@ -136,6 +137,7 @@ it('groups board actions and marks the current board in the switcher', async () 
   await waitFor(() => expect(screen.getByRole('button', { name: 'More actions' })).toHaveFocus());
   expect(screen.getByRole('button', { name: 'More actions' })).toHaveAttribute('aria-expanded', 'false');
   await user.click(screen.getByRole('button', { name: 'Expand resource header' }));
+  expect(profile).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: board.name }));
   const current = await screen.findByRole('link', { current: 'page' });
   expect(current).toHaveTextContent(board.name);

@@ -21,6 +21,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Force Update without sending a pending task spec.
     // Stack Apply event 6 distinguishes preflight rejection from a failed rollout.
     // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
+    // Deployment Apply field 7 preserves an explicit stop without issuing Docker Start.
     let sources = [
         (
             "script_service.proto",
@@ -50,7 +51,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "deployment_service.proto",
             include_str!("../proto/deployment_service.proto"),
-            "d3546a5972a5c3c75e7fb306f24b821710c3122efb31d4605842431ae5a73838",
+            "08c262d966a191b5abb5f285f97dc0632a7cc6d442481394e9d722ffda0188f4",
         ),
         (
             "stack_service.proto",

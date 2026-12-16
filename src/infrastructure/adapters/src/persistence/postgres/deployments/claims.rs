@@ -241,11 +241,12 @@ impl PostgresDeploymentRepository {
             let row = sqlx::query(
                 r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.controlstate,d.rowversion,
                           p.address,p.platformdescriptor,
-                          c.id AS containerid,c.dockercontainerid,c.platformid AS containerplatformid
+                          c.id AS containerid,c.dockercontainerid,c.platformid AS containerplatformid,
+                          c.state,c.healthstoprequestedat,c.health->>'startedAt' AS startedat,d.applystoprequestedat
                    FROM deployments d
                    JOIN platforms p ON p.id=d.platformid
                    LEFT JOIN LATERAL (
-                       SELECT id,dockercontainerid,platformid FROM containers
+                       SELECT id,dockercontainerid,platformid,state,healthstoprequestedat,health FROM containers
                        WHERE deploymentid=d.id ORDER BY updated DESC,id DESC LIMIT 1
                    ) c ON TRUE
                    WHERE d.id=$1 FOR NO KEY UPDATE OF d"#,
@@ -280,12 +281,37 @@ impl PostgresDeploymentRepository {
                 ));
             }
             let row_version = row.try_get::<i64, _>("rowversion").map_err(storage)? + 1;
+            // Capture an explicit Stop before removing the old container. A later
+            // external start supersedes that request, even if it exited again.
+            let prior_stop: Option<i64> = row.try_get("applystoprequestedat").map_err(storage)?;
+            let container_stop: Option<i64> =
+                row.try_get("healthstoprequestedat").map_err(storage)?;
+            let stop_requested_at =
+                match row.try_get::<Option<&str>, _>("state").map_err(storage)? {
+                    // A lost Create reply can leave no row, or inventory can discover
+                    // the new container before a retry. Neither implies a Start.
+                    None => prior_stop,
+                    Some(state) if state.eq_ignore_ascii_case("created") => {
+                        container_stop.or(prior_stop)
+                    }
+                    Some(state) if state.eq_ignore_ascii_case("exited") => {
+                        let started = row
+                            .try_get::<Option<&str>, _>("startedat")
+                            .map_err(storage)?
+                            .and_then(|value| DateTime::parse_from_rfc3339(value).ok());
+                        container_stop.filter(|time| {
+                            started.is_none_or(|start| start.timestamp_millis() <= *time)
+                        })
+                    }
+                    _ => None,
+                };
             let affected = sqlx::query(
-                "UPDATE deployments SET applyingbindings=NULL,applyfindings='[]',status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
+                "UPDATE deployments SET applystoprequestedat=$4,applyingbindings=NULL,applyfindings='[]',status='Applying',controlstate='Processing',controltriggeredby=$2,controlstartedat=$3,rowversion=rowversion+1 WHERE id=$1 AND controlstate='Idle'",
             )
             .bind(id)
             .bind(actor_id.value())
             .bind(Utc::now().timestamp())
+            .bind(stop_requested_at)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?
@@ -302,6 +328,8 @@ impl PostgresDeploymentRepository {
                 .await
                 .map_err(DeploymentError::Storage)?;
             let claim = ApplyClaim {
+                previous_container_removed: false,
+                stop_requested_at,
                 admission_messages: Vec::new(),
                 id,
                 platform_id,
@@ -351,6 +379,11 @@ impl PostgresDeploymentRepository {
                 };
             }
             let spec_value = spec.to_storage_value()?;
+            let status = if claim.stop_requested_at.is_some() {
+                "Stopped"
+            } else {
+                "Healthy"
+            };
             if let Err(error) = lock_apply_claim(&mut tx, actor_id, claim).await {
                 if !matches!(error, DeploymentError::Conflict(_)) {
                     return Err(error);
@@ -359,13 +392,14 @@ impl PostgresDeploymentRepository {
                 // to be retried. Accept only this exact completed version/result;
                 // a later operation must still reject the stale claim.
                 let completed: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM deployments d WHERE d.id=$1 AND d.rowversion=$2 AND d.controlstate='Idle' AND d.status='Healthy' AND d.spec::jsonb=$3::jsonb AND EXISTS(SELECT 1 FROM containers c WHERE c.deploymentid=d.id AND c.dockercontainerid=$4 AND c.dockerimageid=$5))",
+                    "SELECT EXISTS(SELECT 1 FROM deployments d WHERE d.id=$1 AND d.rowversion=$2 AND d.controlstate='Idle' AND d.status=$6 AND d.spec::jsonb=$3::jsonb AND EXISTS(SELECT 1 FROM containers c WHERE c.deploymentid=d.id AND c.dockercontainerid=$4 AND c.dockerimageid=$5))",
                 )
                 .bind(claim.id)
                 .bind(claim.row_version + 1)
                 .bind(&spec_value)
                 .bind(&result.docker_container_id)
                 .bind(&result.docker_image_id)
+                .bind(status)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -373,13 +407,14 @@ impl PostgresDeploymentRepository {
             }
             let container_id = upsert_apply_container(&mut tx, claim, result).await?;
             let affected = sqlx::query(
-                "UPDATE deployments SET status='Healthy',spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
+                "UPDATE deployments SET status=$6,applystoprequestedat=NULL,spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
             )
             .bind(claim.id)
             .bind(claim.row_version)
             .bind(actor_id.value())
             .bind(&spec_value)
             .bind(digest.filter(|_| matches!(spec.image, DeploymentImageInfo::External { .. })))
+            .bind(status)
             .execute(&mut *tx)
             .await
             .map_err(storage)?
@@ -431,12 +466,15 @@ impl PostgresDeploymentRepository {
             )
             .await?;
             // Keep the explicit link visible before the inventory event replaces the projection.
-            sqlx::query("UPDATE containers SET deploymentid=$2 WHERE id=$1")
-                .bind(container_id)
-                .bind(claim.id)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
+            sqlx::query(
+                "UPDATE containers SET deploymentid=$2,healthstoprequestedat=$3 WHERE id=$1",
+            )
+            .bind(container_id)
+            .bind(claim.id)
+            .bind(claim.stop_requested_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
             let identities =
                 runtime_index::stage_scope(&self.pool, &mut tx, claim.platform_id, None)
                     .await
@@ -459,7 +497,7 @@ impl PostgresDeploymentRepository {
         bindings: &'a [DeploymentBindingSnapshot],
     ) -> BoxFuture<'a, Result<(), DeploymentError>> {
         Box::pin(async move {
-            let write = if result.is_some() {
+            let write = if result.is_some() || claim.previous_container_removed {
                 Some(
                     ProjectionWrite::begin(claim.platform_id, None, ProjectionKind::Containers)
                         .await,
@@ -471,14 +509,32 @@ impl PostgresDeploymentRepository {
             lock_apply_claim(&mut tx, actor_id, claim).await?;
             if let Some(result) = result {
                 upsert_apply_container(&mut tx, claim, result).await?;
+            } else if claim.previous_container_removed {
+                remove_previous_projection(&mut tx, claim).await?;
             }
+            // If preflight failed, the intact container still owns the Stop request.
+            // Retaining a second copy on the deployment would override a later Start.
             let affected = sqlx::query(
-                "UPDATE deployments SET status='Failed',controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $4 THEN 'Failed' ELSE autoupdatestate_status END,autoupdatestate_lasterror=CASE WHEN $4 THEN 'Deployment Apply failed. Review its activity for details.' ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
+                "UPDATE deployments SET
+                    status=CASE WHEN intact THEN 'Stopped' ELSE 'Failed' END,
+                    applystoprequestedat=CASE WHEN intact THEN NULL ELSE applystoprequestedat END,
+                    controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,
+                    autoupdatestate_status=CASE WHEN $4 THEN 'Failed' ELSE autoupdatestate_status END,
+                    autoupdatestate_lasterror=CASE WHEN $4 THEN 'Deployment Apply failed. Review its activity for details.' ELSE autoupdatestate_lasterror END
+                 FROM (SELECT EXISTS (
+                    SELECT 1 FROM containers c WHERE c.deploymentid=$1 AND c.id=$5
+                      AND c.dockercontainerid=$6 AND c.healthstoprequestedat=$7
+                      AND lower(c.state) IN ('created','exited')
+                 ) AS intact) previous
+                 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
             )
             .bind(claim.id)
             .bind(claim.row_version)
             .bind(actor_id.value())
             .bind(claim.spec.update_behavior == citadel_deployments::UpdateBehavior::AutoDeploy)
+            .bind(claim.existing_container_id)
+            .bind(&claim.existing_docker_container_id)
+            .bind(claim.stop_requested_at.filter(|_| result.is_none() && !claim.previous_container_removed))
             .execute(&mut *tx)
             .await
             .map_err(storage)?
@@ -532,7 +588,7 @@ impl PostgresDeploymentRepository {
         Box::pin(async move {
             let rows = sqlx::query(
                 r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.rowversion,
-                          d.controltriggeredby,d.applyfindings,p.address,
+                          d.controltriggeredby,d.applyfindings,d.applystoprequestedat,p.address,
                           c.id AS containerid,c.dockercontainerid
                    FROM deployments d
                    JOIN platforms p ON p.id=d.platformid
@@ -559,6 +615,10 @@ impl PostgresDeploymentRepository {
                     Ok((
                         actor_id,
                         ApplyClaim {
+                            previous_container_removed: false,
+                            stop_requested_at: row
+                                .try_get("applystoprequestedat")
+                                .map_err(storage)?,
                             admission_messages: row
                                 .try_get::<sqlx::types::Json<
                                     Vec<citadel_deployments::DeploymentAdmissionMessage>,
@@ -606,6 +666,26 @@ pub(super) async fn lock_apply_claim(
     }
 }
 
+// Inventory can discover a replacement before the old removal event arrives.
+// Only discard the exact row whose Docker removal this Apply confirmed.
+async fn remove_previous_projection(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &ApplyClaim,
+) -> Result<(), DeploymentError> {
+    sqlx::query(
+        "DELETE FROM containers WHERE id=$1 AND deploymentid=$2 AND platformid=$3
+                 AND dockercontainerid=$4 AND dockernodeid IS NULL AND controlstate='Idle'",
+    )
+    .bind(claim.existing_container_id)
+    .bind(claim.id)
+    .bind(claim.platform_id)
+    .bind(&claim.existing_docker_container_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(())
+}
+
 pub(super) async fn upsert_apply_container(
     tx: &mut Transaction<'_, Postgres>,
     claim: &ApplyClaim,
@@ -627,6 +707,9 @@ pub(super) async fn upsert_apply_container(
     .await
     .map_err(storage)?
     {
+        if claim.previous_container_removed && claim.existing_container_id != Some(id) {
+            remove_previous_projection(tx, claim).await?;
+        }
         sqlx::query(
             "UPDATE containers SET deploymentid=$2,dockerimageid=$3,hascitadelownershiplabels=TRUE,name=$4,state=$5,updated=$6,projectionobservedat=GREATEST(COALESCE(projectionobservedat,0),$6),rowversion=rowversion+1 WHERE id=$1",
         )
@@ -643,10 +726,11 @@ pub(super) async fn upsert_apply_container(
     }
     if let Some(id) = claim.existing_container_id {
         let affected = sqlx::query(
-            r#"UPDATE containers SET dockercontainerid=$2,dockerimageid=$3,
+            r#"UPDATE containers SET dockercontainerid=$2,dockerimageid=$3,health=NULL,healthstoprequestedat=NULL,
                       hascitadelownershiplabels=TRUE,name=$4,state=$5,updated=$6,
                       deploymentid=$7,projectionobservedat=GREATEST(COALESCE(projectionobservedat,0),$6),rowversion=rowversion+1
-               WHERE id=$1"#,
+               WHERE id=$1 AND deploymentid=$7 AND dockercontainerid=$8 AND platformid=$9
+                 AND dockernodeid IS NULL AND controlstate='Idle'"#,
         )
         .bind(id)
         .bind(&result.docker_container_id)
@@ -655,6 +739,8 @@ pub(super) async fn upsert_apply_container(
         .bind(state)
         .bind(now)
         .bind(claim.id)
+        .bind(&claim.existing_docker_container_id)
+        .bind(claim.platform_id)
         .execute(&mut **tx)
         .await
         .map_err(database_error)?

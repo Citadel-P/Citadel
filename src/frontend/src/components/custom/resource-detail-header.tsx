@@ -44,69 +44,68 @@ export function ResourceDetailHeader({
       <header className={cn('relative min-w-0 rounded-lg border', className)}>
         <div
           className={cn(
-            'flex min-w-0 gap-3 p-(--surface-padding)',
-            open ? 'flex-col lg:flex-row' : 'flex-row flex-wrap items-center',
-            open && alignActions === 'start' ? 'lg:items-start' : 'lg:items-center',
+            'min-w-0 p-(--surface-padding)',
+            open ? 'resource-header-expanded' : 'flex flex-wrap items-center gap-3 py-2.5',
             collapsible && 'motion-safe:transition-[padding] motion-safe:duration-200',
-            !open && 'py-2.5',
           )}>
-          <div className={cn('flex min-w-0 flex-1 items-start gap-3', !open && 'items-center basis-48')}>
+          <div className={open ? 'contents' : 'flex min-w-0 flex-1 basis-48 items-center gap-3'}>
             <span
               aria-hidden="true"
-              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground [&_svg]:size-4.5">
+              className="[grid-area:icon] flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground [&_svg]:size-4.5">
               {icon}
             </span>
             <div
               id={id}
-              className="flex min-w-0 flex-1 flex-col gap-1 [&_[data-slot=button]]:flex-none [&_span:has(>[data-slot=button])]:flex-none">
-              {collapsible ? (
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-                  <div className={cn('min-w-0', open && 'basis-full')}>{children}</div>
-                  {description && (
-                    <HeaderDetails
-                      id={`${id}-description`}
-                      open={open}
-                      className={cn('basis-full', !open && 'order-last')}>
-                      <div className="pt-1">{description}</div>
-                    </HeaderDetails>
-                  )}
-                  {tags && (
-                    <div
-                      className={cn(
-                        'flex min-w-0 flex-wrap items-center gap-2 empty:hidden',
-                        open ? 'pt-3' : 'max-sm:basis-full max-sm:pt-1',
-                      )}>
-                      {tags}
-                    </div>
-                  )}
-                  {open && secondaryActions && (
-                    <div className="flex min-w-0 flex-wrap items-center gap-2 pt-3">{secondaryActions}</div>
-                  )}
+              className={cn(
+                '[&_[data-slot=button]]:flex-none [&_span:has(>[data-slot=button])]:flex-none',
+                open ? 'contents' : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-2',
+              )}>
+              <div className={open ? '[grid-area:title] flex min-w-0 flex-col gap-1' : 'contents'}>
+                {collapsible ? <div className="min-w-0">{children}</div> : children}
+                {description && (
+                  <HeaderDetails
+                    id={`${id}-description`}
+                    open={open}
+                    className={open ? undefined : 'order-last basis-full'}>
+                    {description}
+                  </HeaderDetails>
+                )}
+              </div>
+              {tags && (
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-wrap items-center gap-2 empty:hidden',
+                    open ? '[grid-area:tags] pt-3 self-center' : 'max-sm:basis-full max-sm:pt-1',
+                    open && (secondaryActions ? 'sm:pr-2' : '[grid-column-end:secondary-end]'),
+                  )}>
+                  {tags}
                 </div>
-              ) : (
-                children
               )}
             </div>
           </div>
           <div
-            role={actionsLabel ? 'group' : undefined}
-            aria-label={actionsLabel}
-            className={cn(
-              'flex min-w-0 flex-wrap items-center justify-end lg:max-w-[55%] lg:shrink-0',
-              open ? 'gap-3' : 'ml-auto gap-2',
-              open && alignActions === 'start' && 'lg:pt-1',
-            )}>
-            {open ? (
-              actions
-            ) : (
-              <>
-                {primaryAction}
-                <HeaderOverflow>
+            className={
+              open
+                ? 'contents'
+                : 'ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 lg:max-w-[55%] lg:shrink-0'
+            }>
+            {!open && primaryAction}
+            <HeaderOverflow compact={!open}>
+              {secondaryActions && (
+                <div className="[grid-area:secondary] self-center flex min-w-0 flex-wrap items-center gap-2 pt-3 [&_[data-slot=button]]:flex-none">
                   {secondaryActions}
-                  {actions}
-                </HeaderOverflow>
-              </>
-            )}
+                </div>
+              )}
+              <div
+                role={actionsLabel ? 'group' : undefined}
+                aria-label={actionsLabel}
+                className={cn(
+                  '[grid-area:actions] max-lg:pt-3 lg:pl-3 flex min-w-0 lg:min-w-min flex-wrap items-center justify-end gap-3',
+                  alignActions === 'start' ? 'lg:self-start lg:pt-1' : 'lg:self-center',
+                )}>
+                {actions}
+              </div>
+            </HeaderOverflow>
           </div>
         </div>
         {footer && (
@@ -136,8 +135,8 @@ export function ResourceDetailHeader({
   );
 }
 
-// Only hide the panel. Its actions own dialogs that must survive dismissal.
-function HeaderOverflow({ children }: { children: ReactNode }) {
+// Preserve action queries and dialogs when switching between inline controls and the menu.
+function HeaderOverflow({ compact, children }: { compact: boolean; children: ReactNode }) {
   const panelId = useId();
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -148,8 +147,8 @@ function HeaderOverflow({ children }: { children: ReactNode }) {
   return (
     <div
       ref={container}
-      className="relative"
-      data-header-trigger=""
+      className={compact ? 'relative' : 'contents'}
+      data-header-trigger={compact ? '' : undefined}
       onKeyDown={(event) => {
         if (shown && event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
           event.preventDefault();
@@ -159,40 +158,44 @@ function HeaderOverflow({ children }: { children: ReactNode }) {
       }}
       onBlur={(event) => {
         if (
+          shown &&
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget) &&
           !event.currentTarget.querySelector('[aria-expanded=true][aria-haspopup]')
         )
           close();
       }}>
-      <Button
-        ref={trigger}
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="More actions"
-        aria-expanded={shown}
-        aria-controls={panelId}
-        className="text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
-        onClick={() => setShown(!shown)}>
-        <Ellipsis />
-      </Button>
+      {compact && (
+        <Button
+          ref={trigger}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="More actions"
+          aria-expanded={shown}
+          aria-controls={panelId}
+          className="text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
+          onClick={() => setShown(!shown)}>
+          <Ellipsis />
+        </Button>
+      )}
       <div
         id={panelId}
-        hidden={!shown}
-        data-header-overflow=""
-        role="group"
-        aria-label="More actions"
+        hidden={compact && !shown}
+        className={compact ? undefined : 'contents'}
+        data-header-overflow={compact ? '' : undefined}
+        role={compact ? 'group' : undefined}
+        aria-label={compact ? 'More actions' : undefined}
         onClickCapture={(event) => {
-          if (!event.currentTarget.contains(event.target as Node)) return;
+          if (!compact || !event.currentTarget.contains(event.target as Node)) return;
           const action = (event.target as HTMLElement).closest('button, a');
           if (action && action.getAttribute('aria-haspopup') !== 'menu') {
             close();
             trigger.current?.focus();
           }
         }}>
-        <DialogReturnFocus.Provider value={trigger}>
-          <ActionHintPlacement.Provider value="inline">{children}</ActionHintPlacement.Provider>
+        <DialogReturnFocus.Provider value={compact ? trigger : null}>
+          <ActionHintPlacement.Provider value={compact ? 'inline' : undefined}>{children}</ActionHintPlacement.Provider>
         </DialogReturnFocus.Provider>
       </div>
     </div>
