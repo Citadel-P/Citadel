@@ -103,68 +103,83 @@ pub async fn can_initialize_registration(pool: &PgPool) -> Result<bool, UpdateEr
     .fetch_one(&mut *tx)
     .await
     .map_err(storage)?;
-    let allowed = if !history {
-        !setup && !updates && !identity
-    } else if setup != identity {
-        false
-    } else if !updates {
-        interrupted_first_install(&mut tx, setup).await?
-    } else if setup {
-        // Before migration 0015 there is no deferred flag. Never infer one from
-        // missing registration files or a lack of recent update activity.
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates s WHERE id=1
-               AND ((initializedat IS NULL AND initialadministratoractorid IS NULL)
-                    OR to_jsonb(s)->'updateregistrationdeferred' = 'true'::jsonb))
-             AND NOT EXISTS(SELECT 1 FROM public.instanceupdates)",
+    let (candidate, deferred_column): (bool, bool) = match (setup, identity, updates) {
+        (false, false, false) => (true, false),
+        (true, true, false) if history => sqlx::query_as(
+            "SELECT initializedat IS NULL AND initialadministratoractorid IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM public.citadelinstanceidentity),
+                    to_jsonb(s) ? 'updateregistrationdeferred'
+             FROM public.instancesetupstates s WHERE id=1",
         )
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(storage)?
-    } else {
-        false
+        .unwrap_or_default(),
+        (true, true, true) if history => {
+            // Before migration 0015 there is no deferred flag. Never infer one
+            // from missing registration files or a lack of update activity.
+            sqlx::query_as(
+                "SELECT ((initializedat IS NULL AND initialadministratoractorid IS NULL)
+                         OR (to_jsonb(s)->'updateregistrationdeferred') IS NOT DISTINCT FROM 'true'::jsonb)
+                        AND NOT EXISTS(SELECT 1 FROM public.instanceupdates),
+                        to_jsonb(s) ? 'updateregistrationdeferred'
+                 FROM public.instancesetupstates s WHERE id=1",
+            )
+            .fetch_optional(&mut *tx).await.map_err(storage)?.unwrap_or_default()
+        }
+        _ => (false, false),
     };
+    let allowed = candidate
+        && (!history
+            || registration_schema_matches(&mut tx, setup, updates, deferred_column).await?);
     tx.rollback().await.map_err(storage)?;
     Ok(allowed)
 }
 
-/// The runner journals each attempt before committing the schema and its
-/// completion together. Only the last attempt may still be incomplete.
-async fn interrupted_first_install(
+/// The helper can write host state before the migration runner starts. Check
+/// its journal first, including on retries after the update table exists.
+/// The runner commits schema changes and completion together, so only the
+/// final journal entry may represent an interrupted or failed attempt.
+async fn registration_schema_matches(
     tx: &mut Transaction<'_, Postgres>,
     setup: bool,
+    updates: bool,
+    deferred_column: bool,
 ) -> Result<bool, UpdateError> {
-    let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, checksum, completed_at IS NOT NULL, failure IS NOT NULL
-         FROM public.citadel_schema_migrations ORDER BY id LIMIT 3",
-    )
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(storage)?;
     let expected = citadel_database::expected_checksums().map_err(|_| {
         UpdateError::Conflict("Cannot verify the embedded migration catalog.".into())
     })?;
-    if rows.iter().any(|(id, checksum, completed, failed)| {
-        expected.get(id) != Some(checksum) || (*completed && *failed)
-    }) {
+    let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, checksum, completed_at IS NOT NULL, failure IS NOT NULL
+         FROM public.citadel_schema_migrations ORDER BY id LIMIT $1",
+    )
+    .bind(expected.len() as i64 + 1)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if rows.len() > expected.len() {
         return Ok(false);
     }
-    match rows.as_slice() {
-        [] => return Ok(!setup),
-        [(id, _, false, _)] => return Ok(!setup && id == "0001"),
-        [(id, _, true, _)] if setup && id == "0001" => {}
-        [(first, _, true, _), (second, _, false, _)]
-            if setup && first == "0001" && second == "0002" => {}
-        _ => return Ok(false),
+    for (index, ((id, checksum, completed, failed), (known_id, known_checksum))) in
+        rows.iter().zip(&expected).enumerate()
+    {
+        if id != known_id
+            || checksum != known_checksum
+            || (*completed && *failed)
+            || (!completed && index + 1 != rows.len())
+        {
+            return Ok(false);
+        }
     }
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM public.instancesetupstates WHERE id=1
-            AND initializedat IS NULL AND initialadministratoractorid IS NULL)
-         AND NOT EXISTS(SELECT 1 FROM public.citadelinstanceidentity)",
+    let applied = |id: &str| {
+        rows.iter()
+            .any(|(key, _, completed, _)| key == id && *completed)
+    };
+    Ok(
+        setup == applied("0001")
+            && updates == applied("0002")
+            && deferred_column == applied("0015"),
     )
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(storage)
 }
 
 /// Called under the Core lease after migrations, before setup or any update

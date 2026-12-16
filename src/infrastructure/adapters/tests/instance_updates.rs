@@ -94,6 +94,7 @@ async fn update_state_activities_and_receipts_commit_atomically() {
         0
     );
     set_registration_deferred(&pool, true).await.unwrap();
+    check_registration_history(&pool).await;
     let actor = UpdateActor {
         subject_id: Uuid::now_v7(),
         actor_id: ActorId::new(Uuid::now_v7()),
@@ -716,6 +717,65 @@ async fn update_state_activities_and_receipts_commit_atomically() {
     assert!(startup_update_owned(&pool).await.is_err());
     assert!(!can_initialize_registration(&pool).await.unwrap());
     pool.close().await;
+}
+
+// Present inconsistent snapshots without changing the runner's stored history.
+async fn check_registration_history(pool: &sqlx::PgPool) {
+    sqlx::query("ALTER TABLE citadel_schema_migrations RENAME TO fixture_migrations")
+        .execute(pool)
+        .await
+        .unwrap();
+    for projection in [
+        "SELECT id, 'incorrect'::text AS checksum, completed_at, failure FROM fixture_migrations",
+        "SELECT * FROM fixture_migrations WHERE id <> '0003'",
+        "SELECT * FROM fixture_migrations WHERE id < '0015'",
+        "SELECT id, checksum, CASE WHEN id <> '0002' THEN completed_at END AS completed_at, failure FROM fixture_migrations",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE VIEW citadel_schema_migrations AS {projection}"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
+        assert!(
+            !can_initialize_registration(pool).await.unwrap(),
+            "{projection}"
+        );
+        sqlx::query("DROP VIEW citadel_schema_migrations")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    // A real pre-0015 database lacks both the column and the journal entry.
+    // An interrupted 0015 also has no column until its transaction commits.
+    sqlx::raw_sql(
+        "ALTER TABLE instancesetupstates RENAME COLUMN updateregistrationdeferred TO fixture_flag;
+         CREATE VIEW citadel_schema_migrations AS SELECT * FROM fixture_migrations WHERE id < '0015';",
+    )
+    .execute(pool).await.unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+    sqlx::raw_sql(
+        "DROP VIEW citadel_schema_migrations;
+         CREATE VIEW citadel_schema_migrations AS
+         SELECT id, checksum, CASE WHEN id < '0015' THEN completed_at END AS completed_at, failure
+         FROM fixture_migrations WHERE id <= '0015';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
+    sqlx::raw_sql(
+        "DROP VIEW citadel_schema_migrations;
+         ALTER TABLE instancesetupstates RENAME COLUMN fixture_flag TO updateregistrationdeferred;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE fixture_migrations RENAME TO citadel_schema_migrations")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(can_initialize_registration(pool).await.unwrap());
 }
 
 // Leave an interrupted 0002 for the real runner to resume in the same fixture.

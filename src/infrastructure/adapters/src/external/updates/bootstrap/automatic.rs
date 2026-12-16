@@ -197,7 +197,7 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
     }
     let state = JournalDirectory::open(setup.state_directory.clone())?;
     let saved = state.read_optional::<serde_json::Value>("installation.json")?;
-    let _lock = if saved.is_some() {
+    let lock = if saved.is_some() {
         state.existing_lock()?
     } else {
         if !allow_initialize {
@@ -212,7 +212,7 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
     }
     if let Some(value) = saved {
         if value.get("automatic_setup").is_none() {
-            drop(_lock);
+            drop(lock);
             return super::super::check_startup_registration(&setup.state_directory).map(Some);
         }
         let pending: PendingRegistration = serde_json::from_value(value).map_err(|_| failed())?;
@@ -220,6 +220,7 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
             return Err(failed());
         }
         state.require_registration_only()?;
+        state.verify_lock(&lock)?;
         state.sync()?;
         return Ok(None);
     }
@@ -227,6 +228,7 @@ pub(in crate::external::updates) async fn prepare_automatic_setup(
     if cancellation.is_cancelled() {
         return Err(UpdateError::Cancelled);
     }
+    state.verify_lock(&lock)?;
     state.create(
         "installation.json",
         &PendingRegistration {

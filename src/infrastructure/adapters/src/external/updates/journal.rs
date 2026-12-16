@@ -28,6 +28,14 @@ pub struct InstallationLock {
     _file: File,
 }
 
+fn valid_lock(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_file()
+        && metadata.len() == 0
+        && metadata.nlink() == 1
+        && metadata.mode() & 0o077 == 0
+        && metadata.uid() == rustix::process::geteuid().as_raw()
+}
+
 impl Drop for InstallationLock {
     fn drop(&mut self) {
         // A concurrent fork can temporarily inherit this open description until
@@ -47,10 +55,7 @@ impl JournalDirectory {
         self.verify_location()?;
         let file = open_secure(&self.path.join("installation.lock"), false)?;
         let metadata = file.metadata().map_err(|_| unavailable_input())?;
-        if metadata.nlink() != 1
-            || metadata.mode() & 0o077 != 0
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-        {
+        if !valid_lock(&metadata) {
             return Err(unavailable_input());
         }
         match file.try_lock() {
@@ -70,11 +75,7 @@ impl JournalDirectory {
         let current = open_secure(&self.path.join("installation.lock"), false)?;
         let current = current.metadata().map_err(|_| unavailable_input())?;
         let held = lock._file.metadata().map_err(|_| unavailable_input())?;
-        if (current.dev(), current.ino()) != (held.dev(), held.ino())
-            || current.nlink() != 1
-            || current.mode() & 0o077 != 0
-            || current.uid() != rustix::process::geteuid().as_raw()
-        {
+        if (current.dev(), current.ino()) != (held.dev(), held.ino()) || !valid_lock(&current) {
             return Err(UpdateError::Conflict(
                 "Installation lock identity changed.".into(),
             ));
@@ -159,12 +160,7 @@ impl JournalDirectory {
             .map_err(|_| unavailable_input())?,
         );
         let metadata = file.metadata().map_err(|_| unavailable_input())?;
-        if !metadata.is_file()
-            || metadata.len() != 0
-            || metadata.nlink() != 1
-            || metadata.mode() & 0o077 != 0
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-        {
+        if !valid_lock(&metadata) {
             return Err(unavailable_input());
         }
         file.try_lock()
@@ -378,6 +374,23 @@ impl JournalDirectory {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn changed_lock_contents_invalidate_ownership_without_overwriting_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let state = JournalDirectory::open(directory.path().into()).unwrap();
+        let owner = state.lock().unwrap();
+        state.verify_lock(&owner).unwrap();
+        state.require_lock_held().unwrap();
+        let path = directory.path().join("installation.lock");
+        std::fs::write(&path, b"unexpected").unwrap();
+        assert!(state.verify_lock(&owner).is_err());
+        assert!(state.require_lock_held().is_err());
+        drop(owner);
+        assert!(state.existing_lock().is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"unexpected");
+    }
 
     #[test]
     fn dropping_the_owner_releases_the_lock_even_with_an_inherited_descriptor() {

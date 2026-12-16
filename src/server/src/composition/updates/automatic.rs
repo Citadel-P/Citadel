@@ -40,12 +40,24 @@ impl AutomaticStartup {
             .await
             .map_err(|_| {
                 UpdateError::Unavailable("Saving update registration status timed out.".into())
-            })??;
+            })?
+            .map_err(registration_error)?;
         }
         if let Self::Deferred(reason) = self {
             tracing::warn!(%reason, "Automatic update registration deferred. In-app installation is unavailable. Check Docker and Compose settings, then restart Core to retry.");
         }
         Ok(())
+    }
+}
+
+// Database errors can contain private connection or row details. Only
+// propagate actionable admission errors through the process startup boundary.
+fn registration_error(error: UpdateError) -> UpdateError {
+    match error {
+        UpdateError::Storage(_) => UpdateError::Unavailable(
+            "Cannot verify automatic update setup. Check database availability and schema.".into(),
+        ),
+        other => other,
     }
 }
 
@@ -77,15 +89,9 @@ pub(crate) async fn prepare(config: &mut Config) -> Result<AutomaticStartup, Upd
         .map_err(|_| {
             UpdateError::Unavailable("Automatic setup database inspection did not close.".into())
         })?;
-    let eligible = match eligible {
-        Err(_) | Ok(Err(UpdateError::Storage(_))) => {
-            return Err(UpdateError::Unavailable(
-                "Cannot verify automatic update setup. Check database availability and schema."
-                    .into(),
-            ));
-        }
-        Ok(result) => result?,
-    };
+    let eligible = eligible
+        .map_err(|_| UpdateError::Unavailable("Automatic setup database check timed out.".into()))?
+        .map_err(registration_error)?;
     let may_defer = eligible && empty_mount;
     let result = async {
         let setup = discovered?;
@@ -137,4 +143,20 @@ pub(crate) fn registration(
             Arc::new(citadel_processes::SystemProcess),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_errors_hide_database_details_and_preserve_conflicts() {
+        let error = registration_error(UpdateError::Storage("private connection details".into()));
+        assert!(matches!(error, UpdateError::Unavailable(_)));
+        assert!(!format!("{error:?}").contains("private"));
+        let conflict = registration_error(UpdateError::Conflict("preserve update state".into()));
+        assert!(
+            matches!(conflict, UpdateError::Conflict(message) if message == "preserve update state")
+        );
+    }
 }

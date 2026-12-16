@@ -261,14 +261,16 @@ state, daemon, configuration, storage and key identities. Packaged installations
 can register automatically after setup; CI-managed deployments retain their
 explicit registration/refresh workflow. If discovery fails on a new database with
 a verified empty read-only update mount, Core can defer automatic registration.
-This includes a verified, interrupted migration prefix before the update table
-exists. Core records the decision before administrator setup and retries at
-startup. The helper can resume in a private directory containing only its
-released lock. Core itself still needs a verified empty mount to defer again.
-Pending or completed registration clears the flag before workers start. Retained
-claims, unreadable state or evidence cannot use this fallback.
-Registration does not recreate volumes or
-silently accept drift. See the [operator guide](content/docs/operations/upgrade-and-rollback.mdx)
+Before letting the helper create registration files, Core checks the migration
+journal against the embedded catalog and verifies that the setup table,
+update table and deferral flag match the recorded migrations. Only the last
+migration may be incomplete. Core records deferral before administrator setup
+and retries at startup. The helper can resume if the only file in the private
+directory is its empty lock file and the previous owner released it. Core
+still needs a verified empty mount to defer again. Pending or completed
+registration clears the flag before workers start. Retained claims, unreadable
+state or recovery evidence block deferral. Registration does not recreate
+volumes or silently accept drift. See the [operator guide](content/docs/operations/upgrade-and-rollback.mdx)
 for supported profiles and setup, and [release publication](release-publication.md)
 for deployment checks.
 
