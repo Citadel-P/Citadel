@@ -13,9 +13,7 @@ rules:
   no-server-example.com: off
   # Self-hosted deployments supply their own API origin.
   no-empty-servers: off
-  # Current Rust handlers use id/deploymentId and id/stackId for different
-  # methods on the same URL. Keep the warning visible without blocking docs.
-  no-identical-paths: warn
+  no-identical-paths: error
   no-unused-components: error
   # Static channel routes take precedence over resource ID routes; OpenAPI
   # cannot express the UUID validation used at the request boundary.

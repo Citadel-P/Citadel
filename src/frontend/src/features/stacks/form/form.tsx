@@ -1155,14 +1155,14 @@ export const StackForm = ({
       const data = toPatchStackInput(update, original);
       if (update.files)
         return updateWithFiles({
-          id,
+          stackId: id,
           data: {
             ...data,
             rowVersion: fileVersion,
             spec: { ...original.spec, ...data.spec, files: files.map(fileForSave) },
           },
         });
-      return updateStack({ id, data: { ...data, rowVersion: original.rowVersion } });
+      return updateStack({ stackId: id, data: { ...data, rowVersion: original.rowVersion } });
     },
     onRefresh: reconcile,
   });

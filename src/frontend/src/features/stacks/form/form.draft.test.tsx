@@ -522,7 +522,7 @@ it('sends restored files only through the private save path', async () => {
   expect(sessionStorage.length).toBe(0);
   const request = savePrivate.mock.calls[0][0];
   expect(request).toMatchObject({
-    id: 'existing',
+    stackId: 'existing',
     data: { rowVersion: 12, spec: { fileSetId: 'set', files: [{ path: 'saved.env', content: 'CUSTOM=fresh-value' }] } },
   });
   expect(request.data).not.toHaveProperty('files');

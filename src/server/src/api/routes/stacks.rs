@@ -781,7 +781,7 @@ async fn stack_move_caller(
 
 #[utoipa::path(
     patch,
-    path = "/api/v1/stacks/{id}",
+    path = "/api/v1/stacks/{stackId}",
     operation_id = "updateStack",
     tag = "Stacks",
     summary = "Update Stack configuration",
@@ -793,7 +793,7 @@ async fn stack_move_caller(
         (status = 200, description = "Success", body = StackView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
     ),
-    params(("id" = uuid::Uuid, Path)),
+    params(("stackId" = uuid::Uuid, Path)),
     security(("Bearer" = [])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]

@@ -462,7 +462,7 @@ mod tests {
             assert!(schema["properties"].get(field).is_some(), "missing {field}");
         }
         assert_eq!(
-            doc["paths"]["/api/v1/deployments/{id}"]["patch"]["requestBody"]["content"]["application/json"]
+            doc["paths"]["/api/v1/deployments/{deploymentId}"]["patch"]["requestBody"]["content"]["application/json"]
                 ["schema"],
             json!({"$ref":"#/components/schemas/PatchDeploymentInput"})
         );

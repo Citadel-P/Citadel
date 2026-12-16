@@ -623,10 +623,16 @@ mod metadata_tests {
                 }
             }
             for (path, tag) in [
-                ("/api/v1/deployments/{id}", "Deployments"),
-                ("/api/v1/stacks/{id}", "Stacks"),
+                ("/api/v1/deployments/{deploymentId}", "Deployments"),
+                ("/api/v1/stacks/{stackId}", "Stacks"),
             ] {
-                let op = &doc["paths"][path]["patch"];
+                let item = &doc["paths"][path];
+                assert!(item["get"].is_object());
+                let op = &item["patch"];
+                assert_eq!(
+                    op["parameters"][0]["name"],
+                    item["get"]["parameters"][0]["name"]
+                );
                 assert_eq!(op["tags"], json!([tag]));
                 let content = &op["requestBody"]["content"];
                 assert!(content["application/merge-patch+json"].is_object());
