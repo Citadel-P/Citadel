@@ -53,6 +53,7 @@ export const ContainerComponents: RegularResourceComponents = {
       refetch,
       isFetching,
       items: filteredItems,
+      pausedFilterParams: visibleColumns.health === false ? ['health'] : undefined,
       total: visibleContainers.length,
       isLoading,
       capabilities,
@@ -64,14 +65,14 @@ export const ContainerComponents: RegularResourceComponents = {
     showAdd: false,
     showSearch: true,
     joined: true,
-    Extra: () => {
+    Extra: ContainerColumnsButton,
+    Filters: () => {
       const visibleColumns = useAtomValue(containerColumnsAtom);
       return (
         <>
           <UnmanagedContainersFilter />
           <BackupStatusFilter />
           {visibleColumns.health !== false && <ContainerHealthFilter />}
-          <ContainerColumnsButton />
         </>
       );
     },

@@ -1,4 +1,5 @@
 import userEvent from '@testing-library/user-event';
+import * as viewport from '@/hooks/use-mobile';
 import { act, render, screen } from '@testing-library/react';
 import { ActionButton } from './action-with-dialog';
 import { LayoutContext } from '@/lib/context/layout-context';
@@ -258,6 +259,31 @@ describe('GenericActionBar', () => {
     await user.click(info);
     expect(screen.getByText('Container stopped')).not.toBeVisible();
     expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('closes the selection menu on layout changes without clearing the selection', async () => {
+    const mobile = vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+    const rows = [{ id: 'one' }];
+    const toolbar = () => (
+      <LayoutContext.Provider value={layoutContext}>
+        <GenericActionBar
+          selectedItems={rows}
+          allItems={rows}
+          resource="Container"
+          actions={[() => <button>Start</button>]}
+        />
+      </LayoutContext.Provider>
+    );
+    const { rerender } = render(toolbar());
+    await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(screen.getByRole('button', { name: 'Start' })).toBeVisible();
+    mobile.mockReturnValue(false);
+    rerender(toolbar());
+    expect(screen.getByRole('button', { name: 'Start' })).toBeVisible();
+    mobile.mockReturnValue(true);
+    rerender(toolbar());
+    expect(screen.getByRole('button', { name: 'Actions' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
   });
 
   it('keeps common actions inline and exposes the remaining actions in keyboard order', async () => {

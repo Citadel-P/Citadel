@@ -22,14 +22,14 @@ export const StackComponents: RegularResourceComponents<StackView> = {
     showAdd: true,
     showTagFilter: true,
     showPlatformFilter: true,
-    Extra: () => (
+    Filters: () => (
       <>
         <UpdatesAvailableFilter />
         <BackupStatusFilter />
         <WorkloadHealthFilter kind="Stack" />
-        <WorkloadHealthColumns kind="Stack" />
       </>
     ),
+    Extra: () => <WorkloadHealthColumns kind="Stack" />,
     activeFilterParams: ['updates', 'backupStatus', 'health'],
   },
 
@@ -43,12 +43,12 @@ export const StackComponents: RegularResourceComponents<StackView> = {
     const { stacks, capabilities, isLoading, error, refetch, isFetching } = useStacksGroup();
     const { updatesAvailableOnly } = useUpdatesAvailableFilter();
     const backupItems = useBackupStatusFilter(stacks ?? EMPTY_STACKS);
-    const coveredItems = useWorkloadHealthFilter(backupItems, 'Stack');
+    const { items: coveredItems, pausedFilterParams } = useWorkloadHealthFilter(backupItems, 'Stack');
     const items = useMemo(
       () => (updatesAvailableOnly ? coveredItems.filter(hasStackUpdateAvailable) : coveredItems),
       [coveredItems, updatesAvailableOnly],
     );
-    return { error, refetch, isFetching, items, isLoading, capabilities };
+    return { error, refetch, isFetching, items, pausedFilterParams, isLoading, capabilities };
   },
   filterItems: (items, search) => {
     if (!search.trim()) return items;

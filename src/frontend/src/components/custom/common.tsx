@@ -1098,6 +1098,7 @@ type PagedDataTableProps<TData extends { id?: string | null }> = {
   setQuery: (patch: Partial<{ page: number; pageSize: number }>) => void;
   totalCount?: number | string | null;
   showPagination?: boolean;
+  mobileColumns?: string[];
   onSelectionChange?: (selectedRows: TData[]) => void;
   getRowId?: (row: TData) => string;
   enableRowSelection?: (row: TData) => boolean;
@@ -1111,6 +1112,7 @@ export function PagedDataTable<TData extends { id?: string | null }>({
   setQuery,
   totalCount,
   showPagination = true,
+  mobileColumns,
   onSelectionChange,
   getRowId,
   enableRowSelection,
@@ -1133,6 +1135,7 @@ export function PagedDataTable<TData extends { id?: string | null }>({
   return (
     <div className="flex flex-col gap-4" ref={tableTopRef}>
       <DataTable
+        mobileColumns={mobileColumns}
         columns={columns}
         data={data}
         isLoading={isLoading}
@@ -1163,6 +1166,7 @@ export function SelectField({
   allIcon: AllIcon,
   selectableLabel = true,
   className,
+  triggerClassName,
   disabled,
 }: {
   value: string;
@@ -1173,12 +1177,13 @@ export function SelectField({
   allIcon?: React.ComponentType<{ className?: string }>;
   selectableLabel?: boolean;
   className?: string;
+  triggerClassName?: string;
   disabled?: boolean;
 }) {
   return (
     <div className={cn('min-w-50', className)}>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger className={cn('w-full', triggerClassName)}>
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>

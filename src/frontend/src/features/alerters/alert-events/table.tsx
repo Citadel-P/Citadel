@@ -37,6 +37,7 @@ export const AlertEventsTable = ({
 
   return (
     <PagedDataTable
+      mobileColumns={['type', 'severity']}
       columns={cols}
       data={pagedResult?.items ?? EMPTY_ROWS}
       isLoading={isLoading}

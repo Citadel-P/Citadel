@@ -35,7 +35,7 @@ interface DropdownActionsProps {
 export const DropdownActions = ({ items }: DropdownActionsProps) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" className="h-8 w-8 p-0">
+      <Button variant="ghost" size="icon-sm" className="p-0 md:size-8">
         <span className="sr-only">Open menu</span>
         <MoreHorizontal className="h-4 w-4" />
       </Button>
@@ -111,7 +111,7 @@ export const RowActionDropdown = <T,>({
         if (open) openingConfirmation.current = false;
       }}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-8 w-8 p-0">
+        <Button variant="ghost" size="icon-sm" className="p-0 md:size-8">
           <span className="sr-only">Open menu</span>
           <MoreHorizontal className="h-4 w-4" />
         </Button>

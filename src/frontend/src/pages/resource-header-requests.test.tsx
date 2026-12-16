@@ -1,3 +1,4 @@
+import * as viewport from '@/hooks/use-mobile';
 import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { resourceQueryKey } from '@/api/dispatch';
@@ -51,3 +52,39 @@ it.each([
     expect(list).toHaveBeenCalledTimes(2);
   },
 );
+
+it('starts resource headers compact on phones with a visible primary action and independent preferences', async () => {
+  const mobile = vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+  localStorage.removeItem('resource-mobile-header-open');
+  localStorage.setItem('resource-header-open', 'false');
+  const header = () => (
+    <ResourceDetailHeader
+      icon={null}
+      actions={<button>Stop</button>}
+      primaryAction={<button>Run</button>}
+      description="Summary">
+      Example
+    </ResourceDetailHeader>
+  );
+  const { user, rerender } = renderCitadel(header());
+  expect(screen.getByRole('button', { name: 'Run' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'More actions' }));
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+  localStorage.setItem('resource-header-open', 'true');
+  mobile.mockReturnValue(false);
+  rerender(header());
+  expect(screen.getByRole('button', { name: 'Collapse resource header' })).toBeVisible();
+  mobile.mockReturnValue(true);
+  rerender(header());
+  expect(screen.getByRole('button', { name: 'More actions' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Expand resource header' }));
+  expect(localStorage.getItem('resource-mobile-header-open')).toBe('true');
+  localStorage.setItem('resource-header-open', 'false');
+  mobile.mockReturnValue(false);
+  rerender(header());
+  expect(screen.getByRole('button', { name: 'Expand resource header' })).toBeVisible();
+  localStorage.removeItem('resource-mobile-header-open');
+  localStorage.removeItem('resource-header-open');
+});

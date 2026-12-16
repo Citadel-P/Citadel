@@ -27,6 +27,25 @@
 
 **Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison) · [Community commitment](https://docs.citadelplane.com/overview/community-commitment/)
 
+## Manage Docker from your phone
+
+Check fleet health, [manage containers](https://docs.citadelplane.com/resources/#table-actions), and follow stack logs in your mobile browser. No app required.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/screenshots/mobile-dashboard-dark.png">
+    <img src="docs/public/screenshots/mobile-dashboard.png" alt="Production dashboard on a phone showing fleet health, CPU and memory usage" width="31%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/screenshots/mobile-containers-dark.png">
+    <img src="docs/public/screenshots/mobile-containers.png" alt="Five running Docker containers with storefront-web selected and the mobile action bar open" width="31%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/screenshots/mobile-stack-dark.png">
+    <img src="docs/public/screenshots/mobile-stack.png" alt="Healthy Storefront stack with service images and live logs on a phone" width="31%">
+  </picture>
+</p>
+
 ## Deploy from Git or the web editor
 
 Bring your Compose files and [link variables and secrets](https://docs.citadelplane.com/guides/variables-and-secrets/) to keep credentials out of Git.

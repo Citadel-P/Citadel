@@ -1,7 +1,7 @@
 import { EmptyValue } from '@/features/tags/components';
 import { ActorType, AuthorizedProject, BuildLogEntry, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
 import { BuildRunRecovery } from './run-recovery';
-import { RunStatusBadge } from '@/components/custom/run-status-badge';
+import { RunDetailsButton, runTableColumnClasses } from '@/components/custom/run-status-badge';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -223,7 +223,13 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
       {selectedId && !selectedRun && (selectedRunQuery.isError || detail) && (
         <p className="text-sm text-muted-foreground">This run is unavailable for this build project.</p>
       )}
-      <DataTable columns={columns} data={displayedRuns} isLoading={isLoading} />
+      <DataTable
+        mobileColumns={['status', 'queuedAt']}
+        columnClassNames={runTableColumnClasses}
+        columns={columns}
+        data={displayedRuns}
+        isLoading={isLoading}
+      />
 
       <BuildRunLogsSheet
         open={Boolean(logRunId)}
@@ -286,7 +292,7 @@ const runColumns = (
   {
     accessorKey: 'status',
     header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunStatusBadge status={row.original.status} />,
+    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original.id)} />,
     sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
   },
   {

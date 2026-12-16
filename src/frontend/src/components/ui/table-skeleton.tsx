@@ -15,12 +15,12 @@ export function TableSkeletonRows({ columns = 5 }: { columns?: number }) {
 
 export function TableSkeleton() {
   return (
-    <Table aria-hidden="true">
+    <Table aria-hidden="true" className="max-md:table-fixed">
       <TableHeader>
         <TableRow>
           {Array.from({ length: 5 }, (_, column) => (
             <TableHead key={column}>
-              <Skeleton className="h-3 w-16" />
+              <Skeleton className="h-3 w-16 max-w-full" />
             </TableHead>
           ))}
         </TableRow>

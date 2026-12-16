@@ -42,6 +42,7 @@ export const ScopedActivitiesTable = ({
 
   return (
     <PagedDataTable
+      mobileColumns={['eventType', 'status']}
       columns={cols}
       data={pagedResult?.items ?? EMPTY_ROWS}
       isLoading={isLoading}

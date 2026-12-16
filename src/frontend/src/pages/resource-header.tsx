@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/use-mobile';
 import { PageHeader } from '@/components/custom/page-header';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { SearchField } from '@/components/custom/search-field';
@@ -6,8 +7,8 @@ import { Button } from '@/components/ui/button';
 import { ResourceTagFilter } from '@/features/tags/components';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { cn } from '@/lib/utils';
-import { Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ListFilter, Plus } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 
 const singular = (label: string) => label.replace(/ies$/, 'y').replace(/s$/, '');
 
@@ -31,6 +32,8 @@ type ResourceHeaderProps = {
   showPlatformFilter?: boolean;
   addDisabled?: boolean;
   addButtonTitle?: string;
+  Filters?: React.FC;
+  activeFilterCount?: number;
   Extra?: React.FC;
   Actions?: React.FC;
   onSearch: (query: string) => void;
@@ -58,15 +61,22 @@ export const ResourceHeader = ({
   showPlatformFilter,
   addDisabled,
   addButtonTitle,
+  Filters,
+  activeFilterCount = 0,
   Extra,
   Actions,
   onSearch,
   searchKey,
   onAdd,
 }: ResourceHeaderProps) => {
+  const mobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
   const Icon = icon;
   const defaultTitle = humanizeResourceLabel(PluralResourceMap[type as ResourceType] ?? type);
   const countLabel = itemLabel ?? title ?? defaultTitle;
+  const compactCount = mobile && !!Filters && !!Extra;
+  const countNoun = inSentence((total ?? count) === 1 ? singular(countLabel) : countLabel);
   const searchLabel = inSentence(countLabel);
   const headerActions = (showAdd || Actions) && (
     <>
@@ -95,7 +105,7 @@ export const ResourceHeader = ({
           )}
         </div>
       )}
-      {(toolbarControl || showSearch || showTagFilter || showPlatformFilter || Extra) && (
+      {(toolbarControl || showSearch || showTagFilter || showPlatformFilter || Filters || Extra) && (
         <div
           role="region"
           aria-label={`${title ?? defaultTitle} filters`}
@@ -113,15 +123,50 @@ export const ResourceHeader = ({
             />
           )}
           {count !== undefined && (
-            <span aria-live="polite" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+            <span
+              aria-live="polite"
+              className={cn(
+                'text-sm whitespace-nowrap text-muted-foreground tabular-nums',
+                compactCount && 'rounded-sm bg-muted px-1.5 py-0.5 text-xs',
+              )}>
               {total !== undefined && total !== count ? `${count} of ${total}` : count}{' '}
-              {inSentence((total ?? count) === 1 ? singular(countLabel) : countLabel)}
+              {compactCount ? <span className="sr-only">{countNoun}</span> : countNoun}
             </span>
           )}
           <div
-            className={cn('flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto', !showSearch && 'w-full sm:w-auto')}>
-            {showTagFilter && <ResourceTagFilter />}
-            {showPlatformFilter && <ResourcePlatformFilter />}
+            className={cn(
+              'flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto',
+              !showSearch && 'w-full sm:w-auto',
+              mobile && Filters && 'contents',
+            )}>
+            {mobile && Filters && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={showSearch ? 'ml-auto' : undefined}
+                aria-label={activeFilterCount ? `Filters, ${activeFilterCount} active` : 'Filters'}
+                aria-expanded={filtersOpen}
+                aria-controls={filtersId}
+                onClick={() => setFiltersOpen(!filtersOpen)}>
+                <ListFilter /> Filters
+                {activeFilterCount > 0 && (
+                  <span className="rounded-sm bg-primary/10 px-1.5 text-xs text-primary">{activeFilterCount}</span>
+                )}
+              </Button>
+            )}
+            <div
+              id={filtersId}
+              hidden={mobile && !!Filters && !filtersOpen}
+              className={
+                mobile && Filters
+                  ? cn('order-last basis-full flex-wrap items-center gap-2 border-t pt-2', filtersOpen && 'flex')
+                  : 'contents'
+              }>
+              {showTagFilter && <ResourceTagFilter />}
+              {showPlatformFilter && <ResourcePlatformFilter />}
+              {Filters && <Filters />}
+            </div>
             {Extra && <Extra />}
             {toolbarControl && headerActions}
           </div>

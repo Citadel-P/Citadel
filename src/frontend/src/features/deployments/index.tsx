@@ -22,14 +22,14 @@ export const DeploymentComponents: RegularResourceComponents<DeploymentView> = {
     showAdd: true,
     showTagFilter: true,
     showPlatformFilter: true,
-    Extra: () => (
+    Filters: () => (
       <>
         <UpdatesAvailableFilter />
         <BackupStatusFilter />
         <WorkloadHealthFilter kind="Deployment" />
-        <WorkloadHealthColumns kind="Deployment" />
       </>
     ),
+    Extra: () => <WorkloadHealthColumns kind="Deployment" />,
     activeFilterParams: ['updates', 'backupStatus', 'health'],
   },
 
@@ -45,12 +45,12 @@ export const DeploymentComponents: RegularResourceComponents<DeploymentView> = {
     const { deployments, capabilities, isLoading, error, refetch, isFetching } = useDeploymentsGroup();
     const { updatesAvailableOnly } = useUpdatesAvailableFilter();
     const backupItems = useBackupStatusFilter(deployments ?? EMPTY_DEPLOYMENTS);
-    const coveredItems = useWorkloadHealthFilter(backupItems, 'Deployment');
+    const { items: coveredItems, pausedFilterParams } = useWorkloadHealthFilter(backupItems, 'Deployment');
     const items = useMemo(
       () => (updatesAvailableOnly ? coveredItems.filter(hasDeploymentUpdateAvailable) : coveredItems),
       [coveredItems, updatesAvailableOnly],
     );
-    return { error, refetch, isFetching, items, isLoading, capabilities };
+    return { error, refetch, isFetching, items, pausedFilterParams, isLoading, capabilities };
   },
   filterItems: (items, search) => {
     if (!search.trim()) return items;

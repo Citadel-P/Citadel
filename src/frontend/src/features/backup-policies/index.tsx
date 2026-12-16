@@ -30,12 +30,8 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyListItem> = 
     showSearch: true,
     showAdd: true,
     showTagFilter: true,
-    Extra: () => (
-      <>
-        <RepositoryFilter />
-        <BackupPolicyColumnsButton />
-      </>
-    ),
+    Filters: RepositoryFilter,
+    Extra: BackupPolicyColumnsButton,
     activeFilterParams: ['repository'],
     addButtonTitle: 'Add Backup Policy',
   },

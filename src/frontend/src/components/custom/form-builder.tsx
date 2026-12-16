@@ -1318,7 +1318,7 @@ export function FormShell<T>({
   const reviewErrors = showValidationLink && hasChanges && !disabled && !isValid && (
     <button
       type="button"
-      className="inline-flex items-center gap-1.5 self-center text-xs text-destructive hover:underline"
+      className="inline-flex items-center gap-1.5 self-center text-xs text-destructive max-sm:min-h-9 hover:underline"
       onClick={() => {
         validateAll(merged);
         const field = formRef.current?.querySelector<HTMLElement>('[data-field-error]');
@@ -1348,8 +1348,8 @@ export function FormShell<T>({
       )}
       {/* Draft banner (if we restored a draft) */}
       {draftLoadedBanner && (
-        <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex items-center justify-between gap-3">
-          <div className="flex flex-row gap-0.5">
+        <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-0.5">
             <span>Restored your settings from this browser. Re-enter any missing credentials.</span>
             {lastSavedAtLabel && <span>(updated {lastSavedAtLabel}).</span>}
           </div>
@@ -1710,17 +1710,17 @@ export function FormShell<T>({
       </div>
 
       {/* Bottom action bar for small screens */}
-      <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 xl:hidden">
+      <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 max-sm:p-2 max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))] xl:hidden">
         <div className="flex flex-wrap justify-end gap-2">
           {mode === 'edit' && (
             <>
               <Button variant="outline" size="sm" onClick={reset} disabled={disabled || !hasChanges}>
-                <History className="w-4 h-4 mr-1" />
-                Reset
+                <History className="size-4" />
+                <span className="max-sm:sr-only">Reset</span>
               </Button>
 
               <Button variant="outline" size="sm" disabled={!hasChanges} onClick={() => setPreviewOpen(true)}>
-                <Eye className="w-3 h-3" /> Preview Changes
+                <Eye className="size-4" /> <span className="max-sm:sr-only">Preview Changes</span>
               </Button>
             </>
           )}

@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { MemoryRouter } from 'react-router';
-import { NetworkViewControls, NetworkViews } from './views';
+import { NetworkViews } from './views';
+import { NetworkFilters } from './filters';
+import { NetworkColumnsButton } from './table-columns';
 
 const state = vi.hoisted(() => ({ loadMap: vi.fn() }));
 vi.mock('./map/network-map', () => {
@@ -15,7 +17,8 @@ it('keeps the table and Columns visible without importing the graph, including a
   render(
     <Provider store={createStore()}>
       <MemoryRouter initialEntries={['/?view=map']}>
-        <NetworkViewControls />
+        <NetworkFilters />
+        <NetworkColumnsButton />
         <NetworkViews items={[]} actions={{}} isLoading={false} />
       </MemoryRouter>
     </Provider>,

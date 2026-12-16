@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { Provider, createStore } from 'jotai';
 import { NetworkRelationship, type NetworkView } from '@/api/generated/api.types';
-import { applyNetworkFilters, readNetworkFilters, useNetworkFilters } from './filters';
-import { NetworkViewControls, NetworkViews } from './views';
+import { applyNetworkFilters, readNetworkFilters, useNetworkFilters, NetworkFilters } from './filters';
+import { NetworkViews } from './views';
+import { NetworkColumnsButton } from './table-columns';
 
 vi.mock('./table', () => ({
   NetworksTable: ({ items }: { items: NetworkView[] }) => <p>List: {items.map((item) => item.name).join(', ')}</p>,
@@ -105,7 +106,8 @@ function Harness() {
   const navigate = useNavigate();
   return (
     <>
-      <NetworkViewControls />
+      <NetworkFilters />
+      <NetworkColumnsButton />
       <NetworkViews items={items} actions={{}} isLoading={false} />
       <output aria-label="Current query">{location.search}</output>
       <button onClick={() => navigate(-1)}>Back</button>

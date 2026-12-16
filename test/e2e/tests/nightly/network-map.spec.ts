@@ -117,6 +117,7 @@ test('network sheet supports inline exploration, maximize and realtime detach wi
     await page.getByRole('button', { name: 'Restore network sheet' }).click();
     await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('button', { name: 'Maximize network sheet' })).toBeHidden();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({
       path: testInfo.outputPath('network-map-mobile.png'),

@@ -99,7 +99,7 @@ export const ActivityComponents: RequiredComponents = {
     showAdd: false,
     subtitle: 'Review what happened across your resources.',
     activeFilterParams: ['resourceType', 'eventType', 'resourceId'],
-    Extra: SearchSection,
+    Filters: SearchSection,
   },
   useData: function (): ResourceDataHookResult<any> {
     const { pagedActivities, isLoading, error, refetch, isFetching } = useActivitiesGroup();

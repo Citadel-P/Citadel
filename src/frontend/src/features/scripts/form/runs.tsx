@@ -84,7 +84,7 @@ export function ScriptRunsTab({ resource }: { resource: AuthorizedScript }) {
       {linkedId && detail.isError && !linkedInList && (
         <p className="text-sm text-muted-foreground">This scheduled run is unavailable.</p>
       )}
-      <DataTable columns={columns} data={runs} isLoading={isLoading} />
+      <DataTable mobileColumns={['status', 'queuedAt']} columns={columns} data={runs} isLoading={isLoading} />
 
       <ScriptRunLogsSheet
         open={Boolean(logRunId)}

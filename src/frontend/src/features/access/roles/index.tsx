@@ -228,7 +228,7 @@ export const Roles = ({ items, isLoading }: { items: RoleView[]; isLoading: bool
                     onClick={() => handleDeleteRole(role)}
                     disabled={isDeletingRole}
                     variant="destructive"
-                    targetClassName="!h-7 !w-7 !min-w-7 !max-w-7 !flex-none !p-0 justify-center gap-0 opacity-0 group-hover:opacity-100 [&>span]:hidden"
+                    targetClassName="!size-9 !min-w-9 !max-w-9 md:!size-7 md:!min-w-7 md:!max-w-7 !flex-none !p-0 justify-center gap-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [&>span]:sr-only"
                   />
                 )}
               </div>

@@ -147,7 +147,9 @@ it.each([false, true])(
         startConnection: (connection) => connection.start(),
       },
     });
-    await user.click(await screen.findByTitle('View logs'));
+    const logs = await screen.findByTitle('View logs');
+    const details = screen.getByRole('button', { name: 'View run details, Queued' });
+    await user.click(administrator ? logs : details);
     const sheet = await screen.findByRole('dialog');
     await waitFor(() => expect(queryClient.getQueryState(['getCurrentProfile', {}])?.status).toBe('success'));
     expect(await within(sheet).findByText(administrator ? 'Build operator (User)' : 'abcde123...')).toBeVisible();

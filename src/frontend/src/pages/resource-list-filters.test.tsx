@@ -1,3 +1,4 @@
+import * as viewport from '@/hooks/use-mobile';
 import { screen, waitFor } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router';
 import { AutoUpdateStatus } from '@/api/generated/api.types';
@@ -109,3 +110,35 @@ it.each([
     expect(screen.queryByText('api-two')).not.toBeInTheDocument();
   },
 );
+
+it('counts active filter groups separately from search and leaves Columns outside the disclosure', async () => {
+  vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+  const { user } = renderCitadel(<View type="Stack" config={StackComponents} />, {
+    route: '/?updates=available&page=3',
+  });
+  const toggle = screen.getByRole('button', { name: 'Filters, 1 active' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  expect(panel).not.toBeVisible();
+  expect(panel).not.toContainElement(screen.getByRole('button', { name: 'Columns' }));
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toBeVisible();
+  await user.click(screen.getByRole('switch', { name: 'Updates available' }));
+  expect(toggle).toHaveTextContent(/^Filters$/);
+  expect(screen.getByText('api-two')).toBeVisible();
+});
+
+it('leaves paused health filters out of the mobile count', async () => {
+  vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+  const { user } = renderCitadel(<View type="Stack" config={StackComponents} />, {
+    route: '/?health=healthy&updates=available',
+  });
+  const toggle = screen.getByRole('button', { name: 'Filters, 2 active' });
+  await user.click(screen.getByRole('button', { name: 'Columns' }));
+  const health = await screen.findByRole('menuitemcheckbox', { name: 'Health' });
+  await user.click(health);
+  expect(toggle).toHaveAccessibleName('Filters, 1 active');
+  await user.click(health);
+  expect(toggle).toHaveAccessibleName('Filters, 2 active');
+});

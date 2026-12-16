@@ -351,12 +351,7 @@ function AlertNotificationChannels() {
 
 function AlertRuleToolbar() {
   const { data } = useRead('listAlertRules');
-  return (
-    <>
-      <AlertRuleFilters items={data?.data.alertRules ?? EMPTY_ALERT_RULES} />
-      <AddAlertRuleButton />
-    </>
-  );
+  return <AlertRuleFilters items={data?.data.alertRules ?? EMPTY_ALERT_RULES} />;
 }
 
 function AddAlertRuleButton() {
@@ -414,7 +409,8 @@ export const AlertRuleComponents: RequiredComponents = {
     showSearch: true,
     showAdd: false,
     activeFilterParams: ['channel', 'severity'],
-    Extra: AlertRuleToolbar,
+    Filters: AlertRuleToolbar,
+    Extra: AddAlertRuleButton,
   },
   useData(): ResourceDataHookResult<AlertRuleView> {
     const { data, isLoading, error, refetch, isFetching } = useRead('listAlertRules');

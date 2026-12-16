@@ -17,7 +17,7 @@ import {
 } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { RunStatusBadge } from '@/components/custom/run-status-badge';
+import { RunDetailsButton, runTableColumnClasses } from '@/components/custom/run-status-badge';
 import SortableCell from '@/components/custom/sortable-cell';
 import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
@@ -193,6 +193,8 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
   return (
     <div className="flex flex-col gap-4">
       <DataTable
+        mobileColumns={['status', 'queuedAt']}
+        columnClassNames={runTableColumnClasses}
         columns={columns}
         data={runs ?? []}
         isLoading={isLoading && !runs}
@@ -205,6 +207,8 @@ export function BackupPolicyRunsTab({ resource }: { resource: BackupPolicyView }
           <span className="text-xs text-muted-foreground">{restoreRuns?.length ?? 0} recent</span>
         </div>
         <DataTable
+          mobileColumns={['status', 'queuedAt']}
+          columnClassNames={runTableColumnClasses}
           columns={restoreColumns}
           data={restoreRuns ?? []}
           isLoading={isRestoreLoading && !restoreRuns}
@@ -240,7 +244,7 @@ const runColumns = (
   {
     accessorKey: 'status',
     header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunStatusBadge status={row.original.status} />,
+    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original)} />,
     sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
   },
   {
@@ -327,7 +331,7 @@ const restoreRunColumns = (
   {
     accessorKey: 'status',
     header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunStatusBadge status={row.original.status} />,
+    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original)} />,
     sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
   },
   {

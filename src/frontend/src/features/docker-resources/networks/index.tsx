@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import { sortByName } from '@/lib/utils';
 import { Network } from 'lucide-react';
-import { NetworkViews, NetworkViewControls } from './views';
+import { NetworkViews } from './views';
+import { NetworkColumnsButton } from './table-columns';
 import { RequiredComponents, RequiredFormComponents, ResourceDataHookResult } from '@/pages/types';
 import { NetworkDropdownActions, NetworkGroupActions } from './actions';
 import { ActionBar } from '@/components/custom/action-bar';
 import NetworkForm from './form';
 import { useNetworksGroup } from './hooks/useNetworksGroup';
-import { networkFilterParams, useNetworkFilters } from './filters';
+import { networkFilterParams, NetworkFilters, useNetworkFilters } from './filters';
 import { filterNetworks } from './network-presentation';
 
 const EMPTY_NETWORKS: never[] = [];
@@ -31,7 +32,8 @@ export const NetworkComponents: RequiredComponents = {
     showSearch: true,
     showAdd: true,
     activeFilterParams: networkFilterParams,
-    Extra: NetworkViewControls,
+    Filters: NetworkFilters,
+    Extra: NetworkColumnsButton,
   },
   filterItems: filterNetworks,
 };

@@ -74,7 +74,12 @@ it('keeps completed backups and restores when older history requests finish late
   expect(screen.getByText('Succeeded')).toBeVisible();
 });
 
-it.each(['backup', 'restore'])('refreshes an open %s sheet once on completion', async (kind) => {
+it.each([
+  ['backup', 'logs'],
+  ['restore', 'logs'],
+  ['backup', 'status'],
+  ['restore', 'status'],
+])('refreshes an open %s sheet once on completion via %s', async (kind, entry) => {
   const restoring = kind === 'restore';
   const path = restoring ? 'backupRestoreRuns' : 'backupRuns';
   const policyId = '00000000-0000-0000-0000-000000000201';
@@ -117,7 +122,11 @@ it.each(['backup', 'restore'])('refreshes an open %s sheet once on completion', 
   );
   await screen.findByTitle('View logs');
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-  await user.click(screen.getByTitle('View logs'));
+  await user.click(
+    entry === 'logs'
+      ? screen.getByTitle('View logs')
+      : screen.getByRole('button', { name: 'View run details, Running' }),
+  );
   const sheet = await screen.findByRole('dialog');
   expect(await within(sheet).findByText(/Execution logs will be available/)).toBeVisible();
   output = 'Done';

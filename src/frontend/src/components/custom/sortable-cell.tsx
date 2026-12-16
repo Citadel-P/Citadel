@@ -1,5 +1,5 @@
 import { StockFeatures, Column } from '@tanstack/react-table';
-import { ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 
 interface SortButtonProps<T extends object> {
   cellName: string;
@@ -7,15 +7,24 @@ interface SortButtonProps<T extends object> {
 }
 
 const SortableCell = <T extends object>({ column, cellName }: SortButtonProps<T>) => {
+  const sort = column.getIsSorted();
+  const Icon = sort === 'asc' ? ArrowUp : sort === 'desc' ? ArrowDown : ArrowUpDown;
   return (
-    <div className="flex justify-between group">
-      <span>{cellName}</span>
-      <button
-        className="invisible group-hover:visible"
-        onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
-        <ArrowUpDown className="ml-2 h-4 w-4" />
-      </button>
-    </div>
+    <button
+      type="button"
+      className="group flex min-h-8 w-full items-center justify-between gap-2 rounded-sm focus-visible:outline-ring"
+      title={`Sort by ${cellName}`}
+      onClick={() => column.toggleSorting(sort === 'asc')}>
+      {cellName}
+      <Icon
+        aria-hidden="true"
+        className={
+          sort
+            ? 'size-4 text-foreground'
+            : 'size-4 opacity-60 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+        }
+      />
+    </button>
   );
 };
 

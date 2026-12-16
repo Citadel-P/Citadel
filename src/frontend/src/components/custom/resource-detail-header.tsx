@@ -2,6 +2,7 @@ import { ChevronDown, Ellipsis } from 'lucide-react';
 import { useCallback, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { DialogReturnFocus } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { CompactHeader } from '@/lib/context/compact-header';
 import { useClickOutside } from '@/hooks/useClickOutside';
@@ -20,6 +21,7 @@ export function ResourceDetailHeader({
   footer,
   actionsLabel,
   alignActions = 'center',
+  compactPreferenceKey = 'resource-mobile-header-open',
   className,
 }: {
   icon: ReactNode;
@@ -31,11 +33,14 @@ export function ResourceDetailHeader({
   secondaryActions?: ReactNode;
   footer?: ReactNode;
   actionsLabel?: string;
+  compactPreferenceKey?: string;
   alignActions?: 'center' | 'start';
   className?: string;
 }) {
   const collapsible = !!(description || tags || secondaryActions || footer);
-  const [open, setOpen] = useLocalStorage(collapsible ? 'resource-header-open' : undefined, true);
+  const mobile = useIsMobile();
+  const preference = mobile ? compactPreferenceKey : 'resource-header-open';
+  const [open, setOpen] = useLocalStorage(collapsible ? preference : undefined, !collapsible || !mobile);
   const id = useId();
 
   const label = open ? 'Collapse resource header' : 'Expand resource header';
@@ -48,7 +53,12 @@ export function ResourceDetailHeader({
             open ? 'resource-header-expanded' : 'flex flex-wrap items-center gap-3 py-2.5',
             collapsible && 'motion-safe:transition-[padding] motion-safe:duration-200',
           )}>
-          <div className={open ? 'contents' : 'flex min-w-0 flex-1 basis-48 items-center gap-3'}>
+          <div
+            className={
+              open
+                ? 'contents'
+                : cn('flex min-w-0 flex-1 basis-48 items-center gap-3', primaryAction && 'max-sm:basis-full')
+            }>
             <span
               aria-hidden="true"
               className="[grid-area:icon] flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5 text-primary dark:text-foreground [&_svg]:size-4.5">
@@ -118,7 +128,7 @@ export function ResourceDetailHeader({
             type="button"
             size="icon-sm"
             variant="ghost"
-            className="absolute -bottom-px left-1/2 h-4.5 w-11 -translate-x-1/2 translate-y-1/2 rounded-full border bg-background text-muted-foreground shadow-xs transition-colors before:absolute before:-inset-x-1 before:-top-0.5 before:-bottom-1.5 hover:border-foreground/20 hover:bg-muted hover:text-foreground motion-reduce:transition-none"
+            className="absolute -bottom-px left-1/2 h-4.5 w-11 -translate-x-1/2 translate-y-1/2 rounded-full border bg-background text-muted-foreground shadow-xs transition-colors before:absolute before:-inset-x-1 before:-top-0.5 before:-bottom-1.5 max-md:before:-inset-y-2 hover:border-foreground/20 hover:bg-muted hover:text-foreground motion-reduce:transition-none"
             aria-label={label}
             title={label}
             aria-expanded={open}
@@ -141,6 +151,7 @@ function HeaderOverflow({ compact, children }: { compact: boolean; children: Rea
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(false);
+  if (!compact && shown) setShown(false);
   const close = useCallback(() => setShown(false), []);
   useClickOutside(container, close);
 
