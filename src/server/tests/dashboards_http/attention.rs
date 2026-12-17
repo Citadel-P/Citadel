@@ -2,6 +2,54 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires a disposable CITADEL_DASHBOARD_DATABASE_URL"]
+async fn attention_matches_image_digests_without_repository_prefixes() {
+    let url = std::env::var("CITADEL_DASHBOARD_DATABASE_URL").unwrap();
+    citadel_database::MigrationRunner::migrate(&url)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, true).await;
+    let app = router(DashboardsHttpState {
+        dashboards: Arc::new(PostgresDashboardRepository::new(pool.clone())),
+        entitlements: Arc::new(StaticEntitlementService::new(false)),
+        identity: identity(&pool, []),
+    });
+    let platform = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount) VALUES($1,'Host','','Local',1,0,1024,0,'{}','Online',0)")
+        .bind(platform).execute(&pool).await.unwrap();
+    // Docker can return a repository-qualified reference. The update checker stores bare digests.
+    sqlx::query(r#"INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status,autoupdatestate_status,autoupdatestate_currentdigest,autoupdatestate_remotedigest)
+        VALUES (gen_random_uuid(),$1,'forgejo',$2,'{"Image":{"ResolvedDigest":"codeberg.org/forgejo/forgejo@sha256:abc"}}','Healthy','UpdateAvailable','sha256:abc','sha256:def'),
+               (gen_random_uuid(),$1,'stale',$2,'{"Image":{"ResolvedDigest":"other@sha256:123"}}','Healthy','UpdateAvailable','sha256:abc','sha256:def'),
+               (gen_random_uuid(),$1,'same',$2,'{"Image":{"ResolvedDigest":"sha256:abc"}}','Healthy','UpdateAvailable','sha256:abc','sha256:ABC')"#)
+        .bind(admin.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO swarmservices(id,platformid,createdbyactorid,name,dockername,spec,desiredspechash,health,synchronizationstate,updatedat,
+        appliedimagedigest,autoupdatestate_status,autoupdatestate_currentdigest,autoupdatestate_remotedigest)
+        VALUES (gen_random_uuid(),$1,$2,'worker','worker','{}','desired','Healthy','Synchronized',now(),
+                'registry.example/worker@sha256:ABC','UpdateAvailable','sha256:abc','sha256:def')")
+        .bind(platform).bind(admin.actor_id.value()).execute(&pool).await.unwrap();
+    let result = call(
+        &app,
+        &admin,
+        Method::GET,
+        "dashboards/fleet?read=Attention&tab=Updates",
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["updates"], 2);
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for name in ["forgejo", "worker"] {
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        assert_eq!(row["reasons"][0]["code"], "Image update");
+        assert_eq!(row["reasons"][0]["currentEvidence"], "sha256:abc");
+        assert_eq!(row["reasons"][0]["evidence"], "sha256:def");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_DASHBOARD_DATABASE_URL"]
 async fn attention_shows_only_current_visible_workload_diagnostics() {
     let url = std::env::var("CITADEL_DASHBOARD_DATABASE_URL").unwrap();
     citadel_database::MigrationRunner::migrate(&url)

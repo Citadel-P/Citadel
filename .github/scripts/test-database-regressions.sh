@@ -98,6 +98,7 @@ for test_name in \
     dashboard_sharing_enforces_visibility_revision_and_entitlement \
     dashboard_visibility_revisions_and_defaults_follow_the_viewer \
     fleet_ranks_before_limiting_and_counts_only_visible_owners \
+    attention::attention_matches_image_digests_without_repository_prefixes \
     attention_tracks_current_security_checks_for_visible_workloads \
     widget_sources_enforce_access_and_upcoming_orders_enabled_schedules; do
   dashboard_fixture=$((dashboard_fixture + 1))
