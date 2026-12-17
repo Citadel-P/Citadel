@@ -3,6 +3,20 @@ use citadel_dashboards::{
 };
 use sqlx::{PgPool, types::Json};
 
+// Match citadel_primitives::image_digests_equal. Docker can include the repository
+// in the applied reference while the update check records only the digest.
+fn image_comparison(alias: &str, applied: &str) -> String {
+    format!(
+        "{alias}.autoupdatestate_lastcheckedat,
+         CASE WHEN {alias}.autoupdatestate_status='UpdateAvailable'
+              AND nullif(lower(split_part({alias}.autoupdatestate_currentdigest,'@',-1)),'')
+                  = lower(split_part({applied},'@',-1))
+              AND nullif(lower(split_part({alias}.autoupdatestate_remotedigest,'@',-1)),'')
+                  <> lower(split_part({alias}.autoupdatestate_currentdigest,'@',-1))
+              THEN {alias}.autoupdatestate_remotedigest END"
+    )
+}
+
 // Only the selected branches enter the SQL statement. A state histogram never reads alerts,
 // backup history, or update evidence. Authorization and scope precede every aggregation.
 pub(super) async fn read(
@@ -109,12 +123,10 @@ pub(super) async fn read(
         // table here cost one extra lookup per healthy workload on a large fleet.
         let comparison = match (f.read, kind) {
             (FleetRead::Attention, "Deployment") => {
-                "d.autoupdatestate_lastcheckedat,CASE WHEN d.autoupdatestate_status='UpdateAvailable' AND nullif(d.autoupdatestate_currentdigest,'')=d.spec->'Image'->>'ResolvedDigest' AND nullif(d.autoupdatestate_remotedigest,'')<>d.autoupdatestate_currentdigest THEN d.autoupdatestate_remotedigest END"
+                image_comparison("d", "d.spec->'Image'->>'ResolvedDigest'")
             }
-            (FleetRead::Attention, "SwarmService") => {
-                "s.autoupdatestate_lastcheckedat,CASE WHEN s.autoupdatestate_status='UpdateAvailable' AND nullif(s.autoupdatestate_currentdigest,'')=s.appliedimagedigest AND nullif(s.autoupdatestate_remotedigest,'')<>s.autoupdatestate_currentdigest THEN s.autoupdatestate_remotedigest END"
-            }
-            _ => "NULL::timestamptz,NULL::text",
+            (FleetRead::Attention, "SwarmService") => image_comparison("s", "s.appliedimagedigest"),
+            _ => "NULL::timestamptz,NULL::text".to_owned(),
         };
         branches.push(format!(
             "SELECT '{kind}',{},{identity},{state},{comparison} FROM {source}",
