@@ -210,6 +210,16 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         let (_, _, material) = credentials.resolve_git(login, &url).await.unwrap();
         assert!(material.secret == "fixture-login-material");
     }
+    let ssh_id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='SshKey'")
+        .fetch_one(&target)
+        .await
+        .unwrap();
+    let (_, method, restored_key) = credentials
+        .resolve_git(ssh_id, "ssh://git.example.test/team/project")
+        .await
+        .unwrap();
+    assert_eq!(method, citadel_credentials::Method::SshKey);
+    assert!(restored_key.secret == fixture_ssh_key());
     let id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='Custom'")
         .fetch_one(&target)
         .await
@@ -276,6 +286,14 @@ fn credential_service(pool: &sqlx::PgPool) -> citadel_credentials::CredentialSer
     )
 }
 
+fn fixture_ssh_key() -> String {
+    use ed25519_dalek::{SigningKey, pkcs8::EncodePrivateKey};
+    SigningKey::from_bytes(&[29; 32])
+        .to_pkcs8_pem(Default::default())
+        .unwrap()
+        .to_string()
+}
+
 // Exercise the same encrypted records and grants as a live install. Leave
 // unused logins before the shared reference to cross the verifier page size.
 async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
@@ -295,6 +313,7 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
             1 => (Method::GitHub, "ghcr.io"),
             2 => (Method::Custom, "registry.example.test:5000"),
             3 => (Method::Basic, "https://git.example.test"),
+            4 => (Method::SshKey, "ssh://git.example.test"),
             _ => (Method::Token, "https://git.example.test"),
         };
         let row = service
@@ -311,7 +330,11 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
                     },
                     material: Material {
                         username: (method != Method::Token).then(|| "fixture".into()),
-                        secret: "fixture-login-material".into(),
+                        secret: if method == Method::SshKey {
+                            fixture_ssh_key()
+                        } else {
+                            "fixture-login-material".into()
+                        },
                     },
                 },
             )
