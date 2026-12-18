@@ -20,6 +20,40 @@ vi.mock('@/lib/monaco', () => ({
   MonacoDiff: () => null,
 }));
 
+it('blocks pasted Git URL tokens and requires a credential when moving anonymous HTTPS to SSH', async () => {
+  const resource = {
+    id: 'repo-1',
+    name: 'source',
+    url: 'https://example.test/app.git',
+    defaultBranch: 'main',
+    authenticated: false,
+    rowVersion: 1,
+    syncMode: GitRepositorySyncMode.Manual,
+  };
+  server.use(
+    http.get('*/api/v1/gitRepositories/repo-1/_cfg', () => HttpResponse.json(resource)),
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: { canWrite: true } })),
+  );
+  const { user } = renderCitadel(
+    <Routes>
+      <Route path="/git-repos/edit/:id" element={<GitRepoForm mode="edit" />} />
+    </Routes>,
+    { groups: { realtimeTransport: 'Disabled' }, route: '/git-repos/edit/repo-1' },
+  );
+  const field = await screen.findByDisplayValue(resource.url);
+  const save = screen.getAllByRole('button', { name: 'Save' })[0];
+  await user.clear(field);
+  await user.paste('https://token-sentinel@example.test/app.git');
+  expect(screen.getByText(/Remove the embedded login/)).toBeVisible();
+  expect(save).toBeDisabled();
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('token-sentinel');
+  await user.clear(field);
+  await user.paste('git@example.test:team/app.git');
+  expect(screen.getByText('Choose authentication')).toBeVisible();
+  expect(screen.queryByText('Anonymous')).toBeNull();
+  expect(save).toBeDisabled();
+});
+
 it.each([false, true])('honors write permission for hook controls (disabled=%s)', async (disabled) => {
   const resource: GitRepositoryConfigResponse = {
     id: 'repo-1',

@@ -68,6 +68,20 @@ describe('safe form drafts', () => {
     }
   });
 
+  it('omits pasted Git and Registry logins while retaining SSH usernames and credential references', () => {
+    const safe = {
+      ssh: 'ssh://git@git.example.test/team/project',
+      authentication: { kind: 'Credential', credentialId: 'login-1' },
+    };
+    const input = {
+      ...safe,
+      url: 'https://token-only@git.example.test/team/project',
+      registryHost: 'user:secret@registry.example.test:5000',
+    };
+    expect(sanitizeDraft(input)).toEqual(safe);
+    expect(maskFormSecrets(input)).toEqual({ ...safe, url: '******', registryHost: '******' });
+  });
+
   it('excludes explicitly marked opaque data without excluding its siblings', () => {
     expect(sanitizeDraft({ name: 'secret', spec: { data: 'opaque', labels: ['ops'] } }, ['spec.data'])).toEqual({
       name: 'secret',

@@ -1,4 +1,5 @@
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from '@/components/custom/alert-message';
 import {
   RegistryConfigResponse,
@@ -228,7 +229,12 @@ export const RegistryForm = ({
                   key: 'registryHost',
                   label: 'Registry host',
                   required: true,
-                  validate: (v) => (!v ? 'Enter a registry host' : null),
+                  validate: (v) => {
+                    if (!v) return 'Enter a registry host';
+                    return containsCredential(v, 'registryHost')
+                      ? 'Remove embedded credentials and select a login below.'
+                      : null;
+                  },
                   render: (v, set) => (
                     <FieldInput
                       placeholder="registry.example.com:5000"
@@ -288,7 +294,7 @@ export const RegistryForm = ({
                 usage="Registry"
                 provider={provider}
                 target={host}
-                existing={resource}
+                existing={changed ? undefined : resource}
                 value={value}
                 disabled={disabled}
                 onChange={(authentication) => set({ authentication })}

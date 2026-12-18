@@ -1,18 +1,38 @@
-//! Shared successful image observations. Cache identity deliberately excludes
-//! Platform: registry credentials and repository/tag determine the remote image.
+//! Shared successful image observations. Anonymous private endpoints can
+//! resolve to a different registry on every Docker host.
 use chrono::{DateTime, Utc};
+use citadel_primitives::auto_update::{
+    ImageDigestObservation as ImageDigestEntry, ImageUpdateScopes,
+};
 use std::{collections::BTreeMap, sync::Mutex};
 use uuid::Uuid;
 
-const TTL: chrono::Duration = chrono::Duration::days(1);
+const TTL: chrono::Duration = ImageDigestEntry::TTL;
 const MAX_ENTRIES: usize = 4096;
 const LOW_WATER_MARK: usize = 3584;
-#[derive(Clone, Debug)]
-pub struct ImageDigestEntry {
-    pub revision: String,
-    pub digest: String,
-    pub checked_at: DateTime<Utc>,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RegistryIdentity {
+    Configured(Uuid),
+    Public,
+    Platform(Uuid),
 }
+
+pub(crate) fn identity(platform: Uuid, registry: Uuid, reference: &str) -> RegistryIdentity {
+    if !registry.is_nil() {
+        return RegistryIdentity::Configured(registry);
+    }
+    match citadel_platforms::image_reference::reference_host(reference).as_str() {
+        "docker.io"
+        | "ghcr.io"
+        | "quay.io"
+        | "registry.k8s.io"
+        | "mcr.microsoft.com"
+        | "public.ecr.aws"
+        | "registry.gitlab.com" => RegistryIdentity::Public,
+        _ => RegistryIdentity::Platform(platform),
+    }
+}
+type DigestKey = (RegistryIdentity, String, String);
 #[derive(Default)]
 pub struct ImageDigestCache {
     metadata: Mutex<
@@ -23,7 +43,7 @@ pub struct ImageDigestCache {
     >,
     ready: std::sync::atomic::AtomicBool,
     completed: tokio::sync::Notify,
-    entries: Mutex<BTreeMap<(Uuid, String, String), ImageDigestEntry>>,
+    entries: Mutex<BTreeMap<DigestKey, ImageDigestEntry>>,
 }
 impl ImageDigestCache {
     pub(crate) fn metadata_slot(
@@ -77,33 +97,49 @@ impl ImageDigestCache {
     pub(crate) async fn current(
         &self,
         pool: &sqlx::PgPool,
+        scopes: &mut ImageUpdateScopes,
+        platform: Uuid,
         registry: Uuid,
         reference: &str,
     ) -> Option<ImageDigestEntry> {
         if registry.is_nil() {
-            return self.get_revision(registry, reference, "anonymous");
+            return self.get_revision(platform, registry, reference, "anonymous");
         }
-        let scope = crate::persistence::postgres::registries::pull_configuration::load_scope(
-            pool, registry,
-        )
-        .await
-        .ok()??;
-        let canonical = super::credentials::scan_reference(&scope, reference).ok()?;
-        self.get_revision(registry, &canonical, &scope.revision)
+        let scope = match scopes.entry(registry) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let scope =
+                    crate::persistence::postgres::registries::pull_configuration::load_scope(
+                        pool, registry,
+                    )
+                    .await
+                    .ok()??;
+                entry.insert(scope)
+            }
+        };
+        let canonical = super::credentials::scan_reference(scope, reference).ok()?;
+        self.get_revision(platform, registry, &canonical, &scope.revision)
     }
     pub(crate) fn get_revision(
         &self,
+        platform: Uuid,
         registry: Uuid,
         reference: &str,
         revision: &str,
     ) -> Option<ImageDigestEntry> {
-        self.get(registry, reference)
+        self.get(platform, registry, reference)
             .filter(|entry| entry.revision == revision)
     }
 
     // A failed refresh must not authorize auto-apply from an older observation.
-    pub(crate) fn failed(&self, registry: Uuid, reference: &str, started: DateTime<Utc>) {
-        if let Some(key) = key(registry, reference) {
+    pub(crate) fn failed(
+        &self,
+        platform: Uuid,
+        registry: Uuid,
+        reference: &str,
+        started: DateTime<Utc>,
+    ) {
+        if let Some(key) = key(platform, registry, reference) {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if entries
                 .get(&key)
@@ -113,40 +149,54 @@ impl ImageDigestCache {
             }
         }
     }
-    pub fn get(&self, registry: Uuid, reference: &str) -> Option<ImageDigestEntry> {
-        self.get_at(registry, reference, Utc::now())
+    pub fn get(&self, platform: Uuid, registry: Uuid, reference: &str) -> Option<ImageDigestEntry> {
+        self.get_at(platform, registry, reference, Utc::now())
     }
     fn get_at(
         &self,
+        platform: Uuid,
         registry: Uuid,
         reference: &str,
         now: DateTime<Utc>,
     ) -> Option<ImageDigestEntry> {
-        let key = key(registry, reference)?;
+        let key = key(platform, registry, reference)?;
         let mut entries = self
             .entries
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if entries
-            .get(&key)
-            .is_some_and(|entry| now - entry.checked_at > TTL)
-        {
+        if entries.get(&key).is_some_and(|entry| !entry.is_fresh(now)) {
             entries.remove(&key);
         }
         entries.get(&key).cloned()
     }
-    pub fn set(&self, registry: Uuid, reference: &str, digest: String, checked_at: DateTime<Utc>) {
-        self.set_revision(registry, String::new(), reference, digest, checked_at)
+    #[cfg(test)]
+    fn set(
+        &self,
+        platform: Uuid,
+        registry: Uuid,
+        reference: &str,
+        digest: String,
+        checked_at: DateTime<Utc>,
+    ) {
+        self.set_revision(
+            platform,
+            registry,
+            String::new(),
+            reference,
+            digest,
+            checked_at,
+        )
     }
     pub(crate) fn set_revision(
         &self,
+        platform: Uuid,
         registry: Uuid,
         revision: String,
         reference: &str,
         digest: String,
         checked_at: DateTime<Utc>,
     ) {
-        let Some(key) = key(registry, reference) else {
+        let Some(key) = key(platform, registry, reference) else {
             return;
         };
         let mut entries = self
@@ -182,7 +232,7 @@ impl ImageDigestCache {
         }
     }
 }
-pub(crate) fn key(registry: Uuid, reference: &str) -> Option<(Uuid, String, String)> {
+pub(crate) fn key(platform: Uuid, registry: Uuid, reference: &str) -> Option<DigestKey> {
     let reference = reference.trim();
     if reference.is_empty() || reference.contains('@') {
         return None;
@@ -194,7 +244,11 @@ pub(crate) fn key(registry: Uuid, reference: &str) -> Option<(Uuid, String, Stri
     if repository.is_empty() || tag.is_empty() {
         return None;
     }
-    Some((registry, repository.into(), tag.into()))
+    Some((
+        identity(platform, registry, reference),
+        repository.into(),
+        tag.into(),
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -229,23 +283,36 @@ mod tests {
         let cache = ImageDigestCache::default();
         let registry = Uuid::now_v7();
         let now = Utc::now();
-        cache.set(registry, "nginx", "new".into(), now);
+        cache.set(Uuid::nil(), registry, "nginx", "new".into(), now);
         cache.set(
+            Uuid::nil(),
             registry,
             "nginx:latest",
             "old".into(),
             now - chrono::Duration::seconds(1),
         );
         assert_eq!(
-            cache.get_at(registry, "nginx:latest", now).unwrap().digest,
+            cache
+                .get_at(Uuid::nil(), registry, "nginx:latest", now)
+                .unwrap()
+                .digest,
             "new"
         );
         assert!(
             cache
-                .get_at(registry, "nginx", now + TTL + chrono::Duration::seconds(1))
+                .get_at(
+                    Uuid::nil(),
+                    registry,
+                    "nginx",
+                    now + TTL + chrono::Duration::seconds(1)
+                )
                 .is_none()
         );
-        assert!(cache.get(registry, "nginx@sha256:123").is_none());
+        assert!(
+            cache
+                .get(Uuid::nil(), registry, "nginx@sha256:123")
+                .is_none()
+        );
     }
     #[test]
     fn delayed_pre_rotation_result_cannot_displace_a_new_revision() {
@@ -253,15 +320,25 @@ mod tests {
         let registry = Uuid::now_v7();
         let first = Utc::now();
         let second = first + chrono::Duration::seconds(1);
-        cache.set_revision(registry, "1:2".into(), "team/app", "new".into(), second);
         cache.set_revision(
+            Uuid::nil(),
+            registry,
+            "1:2".into(),
+            "team/app",
+            "new".into(),
+            second,
+        );
+        cache.set_revision(
+            Uuid::nil(),
             registry,
             "1:1".into(),
             "team/app:latest",
             "old".into(),
             first,
         );
-        let entry = cache.get_at(registry, "team/app", second).unwrap();
+        let entry = cache
+            .get_at(Uuid::nil(), registry, "team/app", second)
+            .unwrap();
         assert_eq!(
             (entry.revision.as_str(), entry.digest.as_str()),
             ("1:2", "new")
@@ -274,6 +351,7 @@ mod tests {
         let now = Utc::now();
         for i in 0..=MAX_ENTRIES {
             cache.set(
+                Uuid::nil(),
                 registry,
                 &format!("image-{i}"),
                 "digest".into(),
@@ -281,10 +359,10 @@ mod tests {
             );
         }
         assert_eq!(cache.entries.lock().unwrap().len(), LOW_WATER_MARK);
-        assert!(cache.get(registry, "image-0").is_none());
+        assert!(cache.get(Uuid::nil(), registry, "image-0").is_none());
         assert!(
             cache
-                .get(registry, &format!("image-{MAX_ENTRIES}"))
+                .get(Uuid::nil(), registry, &format!("image-{MAX_ENTRIES}"))
                 .is_some()
         );
     }

@@ -41,8 +41,10 @@ pub(super) async fn load_registries_tx(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[Uuid],
 ) -> Result<Vec<RegistryDetails>, RegistryError> {
+    // Lock in ID order so deletion audits the association it actually removes,
+    // including an attachment that was still committing when the read began.
     let q = format!(
-        "SELECT resource.*, COALESCE((SELECT materialrevision FROM credentials WHERE id=resource.credentialid),0) AS materialrevision, {TAG_SUMMARIES} FROM registries resource WHERE resource.id=ANY($2::uuid[]) ORDER BY resource.id"
+        "SELECT resource.*, COALESCE((SELECT materialrevision FROM credentials WHERE id=resource.credentialid),0) AS materialrevision, {TAG_SUMMARIES} FROM registries resource WHERE resource.id=ANY($2::uuid[]) ORDER BY resource.id FOR UPDATE OF resource"
     );
     sqlx::query(AssertSqlSafe(q.as_str()))
         .bind(TaggableResourceType::Registry.as_database_str())

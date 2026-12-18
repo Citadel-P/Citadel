@@ -135,6 +135,8 @@ it('requires explicit authentication when the destination changes', async () => 
   );
   expect(screen.queryByPlaceholderText(/leave unchanged/)).toBeNull();
   await user.type(screen.getByDisplayValue('operator'), '-updated');
+  expect(screen.getByText('Choose authentication')).toBeVisible();
+  expect(screen.queryByText('Existing credential')).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
   await user.click(screen.getByLabelText('Credential'));
   await user.click(await screen.findByText(/docker-login/));

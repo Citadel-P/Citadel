@@ -178,7 +178,9 @@ release files contain no installation data. Follow the
 The v0.1.11 catalog replaces the unpublished baseline. Old databases and old
 checkpoints cannot be used with v0.1.11. Keep their original binaries available.
 The deployment job checks the published catalog against the release checkout and
-the PostgreSQL journal before replacing Core. Treat an incompatible catalog or
+the PostgreSQL journal before replacing Core. It also checks that a migrated database
+has update state and that no instance update owns the installation. An empty database
+is valid only for a new, unregistered deployment. Treat incompatible state or
 unavailable inspection as a blocked deployment. Never edit the journal to bypass
 the check. Later schema changes use append-only migrations.
 

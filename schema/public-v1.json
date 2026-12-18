@@ -6822,13 +6822,18 @@
           },
           "resourceType": {
             "type": "string"
+          },
+          "supportsReadCheck": {
+            "description": "Target availability only. A test also requires target Write and Credential Use.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "resourceType",
-          "canWrite"
+          "canWrite",
+          "supportsReadCheck"
         ],
         "type": "object"
       },

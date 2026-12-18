@@ -1,4 +1,5 @@
 use super::*;
+use citadel_primitives::auto_update::ImageDigestObservation;
 use citadel_swarm_services::{ServiceImageDigestPort, SwarmServiceRepository};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -12,7 +13,7 @@ impl ServiceImageDigestPort for DigestFixture {
     fn content_changed<'a>(
         &'a self,
         _: &'a citadel_swarm_services::SwarmService,
-        _: &'a str,
+        _: &'a ImageDigestObservation,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
         Box::pin(async { Ok(!self.same_content.load(Ordering::Relaxed)) })
@@ -24,11 +25,20 @@ impl ServiceImageDigestPort for DigestFixture {
         _: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, SwarmServiceError>> {
         Box::pin(async move {
             assert_eq!(reference, "redis:7-alpine");
             match self.mode.load(Ordering::Relaxed) {
-                0 => Ok(format!("sha256:{}", "a".repeat(64))),
+                0 => Ok(ImageDigestObservation {
+                    digest: format!("sha256:{}", "a".repeat(64)),
+                    revision: "1:0".into(),
+                    checked_at: chrono::Utc::now(),
+                }),
+                4 => Ok(ImageDigestObservation {
+                    digest: "sha256:fixture".into(),
+                    revision: "2:0".into(),
+                    checked_at: chrono::Utc::now(),
+                }),
                 1 => Err(SwarmServiceError::Conflict(
                     "The platform is unavailable.".into(),
                 )),
@@ -136,6 +146,38 @@ pub(super) async fn exercise_update_checks(
     assert_ne!(
         checked.auto_update_state.current_digest,
         checked.auto_update_state.remote_digest
+    );
+    // A changed association must also fence the equal-digest fast path.
+    digests.mode.store(4, Ordering::Relaxed);
+    assert!(matches!(
+        services
+            .check_updates(admin.actor_id, true, id, &CancellationToken::new())
+            .await,
+        Err(SwarmServiceError::Conflict(_))
+    ));
+    let after = services.get(admin.actor_id, true, id).await.unwrap();
+    assert_eq!(
+        after.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    assert_eq!(after.auto_update_state, checked.auto_update_state);
+    let version = citadel_primitives::auto_update::ApplyVersion {
+        row_version: after.row_version,
+        observation: Some(ImageDigestObservation {
+            digest: checked.auto_update_state.remote_digest.clone().unwrap(),
+            revision: "2:0".into(),
+            checked_at: checked.auto_update_state.last_checked_at,
+        }),
+    };
+    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let request_apply = citadel_swarm_services::ServiceOperationRequest {
+        id,
+        kind: citadel_swarm_services::ServiceOperationKind::Apply,
+        replicas: None,
+        expected_version: Some(version),
+    };
+    assert!(
+        matches!(store.claim_operation(admin.actor_id, true, request_apply).await, Err(SwarmServiceError::Conflict(reason)) if reason.contains("Registry observation"))
     );
     digests.same_content.store(false, Ordering::Relaxed);
     digests.mode.store(3, Ordering::Relaxed);

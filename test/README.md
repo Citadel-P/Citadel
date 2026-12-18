@@ -215,6 +215,12 @@ SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --test instance_update
 SQLX_OFFLINE=true cargo test --locked -p citadel-server --test update_release_cli
 ```
 
+The database regression job runs `test_development.JournalTests` against its
+disposable PostgreSQL 19 container. To include it in the Python suite locally,
+set `CITADEL_PREFLIGHT_PG19_CONTAINER` to a disposable container name and
+`CITADEL_PREFLIGHT_PG19_USER` to a role that can create databases (default
+`postgres`). The test creates and drops its own database.
+
 Database update/preflight/bootstrap tests require the fixtures above. Checkpoint
 round trips additionally need distinct empty source/target databases and compatible
 PostgreSQL tools. Journal/Compose unit tests alone do not qualify actual

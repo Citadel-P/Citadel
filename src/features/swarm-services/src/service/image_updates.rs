@@ -18,6 +18,7 @@ impl SwarmServiceService {
             if ids.is_empty() {
                 return Ok(checked);
             }
+            let mut scopes = Default::default();
             for id in ids {
                 after = Some(id);
                 if cancel.is_cancelled() {
@@ -33,7 +34,7 @@ impl SwarmServiceService {
                     Err(error) => return Err(error),
                 };
                 match self
-                    .check_automated_updates_mode(snapshot, true, cancel)
+                    .check_automated_updates_mode(snapshot, Some(&mut scopes), cancel)
                     .await
                 {
                     Ok(_) => checked += 1,

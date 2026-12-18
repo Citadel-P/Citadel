@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { AuthorizedCredentialView, CredentialMethod } from '@/api/generated/api.types';
+import { AuthorizedCredentialView } from '@/api/generated/api.types';
 import { useMutate, useRead } from '@/lib/hooks';
 import { Dialog, DialogTitle, DialogTrigger, DialogContent, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -73,7 +73,7 @@ export function Usage({ resource }: Props) {
             to={'/' + (item.resourceType === 'Registry' ? 'registries' : 'git-repos') + '/edit/' + item.id}>
             {item.name}
           </Link>
-          {item.canWrite && resource.canUse && resource.method !== CredentialMethod.Custom && (
+          {item.supportsReadCheck && item.canWrite && resource.canUse && (
             <Button disabled={pending} variant="outline" onClick={() => check(item.id)}>
               Test read access
             </Button>

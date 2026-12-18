@@ -38,6 +38,7 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
         .bind(credential).bind(serde_json::json!({"ProtectedToken":envelope}).to_string()).execute(pool).await.unwrap();
     use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
     use citadel_credentials::{CreateCredential, CredentialService, Material, Method, Scope};
+    use ed25519_dalek::{SigningKey, pkcs8::EncodePrivateKey};
     use std::sync::Arc;
     let service = CredentialService::new(
         Arc::new(PostgresCredentialRepository::new(pool.clone())),
@@ -57,6 +58,7 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
             1 => (Method::GitHub, "ghcr.io"),
             2 => (Method::Custom, "registry.example.test:5000"),
             3 => (Method::Basic, "https://git.example.test"),
+            4 => (Method::SshKey, "ssh://git.example.test"),
             _ => (Method::Token, "https://git.example.test"),
         };
         let row = service
@@ -73,7 +75,14 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
                     },
                     material: Material {
                         username: (method != Method::Token).then(|| "fixture".into()),
-                        secret: "fixture-secret-material".into(),
+                        secret: if method == Method::SshKey {
+                            SigningKey::from_bytes(&[29; 32])
+                                .to_pkcs8_pem(Default::default())
+                                .unwrap()
+                                .to_string()
+                        } else {
+                            "fixture-secret-material".into()
+                        },
                     },
                 },
             )

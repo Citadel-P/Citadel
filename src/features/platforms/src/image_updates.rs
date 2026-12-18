@@ -42,13 +42,7 @@ pub struct ImagePlatform {
     pub architecture: String,
     pub variant: String,
 }
-#[derive(Clone)]
-pub struct ImageUpdateRegistry {
-    pub namespace: Option<String>,
-    pub id: Uuid,
-    pub host: String,
-    pub revision: String,
-}
+pub use citadel_primitives::auto_update::ImageUpdateRegistry;
 #[derive(Debug, Clone)]
 pub struct RegistryImageObservation {
     pub config_digest: String,

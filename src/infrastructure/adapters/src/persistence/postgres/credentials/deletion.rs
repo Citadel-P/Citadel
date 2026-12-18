@@ -38,11 +38,11 @@ impl PostgresCredentialRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
-            sqlx::query(
-                "DELETE FROM resourcetags WHERE resourcetype='Credential' AND resourceid=$1",
+            super::super::tags::links::remove_for_deleted_resource(
+                &mut tx,
+                citadel_tags::TaggableResourceType::Credential,
+                id,
             )
-            .bind(id)
-            .execute(&mut *tx)
             .await
             .map_err(storage)?;
             sqlx::query("DELETE FROM resourceaccesses WHERE resourcetype=5 AND resourceid=$1")

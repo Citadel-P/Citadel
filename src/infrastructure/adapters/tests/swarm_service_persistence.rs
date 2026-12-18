@@ -113,7 +113,10 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         replicas: None,
         expected_version: None,
     };
-    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    let claim = store
+        .claim_operation(actor, true, request.clone())
+        .await
+        .unwrap();
     assert!(matches!(
         store.claim_operation(actor, true, request).await,
         Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
@@ -983,7 +986,10 @@ async fn check_failed_first_rollout(
         replicas: None,
         expected_version: None,
     };
-    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    let claim = store
+        .claim_operation(actor, true, request.clone())
+        .await
+        .unwrap();
     store.mark_attempted(&claim).await.unwrap();
     sqlx::query("UPDATE swarmservices SET targetruntimehash='target',preparedat=now()-interval '5 seconds' WHERE id=$1")
         .bind(created.id).execute(pool).await.unwrap();
@@ -1337,7 +1343,7 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
     );
     assert_eq!(
         cache
-            .get(registry, "docker.io/library/nginx")
+            .get(platform, registry, "docker.io/library/nginx")
             .unwrap()
             .digest,
         image_peer::remote_digest()

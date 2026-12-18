@@ -3256,6 +3256,8 @@ export interface CredentialUseView {
   id: string;
   name: string;
   resourceType: string;
+  /** Target availability only. A test also requires target Write and Credential Use. */
+  supportsReadCheck: boolean;
 }
 
 export interface CredentialView {

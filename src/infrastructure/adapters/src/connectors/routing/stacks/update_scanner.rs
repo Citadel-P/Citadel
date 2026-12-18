@@ -411,7 +411,7 @@ impl StackUpdateRuntime {
                         let entry = self
                             .runtime
                             .image_cache
-                            .get_revision(check.key.registry_id, &reference, revision)
+                            .get_revision(target.id, check.key.registry_id, &reference, revision)
                             .ok_or_else(|| {
                                 StackError::Conflict(
                                     "No recent registry observation is available.".into(),
@@ -420,8 +420,7 @@ impl StackUpdateRuntime {
                         // Reusing a cached tag does not make it a new registry observation.
                         (entry.digest, entry.checked_at)
                     } else {
-                        let checked_at = chrono::Utc::now();
-                        let digest = crate::connectors::registries::digest::inspect(
+                        let entry = crate::connectors::registries::digest::inspect(
                             &self.runtime.pool,
                             self.runtime.credentials.as_deref(),
                             &self.runtime.docker,
@@ -437,7 +436,7 @@ impl StackUpdateRuntime {
                                 .into(),
                         )
                         })?;
-                        (digest, checked_at)
+                        (entry.digest, entry.checked_at)
                     };
                     remote.insert(check.key.clone(), observation);
                 }
@@ -489,6 +488,7 @@ impl StackUpdateRuntime {
                         reference: &check.lookup_reference(),
                         current,
                         remote: latest,
+                        revision: &scope.revision,
                     };
                 let targets = if let (Some(id), Some(inventory)) =
                     (swarm_service_ids.get(&key), &swarm)

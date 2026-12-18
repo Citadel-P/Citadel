@@ -32,6 +32,7 @@ impl ImageScanRuntime for crate::connectors::routing::deployments::DeploymentRun
         Box::pin(async move {
             self.remote_image_digest(task.platform, task.registry, &task.reference, cancel)
                 .await
+                .map(|entry| entry.digest)
                 .map_err(|error| error.to_string())
         })
     }
@@ -216,9 +217,11 @@ async fn scan_unique(
 ) -> usize {
     let mut unique = BTreeMap::new();
     for task in tasks {
-        if let Some(key) =
-            crate::connectors::registries::digest_cache::key(task.registry, &task.reference)
-        {
+        if let Some(key) = crate::connectors::registries::digest_cache::key(
+            task.platform,
+            task.registry,
+            &task.reference,
+        ) {
             unique.entry(key).or_insert(task);
         }
     }
@@ -235,6 +238,7 @@ async fn scan_unique(
         match result {
             Ok(Ok(digest)) => {
                 cache.set_revision(
+                    task.platform,
                     task.registry,
                     revision.to_owned(),
                     &task.reference,
@@ -244,7 +248,7 @@ async fn scan_unique(
                 count += 1;
             }
             _ => {
-                cache.failed(task.registry, &task.reference, started);
+                cache.failed(task.platform, task.registry, &task.reference, started);
                 tracing::warn!(platform_id=%task.platform,"Registry image scan failed")
             }
         }
@@ -267,12 +271,53 @@ mod tests {
             Box::pin(async move {
                 if task.reference == "bad" {
                     Err("unavailable".into())
+                } else if task.reference.starts_with("localhost:") {
+                    Ok(format!("sha256:{}", task.platform.simple()))
                 } else {
                     Ok("sha256:remote".into())
                 }
             })
         }
     }
+    #[tokio::test]
+    async fn anonymous_local_registry_observations_and_failures_are_platform_specific() {
+        let runtime = Runtime::default();
+        let cache = ImageDigestCache::default();
+        let (prod, stage) = (Uuid::now_v7(), Uuid::now_v7());
+        let registry = Uuid::nil();
+        let reference = "localhost:5000/api:latest";
+        let tasks = [prod, stage, prod]
+            .into_iter()
+            .map(|platform| ImageScanTask {
+                platform,
+                registry,
+                reference: reference.into(),
+            })
+            .collect();
+        let started = chrono::Utc::now();
+        assert_eq!(
+            scan_unique(
+                &runtime,
+                &cache,
+                tasks,
+                &BTreeMap::new(),
+                started,
+                &CancellationToken::new()
+            )
+            .await,
+            2
+        );
+        for platform in [prod, stage] {
+            let entry = cache
+                .get_revision(platform, registry, reference, "anonymous")
+                .unwrap();
+            assert_eq!(entry.digest, format!("sha256:{}", platform.simple()));
+        }
+        cache.failed(prod, registry, reference, started);
+        assert!(cache.get(prod, registry, reference).is_none());
+        assert!(cache.get(stage, registry, reference).is_some());
+    }
+
     #[tokio::test]
     async fn anonymous_checks_survive_revision_filtering_but_never_share_authenticated_entries() {
         let runtime = Runtime::default();
@@ -298,16 +343,28 @@ mod tests {
         )
         .await;
         assert_eq!(scanned, 2);
-        assert!(cache.get_revision(registry, reference, "3:7").is_some());
-        assert!(cache.get_revision(registry, reference, "3:8").is_none());
         assert!(
             cache
-                .get_revision(Uuid::nil(), reference, "anonymous")
+                .get_revision(Uuid::nil(), registry, reference, "3:7")
                 .is_some()
         );
-        cache.failed(Uuid::nil(), reference, started);
-        assert!(cache.get(Uuid::nil(), reference).is_none());
-        assert!(cache.get_revision(registry, reference, "3:7").is_some());
+        assert!(
+            cache
+                .get_revision(Uuid::nil(), registry, reference, "3:8")
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_revision(Uuid::nil(), Uuid::nil(), reference, "anonymous")
+                .is_some()
+        );
+        cache.failed(Uuid::nil(), Uuid::nil(), reference, started);
+        assert!(cache.get(Uuid::nil(), Uuid::nil(), reference).is_none());
+        assert!(
+            cache
+                .get_revision(Uuid::nil(), registry, reference, "3:7")
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -316,6 +373,7 @@ mod tests {
         let cache = ImageDigestCache::default();
         let registry = Uuid::now_v7();
         cache.set_revision(
+            Uuid::nil(),
             registry,
             "1:2".into(),
             "bad",
@@ -344,10 +402,13 @@ mod tests {
         );
         assert_eq!(runtime.0.lock().unwrap().len(), 3);
         assert_eq!(
-            cache.get(registry, "nginx").unwrap().digest,
+            cache.get(Uuid::nil(), registry, "nginx").unwrap().digest,
             "sha256:remote"
         );
-        assert_eq!(cache.get(registry, "nginx").unwrap().revision, "1:2");
-        assert!(cache.get(registry, "bad").is_none());
+        assert_eq!(
+            cache.get(Uuid::nil(), registry, "nginx").unwrap().revision,
+            "1:2"
+        );
+        assert!(cache.get(Uuid::nil(), registry, "bad").is_none());
     }
 }

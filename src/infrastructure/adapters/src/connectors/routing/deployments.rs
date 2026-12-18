@@ -2,6 +2,7 @@ use citadel_docker::client::deployments::observed_container_state;
 #[cfg(test)]
 use citadel_docker::client::deployments::{parse_mount, parse_port};
 use citadel_docker::diagnostics::explain_failure;
+use citadel_primitives::auto_update::{ImageDigestObservation, ImageUpdateScopes};
 use std::collections::BTreeMap;
 
 use crate::connectors::registries::credentials::registry_auth;
@@ -551,7 +552,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a citadel_deployments::Deployment,
-        remote: &'a str,
+        remote: &'a ImageDigestObservation,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
         Box::pin(async move {
@@ -568,7 +569,8 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 registry,
                 reference,
                 current,
-                remote,
+                remote: &remote.digest,
+                revision: &remote.revision,
             };
             let target = adapter
                 .deployed_image_target(&check, deployment.docker_image_id.as_deref(), cancel)
@@ -582,20 +584,20 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
     }
     fn cached_image_digest<'a>(
         &'a self,
-        _platform: Uuid,
+        scopes: &'a mut ImageUpdateScopes,
+        platform: Uuid,
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<Option<ImageDigestObservation>, DeploymentError>> {
         Box::pin(async move {
             if !self.image_cache.wait_ready(cancel).await {
                 return Err(DeploymentError::Cancelled);
             }
             Ok(self
                 .image_cache
-                .current(&self.pool, registry, reference)
-                .await
-                .map(|entry| entry.digest))
+                .current(&self.pool, scopes, platform, registry, reference)
+                .await)
         })
     }
     fn remote_image_digest<'a>(
@@ -604,7 +606,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, DeploymentError>> {
         Box::pin(async move {
             let target = self.platform(platform).await?;
             let agent = if target.connector == citadel_platforms::ConnectorKind::Local {

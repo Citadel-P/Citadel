@@ -15,7 +15,25 @@ pub struct ImageUpdateAdapter {
     pub runtime: crate::connectors::routing::platforms::runtime::PlatformRuntimeRouter,
     pub cache: Arc<ImageDigestCache>,
 }
-pub type MetadataKey = (Uuid, String, String, ImagePlatform);
+pub(crate) type MetadataKey = (
+    super::digest_cache::RegistryIdentity,
+    String,
+    String,
+    ImagePlatform,
+);
+fn metadata_key(
+    platform: Uuid,
+    registry: &ImageUpdateRegistry,
+    reference: &str,
+    target: &ImagePlatform,
+) -> MetadataKey {
+    (
+        super::digest_cache::identity(platform, registry.id, reference),
+        reference.to_owned(),
+        registry.revision.clone(),
+        target.clone(),
+    )
+}
 #[derive(Default)]
 pub struct MetadataAttempt {
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -104,12 +122,7 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
     ) -> BoxFuture<'a, Result<RegistryImageObservation, RuntimeCapabilityError>> {
         Box::pin(async move {
             let requested = chrono::Utc::now();
-            let key = (
-                registry.id,
-                reference.to_owned(),
-                registry.revision.clone(),
-                target.clone(),
-            );
+            let key = metadata_key(platform, registry, reference, target);
             let slot = self.cache.metadata_slot(key)?;
             let mut entry = tokio::select! {()=cancel.cancelled()=>return Err(failure("Image check cancelled.")),entry=slot.lock()=>entry};
             // Pinned documents are immutable. Share successful platform-specific
@@ -165,6 +178,7 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
             self.check_revision(registry).await?;
             if let Ok(observed) = &result {
                 self.cache.set_revision(
+                    platform,
                     registry.id,
                     registry.revision.clone(),
                     reference,
@@ -205,6 +219,38 @@ fn metadata_transport_error(error: RuntimeCapabilityError) -> RuntimeCapabilityE
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn anonymous_metadata_only_shares_known_public_endpoints() {
+        let a = Uuid::now_v7();
+        let b = Uuid::now_v7();
+        let target = ImagePlatform {
+            os: "linux".into(),
+            architecture: "amd64".into(),
+            variant: String::new(),
+        };
+        for (host, shared) in [
+            ("localhost:5000", false),
+            ("registry.internal", false),
+            ("ghcr.io:5000", false),
+            ("ghcr.io", true),
+            ("docker.io", true),
+        ] {
+            let registry = ImageUpdateRegistry {
+                id: Uuid::nil(),
+                namespace: None,
+                host: host.into(),
+                revision: "anonymous".into(),
+            };
+            let reference = format!("{host}/team/app@sha256:{}", "a".repeat(64));
+            assert_eq!(
+                metadata_key(a, &registry, &reference, &target)
+                    == metadata_key(b, &registry, &reference, &target),
+                shared,
+                "{host}"
+            );
+        }
+    }
+
     #[test]
     fn only_successful_immutable_observations_outlive_overlapping_checks() {
         let now = chrono::Utc::now();

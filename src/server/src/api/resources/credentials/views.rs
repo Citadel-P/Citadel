@@ -82,6 +82,8 @@ pub struct CredentialUseView {
     pub name: String,
     pub resource_type: String,
     pub can_write: bool,
+    /// Target availability only. A test also requires target Write and Credential Use.
+    pub supports_read_check: bool,
 }
 
 pub(crate) async fn visible_id(

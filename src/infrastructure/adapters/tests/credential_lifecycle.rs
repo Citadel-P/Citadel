@@ -205,6 +205,7 @@ async fn shared_login_rotation_respects_grants_and_visible_usage() {
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, repos[0]);
     assert!(!visible[0].can_write);
+    assert!(visible[0].supports_read_check);
     assert_eq!(
         service
             .get(restricted, false, id)
@@ -328,6 +329,177 @@ async fn shared_login_rotation_respects_grants_and_visible_usage() {
         Err(CredentialError::NotFound)
     ));
     cancel.cancel();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn disabled_and_hidden_registries_still_protect_their_shared_login() {
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let restricted = actor(&pool, "").await;
+    let service = CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        Arc::new(AesGcmSecretProtector::new(&[8; 32]).unwrap()),
+    );
+    let login = service
+        .create(
+            admin,
+            false,
+            CreateCredential {
+                name: "shared-publisher".into(),
+                description: None,
+                tag_ids: vec![],
+                scope: Scope {
+                    method: Method::GitHub,
+                    destination: "ghcr.io".into(),
+                },
+                material: Material {
+                    username: Some("release-bot".into()),
+                    secret: "fixture-material".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let active = Uuid::now_v7();
+    let disabled = Uuid::now_v7();
+    for (id, status) in [(active, "Active"), (disabled, "Disabled")] {
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid)
+            VALUES($1,json_build_object('$type','GitHub','nameSpace','example-org','ownerKind','Organization'),$2,$1::uuid::text,'ghcr.io',$3,$4)")
+            .bind(id).bind(admin.value()).bind(status).bind(login.id).execute(&pool).await.unwrap();
+    }
+    let uses = service.usage(admin, false, login.id).await.unwrap();
+    assert_eq!(uses.len(), 2);
+    for usage in uses {
+        assert!(usage.can_write);
+        assert_eq!(usage.supports_read_check, usage.id == active);
+    }
+    assert!(service.begin_test(admin, &login, disabled).await.is_err());
+    check_credential_tag_edit(&pool, &service, login.id, admin, restricted).await;
+    for (resource, kind) in [(login.id, 5), (active, 3)] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,4,0)")
+            .bind(restricted.value()).bind(resource).bind(kind).execute(&pool).await.unwrap();
+    }
+    let visible = service.usage(restricted, false, login.id).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, active);
+    sqlx::query("UPDATE registries SET credentialid=NULL WHERE id=$1")
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .get(restricted, false, login.id)
+            .await
+            .unwrap()
+            .visible_uses,
+        0
+    );
+    assert!(matches!(
+        service.delete(restricted, &[login.id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    check_delete_after_attachment(&pool, admin, active, login.id).await;
+}
+
+async fn check_credential_tag_edit(
+    pool: &PgPool,
+    service: &CredentialService,
+    login: Uuid,
+    admin: ActorId,
+    restricted: ActorId,
+) {
+    use citadel_adapters::persistence::postgres::tags::PostgresTagRepository;
+    use citadel_tags::{NewTag, TagError, TagRepository, TaggableResourceType};
+
+    let tags = PostgresTagRepository::new(pool.clone());
+    let tag = tags
+        .create_tag(
+            admin,
+            &NewTag {
+                name: "shared-login-label".into(),
+                color: "#112233".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let kind = TaggableResourceType::Credential;
+    assert!(matches!(
+        tags.replace_resource_tags(restricted, kind, login, &[tag.id])
+            .await,
+        Err(TagError::NotFound)
+    ));
+    assert!(matches!(
+        tags.replace_resource_tags(admin, kind, login, &[Uuid::now_v7()])
+            .await,
+        Err(TagError::Validation(_))
+    ));
+    tags.replace_resource_tags(admin, kind, login, &[tag.id])
+        .await
+        .unwrap();
+    let updated = service.get(admin, false, login).await.unwrap();
+    assert_eq!(updated.tags[0].id, tag.id);
+    assert_eq!((updated.row_version, updated.material_revision), (2, 1));
+    let edits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND info::text LIKE '%Updated%'",
+    )
+    .bind(login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(edits, 1);
+}
+
+// Hold an attachment uncommitted until deletion reaches the same Registry.
+// The deletion activity must describe the association it actually removes.
+async fn check_delete_after_attachment(pool: &PgPool, actor: ActorId, registry: Uuid, login: Uuid) {
+    use citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository;
+    use citadel_registries::RegistryRepository;
+    use std::time::Duration;
+
+    let repository = PostgresRegistryRepository::new(pool.clone());
+    let mut tx = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar(
+        "UPDATE registries SET credentialid=$2 WHERE id=$1 RETURNING pg_backend_pid()",
+    )
+    .bind(registry)
+    .bind(login)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let ids = [registry];
+    let (deleted, ()) = tokio::join!(repository.delete_registries(actor, &ids), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(pool)
+            .await
+            .unwrap() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("deletion must wait for the pending attachment");
+        tx.commit().await.unwrap();
+    });
+    deleted.unwrap();
+    let detached: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND info::text LIKE '%Detached%'",
+    )
+    .bind(login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(detached, 1);
 }
 
 #[tokio::test]

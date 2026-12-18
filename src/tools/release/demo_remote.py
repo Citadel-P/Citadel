@@ -199,8 +199,15 @@ SELECT NOT EXISTS (
 ) AS empty_database \gset
 SELECT to_regclass('public.citadel_schema_migrations') IS NOT NULL AS journal \gset
 \if :journal
+\set update_state missing
+SELECT to_regclass('public.instanceupdates') IS NOT NULL AS updates \gset
+\if :updates
+SELECT CASE WHEN EXISTS (SELECT FROM public.instanceupdates WHERE ownsinstallation)
+            THEN 'owned' ELSE 'available' END AS update_state \gset
+\endif
 SELECT json_build_object('major', current_setting('server_version_num')::int / 10000,
     'empty', :'empty_database'::boolean,
+    'updateState', :'update_state',
     'entries', coalesce(json_agg(json_build_array(id, checksum,
         completed_at IS NOT NULL AND failure IS NULL) ORDER BY id), '[]'::json))
 FROM public.citadel_schema_migrations;
@@ -280,8 +287,17 @@ def database_preflight(directory, docker, compose, env, settings, payload, previ
         if not isinstance(result, dict) or result.get("major") != POSTGRES_MAJOR:
             return "", {"status": unavailable}
         entries = result.get("entries")
-        if ((result.get("empty") is True and entries in (None, []))
-                or (isinstance(entries, list) and entries and entries == expected[:len(entries)])):
+        if result.get("empty") is True and entries in (None, []):
+            if previous or registered:
+                return "", {"status": unavailable}
+            return database, None
+        if isinstance(entries, list) and entries and entries == expected[:len(entries)]:
+            # Mirror Core's pre-migration ownership check. An otherwise matching
+            # journal cannot make a missing or actively owned update table safe.
+            if result.get("updateState") == "owned":
+                return "", {"status": "skipped-update-owned"}
+            if result.get("updateState") != "available":
+                return "", {"status": unavailable}
             return database, None
         if entries is None and "empty" not in result:
             return "", {"status": unavailable}

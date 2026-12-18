@@ -58,7 +58,9 @@ it('uses the saved version for rotation and clears the local secret without cach
 it('removes material controls on access loss and requires target write for tests', async () => {
   server.use(
     http.get('*/api/v1/credentials/login-1/usage', () =>
-      HttpResponse.json([{ id: 'repo', name: 'project', resourceType: 'GitRepository', canWrite: false }]),
+      HttpResponse.json([
+        { id: 'repo', name: 'project', resourceType: 'GitRepository', canWrite: false, supportsReadCheck: true },
+      ]),
     ),
   );
   const { rerender } = renderCitadel(<CredentialForm mode="replace" resource={resource} />);
@@ -73,6 +75,20 @@ it('removes material controls on access loss and requires target write for tests
   expect(screen.queryByLabelText('Access token')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Test read access' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Replace credential material' })).toBeNull();
+});
+
+it('lists disabled registries without offering an unavailable read check', async () => {
+  server.use(
+    http.get('*/api/v1/credentials/login-1/usage', () =>
+      HttpResponse.json([
+        { id: 'disabled', name: 'disabled', resourceType: 'Registry', canWrite: true, supportsReadCheck: false },
+        { id: 'active', name: 'active', resourceType: 'Registry', canWrite: true, supportsReadCheck: true },
+      ]),
+    ),
+  );
+  renderCitadel(<Usage resource={{ ...resource, usage: 'Registry', method: CredentialMethod.GitHub }} />);
+  expect(await screen.findByRole('link', { name: 'disabled' })).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'Test read access' })).toHaveLength(1);
 });
 
 it.each([false, true])('saves an inline credential and respects Use (canUse=%s)', async (canUse) => {

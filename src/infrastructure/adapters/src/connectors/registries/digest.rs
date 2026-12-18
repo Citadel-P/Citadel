@@ -21,7 +21,8 @@ pub(crate) async fn inspect(
     registry: Uuid,
     reference: &str,
     cancel: &CancellationToken,
-) -> Result<String, &'static str> {
+) -> Result<citadel_primitives::auto_update::ImageDigestObservation, &'static str> {
+    let checked_at = chrono::Utc::now();
     let (image, auth, revision) = if registry.is_nil() {
         use citadel_platforms::image_reference::{canonical_reference, reference_host};
         if canonical_reference(reference) != reference {
@@ -81,14 +82,14 @@ pub(crate) async fn inspect(
             response.descriptor.map(|v| v.digest).unwrap_or_default()
         }
     };
-    if let Some(revision) = revision
+    if let Some(ref revision) = revision
         && crate::persistence::postgres::registries::pull_configuration::current_revision(
             pool, registry,
         )
         .await
         .map_err(|_| CHECK_FAILED)?
         .as_ref()
-            != Some(&revision)
+            != Some(revision)
     {
         return Err(CHECK_FAILED);
     }
@@ -98,7 +99,11 @@ pub(crate) async fn inspect(
     {
         return Err(CHECK_FAILED);
     }
-    Ok(digest)
+    Ok(citadel_primitives::auto_update::ImageDigestObservation {
+        digest,
+        checked_at,
+        revision: revision.unwrap_or_else(|| "anonymous".into()),
+    })
 }
 
 #[cfg(test)]
@@ -248,21 +253,42 @@ mod tests {
                 &scope.revision
             };
             cache.set_revision(
+                Uuid::nil(),
                 id,
                 revision.into(),
                 &reference,
-                response.unwrap(),
+                response.unwrap().digest,
                 chrono::Utc::now(),
             );
-            assert!(cache.get_revision(id, &reference, revision).is_some());
             assert!(
                 cache
-                    .get(if id.is_nil() { registry } else { Uuid::nil() }, &reference)
+                    .get_revision(Uuid::nil(), id, &reference, revision)
+                    .is_some()
+            );
+            assert!(
+                cache
+                    .get(
+                        Uuid::nil(),
+                        if id.is_nil() { registry } else { Uuid::nil() },
+                        &reference
+                    )
                     .is_none()
             );
         }
         let api = "ghcr.io/example-org/api:latest";
-        assert!(cache.current(&pool, registry, api).await.is_some());
+        let mut page = Default::default();
+        let observed = cache
+            .current(&pool, &mut page, Uuid::nil(), registry, api)
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(
+            pull_configuration::lock_observation(&mut tx, Some(registry), &observed)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        tx.commit().await.unwrap();
         credentials
             .replace(
                 actor,
@@ -276,19 +302,49 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(cache.current(&pool, registry, api).await.is_none());
+        assert!(
+            cache
+                .current(&pool, &mut Default::default(), Uuid::nil(), registry, api)
+                .await
+                .is_none()
+        );
+        // Even a page that still holds the old scope cannot authorize a write.
+        let stale = cache
+            .current(&pool, &mut page, Uuid::nil(), registry, api)
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(
+            pull_configuration::lock_observation(&mut tx, Some(registry), &stale)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.commit().await.unwrap();
         let revision = pull_configuration::current_revision(&pool, registry)
             .await
             .unwrap()
             .unwrap();
         assert_ne!(revision, scope.revision);
-        cache.set_revision(registry, revision, api, "new".into(), chrono::Utc::now());
+        cache.set_revision(
+            Uuid::nil(),
+            registry,
+            revision,
+            api,
+            "new".into(),
+            chrono::Utc::now(),
+        );
         sqlx::query("UPDATE registries SET credentialid=NULL WHERE id=$1")
             .bind(registry)
             .execute(&pool)
             .await
             .unwrap();
-        assert!(cache.current(&pool, registry, api).await.is_none());
+        assert!(
+            cache
+                .current(&pool, &mut Default::default(), Uuid::nil(), registry, api)
+                .await
+                .is_none()
+        );
         sqlx::query("UPDATE registries SET status='Disabled' WHERE id=$1")
             .bind(registry)
             .execute(&pool)

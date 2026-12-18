@@ -20,5 +20,6 @@ pub struct CredentialUse {
     pub id: Uuid,
     pub resource_type: String,
     pub can_write: bool,
+    pub supports_read_check: bool,
     pub name: String,
 }

@@ -37,7 +37,7 @@ impl DeploymentRepository for PostgresDeploymentRepository {
         &'a self,
         claim: &'a citadel_deployments::DeploymentUpdateCheck,
         state: Option<&'a AutoUpdateState>,
-    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+    ) -> BoxFuture<'a, Result<i64, DeploymentError>> {
         self.complete_update_check_impl(claim, state)
     }
     fn recover_update_checks(
@@ -165,7 +165,7 @@ impl DeploymentRepository for PostgresDeploymentRepository {
         actor_id: ActorId,
         administrator: bool,
         id: Uuid,
-        expected_version: Option<i64>,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
         self.claim_apply_versioned_impl(actor_id, administrator, id, expected_version)
     }

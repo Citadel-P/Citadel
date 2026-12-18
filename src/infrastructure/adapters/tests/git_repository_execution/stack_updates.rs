@@ -348,7 +348,7 @@ pub async fn verify(
         1
     );
     let cached = cache
-        .get(registry, "docker.io/library/nginx:alpine")
+        .get(platform, registry, "docker.io/library/nginx:alpine")
         .unwrap();
     assert_eq!(cached.digest, stack_images::remote_digest());
     let mut owners = vec![stack.id];

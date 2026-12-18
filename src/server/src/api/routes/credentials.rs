@@ -493,6 +493,7 @@ async fn usage(
                     id: v.id,
                     resource_type: v.resource_type,
                     can_write: v.can_write,
+                    supports_read_check: v.supports_read_check,
                     name: v.name,
                 })
                 .collect::<Vec<_>>(),

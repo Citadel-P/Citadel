@@ -99,6 +99,37 @@ pub(crate) async fn load(
     .transpose()
 }
 
+/// Keep both parts of the observed revision stable until the check or
+/// automatic Apply commits. A missing credential is not an anonymous login.
+pub(crate) async fn lock_observation(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    registry: Option<Uuid>,
+    observed: &citadel_primitives::auto_update::ImageDigestObservation,
+) -> Result<Option<(Uuid, i64)>, sqlx::Error> {
+    let Some(id) = registry else { return Ok(None) };
+    let revision = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "WITH locked AS (
+            SELECT associationversion, credentialid FROM registries
+            WHERE id=$1 AND status <> 'Disabled' FOR SHARE
+         )
+         SELECT associationversion, CASE WHEN credentialid IS NULL THEN 0 ELSE
+             (SELECT materialrevision FROM credentials WHERE id=locked.credentialid FOR SHARE)
+         END FROM locked",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(match revision {
+        Some((association, Some(material)))
+            if observed.revision == format!("{association}:{material}")
+                && observed.is_fresh(chrono::Utc::now()) =>
+        {
+            Some((id, association))
+        }
+        _ => None,
+    })
+}
+
 /// Bind a live Apply claim to its Registry, including the association of a
 /// published Build. Material-only rotations leave this identity unchanged.
 /// Recovery claims have no dispatch authority and never reconstruct a login.

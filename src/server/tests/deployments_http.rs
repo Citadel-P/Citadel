@@ -26,6 +26,7 @@ use citadel_identity::{
     NoopServiceAccountLastUsedTracker, SYSTEM_ACTOR_ID, SystemClock,
 };
 use citadel_primitives::ActorId;
+use citadel_primitives::auto_update::ImageDigestObservation;
 use citadel_server::api::routes::deployments::{self, DeploymentsHttpState};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::{Value, json};
@@ -68,7 +69,7 @@ impl DeploymentRuntime for RecordingRuntime {
     fn image_content_changed<'a>(
         &'a self,
         _: &'a citadel_deployments::Deployment,
-        _: &'a str,
+        _: &'a ImageDigestObservation,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
         Box::pin(async {
@@ -86,8 +87,17 @@ impl DeploymentRuntime for RecordingRuntime {
         _: Uuid,
         _: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
-        self.digests.read(cancel)
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, DeploymentError>> {
+        Box::pin(async move {
+            self.digests
+                .read(cancel)
+                .await
+                .map(|digest| ImageDigestObservation {
+                    digest,
+                    revision: self.digests.revision().into(),
+                    checked_at: self.digests.checked_at(),
+                })
+        })
     }
     fn delete_container<'a>(
         &'a self,

@@ -33,7 +33,7 @@ Admin has both Use and Manage Credentials. Operator can create, edit and use cre
 
 ## Test and rotate
 
-Open **Usage** to see directly linked resources visible to you. A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
+Open **Usage** to see directly linked resources visible to you. A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. Disabled and custom registries remain visible in Usage but have no read check. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
 
 Choose **Replace credential material** from Overview. Supply the complete new login. Citadel keeps the destination and method fixed. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
 

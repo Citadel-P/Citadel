@@ -1,4 +1,5 @@
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from '@/components/custom/alert-message';
 import {
   GitRepositoryConfigResponse,
@@ -60,6 +61,11 @@ export const GitRepoForm = ({
       webhook: { enabled: false },
     } as GitRepositoryConfigResponse);
   const currentSyncMode = update.syncMode ?? original.syncMode ?? GitRepositorySyncMode.PullInterval;
+  const url = update.url ?? original.url ?? '';
+  const destination = gitDestination(url);
+  const requiresChoice =
+    mode === 'add' ||
+    (url !== original.url && (resource?.authenticated || !destination || destination.startsWith('ssh:')));
 
   const refreshData = useCallback(() => {
     localStorage.removeItem(`GitRepo:${id ?? 'new'}`);
@@ -142,7 +148,10 @@ export const GitRepoForm = ({
                 label: 'Repo url',
                 required: true,
                 description: 'The repository URL.',
-                validate: (v) => (!v ? 'Repo url is required' : null),
+                validate: (v) => {
+                  if (!v) return 'Repo url is required';
+                  return containsCredential(v, 'url') ? 'Remove embedded credentials and select a login below.' : null;
+                },
                 render: (val, set) => (
                   <FieldInput
                     value={val}
@@ -175,17 +184,12 @@ export const GitRepoForm = ({
               defineField({
                 key: 'authentication',
                 label: 'Access',
-                validate: (v) =>
-                  !v &&
-                  (mode === 'add' ||
-                    (update.url !== undefined && update.url !== original.url && resource?.authenticated))
-                    ? 'Choose how to authenticate'
-                    : null,
+                validate: (v) => (!v && requiresChoice ? 'Choose how to authenticate' : null),
                 render: (val, set) => (
                   <CredentialPicker
                     usage="Git"
-                    target={update.url ?? original.url ?? ''}
-                    existing={resource}
+                    target={url}
+                    existing={requiresChoice ? undefined : resource}
                     value={val}
                     disabled={disabled}
                     onChange={(authentication) => set({ authentication })}
@@ -389,8 +393,8 @@ export const GitRepoForm = ({
     [
       mode,
       currentSyncMode,
-      update.url,
-      original.url,
+      url,
+      requiresChoice,
       resource,
       original.syncIntervalMinutes,
       original.defaultBranch,

@@ -6,12 +6,12 @@ use uuid::Uuid;
 
 /// The optional version fences an automated action to the configuration that
 /// was authenticated and checked, without changing ordinary interactive Apply.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ServiceOperationRequest {
     pub id: Uuid,
     pub kind: ServiceOperationKind,
     pub replicas: Option<i32>,
-    pub expected_version: Option<i64>,
+    pub expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
 }
 
 pub enum ServiceOperationFailure<'a> {
@@ -49,7 +49,7 @@ pub trait SwarmServiceRepository: Send + Sync {
         &'a self,
         claim: &'a ServiceUpdateCheck,
         state: Option<&'a citadel_primitives::AutoUpdateState>,
-    ) -> BoxFuture<'a, Result<(), SwarmServiceError>>;
+    ) -> BoxFuture<'a, Result<i64, SwarmServiceError>>;
     fn recover_update_checks(
         &self,
         started_before: i64,

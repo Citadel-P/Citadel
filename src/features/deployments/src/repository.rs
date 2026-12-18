@@ -22,7 +22,7 @@ pub trait DeploymentRepository: Send + Sync {
         &'a self,
         claim: &'a DeploymentUpdateCheck,
         state: Option<&'a citadel_primitives::AutoUpdateState>,
-    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+    ) -> BoxFuture<'a, Result<i64, DeploymentError>> {
         let _ = (claim, state);
         Box::pin(async {
             Err(DeploymentError::Runtime(
@@ -51,7 +51,7 @@ pub trait DeploymentRepository: Send + Sync {
         actor: ActorId,
         administrator: bool,
         id: Uuid,
-        expected_version: Option<i64>,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
         if expected_version.is_some() {
             return Box::pin(async {

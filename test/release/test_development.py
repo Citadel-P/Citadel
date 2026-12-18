@@ -226,33 +226,37 @@ class DeploymentPayloadTests(unittest.TestCase):
 class JournalTests(unittest.TestCase):
     def test_read_only_pg19_inspection(self):
         container = os.environ["CITADEL_PREFLIGHT_PG19_CONTAINER"]
+        user = os.environ.get("CITADEL_PREFLIGHT_PG19_USER", "postgres")
         name = "citadel_preflight_" + uuid.uuid4().hex
         docker = ["docker", "exec", "-i", container]
-        subprocess.run([*docker, "createdb", "-U", "postgres", name], check=True)
-        self.addCleanup(subprocess.run, [*docker, "dropdb", "-U", "postgres", name], check=True)
+        subprocess.run([*docker, "createdb", "-U", user, name], check=True)
+        self.addCleanup(subprocess.run, [*docker, "dropdb", "-U", user, name], check=True)
         descriptor = release.expected_upgrade_descriptor({"displayVersion": "1.2.3"})
         descriptor.update(core="fixture", agent="fixture")
         checksum = remote.target_entries(descriptor)[0][1]
 
         def query(sql):
             return subprocess.run([*docker, "psql", "-XAtqw", "-v", "ON_ERROR_STOP=1",
-                                   "-U", "postgres", "-d", name], input=sql, text=True,
+                                   "-U", user, "-d", name], input=sql, text=True,
                                   check=True, capture_output=True).stdout.strip()
 
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             (path / "docker-compose.yml").touch()
 
-            def inspect(expected):
+            def inspect(expected, previous=False, registered=False):
                 result = query(remote.JOURNAL_QUERY)
                 with patch.object(remote.subprocess, "check_output", side_effect=[
                         "db", "postgres (PostgreSQL) 19.0", "citadel_postgres_data", result]):
-                    _, refusal = remote.database_preflight(path, [], [], {}, {}, descriptor, True, True)
+                    _, refusal = remote.database_preflight(path, [], [], {}, {}, descriptor, previous, registered)
                 self.assertEqual(refusal, expected)
                 self.assertEqual(query(remote.JOURNAL_QUERY), result)
 
             blocked = {"status": "skipped-incompatible-catalog"}
+            unavailable = {"status": "skipped-database-inspection-unavailable"}
             inspect(None)
+            inspect(unavailable, previous=True)
+            inspect(unavailable, registered=True)
             query("CREATE TABLE unrelated (id int)")
             inspect(blocked)
             query("""CREATE TABLE citadel_schema_migrations (
@@ -263,7 +267,13 @@ class JournalTests(unittest.TestCase):
             query(f"INSERT INTO citadel_schema_migrations VALUES ('0001','{checksum}',NULL,NULL)")
             inspect(blocked)
             query("UPDATE citadel_schema_migrations SET completed_at=now()")
-            inspect(None)
+            inspect(unavailable)
+            query("CREATE TABLE instanceupdates (ownsinstallation boolean NOT NULL)")
+            inspect(None, previous=True)
+            query("INSERT INTO instanceupdates VALUES (true)")
+            inspect({"status": "skipped-update-owned"})
+            query("UPDATE instanceupdates SET ownsinstallation=false")
+            inspect(None, previous=True)
             query("UPDATE citadel_schema_migrations SET checksum=repeat('0',64)")
             inspect(blocked)
             query("INSERT INTO citadel_schema_migrations SELECT lpad(i::text,4,'0'),repeat('f',64),now(),NULL FROM generate_series(2,15) i")
@@ -295,11 +305,21 @@ class DemoTests(unittest.TestCase):
 
     def test_journal_guard_precedes_all_replacement_and_registration_writes(self):
         expected = remote.target_entries(self.payload)
+        incompatible = "skipped-incompatible-catalog"
+        unavailable = "skipped-database-inspection-unavailable"
+        cases = [
+            ([[expected[0][0], "0" * 64, True]], "available", incompatible),
+            (expected + [["0002", "b"*64, True]], "available", incompatible),
+            ([[expected[0][0], expected[0][1], False]], "available", incompatible),
+            ([[f"{i:04d}", "f"*64, True] for i in range(1,16)], "available", incompatible),
+            (None, None, unavailable),
+            (expected, "missing", unavailable),
+            (expected, "owned", "skipped-update-owned"),
+            ([], "missing", unavailable),
+        ]
         for channel, version in (("dev", self.payload["version"]), ("latest", "1.2.3")):
-            for entries in ([[expected[0][0], "0" * 64, True]], expected + [["0002", "b"*64, True]],
-                            [[expected[0][0], expected[0][1], False]],
-                            [[f"{i:04d}", "f"*64, True] for i in range(1,16)], None):
-                with self.subTest(channel=channel, entries=entries):
+            for entries, update_state, status in cases:
+                with self.subTest(channel=channel, entries=entries, update_state=update_state):
                     payload = dict(self.payload, channel=channel, version=version)
                     target = dict(user="citadel-preview", uid=1101) if channel == "dev" else None
                     with tempfile.TemporaryDirectory() as temp:
@@ -310,7 +330,8 @@ class DemoTests(unittest.TestCase):
                             (directory / filename).write_text(json.dumps({k: payload[k] for k in remote.IDENTITY}))
                         (directory / "docker-compose.yml").write_text("existing")
                         before = {p.name:p.read_bytes() for p in directory.iterdir()}
-                        result = (json.dumps(dict(major=19, entries=entries)) if entries is not None
+                        result = (json.dumps(dict(major=19, entries=entries, empty=not entries,
+                                                  updateState=update_state)) if entries is not None
                                   else subprocess.CalledProcessError(1, "private"))
                         with patch.object(remote, "rootless_target", return_value=target), \
                              patch.object(remote.subprocess, "check_output", side_effect=[
@@ -318,8 +339,7 @@ class DemoTests(unittest.TestCase):
                              patch.object(remote.subprocess, "run") as run, \
                              patch.object(self.setup, "prepare_state_directory") as prepare:
                             outcome = remote.deploy(directory, payload)
-                        self.assertEqual(outcome["status"], "skipped-incompatible-catalog" if entries is not None
-                                         else "skipped-database-inspection-unavailable")
+                        self.assertEqual(outcome["status"], status)
                         self.assertNotIn("private", json.dumps(outcome))
                         self.assertEqual({p.name:p.read_bytes() for p in directory.iterdir()
                                           if not p.name.endswith(".lock")}, before)
@@ -348,7 +368,7 @@ class DemoTests(unittest.TestCase):
         (self.directory / "docker-compose.yml").write_text("existing")
         with patch.object(remote.subprocess, "check_output", side_effect=[
                 "database", "postgres (PostgreSQL) 19.0", "citadel_postgres_data",
-                json.dumps(dict(major=19, entries=remote.target_entries(self.payload)))]):
+                json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload)))]):
             self.assertEqual(remote.database_preflight(self.directory, [], [], {}, {}, payload, True, True),
                              ("database", None))
 
@@ -469,7 +489,7 @@ class DemoTests(unittest.TestCase):
         (self.directory / 'docker-compose.yml').write_text('existing')
         with patch.object(remote.subprocess, 'check_output', side_effect=[
                 'existing', 'postgres (PostgreSQL) 19.0', 'citadel_postgres_data',
-                json.dumps(dict(major=19,entries=remote.target_entries(self.payload))), 'postgres@sha256:' + 'f'*64]), \
+                json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload))), 'postgres@sha256:' + 'f'*64]), \
              patch.object(remote.subprocess, 'run'), \
              patch.object(remote, 'rootless_target', return_value={'user': 'citadel-demo', 'uid': 1004}):
             remote.deploy(self.directory, self.payload)
@@ -495,7 +515,7 @@ class DemoTests(unittest.TestCase):
         digest = 'postgres@sha256:' + 'c' * 64
         with patch.object(remote.subprocess, 'check_output',
                           side_effect=['db-existing', 'postgres (PostgreSQL) 19.0', 'citadel_postgres_data',
-                                       json.dumps(dict(major=19, entries=remote.target_entries(self.payload))), digest]), \
+                                       json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload))), digest]), \
              patch.object(remote.subprocess, 'run') as run:
             remote.deploy(self.directory, self.payload)
         command = run.call_args.args[0]
@@ -683,7 +703,7 @@ class DemoTests(unittest.TestCase):
                 demo.main()
             self.assertIn("failed-remote-deployment", summary.read_text())
             run.side_effect = None
-            for status in ("skipped-incompatible-catalog", "skipped-database-inspection-unavailable"):
+            for status in ("skipped-incompatible-catalog", "skipped-database-inspection-unavailable", "skipped-update-owned"):
                 run.return_value = subprocess.CompletedProcess([], 0, json.dumps({
                     "status": status, **{k: self.payload[k] for k in remote.IDENTITY}}))
                 with patch.object(demo, "verify_health") as health, patch("builtins.print"), self.assertRaisesRegex(ValueError, "blocked"):

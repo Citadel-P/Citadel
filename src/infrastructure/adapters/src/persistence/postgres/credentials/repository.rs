@@ -27,6 +27,32 @@ pub(super) fn storage(e: sqlx::Error) -> Error {
         _ => Error::Storage,
     }
 }
+// The standalone tag editor takes the credential lock before editing links,
+// in the same order as metadata edits and deletion.
+pub(in crate::persistence::postgres) async fn record_tag_edit(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+) -> Result<(), Error> {
+    authorize(
+        tx,
+        actor,
+        id,
+        citadel_primitives::PermissionLevel::Write as i32,
+        0,
+    )
+    .await?;
+    let name = sqlx::query_scalar(
+        "UPDATE credentials SET rowversion=rowversion+1,updatedat=now() WHERE id=$1 RETURNING name",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?
+    .ok_or(Error::NotFound)?;
+    event(tx, actor, id, name, "Updated").await
+}
+
 async fn set_tags(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
@@ -93,7 +119,7 @@ impl CredentialRepository for PostgresCredentialRepository {
         Box::pin(async move {
             let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
             let sql = format!(
-                "{CATALOG} SELECT id,name,kind,can_write FROM uses ORDER BY kind,lower(name),id"
+                "{CATALOG} SELECT id,name,kind,can_write,supports_read_check FROM uses ORDER BY kind,lower(name),id"
             );
             Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(actor.value())
@@ -108,6 +134,7 @@ impl CredentialRepository for PostgresCredentialRepository {
                     name: r.get("name"),
                     resource_type: r.get("kind"),
                     can_write: r.get("can_write"),
+                    supports_read_check: r.get("supports_read_check"),
                 })
                 .collect())
         })

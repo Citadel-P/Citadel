@@ -26,7 +26,10 @@ impl PostgresSwarmServiceRepository {
             let row=sqlx::query("SELECT s.*,p.status platform_status,p.platformdescriptor FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR UPDATE OF s")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
             ensure_idle(&row)?;
-            if expected_version.is_some_and(|version| row.get::<i64, _>("rowversion") != version) {
+            if expected_version
+                .as_ref()
+                .is_some_and(|version| row.get::<i64, _>("rowversion") != version.row_version)
+            {
                 return Err(SwarmServiceError::Conflict(
                     "The Service configuration changed before automatic Apply.".into(),
                 ));
@@ -108,12 +111,26 @@ impl PostgresSwarmServiceRepository {
                     ..
                 } => (None, Some((*build_project_id, *resolved_build_run_id))),
             };
-            let registry_association =
-                crate::persistence::postgres::registries::pull_configuration::claim_association(
-                    &mut tx, registry, build,
+            use crate::persistence::postgres::registries::pull_configuration;
+            let registry_association = if let Some(observed) = expected_version
+                .as_ref()
+                .and_then(|v| v.observation.as_ref())
+            {
+                Some(
+                    pull_configuration::lock_observation(&mut tx, registry, observed)
+                        .await
+                        .map_err(storage)?
+                        .ok_or_else(|| {
+                            SwarmServiceError::Conflict(
+                                "Registry observation changed before automatic Apply.".into(),
+                            )
+                        })?,
                 )
-                .await
-                .map_err(storage)?;
+            } else {
+                pull_configuration::claim_association(&mut tx, registry, build)
+                    .await
+                    .map_err(storage)?
+            };
             let claim = ServiceOperationClaim {
                 registry_association,
                 actor_id: actor_id.value(),

@@ -15,6 +15,7 @@ pub(crate) struct WorkloadImageCheck<'a> {
     pub reference: &'a str,
     pub current: &'a str,
     pub remote: &'a str,
+    pub revision: &'a str,
 }
 
 impl ImageUpdateAdapter {
@@ -30,7 +31,11 @@ impl ImageUpdateAdapter {
                 revision: "anonymous".into(),
             });
         }
-        self.load_registry(check.registry).await
+        let registry = self.load_registry(check.registry).await?;
+        if registry.revision != check.revision {
+            return Err(unavailable("Registry changed before image comparison."));
+        }
+        Ok(registry)
     }
 
     pub(crate) async fn workload_content_changed(
@@ -286,6 +291,7 @@ mod tests {
             reference: "library/app:ReleaseA",
             current: &current,
             remote: &remote,
+            revision: &registry.revision,
         };
         let mut resolver = Resolver {
             host_changed: false,

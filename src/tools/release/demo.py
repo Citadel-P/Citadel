@@ -153,7 +153,8 @@ def main():
         outcome = json.loads(result.stdout)
         identity = {key: payload[key] for key in ("channel", "version", "core", "agent")}
         if (outcome.get("status") not in ("deployed", "skipped-older-release", "skipped-incompatible-database",
-                                           "skipped-incompatible-catalog", "skipped-database-inspection-unavailable")
+                                           "skipped-incompatible-catalog", "skipped-database-inspection-unavailable",
+                                           "skipped-update-owned")
                 or any(outcome.get(key) != value for key, value in identity.items())):
             raise ValueError("Unexpected remote deployment result")
         if outcome["status"] == "deployed":
@@ -165,6 +166,8 @@ def main():
             raise ValueError("Deployment blocked because the database journal does not match the published catalog")
         if status == "skipped-database-inspection-unavailable":
             raise ValueError("Deployment blocked because database ownership or journal inspection could not be verified")
+        if status == "skipped-update-owned":
+            raise ValueError("Deployment blocked because an instance update retains installation ownership")
     finally:
         write_summary(payload, status, url)
 

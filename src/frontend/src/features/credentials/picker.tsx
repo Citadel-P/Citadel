@@ -3,6 +3,7 @@ import type { ResourceResponse } from '@/api/types';
 import { credentialKeys } from './queries';
 import { FormFieldAccessibilityContext } from '@/components/custom/form-field-accessibility';
 import { useState } from 'react';
+import { containsCredential } from '@/lib/form-drafts';
 import { toast } from 'sonner';
 import { Authentication, CredentialMethod as Method, RegistryKind } from '@/api/generated/api.types';
 import { useCredentialsGroup } from './useCredentialsGroup';
@@ -36,6 +37,9 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const { data, credentials, isError } = useCredentialsGroup([], true);
+  if (containsCredential(target, usage === 'Git' ? 'url' : 'registryHost')) {
+    return <p role="alert">Remove the embedded login before choosing authentication.</p>;
+  }
   const destination = usage === 'Git' ? gitDestination(target) : target.trim().toLowerCase();
   const method = provider ? Method[provider] : destination.startsWith('ssh:') ? Method.SshKey : undefined;
   const compatible = (item: NonNullable<typeof credentials>[number]) =>

@@ -13,7 +13,7 @@
     AND ($2 OR EXISTS (SELECT FROM grants WHERE resourcetype=5 AND resourceid IS NULL)
         OR c.id IN (SELECT resourceid FROM grants WHERE resourcetype=5 AND resourceid IS NOT NULL))
 ), uses AS (
-    SELECT r.credentialid,r.id,r.name,'GitRepository' AS kind,
+    SELECT r.credentialid,r.id,r.name,'GitRepository' AS kind, true AS supports_read_check,
            ($2 OR EXISTS (SELECT FROM grants WHERE resourcetype=4 AND permissionlevel >= 2 AND resourceid IS NULL)
         OR r.id IN (SELECT resourceid FROM grants WHERE resourcetype=4 AND permissionlevel >= 2 AND resourceid IS NOT NULL)) AS can_write
     FROM gitrepositories r
@@ -22,6 +22,7 @@
         OR r.id IN (SELECT resourceid FROM grants WHERE resourcetype=4 AND resourceid IS NOT NULL)
     UNION ALL
     SELECT r.credentialid,r.id,r.name,'Registry',
+           r.status <> 'Disabled' AND c.method IN ('DockerHub', 'GitHub'),
            ($2 OR EXISTS (SELECT FROM grants WHERE resourcetype=3 AND permissionlevel >= 2 AND resourceid IS NULL)
         OR r.id IN (SELECT resourceid FROM grants WHERE resourcetype=3 AND permissionlevel >= 2 AND resourceid IS NOT NULL))
     FROM registries r
