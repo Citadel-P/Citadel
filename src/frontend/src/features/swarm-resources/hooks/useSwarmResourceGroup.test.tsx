@@ -10,7 +10,7 @@ import { SecretGroupActions } from '../secrets/actions';
 
 vi.mock('@/lib/context/app-context', async (original) => ({
   ...(await original<typeof import('@/lib/context/app-context')>()),
-  useAppContext: () => ({ currentPlatform: { id: 'p' } }),
+  usePlatformContext: () => ({ currentPlatform: { id: 'p' } }),
 }));
 
 function Configs() {

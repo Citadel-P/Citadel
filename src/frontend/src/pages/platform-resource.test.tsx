@@ -6,10 +6,10 @@ import { beforeEach, vi } from 'vitest';
 import PlatformResourcePage from './platform-resource';
 
 const mocks = vi.hoisted(() => ({
-  useAppContext: vi.fn(),
+  usePlatformContext: vi.fn(),
 }));
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: mocks.useAppContext }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: mocks.usePlatformContext }));
 vi.mock('./resource-swarm', () => ({ default: () => <div>Swarm resource</div> }));
 vi.mock('@/features', () => ({
   ResourceFormPages: { Platform: () => <div>Platform inventory tabs</div> },
@@ -17,10 +17,10 @@ vi.mock('@/features', () => ({
 vi.mock('./resource-docker-info', () => ({ default: () => <div>Docker resource details</div> }));
 
 describe('PlatformResourcePage', () => {
-  beforeEach(() => mocks.useAppContext.mockReset());
+  beforeEach(() => mocks.usePlatformContext.mockReset());
 
   it('opens the platform tab layout from a Swarm inventory link', () => {
-    mocks.useAppContext.mockReturnValue({
+    mocks.usePlatformContext.mockReturnValue({
       currentPlatform: { type: PlatformType.DockerSwarm },
       isLoading: false,
     });
@@ -31,7 +31,7 @@ describe('PlatformResourcePage', () => {
   });
 
   it('opens the platform tab layout from a Docker inventory link', () => {
-    mocks.useAppContext.mockReturnValue({
+    mocks.usePlatformContext.mockReturnValue({
       currentPlatform: { type: PlatformType.Docker },
       isLoading: false,
     });
@@ -42,7 +42,7 @@ describe('PlatformResourcePage', () => {
   });
 
   it('keeps Docker network inventory available on a Swarm manager', () => {
-    mocks.useAppContext.mockReturnValue({
+    mocks.usePlatformContext.mockReturnValue({
       currentPlatform: { type: PlatformType.DockerSwarm },
       isLoading: false,
     });
@@ -54,7 +54,7 @@ describe('PlatformResourcePage', () => {
   });
 
   it('keeps Swarm resource detail routing intact', () => {
-    mocks.useAppContext.mockReturnValue({
+    mocks.usePlatformContext.mockReturnValue({
       currentPlatform: { type: PlatformType.DockerSwarm },
       isLoading: false,
     });
@@ -65,7 +65,7 @@ describe('PlatformResourcePage', () => {
   });
 
   it('keeps Docker resource detail routing intact', () => {
-    mocks.useAppContext.mockReturnValue({
+    mocks.usePlatformContext.mockReturnValue({
       currentPlatform: { type: PlatformType.Docker },
       isLoading: false,
     });

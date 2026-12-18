@@ -6,7 +6,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import ResourcePage from '@/pages/resource';
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: undefined }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: undefined }) }));
 vi.mock('@/components/custom/task-sheet', () => ({ default: () => null }));
 vi.mock('@/lib/use-profile-date-time', () => ({ useProfileDateTimeFormatter: () => (value: string) => value }));
 

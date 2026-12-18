@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { quietIconButtonClass } from '../quiet-icon-button';
-import { useAppContext } from '@/lib/context/app-context';
+import { useApplicationInfo } from '@/lib/context/app-context';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import {
   Sidebar as SidebarRoot,
@@ -30,7 +30,7 @@ export const Sidebar = () => {
 
   const sidebarMinimized = state === 'collapsed' && !isMobile;
   const ToggleIcon = isMobile ? X : sidebarMinimized ? ArrowRightFromLine : ArrowLeftToLine;
-  const { applicationInfo } = useAppContext();
+  const applicationInfo = useApplicationInfo();
   const { data: profileResponse } = useRead('getCurrentProfile');
   const { entitlements } = useLicenseEntitlements();
   const version = applicationInfo?.version ?? '-';

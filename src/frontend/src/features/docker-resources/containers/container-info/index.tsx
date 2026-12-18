@@ -12,7 +12,7 @@ import { ContainerStateStatus, ContainerRuntimeView, ResourceControlState } from
 import { hasCapability } from '@/lib/resource-capabilities';
 import { ContainerExec } from './container-exec';
 import { SystemContainerBadge } from '../system-container-badge';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { UnmanagedResourceIcon } from '@/components/custom/common';
 import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 
@@ -21,7 +21,7 @@ const groupedContainerInfoActions = Object.values(ContainerInfoActions).filter(
 );
 
 const ContainerInfoActionButtons = ({ resource }: { resource: ContainerDetailsView }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const managementAction = getContainerManagementAction(resource, currentPlatform?.type);
 
   return (
@@ -34,7 +34,7 @@ const ContainerInfoActionButtons = ({ resource }: { resource: ContainerDetailsVi
 };
 
 const ContainerNameSuffix = ({ resource }: { resource: ContainerDetailsView }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
 
   if (resource.isSystem) return <SystemContainerBadge role={resource.systemRole} />;
   if (getContainerManagementAction(resource, currentPlatform?.type) !== ContainerInfoActions.adopt) return null;

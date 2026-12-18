@@ -13,7 +13,7 @@ vi.mock('./hooks/useVolumesGroup', () => ({
 }));
 
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({
+  usePlatformContext: () => ({
     currentPlatform: { id: 'platform', type: data.swarm ? PlatformType.DockerSwarm : PlatformType.Docker },
   }),
 }));

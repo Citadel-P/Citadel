@@ -2,7 +2,7 @@ import { PlatformView } from '@/api/generated/api.types';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { Check, Server } from 'lucide-react';
@@ -32,7 +32,7 @@ export const useResourcePlatformFilter = () => {
 export const ResourcePlatformFilter = () => {
   const [open, setOpen] = useState(false);
   const { selectedPlatformId, setSelectedPlatformId } = useResourcePlatformFilter();
-  const shell = useContext(AppContext);
+  const shell = useContext(PlatformInventoryContext);
   // The shell already loads this list. Without live updates, refresh it on
   // opening the picker or when resolving an existing URL filter.
   const { data, isLoading } = useRead('listPlatforms', undefined, {

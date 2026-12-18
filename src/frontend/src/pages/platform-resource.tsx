@@ -3,7 +3,7 @@ import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { PlatformType } from '@/api/generated/api.types';
 import { ResourceSkeleton } from './resource-skeleton';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useParams } from 'react-router';
 import ResourceDockerInfoPage from './resource-docker-info';
 import ResourceSwarmPage from './resource-swarm';
@@ -25,7 +25,7 @@ const PlatformResourcePage = () => {
 
 const PlatformResourceContent = () => {
   const { type = '', resourceId } = useParams<{ type: string; resourceId?: string }>();
-  const { currentPlatform, isLoading, platformRead } = useAppContext();
+  const { currentPlatform, isLoading, platformRead } = usePlatformContext();
   const group = platformInventoryGroup(type);
 
   if (isLoading && !currentPlatform) {

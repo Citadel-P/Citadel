@@ -20,7 +20,7 @@ import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
 import { useAtomValue } from 'jotai';
 import { imageShowRegistryAtom, imageShowCreatedAtom, imageShowIdAtom } from './table-columns';
@@ -38,7 +38,7 @@ export const ImagesTable = ({
   actions: Record<string, DropdownActionComponent<ImageView>>;
 }) => {
   const setSelectedResources = useSetSelectedResources<ImageView>('Image');
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const formatDateTime = useProfileDateTimeFormatter();
   const [referenceAction, setReferenceAction] = useState<{ image: ImageView; kind: ImageReferenceAction } | null>(null);
   const showRegistry = useAtomValue(imageShowRegistryAtom);
@@ -63,7 +63,13 @@ export const ImagesTable = ({
 
   return (
     <>
-      <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
+      <DataTable
+        memoizeRows
+        columns={cols}
+        data={items}
+        isLoading={isLoading}
+        onSelectionChange={setSelectedResources}
+      />
       {referenceAction && (
         <ImageReferenceDialog
           image={referenceAction.image}

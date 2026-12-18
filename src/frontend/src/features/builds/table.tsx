@@ -6,7 +6,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
 import { useSetSelectedResources } from '@/lib/atoms';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { DropdownActionComponent } from '@/pages/types';
@@ -36,7 +36,7 @@ export function BuildsTable({
 }
 
 function RunnerName({ platformId, snapshot }: { platformId?: string | null; snapshot?: string | null }) {
-  const platforms = useContext(AppContext)?.platforms;
+  const platforms = useContext(PlatformInventoryContext)?.platforms;
   const name = platforms?.find((platform) => platform.id === platformId)?.name ?? snapshot ?? platformId ?? '-';
   return (
     <span className="truncate" title={name}>

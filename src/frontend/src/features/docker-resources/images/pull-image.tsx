@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { LookupResourceType, AuthorizedRegistryView } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { hasCapabilities } from '@/lib/resource-capabilities';
 
 export const PullButton = () => {
@@ -43,7 +43,7 @@ export default function PullImageForm({
   const { open } = useInlineSubHeader('Image');
   const [image, setImage] = useState(initialReference);
   const [registry, setRegistry] = useState<Pick<AuthorizedRegistryView, 'id' | 'name'> | undefined>(initialRegistry);
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [initialPlatformId] = useState(currentPlatform?.id);
   const platformId = currentPlatform?.id;
   const canPull = useCanPullImage() && (!sourceImageId || initialPlatformId === platformId);
@@ -138,6 +138,6 @@ export default function PullImageForm({
 }
 
 function useCanPullImage() {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   return currentPlatform?.capabilities?.canPull === true && hasCapabilities(currentPlatform, ['canRead']);
 }

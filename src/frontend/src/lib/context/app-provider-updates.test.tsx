@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { AppProvider } from './app-provider';
-import { useAppContext } from './app-context';
+import { useApplicationInfo } from './app-context';
 
 vi.mock('@/features/platforms/hooks/usePlatformsGroup', () => ({
   usePlatformsGroup: () => ({ platformsMessage: undefined, isLoading: false }),
@@ -15,7 +15,7 @@ vi.mock('@/features/alerters/alert-events/hooks/useAlertEventsGroup', () => ({
 vi.mock('./realtime-provider', () => ({ RealtimeProvider: ({ children }: { children: ReactNode }) => children }));
 
 function UpdateNotice() {
-  const { applicationInfo } = useAppContext();
+  const applicationInfo = useApplicationInfo();
   return <span>{applicationInfo ? (applicationInfo.availableUpdate?.version ?? 'No update') : 'Loading'}</span>;
 }
 

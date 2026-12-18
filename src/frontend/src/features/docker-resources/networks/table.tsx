@@ -10,7 +10,7 @@ import { useParams, useSearchParams } from 'react-router';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { SystemBadge } from '@/components/custom/system-badge';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
 import { useAtomValue } from 'jotai';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -40,7 +40,7 @@ export const NetworksTable = ({
   actions: Record<string, DropdownActionComponent<NetworkView>>;
 }) => {
   const setSelectedResources = useSetSelectedResources<NetworkView>('Network');
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const showNode = currentPlatform?.type === PlatformType.DockerSwarm;
   const visibleColumns = useAtomValue(networkColumnsAtom);
   const formatDateTime = useProfileDateTimeFormatter();
@@ -78,6 +78,7 @@ export const NetworksTable = ({
   return (
     <OpenNetworkDetails value={openDetails}>
       <DataTable
+        memoizeRows
         key={currentPlatform?.id}
         columns={cols}
         data={items}

@@ -22,7 +22,7 @@ import {
 import { ResourceType } from '@/api/types';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useResourceFilter, useTaskSheet } from '@/lib/atoms';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed, usePlatformContext } from '@/lib/context/app-context';
 import { ActorCell, TargetCell, ResourceSelectorField } from '@/components/custom/common';
 import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
 import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
@@ -257,7 +257,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   const { data, isLoading } = useRead('getAlertEvent', { id: alertEventId });
-  const { liveAlertEvents } = useAppContext();
+  const { liveAlertEvents } = useAlertFeed();
   const { mutateAsync: acknowledgeAlertEvents, isPending: isAcknowledging } = useMutate('acknowledgeAlertEvents');
   const { mutateAsync: resolveAlertEvents, isPending: isResolving } = useMutate('resolveAlertEvents');
 
@@ -1501,7 +1501,7 @@ function PullImageAttempt({
   const [registry, setRegistry] = useState<Pick<AuthorizedRegistryView, 'id' | 'name'>>();
   const state = useImagePullProgress(payload);
   const queryClient = useQueryClient();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const platformId = payload.platformId ?? currentPlatform?.id;
   useEffect(() => {
     if (state.isSuccess && !state.error)
@@ -1860,7 +1860,7 @@ export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: Reso
 export default TaskSheet;
 
 function useImagePullProgress(params: PullImageParams) {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [registryFilter] = useResourceFilter<{ item: AuthorizedRegistryView }>('Registry');
 
   const registryId = params.sourceImageId ? params.registryId : (params.registryId ?? registryFilter?.item?.id);

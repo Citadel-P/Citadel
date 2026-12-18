@@ -15,7 +15,7 @@ import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { truncate } from '@/lib/truncate';
 import { VolumeBackupCoverage } from './volume-backup-coverage';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { VolumeBrowserSheet } from './volume-browser-sheet';
 import { volumeUsage } from './volume-usage';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
@@ -32,7 +32,7 @@ export const VolumesTable = ({
 }) => {
   const setSelectedResources = useSetSelectedResources<VolumeView>('Volume');
   const formatDateTime = useProfileDateTimeFormatter();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [browsingVolume, setBrowsingVolume] = useState<VolumeView | null>(null);
   const showNode = currentPlatform?.type === PlatformType.DockerSwarm;
   const cols = useMemo(
@@ -43,6 +43,7 @@ export const VolumesTable = ({
   return (
     <>
       <DataTable
+        memoizeRows
         key={currentPlatform?.id}
         getRowId={(volume) => JSON.stringify([volume.dockerNodeId ?? null, volume.id])}
         columns={cols}

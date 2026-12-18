@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import type { PlatformView } from '@/api/generated/api.types';
 import { ResourceTabs } from '@/components/custom/resource-tabs';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { BreadcrumbTrail } from './breadcrumb';
 
@@ -33,21 +33,16 @@ function ResourcePage({ name }: { name?: string }) {
 function renderTrail(route: string, pattern: string, name?: string) {
   return renderCitadel(
     <Provider>
-      <AppContext.Provider
+      <PlatformContext.Provider
         value={{
           currentPlatform: { id: 'platform-id', name: 'Production' } as PlatformView,
-          platforms: [],
-          applicationInfo: undefined,
           isLoading: false,
-          unresolvedAlertCount: 0,
-          liveAlertEvents: {},
-          receivedAlertEventIds: [],
         }}>
         <Routes>
           <Route path={pattern} element={<ResourcePage name={name} />} />
           <Route path="/stacks" element={<h1>Stack list</h1>} />
         </Routes>
-      </AppContext.Provider>
+      </PlatformContext.Provider>
     </Provider>,
     { route },
   );

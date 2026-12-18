@@ -8,11 +8,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformInventory } from '@/lib/context/app-context';
 import { platformInventoryGroup, platformInventoryPath } from '../platform-inventory';
 
 export function PlatformSwitcher({ platformId }: { platformId: string }) {
-  const { platforms } = useAppContext();
+  const { platforms } = usePlatformInventory();
   const { type = '' } = useParams();
   const { hash } = useLocation();
   if (!platforms?.some((platform) => platform.id !== platformId)) return null;

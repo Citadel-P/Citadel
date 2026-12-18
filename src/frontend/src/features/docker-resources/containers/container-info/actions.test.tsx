@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { ContainerStateStatus, PlatformType, PlatformView, ResourceControlState } from '@/api/generated/api.types';
 import type { ContainerDetailsView } from '../hooks/useContainerInfoGroup';
 import { ContainerInfoActions, getContainerManagementAction } from './actions';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import type { ReactNode } from 'react';
 
 const standaloneContainer: ContainerDetailsView = {
@@ -42,18 +42,13 @@ const ContainerActionContext = ({
   children: ReactNode;
   platformType?: PlatformType;
 }) => (
-  <AppContext.Provider
+  <PlatformContext.Provider
     value={{
       isLoading: false,
       currentPlatform: { id: standaloneContainer.platformId, type: platformType } as PlatformView,
-      platforms: [],
-      applicationInfo: undefined,
-      unresolvedAlertCount: 0,
-      liveAlertEvents: {},
-      receivedAlertEventIds: [],
     }}>
     <MemoryRouter>{children}</MemoryRouter>
-  </AppContext.Provider>
+  </PlatformContext.Provider>
 );
 
 describe('container detail management action', () => {

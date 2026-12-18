@@ -6,7 +6,7 @@ import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
 import { BrowserEntry, FileTree } from '@/components/custom/file-browser';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { hasCapability, hasCapabilities } from '@/lib/resource-capabilities';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { cn } from '@/lib/utils';
@@ -25,7 +25,7 @@ type VolumeBrowserSheetProps = {
 };
 
 export function VolumeBrowserSheet({ open, onOpenChange, volume, platformId }: VolumeBrowserSheetProps) {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const effectivePlatformId = platformId ?? currentPlatform?.id ?? '';
   const isOffline = currentPlatform?.id === effectivePlatformId && currentPlatform?.status === PlatformStatus.Offline;
   const [treeVersion, setTreeVersion] = useState(0);
@@ -93,7 +93,7 @@ export const VolumeBrowseDropdownAction: DropdownActionComponent<VolumeView> = (
 };
 
 export const VolumeBrowseGroupAction: ButtonGroupComponent<VolumeView> = ({ resources }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [volume, setVolume] = useState<VolumeView | null>(null);
   const selected = resources[0];
   const canBrowse =
@@ -125,7 +125,7 @@ export const VolumeBrowseGroupAction: ButtonGroupComponent<VolumeView> = ({ reso
 };
 
 export const VolumeBrowseInfoAction: ButtonActionComponent<VolumeView> = ({ resource }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [open, setOpen] = useState(false);
   const canBrowse = hasCapability(resource, 'canBrowse') && currentPlatform?.status !== PlatformStatus.Offline;
 

@@ -14,7 +14,7 @@ const platforms = [
   { id: 'docker', name: 'Standalone', type: PlatformType.Docker },
   { id: 'swarm', name: 'Swarm', type: PlatformType.DockerSwarm },
 ];
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ platforms }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformInventory: () => ({ platforms }) }));
 vi.mock('@/features/license/use-license-entitlements', () => ({
   useLicenseEntitlements: () => ({ hasCapability: () => true }),
 }));

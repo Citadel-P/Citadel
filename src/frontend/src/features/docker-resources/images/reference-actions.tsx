@@ -23,7 +23,7 @@ import { ActionButton } from '@/components/custom/action-with-dialog';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
 import { DetailSection } from '@/components/custom/resource-detail';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
 import { notifyRequestError } from '@/lib/request-error';
 import { useTaskSheet } from '@/lib/atoms';
@@ -52,7 +52,7 @@ function imageTags(image: ImageReferenceTarget) {
   return [...new Set(image.tags.filter((tag) => tag.trim() && !tag.includes('@') && !tag.includes('<')))];
 }
 function useImagePullAction() {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const { open } = useTaskSheet('Image');
   const canPull = currentPlatform?.capabilities?.canRead === true && currentPlatform.capabilities.canPull;
   return {
@@ -148,7 +148,7 @@ export function ImageReferenceDialog({
     image.registry ?? undefined,
   );
   const [result, setResult] = useState<ImageTagUpdate>();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [platformId] = useState(currentPlatform?.id);
   const queryClient = useQueryClient();
   const check = useMutate('checkImageUpdate');

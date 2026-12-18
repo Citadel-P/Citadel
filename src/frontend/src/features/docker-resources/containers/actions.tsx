@@ -11,7 +11,7 @@ import {
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { isUnmanagedContainer } from '@/lib/utils';
 import { useNavigate } from 'react-router';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { CommandAction, ToggleAction } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RotateCcw, StepForward } from 'lucide-react';
 
@@ -281,7 +281,7 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
       requiredCapabilities: ['canInspect'],
       useHandler: ({ resources }) => {
         const navigate = useNavigate();
-        const { currentPlatform } = useAppContext();
+        const { currentPlatform } = usePlatformContext();
         const selected = Array.isArray(resources) ? resources[0] : resources;
         const canExecute =
           !!selected && isContainerAdoptionAvailable(selected, currentPlatform?.type) && !isProcessing(selected);
@@ -305,7 +305,7 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
       requiredCapabilities: ['canInspect'],
       useHandler: ({ resources }) => {
         const navigate = useNavigate();
-        const { currentPlatform } = useAppContext();
+        const { currentPlatform } = usePlatformContext();
         const selection = Array.isArray(resources) ? resources : [resources];
         const selected = selection[0];
         const projectName = selected?.stack;
@@ -341,7 +341,7 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
       requiredCapabilities: ['canInspect'],
       useHandler: ({ resources }) => {
         const navigate = useNavigate();
-        const { currentPlatform } = useAppContext();
+        const { currentPlatform } = usePlatformContext();
         const selected = Array.isArray(resources) ? resources[0] : resources;
         let canExecute = !!selected;
         if (Array.isArray(resources)) {
@@ -384,7 +384,7 @@ const ImportStackAction = baseContainerDropdownActions.importStack;
 const AdoptGroupAction = baseContainerGroupActions.adopt;
 const ImportStackGroupAction = baseContainerGroupActions.importStack;
 
-const useContainerImportPlatform = () => useAppContext().currentPlatform?.type;
+const useContainerImportPlatform = () => usePlatformContext().currentPlatform?.type;
 
 const ContainerAdoptDropdownAction: typeof AdoptAction = (props) =>
   useContainerImportPlatform() === PlatformType.Docker && isAdoptableContainer(props.resource) ? (

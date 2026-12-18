@@ -9,7 +9,7 @@ import {
 } from '@/api/generated/api.types';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
-import { AppContext } from '@/lib/context/app-context';
+import { AlertFeedContext } from '@/lib/context/app-context';
 import { useAlertEventsList } from './useAlertEventsList';
 import { useRead } from '@/lib/hooks';
 import { server } from '@/test/server';
@@ -96,17 +96,10 @@ describe('useAlertEventsGroup', () => {
     function MountedAlerts() {
       const live = useAlertEventsGroup();
       return (
-        <AppContext.Provider
-          value={{
-            ...live,
-            isLoading: false,
-            currentPlatform: undefined,
-            platforms: undefined,
-            applicationInfo: undefined,
-          }}>
+        <AlertFeedContext value={live}>
           <FilteredList />
           <span data-testid="notification">{live.liveAlertEvents[notification.id]?.status}</span>
-        </AppContext.Provider>
+        </AlertFeedContext>
       );
     }
     renderCitadel(<MountedAlerts />, {

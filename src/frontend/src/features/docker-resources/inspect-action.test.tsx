@@ -3,7 +3,7 @@ import type { ImageView } from '@/api/generated/api.types';
 import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { ImageGroupActions } from './images/actions';
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: { id: 'host' } }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: { id: 'host' } }) }));
 
 const Inspect = ImageGroupActions.inspect;
 const image = {

@@ -1,5 +1,5 @@
 import type { AuthorizedRegistryView, PlatformCapabilitiesView, PlatformView } from '@/api/generated/api.types';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -39,19 +39,14 @@ const readAndPull: PlatformCapabilitiesView = {
 function PullControls({ capabilities }: { capabilities: PlatformCapabilitiesView | null }) {
   return (
     <Provider>
-      <AppContext.Provider
+      <PlatformContext.Provider
         value={{
           isLoading: false,
           currentPlatform: { id: 'platform-1', capabilities } as PlatformView,
-          platforms: [],
-          applicationInfo: undefined,
-          unresolvedAlertCount: 0,
-          liveAlertEvents: {},
-          receivedAlertEventIds: [],
         }}>
         <PullButton />
         <PullImageForm />
-      </AppContext.Provider>
+      </PlatformContext.Provider>
     </Provider>
   );
 }

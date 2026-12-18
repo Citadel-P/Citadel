@@ -9,7 +9,7 @@ import { useVolumesGroup } from '@/features/docker-resources/volumes/hooks/useVo
 import { useNetworksGroup } from '@/features/docker-resources/networks/hooks/useNetworksGroup';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
 import { usePlatformGroup } from '@/features/platforms/forms/hooks/usePlatformGroup';
-import { AppContext } from './app-context';
+import { PlatformInventoryContext } from './app-context';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { usePlatformsGroup } from '@/features/platforms/hooks/usePlatformsGroup';
 
@@ -175,22 +175,17 @@ function renderPlatformShell(fake: FakeRealtimeConnection, children: React.React
     const { platformsMessage, isConnected } = usePlatformsGroup({ useTagFilter: false });
     const [page, setPage] = useState(false);
     return (
-      <AppContext.Provider
+      <PlatformInventoryContext.Provider
         value={{
           platforms: platformsMessage,
           platformsLive: isConnected,
-          applicationInfo: undefined,
-          currentPlatform: undefined,
           isLoading: false,
-          liveAlertEvents: {},
-          receivedAlertEventIds: [],
-          unresolvedAlertCount: 0,
         }}>
         <button disabled={!isConnected || !platformsMessage} onClick={() => setPage(!page)}>
           Toggle page
         </button>
         {page && children}
-      </AppContext.Provider>
+      </PlatformInventoryContext.Provider>
     );
   }
   return renderCitadel(<Shell />, {
@@ -568,14 +563,14 @@ it('refreshes Edge details on connection changes and reconnect without polling o
 });
 
 it.each(['list', 'detail'] as const)(
-  'rejects stale Platform metadata with its counters in the %s hook',
+  'merges platform statistics without losing newer counters or storage totals in the %s hook',
   async (view) => {
     const platform = {
       id: 'p1',
       type: 'Docker',
       memTotal: 1024,
       stats: [{ created: 100, cpuUsage: 10, containerIo: [{ containerId: 'host', rxBytes: 100, txBytes: 100 }] }],
-      platformDescriptor: {},
+      platformDescriptor: { $type: 'Docker', imageUsedBytes: 1, volumeUsedBytes: 2 },
     };
     server.use(
       http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [platform], capabilities: {} })),
@@ -583,7 +578,8 @@ it.each(['list', 'detail'] as const)(
     );
     const Output = ({ value }: { value: typeof platform | undefined }) => (
       <output>
-        cpu: {value?.stats?.[0]?.cpuUsage}, memory: {value?.memTotal}
+        cpu: {value?.stats?.[0]?.cpuUsage}, memory: {value?.memTotal}, storage:{' '}
+        {value?.platformDescriptor.imageUsedBytes}/{value?.platformDescriptor.volumeUsedBytes}
       </output>
     );
     function ListProbe() {
@@ -598,7 +594,7 @@ it.each(['list', 'detail'] as const)(
     const rendered = renderCitadel(view === 'list' ? <ListProbe /> : <DetailProbe />, {
       groups: { realtimeTransport: 'WebSocketV1', webSocketFactory: () => socket.asWebSocket() },
     });
-    expect(await screen.findByText('cpu: 10, memory: 1024')).toBeVisible();
+    expect(await screen.findByText('cpu: 10, memory: 1024, storage: 1/2')).toBeVisible();
     connect(socket);
     await waitFor(() => expect(socket.send).toHaveBeenCalled());
     deliver(socket, 'PlatformStatsUpdated', {
@@ -609,7 +605,31 @@ it.each(['list', 'detail'] as const)(
       volumeCount: 2,
       imageCount: 3,
     });
-    expect(screen.getByText('cpu: 10, memory: 1024')).toBeVisible();
+    expect(screen.getByText('cpu: 10, memory: 1024, storage: 1/2')).toBeVisible();
+    deliver(socket, 'PlatformStatsUpdated', {
+      platformId: 'p1',
+      stat: { created: 105, cpuUsage: 12 },
+      memTotal: 1024,
+      networkCount: 1,
+      volumeCount: 2,
+      imageCount: 3,
+    });
+    expect(screen.getByText('cpu: 12, memory: 1024, storage: 1/2')).toBeVisible();
+    deliver(socket, 'PlatformStatsUpdated', {
+      platformId: 'p1',
+      stat: { created: 110, cpuUsage: 15 },
+      memTotal: 2048,
+      imageUsedBytes: 300,
+      volumeUsedBytes: 400,
+    });
+    expect(screen.getByText('cpu: 15, memory: 2048, storage: 300/400')).toBeVisible();
+    deliver(socket, 'PlatformStatsUpdated', {
+      platformId: 'p1',
+      stat: { created: 120, cpuUsage: 80 },
+      ioOnly: true,
+      ioNodeId: 'node-1',
+    });
+    expect(screen.getByText('cpu: 15, memory: 2048, storage: 300/400')).toBeVisible();
     rendered.unmount();
   },
 );

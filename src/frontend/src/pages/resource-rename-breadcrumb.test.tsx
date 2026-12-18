@@ -3,7 +3,7 @@ import { Provider } from 'jotai';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
 import { BreadcrumbTrail } from '@/layout/breadcrumb';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -62,15 +62,10 @@ describe('Saved resource names in breadcrumbs', () => {
 
     const { user } = renderCitadel(
       <Provider>
-        <AppContext.Provider
+        <PlatformContext.Provider
           value={{
             currentPlatform: undefined,
-            platforms: [],
-            applicationInfo: undefined,
             isLoading: false,
-            unresolvedAlertCount: 0,
-            liveAlertEvents: {},
-            receivedAlertEventIds: [],
           }}>
           <Routes>
             <Route
@@ -83,7 +78,7 @@ describe('Saved resource names in breadcrumbs', () => {
               }
             />
           </Routes>
-        </AppContext.Provider>
+        </PlatformContext.Provider>
       </Provider>,
       { route: `/${collection}/edit/${id}` },
     );

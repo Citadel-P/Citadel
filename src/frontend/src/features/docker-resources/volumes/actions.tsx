@@ -1,6 +1,6 @@
 import { inspectAction } from '../inspect-action';
 import { PlatformType, VolumeView } from '@/api/generated/api.types';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { Trash } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router';
 import { actionTargetName } from '@/lib/action-feedback';
@@ -32,7 +32,7 @@ const volumeActions = createActionsBuilder<VolumeView>()
     destructive: true,
     resourceType: 'Volume',
     useHandler: ({ resources, title }) => {
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const { resourceId } = useParams();
       const navigate = useNavigate();
       const selected = Array.isArray(resources) ? resources : [resources];

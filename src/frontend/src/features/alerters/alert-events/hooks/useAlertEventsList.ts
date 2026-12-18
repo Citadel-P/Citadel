@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { AlertEventStatus, AlertEventView, type AlertResourceType } from '@/api/generated/api.types';
 import { useRead } from '@/lib/hooks';
 import { useAlertEventQuery, type AlertEventQueryState } from '@/lib/atoms';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed } from '@/lib/context/app-context';
 
 export const useAlertEventsList = (resourceId?: string, resourceType?: AlertResourceType, pageSize?: number) => {
   const [query] = useAlertEventQuery();
@@ -23,7 +23,7 @@ export const useAlertPage = (
   options?: { enabled: boolean; staleTime: number; refetchInterval?: number | false },
   tags?: string[],
 ) => {
-  const { liveAlertEvents, receivedAlertEventIds, alertFeedConnected } = useAppContext();
+  const { liveAlertEvents, receivedAlertEventIds, alertFeedConnected } = useAlertFeed();
 
   const { data, isLoading, error, refetch, isFetching } = useRead(
     'listAlertEvents',

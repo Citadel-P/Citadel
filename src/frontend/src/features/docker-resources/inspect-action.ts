@@ -1,7 +1,7 @@
 import { SearchCode } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { singleSelection } from '@/components/custom/resource-actions';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import type { CommandAction } from '@/components/custom/actions-builder';
 import type { KnownResourceName } from '@/api/types';
 
@@ -16,7 +16,7 @@ export function inspectAction<T extends { dockerNodeId?: string | null }>(
     requiredCapabilities: ['canInspect'],
     useHandler: ({ resources }) => {
       const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const { selected, multiSelect } = singleSelection(resources);
       const id = selected && !multiSelect ? getId(selected) : undefined;
       return {

@@ -4,7 +4,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import type { ReactNode } from 'react';
 import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, vi } from 'vitest';
-import { useAppContext } from './app-context';
+import { useAlertFeed, useApplicationInfo, usePlatformContext, usePlatformInventory } from './app-context';
 import { AppProvider } from './app-provider';
 
 const mocks = vi.hoisted(() => ({
@@ -47,6 +47,52 @@ describe('AppProvider', () => {
     );
 
     expect(mocks.useRead).toHaveBeenCalledWith('getPlatfom', { id: 'swarm-1' }, { subscribed: true });
+  });
+
+  it('keeps telemetry out of platform controls, alerts and application info', () => {
+    const controls = vi.fn();
+    const shell = vi.fn();
+    function Controls() {
+      const { currentPlatform } = usePlatformContext();
+      controls(currentPlatform?.capabilities?.canWrite);
+      return null;
+    }
+    function Shell() {
+      shell(useApplicationInfo(), useAlertFeed().unresolvedAlertCount);
+      return null;
+    }
+    function Stats() {
+      const { platforms } = usePlatformInventory();
+      return <output>{platforms?.[0].stats?.[0].cpuUsage}</output>;
+    }
+    const children = (
+      <>
+        <Controls />
+        <Shell />
+        <Stats />
+      </>
+    );
+    const platform = { id: 'p1', capabilities: { canWrite: true } };
+    function frame(cpuUsage: number, capabilities = platform.capabilities) {
+      mocks.usePlatformsGroup.mockReturnValue({
+        platformsMessage: [{ ...platform, capabilities, stats: [{ cpuUsage }] }],
+        isLoading: false,
+      });
+      return (
+        <Routes>
+          <Route path="/platforms/:platformId" element={<AppProvider>{children}</AppProvider>} />
+        </Routes>
+      );
+    }
+
+    const { rerender } = renderCitadel(frame(10), { route: '/platforms/p1' });
+    expect(controls).toHaveBeenLastCalledWith(true);
+    rerender(frame(30));
+    expect(screen.getByText('30')).toBeVisible();
+    expect(controls).toHaveBeenCalledOnce();
+    rerender(frame(40, { canWrite: false }));
+    expect(controls).toHaveBeenLastCalledWith(false);
+    expect(shell).toHaveBeenCalledOnce();
   });
 
   it('pauses the shell read only for the selected platform and resumes on rejection', async () => {
@@ -101,6 +147,6 @@ describe('AppProvider', () => {
 });
 
 const CurrentPlatform = () => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   return <div>{currentPlatform?.name}</div>;
 };

@@ -306,9 +306,7 @@ function DataCell<T extends Identifiable>({
   return <TableCell className={className}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>;
 }
 
-// TanStack recreates cell wrappers on list updates. The workload tables keep
-// unchanged resources and column definitions stable. Capture mutable row state
-// above so toggling selection updates only that checkbox.
+// TanStack recreates cell wrappers. Compare immutable inputs and the row state captured before render.
 const MemoizedCell = memo(
   DataCell,
   (a, b) =>

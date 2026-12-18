@@ -1,6 +1,6 @@
 import { ResourceInfoView } from '@/pages/resource-info';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -25,14 +25,14 @@ describe('ConfigInfoComponents', () => {
     );
 
     const { container } = renderCitadel(
-      <AppContext.Provider value={appContext}>
+      <PlatformContext.Provider value={platformContext}>
         <Routes>
           <Route
             path="/platforms/:platformId/configs/:resourceId"
             element={<ResourceInfoView Components={ConfigInfoComponents} type="Config" />}
           />
         </Routes>
-      </AppContext.Provider>,
+      </PlatformContext.Provider>,
       {
         route: `/platforms/${platformId}/configs/config-1`,
         groups: {
@@ -96,7 +96,7 @@ const service = {
   isStale: false,
 };
 
-const appContext = {
+const platformContext = {
   isLoading: false,
   currentPlatform: {
     id: platformId,
@@ -111,9 +111,4 @@ const appContext = {
       canPull: false,
     },
   } as PlatformView,
-  platforms: [],
-  applicationInfo: undefined,
-  unresolvedAlertCount: 0,
-  liveAlertEvents: {},
-  receivedAlertEventIds: [],
 };

@@ -17,7 +17,7 @@ const { useReadMock, useRealtimeGroupMock, daemonMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/hooks', () => ({ useRead: useReadMock }));
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: undefined }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: undefined }) }));
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: daemonMock }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: useRealtimeGroupMock }));
 

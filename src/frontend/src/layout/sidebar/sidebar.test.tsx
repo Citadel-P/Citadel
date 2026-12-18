@@ -14,7 +14,7 @@ vi.mock('@/lib/context/layout-context', () => ({
 }));
 
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ applicationInfo: { version: '1.0.0', availableUpdate: mocks.availableUpdate } }),
+  useApplicationInfo: () => ({ version: '1.0.0', availableUpdate: mocks.availableUpdate }),
 }));
 
 vi.mock('@/lib/hooks', () => ({

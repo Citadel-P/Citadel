@@ -1,5 +1,5 @@
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { screen } from '@testing-library/react';
 import AddNetwork from './form';
@@ -12,9 +12,9 @@ vi.mock('@/lib/monaco', () => ({
 describe('AddNetwork', () => {
   it('defaults to a Swarm-scoped overlay network on a Swarm manager', () => {
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformType.DockerSwarm)}>
+      <PlatformContext.Provider value={platformContext(PlatformType.DockerSwarm)}>
         <AddNetwork mode="add" />
-      </AppContext.Provider>,
+      </PlatformContext.Provider>,
     );
 
     expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveTextContent('Swarm');
@@ -23,9 +23,9 @@ describe('AddNetwork', () => {
 
   it('keeps both address families independent through edits and toggles', async () => {
     const { user } = renderCitadel(
-      <AppContext.Provider value={appContext(PlatformType.Docker)}>
+      <PlatformContext.Provider value={platformContext(PlatformType.Docker)}>
         <AddNetwork mode="add" />
-      </AppContext.Provider>,
+      </PlatformContext.Provider>,
     );
     const ipv6 = screen.getByRole('switch', { name: 'Enable IPv6' });
     expect(screen.queryByRole('textbox', { name: 'IPv6 Subnet' })).not.toBeInTheDocument();
@@ -42,9 +42,9 @@ describe('AddNetwork', () => {
 
   it('keeps standalone Docker networks local', () => {
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformType.Docker)}>
+      <PlatformContext.Provider value={platformContext(PlatformType.Docker)}>
         <AddNetwork mode="add" />
-      </AppContext.Provider>,
+      </PlatformContext.Provider>,
     );
 
     expect(screen.queryByRole('combobox', { name: 'Scope' })).not.toBeInTheDocument();
@@ -52,12 +52,7 @@ describe('AddNetwork', () => {
   });
 });
 
-const appContext = (type: PlatformType) => ({
+const platformContext = (type: PlatformType) => ({
   isLoading: false,
   currentPlatform: { id: 'platform-1', type } as PlatformView,
-  platforms: [],
-  applicationInfo: undefined,
-  unresolvedAlertCount: 0,
-  liveAlertEvents: {},
-  receivedAlertEventIds: [],
 });

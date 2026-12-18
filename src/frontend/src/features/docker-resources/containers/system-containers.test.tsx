@@ -22,7 +22,7 @@ import {
 } from './actions';
 import { SystemContainerBadge } from './system-container-badge';
 import { isUnmanagedContainer } from '@/lib/utils';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ReactNode } from 'react';
 import { ContainersTable } from './table';
@@ -47,18 +47,13 @@ const ContainerPlatformContext = ({
   children: ReactNode;
   platformType?: PlatformType;
 }) => (
-  <AppContext.Provider
+  <PlatformContext.Provider
     value={{
       isLoading: false,
       currentPlatform: { id: 'platform-id', type: platformType } as PlatformView,
-      platforms: [],
-      applicationInfo: undefined,
-      unresolvedAlertCount: 0,
-      liveAlertEvents: {},
-      receivedAlertEventIds: [],
     }}>
     {children}
-  </AppContext.Provider>
+  </PlatformContext.Provider>
 );
 
 const ContainerActionsContext = (props: { children: ReactNode; platformType?: PlatformType }) => (

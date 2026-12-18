@@ -1,7 +1,7 @@
 import { inspectAction } from '../inspect-action';
 import { canDeleteNetwork } from './network-presentation';
 import { NetworkView } from '@/api/generated/api.types';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { Trash } from 'lucide-react';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 
@@ -20,7 +20,7 @@ export const { dropdown: NetworkDropdownActions, group: NetworkGroupActions } = 
     destructive: true,
     resourceType: 'Network',
     useVariables: (resources) => {
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const selected = Array.isArray(resources) ? resources : [resources];
       return {
         data: {

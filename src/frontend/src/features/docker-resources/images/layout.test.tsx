@@ -13,7 +13,7 @@ import { RegularResourceView } from '@/pages/regular-resource';
 import { ResourceInfoView } from '@/pages/resource-info';
 import type { ImageView, ImageInspectionView } from '@/api/generated/api.types';
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ currentPlatform: { id: 'platform-1', name: 'Host' } }),
+  usePlatformContext: () => ({ currentPlatform: { id: 'platform-1', name: 'Host' } }),
 }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => {} }));
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: () => {} }));

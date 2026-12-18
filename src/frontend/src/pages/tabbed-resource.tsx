@@ -21,7 +21,7 @@ import { resourceEmptyState } from './resource-empty-state';
 import { useNavigate, useParams } from 'react-router';
 import { ResourceHeader } from './resource-header';
 import { TabElement, TabbedResourceComponents } from './types';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { hasCapability } from '@/lib/resource-capabilities';
 
 type TabbedResourceViewProps<T = any> = {
@@ -86,7 +86,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
 
   const showTabSearch = tabHeader.showSearch;
   const showAdd = tabHeader.showAdd ?? header.showAdd;
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const addDisabled = !hasCapability(currentPlatform, 'canWrite');
 
   return (

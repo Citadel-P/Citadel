@@ -8,7 +8,7 @@ import {
   SwarmTaskView,
 } from '@/api/generated/api.types';
 import { SwarmInventoryUpdate } from '@/features/platforms/hooks/useDockerDaemonGroup';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { useContext, useMemo } from 'react';
 import { useLiveSwarmItems, useLiveSwarmResource } from '../../hooks/useSwarmResourceGroup';
@@ -118,7 +118,7 @@ const toDraftListView = (service: ManagedSwarmServiceView): SwarmServiceListView
 });
 
 export const useServiceInfoGroup = (platformId: string, resourceId: string) => {
-  const currentPlatform = useContext(AppContext)?.currentPlatform;
+  const currentPlatform = useContext(PlatformContext)?.currentPlatform;
   const args = useMemo(() => ({ platformId, resourceId }), [platformId, resourceId]);
   const query = useRead('getSwarmService', args);
   const managedGroup = useSwarmServicesGroup(platformId);

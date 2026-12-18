@@ -2,7 +2,7 @@ import { useContext, useMemo } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { PlatformCapabilitiesView, SwarmConfigView, SwarmSecretView } from '@/api/generated/api.types';
 import type { SwarmInventoryUpdate } from '@/features/platforms/hooks/useDockerDaemonGroup';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { useLiveSwarmItems, useLiveSwarmResource } from './useSwarmResourceGroup';
 
 type Item = SwarmConfigView | SwarmSecretView;
@@ -28,7 +28,7 @@ export function useConfigSecretInfo<T extends Item>(
   query: InventoryRead<T>,
   select: (inventory: SwarmInventoryUpdate) => T[],
 ) {
-  const currentPlatform = useContext(AppContext)?.currentPlatform;
+  const currentPlatform = useContext(PlatformContext)?.currentPlatform;
   const args = useMemo(() => ({ platformId, resourceId }), [platformId, resourceId]);
   const path = name === 'getSwarmConfig' ? 'configs' : 'secrets';
   const item = useLiveSwarmResource(

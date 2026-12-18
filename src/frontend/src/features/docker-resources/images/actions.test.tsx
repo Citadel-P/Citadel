@@ -20,7 +20,7 @@ function renderCitadel(...[ui, options]: Parameters<typeof renderWithProviders>)
   });
 }
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
 
 const image = {
   id: 'image-1',

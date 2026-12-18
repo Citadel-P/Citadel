@@ -1,9 +1,9 @@
 import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionScope } from '@/hooks/useCollectionScope';
-import { mergePlatformIoSample } from '../platform-io';
+import { applyPlatformStats } from '../platform-stats';
 import { useCollectionRows } from '@/hooks/useCollectionRows';
-import { AppContext } from '@/lib/context/app-context';
-import { use, useCallback, useMemo } from 'react';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
+import { use, useCallback } from 'react';
 import { PlatformView } from '@/api/generated/api.types';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { PlatformStatsBatchView } from '@/api/types';
@@ -11,32 +11,15 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
 
-export const normalizePlatform = (s: PlatformView): PlatformView => {
-  if (Array.isArray(s.platformDescriptor)) {
-    const desc = (s.platformDescriptor as any)[1];
-    desc.$type = (s.platformDescriptor as any)[0];
-
-    return {
-      ...s,
-      platformDescriptor: desc,
-    };
-  }
-
-  return s;
-};
-
 type UsePlatformsGroupOptions = {
   useTagFilter?: boolean;
 };
 
 export const usePlatformsGroup = ({ useTagFilter = true }: UsePlatformsGroupOptions = {}) => {
   const { selectedTagNames, filterReady } = useResourceTagFilter(useTagFilter);
-  const shell = useTagFilter && !selectedTagNames.length ? use(AppContext) : undefined;
-  const shared = shell?.platformsLive !== undefined ? shell : undefined;
-  const collection = usePlatformCollection(selectedTagNames, filterReady, shared?.platformsLive);
-  return shared
-    ? { ...collection, platformsMessage: shared.platforms, isConnected: !!shared.platformsLive }
-    : collection;
+  const shell = useTagFilter && !selectedTagNames.length ? use(PlatformInventoryContext) : undefined;
+  const collection = usePlatformCollection(selectedTagNames, filterReady, shell?.platformsLive);
+  return shell ? { ...collection, platformsMessage: shell.platforms, isConnected: shell.platformsLive } : collection;
 };
 
 const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, shellLive?: boolean) => {
@@ -49,10 +32,10 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     structuralSharing,
   });
   const capabilities = data?.data.capabilities;
-  const snapshot = useMemo(() => data?.data.platforms?.map(normalizePlatform), [data?.data.platforms]);
+  const snapshot = data?.data.platforms;
   const reload = useCallback(async () => {
     const result = await refetch();
-    return result.isSuccess ? result.data.data.platforms.map(normalizePlatform) : undefined;
+    return result.isSuccess ? result.data.data.platforms : undefined;
   }, [refetch]);
   const {
     rows: platforms,
@@ -64,14 +47,14 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
   } = useCollectionRows(snapshot, groupName, reload, isSuccess ? dataUpdatedAt : undefined);
   const handlePlatformsUpdated = useCallback(
     (rows: PlatformView[]) => {
-      setPlatforms(() => rows.map(normalizePlatform));
+      setPlatforms(() => rows);
     },
     [setPlatforms],
   );
 
   const handlePlatformUpdated = useCallback(
     (platform: PlatformView) => {
-      update(normalizePlatform(platform), 'create');
+      update(platform, 'create');
     },
     [update],
   );
@@ -80,45 +63,13 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     (stats: PlatformStatsBatchView) => {
       setPlatforms((current) => {
         if (!current) return current;
-        const existingIndex = current.findIndex((p) => p.id === stats.platformId);
-
-        if (existingIndex === -1) {
-          return current;
-        }
-
-        const updatedPlatforms = [...current];
-        const target = { ...updatedPlatforms[existingIndex] };
-
-        const previous = target.stats?.[0];
-        const merged = mergePlatformIoSample(previous, stats.stat, stats.ioOnly ? stats.ioNodeId : undefined);
-        if (merged === previous) return current;
-        target.stats = [merged];
-        if (stats.ioOnly) {
-          updatedPlatforms[existingIndex] = target;
-          return updatedPlatforms;
-        }
-        target.networkCount = stats.networkCount;
-        target.volumeCount = stats.volumeCount;
-        target.imageCount = stats.imageCount;
-        target.memTotal = stats.memTotal;
-
-        if (target.platformDescriptor?.$type === 'Docker') {
-          const descriptor = {
-            ...target.platformDescriptor,
-            $type: 'Docker' as const,
-          };
-
-          descriptor.containerCount = stats.containerCount;
-          descriptor.containersRunning = stats.containersRunning;
-          descriptor.containersPaused = stats.containersPaused;
-          descriptor.containersStopped = stats.containersStopped;
-
-          target.platformDescriptor = descriptor;
-        }
-
-        updatedPlatforms[existingIndex] = target;
-
-        return updatedPlatforms;
+        const index = current.findIndex((platform) => platform.id === stats.platformId);
+        if (index < 0) return current;
+        const updated = applyPlatformStats(current[index], stats);
+        if (updated === current[index]) return current;
+        const rows = [...current];
+        rows[index] = updated;
+        return rows;
       });
     },
     [setPlatforms],

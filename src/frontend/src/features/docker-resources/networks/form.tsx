@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useMutate } from '@/lib/hooks';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { Constants } from '@/lib/constants';
 
 import {
@@ -98,7 +98,7 @@ function ipConfiguration(version: 'IPv4' | 'IPv6', enabled?: boolean | null) {
 
 export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
   const navigate = useNavigate();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const { mutateAsync, isPending } = useMutate('createNetwork');
   const isSwarmPlatform = currentPlatform?.type === PlatformType.DockerSwarm;
   const defaultScope = isSwarmPlatform ? 'swarm' : 'local';

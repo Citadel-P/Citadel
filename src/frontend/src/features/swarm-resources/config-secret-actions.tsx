@@ -1,7 +1,7 @@
 import type { SwarmConfigView, SwarmSecretView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { deleteAction, selectedIds } from '@/components/custom/resource-actions';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import type { ButtonActionComponent, DropdownActionComponent } from '@/pages/types';
 import { SwarmResourceEditDropdownAction, SwarmResourceEditInfoAction } from './resource-edit-dialog';
 
@@ -18,7 +18,7 @@ export function configSecretActions<T extends DataResource>(type: 'Config' | 'Se
       requiredCapabilities: ['canWrite'],
       separatorBefore: true,
       useVariables: (resources) => {
-        const { currentPlatform } = useAppContext();
+        const { currentPlatform } = usePlatformContext();
         return { platformId: currentPlatform?.id ?? '', data: { ids: selectedIds(resources) } };
       },
     })

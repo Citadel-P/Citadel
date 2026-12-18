@@ -6,7 +6,7 @@ import { useOpenActivitySheet } from '@/features/alerters/alert-events/alert-tas
 import { ActivityEventType, type RecentActivityView } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import { useAlertPage } from '@/features/alerters/alert-events/hooks/useAlertEventsList';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { cn, formatActivityTitle } from '@/lib/utils';
 import { TimelineItem } from './timeline';
@@ -98,7 +98,7 @@ export function OverviewTiles({
 }) {
   const { selectedTagNames, filterReady: ready } = useResolvedTagFilter(tokens);
   const tags = selectedTagNames.length ? selectedTagNames : undefined;
-  const app = useAppContext();
+  const { alertFeedConnected } = useAlertFeed();
   const format = useProfileDateTimeFormatter();
   const openActivity = useOpenActivitySheet();
   const { limits } = plan;
@@ -122,7 +122,7 @@ export function OverviewTiles({
     {
       enabled: ready && !!limits.OpenAlerts,
       staleTime: !tags && alertQuery.pageSize === 5 ? Infinity : 0,
-      refetchInterval: !app.alertFeedConnected ? interval : false,
+      refetchInterval: !alertFeedConnected ? interval : false,
     },
     tags,
   );

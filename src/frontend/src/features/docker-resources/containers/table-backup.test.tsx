@@ -12,7 +12,7 @@ import { ContainersTable } from './table';
 vi.hoisted(() => {
   document.queryCommandSupported ??= () => false;
 });
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: undefined }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: undefined }) }));
 vi.mock('./container-info/image-name', () => ({ ImageName: () => null }));
 const container = (id: string, stack: string, stackId: string | null): ContainerView =>
   ({

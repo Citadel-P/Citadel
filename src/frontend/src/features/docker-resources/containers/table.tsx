@@ -13,7 +13,6 @@ import {
   ContainerView,
   ContainerStateStatus,
   ContainerStatView,
-  PlatformView,
   PlatformType,
   ResourceControlState,
   StackReleaseStatus,
@@ -39,7 +38,7 @@ import {
   isContainerAdoptionAvailable,
   isContainerStackGroup,
 } from './actions';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { SystemContainerBadge } from './system-container-badge';
 import { isVisibleContainer, normalizeContainerSelection } from './selection';
 import { StackBackupCell } from '@/features/stacks/backup-cell';
@@ -65,11 +64,12 @@ export const ContainersTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<ContainerActionResource>>;
 }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const setSelectedResources = useSetSelectedResources<ContainerActionResource>('Container');
   const lastSelectionKeyRef = useRef('');
-  const platformLimits = useMemo(() => getPlatformResourceLimits(currentPlatform), [currentPlatform]);
-  const rows = useMemo(() => buildContainerRows(items, platformLimits), [items, platformLimits]);
+  const memoryTotal = toNumber(currentPlatform?.memTotal);
+  const cpuCount = toNumber(currentPlatform?.cpuCount);
+  const rows = useMemo(() => buildContainerRows(items, { memoryTotal, cpuCount }), [items, memoryTotal, cpuCount]);
   const visibleColumns = useAtomValue(containerColumnsAtom);
   const cols = useMemo(
     () =>
@@ -104,6 +104,7 @@ export const ContainersTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columnClassNames={NUMERIC_COLUMNS}
       expansionStorageKey={currentPlatform?.id ? `containers-expanded:${currentPlatform.id}` : undefined}
       columns={cols}
@@ -555,13 +556,6 @@ const getAggregateMemoryLimit = (containers: ContainerView[], platformMemoryTota
   const firstLimit = limits[0];
   const allLimitsMatch = limits.every((limit) => limit === firstLimit);
   return allLimitsMatch ? firstLimit : limits.reduce((sum, limit) => sum + limit, 0);
-};
-
-const getPlatformResourceLimits = (currentPlatform: PlatformView | undefined): PlatformResourceLimits => {
-  return {
-    memoryTotal: toNumber(currentPlatform?.memTotal),
-    cpuCount: toNumber(currentPlatform?.cpuCount),
-  };
 };
 
 const clampToLimit = (value: number, limit: number) => (limit > 0 ? Math.min(value, limit) : value);

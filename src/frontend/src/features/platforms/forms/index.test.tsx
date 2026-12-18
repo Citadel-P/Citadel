@@ -22,7 +22,7 @@ const platforms = [
   { id: 'swarm-1', name: 'Staging', type: PlatformType.DockerSwarm, description: null },
 ];
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ platforms }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformInventory: () => ({ platforms }) }));
 vi.mock('@/pages/resource', () => ({
   default: ({ toolbarControl }: { toolbarControl: React.ReactNode }) => toolbarControl,
 }));

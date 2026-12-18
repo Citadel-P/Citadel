@@ -21,7 +21,7 @@ import {
   ShieldOff,
 } from 'lucide-react';
 import { Link } from 'react-router';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { StateBadge } from '@/components/custom/state-badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -274,7 +274,7 @@ export function WorkloadProtectionsIndicator({
   resourceId: string;
 }) {
   const { policy, settings, isLoading, error } = useWorkloadProtections(platformId, kind, resourceId);
-  const platforms = useContext(AppContext)?.platforms;
+  const platforms = useContext(PlatformInventoryContext)?.platforms;
   if (!platformId || isLoading || policy?.mode === PlatformPolicyMode.Disabled) return null;
   const appearance = policy
     ? modeAppearance[policy.mode]

@@ -12,7 +12,7 @@ vi.mock('@/lib/atoms', () => ({
   useResourceFilter: () => [{ item: { id: 'unrelated-registry' } }],
 }));
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ currentPlatform: { id: 'platform-1', capabilities: { canRead: true, canPull: true } } }),
+  usePlatformContext: () => ({ currentPlatform: { id: 'platform-1', capabilities: { canRead: true, canPull: true } } }),
 }));
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null, MonacoEditor: () => null }));
 vi.mock('@/components/custom/log-viewer', () => ({
