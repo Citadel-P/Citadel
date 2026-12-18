@@ -220,7 +220,7 @@ fn metadata_transport_error(error: RuntimeCapabilityError) -> RuntimeCapabilityE
 mod tests {
     use super::*;
     #[test]
-    fn anonymous_metadata_only_shares_known_public_endpoints() {
+    fn metadata_only_shares_known_public_endpoints_across_platforms() {
         let a = Uuid::now_v7();
         let b = Uuid::now_v7();
         let target = ImagePlatform {
@@ -235,19 +235,21 @@ mod tests {
             ("ghcr.io", true),
             ("docker.io", true),
         ] {
-            let registry = ImageUpdateRegistry {
-                id: Uuid::nil(),
-                namespace: None,
-                host: host.into(),
-                revision: "anonymous".into(),
-            };
-            let reference = format!("{host}/team/app@sha256:{}", "a".repeat(64));
-            assert_eq!(
-                metadata_key(a, &registry, &reference, &target)
-                    == metadata_key(b, &registry, &reference, &target),
-                shared,
-                "{host}"
-            );
+            for id in [Uuid::nil(), Uuid::now_v7()] {
+                let registry = ImageUpdateRegistry {
+                    id,
+                    namespace: None,
+                    host: host.into(),
+                    revision: if id.is_nil() { "anonymous" } else { "1:0" }.into(),
+                };
+                let reference = format!("{host}/team/app@sha256:{}", "a".repeat(64));
+                assert_eq!(
+                    metadata_key(a, &registry, &reference, &target)
+                        == metadata_key(b, &registry, &reference, &target),
+                    shared,
+                    "{host} with registry {id}"
+                );
+            }
         }
     }
 

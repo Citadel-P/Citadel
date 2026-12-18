@@ -60,7 +60,7 @@ pub trait StackRepository: Send + Sync {
         actor: ActorId,
         administrator: bool,
         expected: &'a crate::Stack,
-        state: &'a crate::StackUpdateState,
+        check: &'a crate::StackUpdateCheck,
         git_inputs: Option<GitCheckInputs>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn claim_apply_versioned(

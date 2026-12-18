@@ -1,4 +1,4 @@
-//! Shared successful image observations. Anonymous private endpoints can
+//! Registry identity separates logins. Private endpoints can additionally
 //! resolve to a different registry on every Docker host.
 use chrono::{DateTime, Utc};
 use citadel_primitives::auto_update::{
@@ -11,26 +11,23 @@ const TTL: chrono::Duration = ImageDigestEntry::TTL;
 const MAX_ENTRIES: usize = 4096;
 const LOW_WATER_MARK: usize = 3584;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RegistryIdentity {
-    Configured(Uuid),
-    Public,
-    Platform(Uuid),
+pub(crate) struct RegistryIdentity {
+    registry: Uuid,
+    platform: Option<Uuid>,
 }
 
 pub(crate) fn identity(platform: Uuid, registry: Uuid, reference: &str) -> RegistryIdentity {
-    if !registry.is_nil() {
-        return RegistryIdentity::Configured(registry);
-    }
-    match citadel_platforms::image_reference::reference_host(reference).as_str() {
+    let platform = match citadel_platforms::image_reference::reference_host(reference).as_str() {
         "docker.io"
         | "ghcr.io"
         | "quay.io"
         | "registry.k8s.io"
         | "mcr.microsoft.com"
         | "public.ecr.aws"
-        | "registry.gitlab.com" => RegistryIdentity::Public,
-        _ => RegistryIdentity::Platform(platform),
-    }
+        | "registry.gitlab.com" => None,
+        _ => Some(platform),
+    };
+    RegistryIdentity { registry, platform }
 }
 type DigestKey = (RegistryIdentity, String, String);
 #[derive(Default)]
@@ -137,13 +134,14 @@ impl ImageDigestCache {
         platform: Uuid,
         registry: Uuid,
         reference: &str,
+        revision: &str,
         started: DateTime<Utc>,
     ) {
         if let Some(key) = key(platform, registry, reference) {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if entries
                 .get(&key)
-                .is_some_and(|entry| entry.checked_at <= started)
+                .is_some_and(|entry| entry.revision == revision && entry.checked_at <= started)
             {
                 entries.remove(&key);
             }

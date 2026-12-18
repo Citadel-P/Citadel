@@ -144,6 +144,7 @@ impl StackService {
             administrator,
             id,
             crate::StackApplyOptions {
+                image_observation: None,
                 source_commit: None,
                 caller: None,
                 expected_version: Some(expected_version),

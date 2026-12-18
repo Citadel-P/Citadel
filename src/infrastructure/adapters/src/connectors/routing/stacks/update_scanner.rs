@@ -2,8 +2,8 @@ use super::*;
 use citadel_platforms::SwarmInventoryPort;
 use citadel_primitives::ActorId;
 use citadel_stacks::{
-    StackSpec, StackUpdateScanner, StackUpdateState, build_stack_image_checks,
-    evaluate_manual_stack_updates, stack_git_change, state_key,
+    StackRegistryObservation, StackSpec, StackUpdateCheck, StackUpdateScanner, StackUpdateState,
+    build_stack_image_checks, evaluate_manual_stack_updates, stack_git_change, state_key,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,19 +41,19 @@ impl StackUpdateScanner for StackUpdateRuntime {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         self.scan_images(stack, false, cancel)
     }
     fn scan<'a>(
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
             let mut checked = stack.clone();
             if matches!(&stack.spec, Some(StackSpec::Git { commit_sha, .. }) if commit_sha.as_deref().is_none_or(|sha| sha.trim().is_empty()))
             {
-                checked.stack_update_state = self.scan_mode(stack, false, cancel).await?;
+                checked.stack_update_state = self.scan_mode(stack, false, cancel).await?.state;
             }
             if checked.spec.as_ref().is_some_and(|spec| {
                 matches!(spec, StackSpec::WebEditor { .. }) || spec.common().registry_id.is_some()
@@ -63,7 +63,7 @@ impl StackUpdateScanner for StackUpdateRuntime {
             {
                 Err(StackError::Validation("The Stack is pinned to a Git commit and has no Registry configured for image checks.".into()))
             } else {
-                Ok(checked.stack_update_state)
+                Ok(checked.stack_update_state.into())
             }
         })
     }
@@ -71,14 +71,14 @@ impl StackUpdateScanner for StackUpdateRuntime {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         self.scan_mode(stack, true, cancel)
     }
     fn scan_images_cached<'a>(
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         self.scan_images(stack, true, cancel)
     }
 }
@@ -88,7 +88,7 @@ impl StackUpdateRuntime {
         stack: &'a citadel_stacks::Stack,
         scheduled: bool,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
             let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
             if let StackSpec::Git {
@@ -206,7 +206,7 @@ impl StackUpdateRuntime {
                 recreate_stack_on_new_commit_state.remote_commit_sha = change.map(|_| remote);
                 recreate_stack_on_new_commit_state.change = change;
                 recreate_stack_on_new_commit_state.last_checked_at = checked_at;
-                return Ok(next);
+                return Ok(next.into());
             }
             self.scan_images(stack, scheduled, cancel).await
         })
@@ -217,7 +217,7 @@ impl StackUpdateRuntime {
         stack: &'a citadel_stacks::Stack,
         scheduled: bool,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
             let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
             let mut checks = stack_image_checks(&self.git, stack, scheduled, cancel).await?;
@@ -229,7 +229,8 @@ impl StackUpdateRuntime {
                     None,
                     None,
                 )
-                .state);
+                .state
+                .into());
             }
             if checks.len() > 256 {
                 return Err(StackError::Validation(
@@ -546,14 +547,24 @@ impl StackUpdateRuntime {
                     "Registry configuration changed during the check.".into(),
                 ));
             }
-            Ok(evaluate_manual_stack_updates(
+            let oldest_checked_at = remote.values().map(|(_, at)| *at).min().ok_or_else(|| {
+                StackError::Conflict("No registry observation is available.".into())
+            })?;
+            let evaluation = evaluate_manual_stack_updates(
                 &stack.stack_update_state,
                 &checks,
                 &remote,
                 Some(&deployed),
                 Some(&content_changes),
-            )
-            .state)
+            );
+            Ok(StackUpdateCheck {
+                state: evaluation.state,
+                registry: Some(StackRegistryObservation {
+                    registry_id: selected,
+                    revision: scope.revision,
+                    oldest_checked_at,
+                }),
+            })
         })
     }
 }

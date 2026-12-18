@@ -3,6 +3,7 @@
 use crate::connectors::registries::digest_cache::ImageDigestCache;
 use crate::persistence::postgres::platforms::image_scan;
 use citadel_deployments::DeploymentRuntime;
+use citadel_primitives::auto_update::ImageDigestObservation;
 use citadel_stacks::{StackReleaseSource, StackSpec};
 use futures_util::future::BoxFuture;
 use sqlx::PgPool;
@@ -21,18 +22,17 @@ pub trait ImageScanRuntime: Send + Sync {
         &'a self,
         task: &'a ImageScanTask,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, String>>;
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, String>>;
 }
 impl ImageScanRuntime for crate::connectors::routing::deployments::DeploymentRuntimeRouter {
     fn inspect<'a>(
         &'a self,
         task: &'a ImageScanTask,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, String>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, String>> {
         Box::pin(async move {
             self.remote_image_digest(task.platform, task.registry, &task.reference, cancel)
                 .await
-                .map(|entry| entry.digest)
                 .map_err(|error| error.to_string())
         })
     }
@@ -62,8 +62,6 @@ impl ImageScanner {
     }
     pub async fn run_cycle(&self, cancel: &CancellationToken) -> Result<usize, sqlx::Error> {
         let (mut tasks, pending) = self.load_tasks(cancel).await?;
-        // A slow cycle must never supersede a newer observation made after rotation.
-        let started = chrono::Utc::now();
         let scanned = if (tasks.is_empty() && pending.is_empty()) || cancel.is_cancelled() {
             0
         } else {
@@ -118,7 +116,6 @@ impl ImageScanner {
                 &self.cache,
                 tasks,
                 &revisions,
-                started,
                 cancel,
             )
             .await
@@ -212,7 +209,6 @@ async fn scan_unique(
     cache: &ImageDigestCache,
     tasks: Vec<ImageScanTask>,
     revisions: &BTreeMap<Uuid, String>,
-    started: chrono::DateTime<chrono::Utc>,
     cancel: &CancellationToken,
 ) -> usize {
     let mut unique = BTreeMap::new();
@@ -234,21 +230,35 @@ async fn scan_unique(
         } else {
             continue;
         };
-        let result = tokio::select! {biased;()=cancel.cancelled()=>break,result=tokio::time::timeout(Duration::from_secs(30),runtime.inspect(&task,cancel))=>result};
+        let started = chrono::Utc::now();
+        let result = tokio::select! {
+            biased;
+            () = cancel.cancelled() => break,
+            result = tokio::time::timeout(Duration::from_secs(30), runtime.inspect(&task, cancel)) => result,
+        };
         match result {
-            Ok(Ok(digest)) => {
+            Ok(Ok(entry)) if entry.revision == revision => {
                 cache.set_revision(
                     task.platform,
                     task.registry,
-                    revision.to_owned(),
+                    entry.revision,
                     &task.reference,
-                    digest,
-                    started,
+                    entry.digest,
+                    entry.checked_at,
                 );
                 count += 1;
             }
+            // The task was qualified against an older registry scope. A later
+            // cycle will qualify it again. Leave newer entries intact.
+            Ok(Ok(_)) => continue,
             _ => {
-                cache.failed(task.platform, task.registry, &task.reference, started);
+                cache.failed(
+                    task.platform,
+                    task.registry,
+                    &task.reference,
+                    revision,
+                    started,
+                );
                 tracing::warn!(platform_id=%task.platform,"Registry image scan failed")
             }
         }
@@ -259,68 +269,143 @@ async fn scan_unique(
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    #[derive(Default)]
-    struct Runtime(Mutex<Vec<String>>);
+    struct Runtime {
+        calls: Mutex<Vec<String>>,
+        revision: &'static str,
+        checked_at: chrono::DateTime<chrono::Utc>,
+    }
+    impl Runtime {
+        fn new(revision: &'static str) -> Self {
+            Self {
+                calls: Mutex::default(),
+                revision,
+                checked_at: chrono::Utc::now(),
+            }
+        }
+    }
     impl ImageScanRuntime for Runtime {
         fn inspect<'a>(
             &'a self,
             task: &'a ImageScanTask,
             _: &'a CancellationToken,
-        ) -> BoxFuture<'a, Result<String, String>> {
-            self.0.lock().unwrap().push(task.reference.clone());
+        ) -> BoxFuture<'a, Result<ImageDigestObservation, String>> {
+            self.calls.lock().unwrap().push(task.reference.clone());
             Box::pin(async move {
                 if task.reference == "bad" {
-                    Err("unavailable".into())
-                } else if task.reference.starts_with("localhost:") {
-                    Ok(format!("sha256:{}", task.platform.simple()))
-                } else {
-                    Ok("sha256:remote".into())
+                    return Err("unavailable".into());
                 }
+                Ok(ImageDigestObservation {
+                    revision: if task.registry.is_nil() {
+                        "anonymous"
+                    } else {
+                        self.revision
+                    }
+                    .into(),
+                    checked_at: self.checked_at,
+                    digest: if task.reference.starts_with("localhost:") {
+                        format!("sha256:{}", task.platform.simple())
+                    } else {
+                        "sha256:remote".into()
+                    },
+                })
             })
         }
     }
     #[tokio::test]
-    async fn anonymous_local_registry_observations_and_failures_are_platform_specific() {
-        let runtime = Runtime::default();
+    async fn local_registry_observations_and_failures_are_platform_specific_with_or_without_login()
+    {
+        let runtime = Runtime::new("1:2");
         let cache = ImageDigestCache::default();
         let (prod, stage) = (Uuid::now_v7(), Uuid::now_v7());
-        let registry = Uuid::nil();
         let reference = "localhost:5000/api:latest";
-        let tasks = [prod, stage, prod]
+        let configured = Uuid::now_v7();
+        let registries = [Uuid::nil(), configured, Uuid::now_v7()];
+        let tasks = registries
             .into_iter()
-            .map(|platform| ImageScanTask {
-                platform,
-                registry,
-                reference: reference.into(),
+            .flat_map(|registry| {
+                [prod, stage, prod]
+                    .into_iter()
+                    .map(move |platform| ImageScanTask {
+                        platform,
+                        registry,
+                        reference: reference.into(),
+                    })
             })
             .collect();
-        let started = chrono::Utc::now();
+        let revisions = BTreeMap::from([(configured, "1:2".into()), (registries[2], "1:2".into())]);
         assert_eq!(
             scan_unique(
                 &runtime,
                 &cache,
                 tasks,
-                &BTreeMap::new(),
-                started,
+                &revisions,
                 &CancellationToken::new()
             )
             .await,
-            2
+            6
         );
-        for platform in [prod, stage] {
-            let entry = cache
-                .get_revision(platform, registry, reference, "anonymous")
-                .unwrap();
-            assert_eq!(entry.digest, format!("sha256:{}", platform.simple()));
+        for registry in registries {
+            let revision = if registry.is_nil() {
+                "anonymous"
+            } else {
+                "1:2"
+            };
+            for platform in [prod, stage] {
+                let entry = cache
+                    .get_revision(platform, registry, reference, revision)
+                    .unwrap();
+                assert_eq!(entry.digest, format!("sha256:{}", platform.simple()));
+            }
+            cache.failed(prod, registry, reference, revision, chrono::Utc::now());
+            assert!(cache.get(prod, registry, reference).is_none());
+            assert!(cache.get(stage, registry, reference).is_some());
         }
-        cache.failed(prod, registry, reference, started);
-        assert!(cache.get(prod, registry, reference).is_none());
-        assert!(cache.get(stage, registry, reference).is_some());
+    }
+
+    #[tokio::test]
+    async fn scan_keeps_inspection_time_and_rejects_mismatched_revisions() {
+        let cache = ImageDigestCache::default();
+        let task = ImageScanTask {
+            platform: Uuid::now_v7(),
+            registry: Uuid::now_v7(),
+            reference: "nginx".into(),
+        };
+        let observed = Runtime::new("1:2");
+        let revisions = BTreeMap::from([(task.registry, "1:2".into())]);
+        let cancel = CancellationToken::new();
+        cache.set_revision(
+            task.platform,
+            task.registry,
+            "1:2".into(),
+            &task.reference,
+            "manual".into(),
+            observed.checked_at - chrono::Duration::minutes(1),
+        );
+        assert_eq!(
+            scan_unique(&observed, &cache, vec![task.clone()], &revisions, &cancel).await,
+            1
+        );
+        assert_eq!(
+            scan_unique(
+                &Runtime::new("1:3"),
+                &cache,
+                vec![task.clone()],
+                &revisions,
+                &cancel
+            )
+            .await,
+            0
+        );
+        let entry = cache
+            .get_revision(task.platform, task.registry, &task.reference, "1:2")
+            .unwrap();
+        assert_eq!(entry.checked_at, observed.checked_at);
+        assert_eq!(entry.digest, "sha256:remote");
     }
 
     #[tokio::test]
     async fn anonymous_checks_survive_revision_filtering_but_never_share_authenticated_entries() {
-        let runtime = Runtime::default();
+        let runtime = Runtime::new("3:7");
         let cache = ImageDigestCache::default();
         let registry = Uuid::now_v7();
         let reference = "docker.io/library/redis:Release";
@@ -338,7 +423,6 @@ mod tests {
             &cache,
             tasks,
             &BTreeMap::from([(registry, "3:7".into())]),
-            started,
             &CancellationToken::new(),
         )
         .await;
@@ -358,7 +442,7 @@ mod tests {
                 .get_revision(Uuid::nil(), Uuid::nil(), reference, "anonymous")
                 .is_some()
         );
-        cache.failed(Uuid::nil(), Uuid::nil(), reference, started);
+        cache.failed(Uuid::nil(), Uuid::nil(), reference, "anonymous", started);
         assert!(cache.get(Uuid::nil(), Uuid::nil(), reference).is_none());
         assert!(
             cache
@@ -369,7 +453,7 @@ mod tests {
 
     #[tokio::test]
     async fn scanner_inspects_unique_image_once_across_platforms_and_continues_after_failure() {
-        let runtime = Runtime::default();
+        let runtime = Runtime::new("1:2");
         let cache = ImageDigestCache::default();
         let registry = Uuid::now_v7();
         cache.set_revision(
@@ -394,13 +478,12 @@ mod tests {
                 &cache,
                 tasks,
                 &BTreeMap::from([(registry, "1:2".to_owned())]),
-                chrono::Utc::now(),
                 &CancellationToken::new()
             )
             .await,
             2
         );
-        assert_eq!(runtime.0.lock().unwrap().len(), 3);
+        assert_eq!(runtime.calls.lock().unwrap().len(), 3);
         assert_eq!(
             cache.get(Uuid::nil(), registry, "nginx").unwrap().digest,
             "sha256:remote"

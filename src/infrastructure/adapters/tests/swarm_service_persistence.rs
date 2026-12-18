@@ -1282,9 +1282,18 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
             &'a self,
             task: &'a ImageScanTask,
             _: &'a CancellationToken,
-        ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
+        ) -> futures_util::future::BoxFuture<
+            'a,
+            Result<citadel_primitives::auto_update::ImageDigestObservation, String>,
+        > {
             self.0.lock().unwrap().push(task.reference.clone());
-            Box::pin(async { Ok(image_peer::remote_digest()) })
+            Box::pin(async {
+                Ok(citadel_primitives::auto_update::ImageDigestObservation {
+                    digest: image_peer::remote_digest(),
+                    revision: "1:0".into(),
+                    checked_at: chrono::Utc::now(),
+                })
+            })
         }
     }
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();

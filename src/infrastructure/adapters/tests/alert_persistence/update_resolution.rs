@@ -299,7 +299,13 @@ async fn delayed_resolution_cannot_close_a_stack_image_that_is_pending_again() {
             .await
             .unwrap();
         stacks
-            .save_update_check(f.actor, true, &current, &state(digest, "sha256:new"), None)
+            .save_update_check(
+                f.actor,
+                true,
+                &current,
+                &state(digest, "sha256:new").into(),
+                None,
+            )
             .await
             .unwrap();
     }
@@ -316,7 +322,7 @@ async fn delayed_resolution_cannot_close_a_stack_image_that_is_pending_again() {
             f.actor,
             true,
             &current,
-            &state("sha256:new", "sha256:new"),
+            &state("sha256:new", "sha256:new").into(),
             None,
         )
         .await
@@ -344,7 +350,7 @@ async fn stack_redeploy_after_a_tag_moves_again_retires_the_obsolete_alert() {
             f.actor,
             true,
             &stack,
-            &state("sha256:new", "sha256:new"),
+            &state("sha256:new", "sha256:new").into(),
             None,
         )
         .await
@@ -386,7 +392,7 @@ async fn stack_equivalent_content_resolves_only_after_all_advertised_images_matc
         // The registry index differs, but the web service's platform content matches.
         recreate_stack_on_new_image_state.auto_update_states[0].update_available = false;
         stacks
-            .save_update_check(f.actor, true, &current, &checked, None)
+            .save_update_check(f.actor, true, &current, &checked.into(), None)
             .await
             .unwrap();
         f.drain().await;
@@ -424,7 +430,7 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
             f.actor,
             true,
             &stack,
-            &state("sha256:new", "sha256:old"),
+            &state("sha256:new", "sha256:old").into(),
             None,
         )
         .await
@@ -437,7 +443,7 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
                 f.actor,
                 true,
                 &stack,
-                &state("sha256:new", "sha256:new"),
+                &state("sha256:new", "sha256:new").into(),
                 None
             )
             .await
@@ -454,7 +460,7 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
             f.actor,
             true,
             &current,
-            &state("sha256:new", "sha256:new"),
+            &state("sha256:new", "sha256:new").into(),
             None,
         )
         .await
@@ -496,7 +502,7 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
             f.actor,
             true,
             &current,
-            &state("sha256:newer", "sha256:newer"),
+            &state("sha256:newer", "sha256:newer").into(),
             None,
         )
         .await
@@ -514,7 +520,7 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
             f.actor,
             true,
             &current,
-            &state("sha256:new", "sha256:new"),
+            &state("sha256:new", "sha256:new").into(),
             None,
         )
         .await
@@ -766,7 +772,7 @@ async fn git_apply_resolves_matching_commit_but_not_newer_or_failed_update() {
         commit.remote_commit_sha = pending.then(|| "d".repeat(40));
         commit.change = pending.then_some(citadel_stacks::StackGitChange::UnsupportedSource);
         stacks
-            .save_update_check(f.actor, true, &view, &state, None)
+            .save_update_check(f.actor, true, &view, &state.into(), None)
             .await
             .unwrap();
         if pending {

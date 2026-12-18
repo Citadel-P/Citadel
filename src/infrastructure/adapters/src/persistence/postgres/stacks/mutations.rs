@@ -19,7 +19,7 @@ impl PostgresStackRepository {
         actor: ActorId,
         administrator: bool,
         expected: &'a citadel_stacks::Stack,
-        state: &'a StackUpdateState,
+        check: &'a citadel_stacks::StackUpdateCheck,
         git_inputs: Option<GitCheckInputs>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(update_checks::save(
@@ -27,7 +27,7 @@ impl PostgresStackRepository {
             actor,
             administrator,
             expected,
-            state,
+            check,
             git_inputs,
         ))
     }

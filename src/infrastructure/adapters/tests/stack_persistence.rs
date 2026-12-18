@@ -2382,6 +2382,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             None,
             None,
             citadel_stacks::StackApplyOptions {
+                image_observation: None,
                 source_commit: None,
                 caller: None,
                 expected_version: None,

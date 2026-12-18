@@ -114,7 +114,7 @@ pub async fn verify(
             let StackUpdateState::Git {
                 recreate_stack_on_new_commit_state: cached,
                 ..
-            } = cached
+            } = cached.state
             else {
                 panic!("Expected Git update state");
             };
@@ -143,7 +143,7 @@ pub async fn verify(
         let StackUpdateState::Git {
             recreate_stack_on_new_commit_state: state,
             ..
-        } = state.unwrap()
+        } = state.unwrap().state
         else {
             panic!("Expected Git update state")
         };
@@ -224,7 +224,7 @@ pub async fn verify(
         let StackUpdateState::Git {
             recreate_stack_on_new_commit_state: checked,
             ..
-        } = scanner.scan_cached(&edited, &token).await.unwrap()
+        } = scanner.scan_cached(&edited, &token).await.unwrap().state
         else {
             unreachable!()
         };
@@ -249,7 +249,7 @@ pub async fn verify(
             let StackUpdateState::Git {
                 recreate_stack_on_new_commit_state: checked,
                 ..
-            } = scanner.scan_cached(&stack, &token).await.unwrap()
+            } = scanner.scan_cached(&stack, &token).await.unwrap().state
             else {
                 unreachable!()
             };
@@ -377,10 +377,14 @@ pub async fn verify(
         .scan_images_cached(&stack, &CancellationToken::new())
         .await
         .unwrap();
+    let observation = state.registry.unwrap();
+    assert_eq!(observation.registry_id, registry);
+    assert_eq!(observation.revision, cached.revision);
+    assert_eq!(observation.oldest_checked_at, cached.checked_at);
     let StackUpdateState::Git {
         recreate_stack_on_new_image_state,
         recreate_stack_on_new_commit_state,
-    } = state
+    } = state.state
     else {
         panic!("expected Git state")
     };
@@ -521,10 +525,17 @@ impl citadel_adapters::connectors::routing::images::scanner::ImageScanRuntime fo
         &'a self,
         task: &'a citadel_adapters::connectors::routing::images::scanner::ImageScanTask,
         _: &'a CancellationToken,
-    ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageDigestObservation, String>,
+    > {
         Box::pin(async move {
             assert_eq!(task.reference, "docker.io/library/nginx:alpine");
-            Ok(stack_images::remote_digest())
+            Ok(citadel_primitives::auto_update::ImageDigestObservation {
+                digest: stack_images::remote_digest(),
+                revision: "1:0".into(),
+                checked_at: chrono::Utc::now(),
+            })
         })
     }
 }

@@ -56,12 +56,13 @@ through its own update policy. Changes only to other architectures or image
 attestations do not trigger a workload update.
 
 Scheduled checks show when Citadel observed the registry tag. Reusing the
-same result does not advance that timestamp. Citadel keeps anonymous checks
-for private endpoints such as `localhost:5000` separate for each Platform.
-Checks for known public registries such as Docker Hub can share results.
+same result does not advance that timestamp. Citadel checks private endpoints
+such as `localhost:5000` separately on each Platform, even when they use the
+same Registry. Checks for known public registries such as Docker Hub can share
+results within the same Registry or between anonymous checks.
 
-If a Registry or its credential changes during a Deployment or managed Swarm
-Service check, Citadel discards the stale result. It checks the revision again
+If a Registry or its credential changes during a Deployment, Stack, or managed
+Swarm Service image check, Citadel discards the stale result. It checks the revision again
 before starting automatic deployment. Run **Check for updates** to refresh the
 result immediately.
 

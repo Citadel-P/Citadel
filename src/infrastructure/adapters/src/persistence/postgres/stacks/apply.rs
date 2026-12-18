@@ -291,14 +291,20 @@ impl PostgresStackRepository {
                     .bind(id).bind(set).execute(&mut *tx).await.map_err(storage)?;
             }
             self.hydrate_files(&mut tx, id, &mut spec).await?;
-            let registry_association =
+            let registry_association = if let Some(observed) = &options.image_observation {
+                Some(
+                    update_checks::lock_registry(&mut tx, spec.common().registry_id, observed)
+                        .await?,
+                )
+            } else {
                 crate::persistence::postgres::registries::pull_configuration::claim_association(
                     &mut tx,
                     spec.common().registry_id,
                     None,
                 )
                 .await
-                .map_err(storage)?;
+                .map_err(storage)?
+            };
             let claim = StackOperationClaim {
                 registry_association,
                 stack_id: id,

@@ -106,6 +106,15 @@ pub(crate) async fn lock_observation(
     registry: Option<Uuid>,
     observed: &citadel_primitives::auto_update::ImageDigestObservation,
 ) -> Result<Option<(Uuid, i64)>, sqlx::Error> {
+    lock_revision(tx, registry, &observed.revision, observed.checked_at).await
+}
+
+pub(crate) async fn lock_revision(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    registry: Option<Uuid>,
+    expected: &str,
+    checked_at: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<(Uuid, i64)>, sqlx::Error> {
     let Some(id) = registry else { return Ok(None) };
     let revision = sqlx::query_as::<_, (i64, Option<i64>)>(
         "WITH locked AS (
@@ -121,8 +130,9 @@ pub(crate) async fn lock_observation(
     .await?;
     Ok(match revision {
         Some((association, Some(material)))
-            if observed.revision == format!("{association}:{material}")
-                && observed.is_fresh(chrono::Utc::now()) =>
+            if expected == format!("{association}:{material}")
+                && chrono::Utc::now() - checked_at
+                    <= citadel_primitives::auto_update::ImageDigestObservation::TTL =>
         {
             Some((id, association))
         }

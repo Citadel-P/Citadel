@@ -52,7 +52,7 @@ pub(super) async fn verify(
     let StackUpdateState::Git {
         recreate_stack_on_new_commit_state,
         ..
-    } = &result
+    } = &result.state
     else {
         panic!("expected Git observation")
     };
@@ -119,7 +119,7 @@ pub(super) async fn verify(
     let StackUpdateState::Git {
         recreate_stack_on_new_commit_state,
         ..
-    } = &result
+    } = &result.state
     else {
         panic!("expected Git observation")
     };
@@ -275,7 +275,7 @@ pub(super) async fn verify(
             let StackUpdateState::Git {
                 recreate_stack_on_new_commit_state: checked,
                 ..
-            } = &result
+            } = &result.state
             else {
                 unreachable!()
             };

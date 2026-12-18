@@ -13,6 +13,30 @@ use crate::StackUpdateState;
 use crate::parse_compose;
 use crate::validation;
 
+/// Transient evidence for a Stack image check. A single selected Registry
+/// determines which references use its credentials and which are anonymous.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRegistryObservation {
+    pub registry_id: Uuid,
+    pub revision: String,
+    pub oldest_checked_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StackUpdateCheck {
+    pub state: StackUpdateState,
+    pub registry: Option<StackRegistryObservation>,
+}
+
+impl From<StackUpdateState> for StackUpdateCheck {
+    fn from(state: StackUpdateState) -> Self {
+        Self {
+            state,
+            registry: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StackImageKey {
     pub registry_id: Uuid,
