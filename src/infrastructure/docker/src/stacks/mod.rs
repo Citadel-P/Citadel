@@ -208,25 +208,11 @@ impl LocalStackApply {
             let generated_env = private.path().join("environment.env");
 
             let prepare_login = || async {
-                let docker_config = if let Some(registry) = registry {
-                    let directory = private.path().to_owned();
-                    let config = zeroize::Zeroizing::new(
-                        serde_json::to_vec(&serde_json::json!({
-                            "auths": {
-                                registry.0: { "auth": registry.1 }
-                            }
-                        }))
-                        .map_err(runtime_io)?,
-                    );
-                    tokio::fs::write(directory.join("config.json"), config.as_slice())
-                        .await
-                        .map_err(runtime_io)?;
-                    set_private_file(&directory.join("config.json")).await?;
-                    Some(directory)
+                if let Some((host, auth, _)) = registry {
+                    crate::cli_auth::stack_login(host, auth).await.map(Some)
                 } else {
-                    None
-                };
-                Ok::<_, StackError>(docker_config)
+                    Ok(None)
+                }
             };
             let mut messages = Vec::new();
             if let Some(command) = self.pre_deploy.as_ref() {
@@ -376,7 +362,10 @@ impl LocalStackApply {
                     &self.project_name,
                     &["up", "-d", "--pull", "missing"],
                 );
-                prepend_docker_config(&mut restore, docker_config.as_deref());
+                prepend_docker_config(
+                    &mut restore,
+                    docker_config.as_ref().map(tempfile::TempDir::path),
+                );
                 if convert_compose_to_swarm {
                     let mut down = compose_args(
                         &compose_paths,
@@ -385,7 +374,10 @@ impl LocalStackApply {
                         &self.project_name,
                         &["down"],
                     );
-                    prepend_docker_config(&mut down, docker_config.as_deref());
+                    prepend_docker_config(
+                        &mut down,
+                        docker_config.as_ref().map(tempfile::TempDir::path),
+                    );
                     self.check_worker_evidence()?;
                     let stopped = run_process(
                         &self.docker,
@@ -434,7 +426,10 @@ impl LocalStackApply {
                     args.push("--with-registry-auth".to_owned());
                 }
                 args.push(self.project_name.clone());
-                prepend_docker_config(&mut args, docker_config.as_deref());
+                prepend_docker_config(
+                    &mut args,
+                    docker_config.as_ref().map(tempfile::TempDir::path),
+                );
                 // Swarm can create some services before stack deploy fails.
                 submitted = true;
                 let result = rollout
@@ -483,7 +478,10 @@ impl LocalStackApply {
                         &["rm", "--stop", "--force"],
                     );
                     let mut remove = remove;
-                    prepend_docker_config(&mut remove, docker_config.as_deref());
+                    prepend_docker_config(
+                        &mut remove,
+                        docker_config.as_ref().map(tempfile::TempDir::path),
+                    );
                     self.check_worker_evidence()?;
                     let remove_result = run_process(
                         &self.docker,
@@ -522,7 +520,7 @@ impl LocalStackApply {
                     up.push("--no-deps".into());
                     up.extend(self.service_names.iter().cloned());
                 }
-                prepend_docker_config(&mut up, docker_config.as_deref());
+                prepend_docker_config(&mut up, docker_config.as_ref().map(tempfile::TempDir::path));
                 self.check_worker_evidence()?;
                 if cancellation.is_cancelled() {
                     return Err(StackError::Cancelled);
@@ -538,6 +536,7 @@ impl LocalStackApply {
                     )
                     .await?;
                 append_messages_bounded(&mut messages, result.messages);
+                drop(docker_config);
                 if result.status == StackReleaseStatus::Healthy
                     && let Some(command) = self.post_deploy.as_ref()
                 {
@@ -1100,7 +1099,7 @@ pub(crate) async fn emit_process_line(
     }
 }
 
-fn runtime_io(error: impl std::fmt::Display) -> StackError {
+pub(crate) fn runtime_io(error: impl std::fmt::Display) -> StackError {
     StackError::Runtime(error.to_string())
 }
 

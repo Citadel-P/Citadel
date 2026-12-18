@@ -220,7 +220,7 @@ impl StackUpdateRuntime {
     ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
         Box::pin(async move {
             let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-            let checks = stack_image_checks(&self.git, stack, scheduled, cancel).await?;
+            let mut checks = stack_image_checks(&self.git, stack, scheduled, cancel).await?;
             if checks.is_empty() {
                 return Ok(evaluate_manual_stack_updates(
                     &stack.stack_update_state,
@@ -235,6 +235,10 @@ impl StackUpdateRuntime {
                 return Err(StackError::Validation(
                     "Too many Stack images to check in one operation.".into(),
                 ));
+            }
+            use crate::persistence::postgres::registries::pull_configuration;
+            if scheduled && !self.runtime.image_cache.wait_ready(cancel).await {
+                return Err(StackError::Cancelled);
             }
             let target = self
                 .runtime
@@ -364,18 +368,50 @@ impl StackUpdateRuntime {
                 }
                 deployed
             };
+            let verify_platform = || async {
+                if self.batch.is_some() {
+                    let current = self.runtime.platform(target.id).await?;
+                    if current.connector != target.connector
+                        || current.address != target.address
+                        || current.node_id != target.node_id
+                        || matches!(&peer, Some(crate::connectors::agent::execution::AgentExecutionClient::Edge(session)) if session.is_closed())
+                    {
+                        return Err(StackError::Conflict(
+                            "The Platform connection changed during the image check.".into(),
+                        ));
+                    }
+                }
+                Ok(())
+            };
+            // Take the revision snapshot after inventory I/O. A warm check with
+            // equal digests does no further I/O between this fence and evaluation.
+            verify_platform().await?;
+            let selected = checks[0].key.registry_id;
+            let scope = pull_configuration::load_scope(&self.runtime.pool, selected)
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| {
+                    StackError::Conflict("The configured Registry is unavailable.".into())
+                })?;
+            for check in &mut checks {
+                check.resolve_registry(&scope)?;
+            }
+            let mut inspected = !scheduled;
             let mut remote = BTreeMap::new();
             for check in &checks {
                 if !remote.contains_key(&check.key) {
+                    let reference = check.lookup_reference();
                     let observation = if scheduled {
-                        if !self.runtime.image_cache.wait_ready(cancel).await {
-                            return Err(StackError::Cancelled);
-                        }
+                        let revision = if check.key.registry_id.is_nil() {
+                            "anonymous"
+                        } else {
+                            &scope.revision
+                        };
                         let entry = self
                             .runtime
                             .image_cache
-                            .current(&self.runtime.pool, check.key.registry_id, &check.image_name)
-                            .await
+                            .get_revision(check.key.registry_id, &reference, revision)
                             .ok_or_else(|| {
                                 StackError::Conflict(
                                     "No recent registry observation is available.".into(),
@@ -391,7 +427,7 @@ impl StackUpdateRuntime {
                             &self.runtime.docker,
                             peer.clone(),
                             check.key.registry_id,
-                            &check.image_name,
+                            &reference,
                             cancel,
                         )
                         .await
@@ -445,11 +481,12 @@ impl StackUpdateRuntime {
                     content_changes.insert(key, false);
                     continue;
                 }
+                inspected = true;
                 let comparison =
                     crate::connectors::registries::workload_updates::WorkloadImageCheck {
                         platform,
                         registry: check.key.registry_id,
-                        reference: &check.image_name,
+                        reference: &check.lookup_reference(),
                         current,
                         remote: latest,
                     };
@@ -493,17 +530,21 @@ impl StackUpdateRuntime {
                     .map_err(runtime_failure)?;
                 content_changes.insert(key, changed);
             }
-            if self.batch.is_some() {
-                let current = self.runtime.platform(target.id).await?;
-                if current.connector != target.connector
-                    || current.address != target.address
-                    || current.node_id != target.node_id
-                    || matches!(&peer, Some(crate::connectors::agent::execution::AgentExecutionClient::Edge(session)) if session.is_closed())
-                {
-                    return Err(StackError::Conflict(
-                        "The Platform connection changed during the image check.".into(),
-                    ));
-                }
+            if inspected {
+                verify_platform().await?;
+            }
+            if inspected
+                && pull_configuration::current_revision(&self.runtime.pool, selected)
+                    .await
+                    .map_err(|_| {
+                        StackError::Conflict("Cannot verify Registry configuration.".into())
+                    })?
+                    .as_ref()
+                    != Some(&scope.revision)
+            {
+                return Err(StackError::Conflict(
+                    "Registry configuration changed during the check.".into(),
+                ));
             }
             Ok(evaluate_manual_stack_updates(
                 &stack.stack_update_state,

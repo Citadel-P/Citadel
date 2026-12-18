@@ -172,3 +172,28 @@ Publication recovery is separate from installation recovery. Users must back up
 their control-plane state, keys and application data before an upgrade; GitHub
 release files contain no installation data. Follow the
 [upgrade and rollback guide](content/docs/operations/upgrade-and-rollback.mdx).
+
+## Owner checklist for the v0.1.11 demo and preview
+
+The v0.1.11 catalog replaces the unpublished baseline. Old databases and old
+checkpoints cannot be used with v0.1.11. Keep their original binaries available.
+The deployment job checks the published catalog against the release checkout and
+the PostgreSQL journal before replacing Core. Treat an incompatible catalog or
+unavailable inspection as a blocked deployment. Never edit the journal to bypass
+the check. Later schema changes use append-only migrations.
+
+- [ ] Before merging, pause the affected channels with `CITADEL_DEMO_DEPLOY_ENABLED`
+      and `CITADEL_PREVIEW_DEPLOY_ENABLED`. Check for deployments already running.
+- [ ] Preserve the old installation, pinned images, database backup, application
+      volumes, keys and registration state. Inventory demo users, permissions,
+      platforms, workloads, Agent enrollment and showcase settings.
+- [ ] Provision v0.1.11 on independent storage with a distinct Compose project
+      and separate registration state. Keep setup private until the demo account
+      and read-only restrictions are verified. Only one installation may reconcile
+      the live workloads at a time.
+- [ ] Verify login, demo restrictions, Agents, dashboards, public health and
+      recovery before routing traffic. To roll back, return traffic and workload
+      ownership to the preserved installation with its original database and
+      compatible binaries.
+- [ ] Point automation at the verified installation and re-enable only the
+      intended deployment channels.

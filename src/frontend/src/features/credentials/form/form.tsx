@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { useMutate } from '@/lib/hooks';
 import { Label } from '@/components/ui/label';
 import { AuthorizedCredentialView, CredentialMethod as Method, CredentialView } from '@/api/generated/api.types';
-import { FieldInput, FieldSelect, FieldTextArea } from '@/components/custom/form-builder';
+import { FieldInput, FieldSelect, FieldTextArea, formSectionItemClass } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ResourceTagSelector } from '@/features/tags/components';
@@ -31,6 +31,7 @@ export function fixedHost(method: Method) {
 }
 
 type Props = {
+  inline?: boolean;
   mode: 'add' | 'edit' | 'replace';
   resource?: AuthorizedCredentialView;
   disabled?: boolean;
@@ -41,10 +42,31 @@ type Props = {
   onClose?: () => void;
 };
 
+function CredentialSection({
+  title,
+  compact,
+  children,
+}: {
+  title: string;
+  compact: boolean;
+  children: React.ReactNode;
+}) {
+  if (compact) return <>{children}</>;
+  return (
+    <section className="flex min-w-0 flex-col gap-5">
+      <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+      <div className={formSectionItemClass}>
+        <div className="grid min-w-0 max-w-xl gap-4">{children}</div>
+      </div>
+    </section>
+  );
+}
+
 // The secret stays in an uncontrolled field. FormShell retains the last saved value for
 // previews, and a mutation would retain its variables after the request completes.
 export function CredentialForm(props: Props) {
   const { mode, resource, disabled, onClose, onCreated } = props;
+  const compact = mode !== 'add' || !!props.inline;
   const [usage, setUsage] = useState<Usage>(props.usage ?? 'Git');
   const [method, setMethod] = useState(resource?.method ?? props.method ?? methods[usage][0]);
   const [host, setHost] = useState(resource?.destination ?? props.destination ?? '');
@@ -115,7 +137,9 @@ export function CredentialForm(props: Props) {
           )}
         </AlertMessage>
       )}
-      <fieldset disabled={disabled || pending || stale} className="grid gap-4 max-w-xl text-sm">
+      <fieldset
+        disabled={disabled || pending || stale}
+        className={compact ? 'grid min-w-0 max-w-xl gap-4 text-sm' : 'flex min-w-0 flex-col gap-6 text-sm'}>
         {mode === 'replace' ? (
           <p>
             Replacing this login affects future operations on every linked resource. You can see {resource?.visibleUses}{' '}
@@ -124,101 +148,111 @@ export function CredentialForm(props: Props) {
         ) : (
           <>
             {!resource && (
-              <>
-                <Label className="grid gap-2">
-                  Usage
-                  <FieldSelect
-                    value={usage}
-                    disabled={!!props.usage}
-                    options={Object.keys(methods).map((value) => ({ value, label: value }))}
-                    onChange={(value) => {
-                      const next = value as Usage;
-                      setUsage(next);
-                      setMethod(methods[next][0]);
-                      setHost('');
-                    }}
-                  />
-                </Label>
-                <Label className="grid gap-2">
-                  Method
-                  <FieldSelect
-                    value={method}
-                    disabled={!!props.method}
-                    options={choices.map((value) => ({ value, label: labels[value] }))}
-                    onChange={(value) => setMethod(value as Method)}
-                  />
-                </Label>
-                <Label className="grid gap-2">
-                  Destination
-                  <Input
-                    required
-                    value={destination}
-                    readOnly={!!fixedHost(method) || !!props.destination}
-                    onChange={(e) => setHost(e.target.value)}
-                    placeholder={
-                      method === Method.SshKey
-                        ? 'ssh://git.example.com:2222'
-                        : usage === 'Git'
-                          ? 'https://git.example.com'
-                          : 'registry.example.com:5000'
-                    }
-                  />
-                </Label>
+              <CredentialSection title="Destination and access" compact={compact}>
+                {!props.usage && (
+                  <Label className="grid gap-2">
+                    Usage
+                    <FieldSelect
+                      value={usage}
+                      options={Object.keys(methods).map((value) => ({ value, label: value }))}
+                      onChange={(value) => {
+                        const next = value as Usage;
+                        setUsage(next);
+                        setMethod(methods[next][0]);
+                        setHost('');
+                      }}
+                    />
+                  </Label>
+                )}
+                {props.method ? (
+                  <p>{labels[method]}</p>
+                ) : (
+                  <Label className="grid gap-2">
+                    Method
+                    <FieldSelect
+                      value={method}
+                      options={choices.map((value) => ({ value, label: labels[value] }))}
+                      onChange={(value) => setMethod(value as Method)}
+                    />
+                  </Label>
+                )}
+                {!props.destination && (
+                  <Label className="grid gap-2">
+                    Destination
+                    <Input
+                      required
+                      value={destination}
+                      readOnly={!!fixedHost(method) || !!props.destination}
+                      onChange={(e) => setHost(e.target.value)}
+                      placeholder={
+                        method === Method.SshKey
+                          ? 'ssh://git.example.com:2222'
+                          : usage === 'Git'
+                            ? 'https://git.example.com'
+                            : 'registry.example.com:5000'
+                      }
+                    />
+                  </Label>
+                )}
                 {destination.trim().startsWith('http:') && (
                   <Label className="flex items-start gap-2">
                     <input type="checkbox" required /> I understand that HTTP sends credentials without encryption.
                   </Label>
                 )}
-                <p className="text-muted-foreground">
+                <p className="break-all text-muted-foreground">
                   Only for {destination || 'the specified destination'} and its port.{' '}
                   {usage === 'Registry' && 'Set the image namespace on the Registry.'}
                 </p>
-              </>
+              </CredentialSection>
             )}
-            <Label className="grid gap-2">
-              Name
-              <FieldInput value={name} onChange={setName} />
-            </Label>
-            <p className="text-muted-foreground">Use 3 to 64 letters, digits, hyphens or underscores.</p>
-            <Label className="grid gap-2">
-              Description
-              <FieldTextArea value={description} onChange={setDescription} />
-            </Label>
-            {!resource && (
-              <div>
-                Tags
-                <ResourceTagSelector value={tagIds} onChange={setTags} />
-              </div>
-            )}
+            <CredentialSection title="Credential details" compact={compact}>
+              <Label className="grid gap-2">
+                Name
+                <FieldInput value={name} onChange={setName} />
+              </Label>
+              <p className="text-muted-foreground">Use 3 to 64 letters, digits, hyphens or underscores.</p>
+              <Label className="grid gap-2">
+                Description
+                <FieldTextArea value={description} onChange={setDescription} />
+              </Label>
+              {!resource && (
+                <div>
+                  Tags
+                  <ResourceTagSelector value={tagIds} onChange={setTags} />
+                </div>
+              )}
+            </CredentialSection>
           </>
         )}
         {mode !== 'edit' && !disabled && (
-          <div className="grid gap-4" key={method}>
-            {method !== Method.Token && (
-              <Label className="grid gap-2">
-                Login username
-                <Input autoComplete="off" name="login" required />
-              </Label>
-            )}
-            {method === Method.SshKey ? (
-              <Label className="grid gap-2">
-                Unencrypted SSH private key
-                <textarea
-                  className="w-full rounded-md border bg-background p-2 font-mono"
-                  autoComplete="off"
-                  spellCheck={false}
-                  rows={6}
-                  name="material"
-                  required
-                />
-              </Label>
-            ) : (
-              <Label className="grid gap-2">
-                {method === Method.Basic || method === Method.Custom ? 'Password' : 'Access token'}
-                <Input name="material" type="password" autoComplete="new-password" required />
-              </Label>
-            )}
-          </div>
+          <CredentialSection title="Login" compact={compact}>
+            <div className="grid min-w-0 gap-4" key={method}>
+              {method !== Method.Token && (
+                <Label className="grid gap-2">
+                  Login username
+                  <Input autoComplete="off" name="login" required />
+                </Label>
+              )}
+              {method === Method.SshKey ? (
+                <Label className="grid gap-2">
+                  Unencrypted SSH private key
+                  <textarea
+                    className="w-full rounded-md border bg-background p-2 font-mono"
+                    autoComplete="off"
+                    spellCheck={false}
+                    rows={6}
+                    name="material"
+                    required
+                  />
+                </Label>
+              ) : (
+                <Label className="grid gap-2">
+                  {method === Method.Basic || method === Method.Custom ? 'Password' : 'Access token'}
+                  <Input name="material" type="password" autoComplete="new-password" required />
+                </Label>
+              )}
+            </div>
+          </CredentialSection>
         )}
         {!disabled && (
           <div className="flex flex-wrap gap-2">

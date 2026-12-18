@@ -418,3 +418,195 @@ async fn concurrent_attachment_and_deletion_cannot_both_commit() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn material_rotation_wakes_only_affected_images_after_commit() {
+    use citadel_adapters::persistence::postgres::platforms::image_updates::PostgresImageUpdateStore;
+    use citadel_platforms::{
+        image_update_store::ImageUpdateStore,
+        image_updates::{ImageTagUpdate, ImageUpdateRegistry, ImageUpdateStatus},
+    };
+    use tokio::time::{Duration, timeout};
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await.value();
+    let [
+        login,
+        unused,
+        first,
+        second,
+        platform,
+        direct,
+        observed,
+        other,
+    ] = std::array::from_fn(|_| Uuid::now_v7());
+    for id in [login, unused] {
+        sqlx::query("INSERT INTO credentials(id,name,usage,method,destination,protectedconfiguration,createdbyactorid) VALUES($1,$1::uuid::text,'Registry','Custom','registry.test','fixture',$2)")
+            .bind(id).bind(admin).execute(&pool).await.unwrap();
+    }
+    for id in [first, second] {
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid) VALUES($1,json_build_object('$type','Custom'),$2,$1::uuid::text,'registry.test','Active',$3)")
+            .bind(id).bind(admin).bind(login).execute(&pool).await.unwrap();
+    }
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'','Local',0,0,0,$1::uuid::text,0,'{"$type":"DockerStandalone"}','Online',0)"#)
+        .bind(platform).execute(&pool).await.unwrap();
+    let store = PostgresImageUpdateStore(pool.clone());
+    let future = chrono::Utc::now() + chrono::Duration::hours(8);
+    let generation: i64 =
+        sqlx::query_scalar("SELECT generation FROM imageupdateregistrygeneration")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for id in [direct, observed, other] {
+        sqlx::query(r#"INSERT INTO images(id,createdat,dockerimageid,name,platformid,registryid,tags) VALUES($1,now(),$1::uuid::text,'app',$2,$3,'["registry.test/app:latest"]')"#)
+            .bind(id).bind(platform).bind((id==direct).then_some(first)).execute(&pool).await.unwrap();
+    }
+    let old = ImageUpdateRegistry {
+        id: second,
+        host: "registry.test".into(),
+        namespace: None,
+        revision: "1:1".into(),
+    };
+    let result = ImageTagUpdate {
+        reference: "registry.test/app:latest".into(),
+        registry_id: Some(second),
+        status: ImageUpdateStatus::UpdateAvailable,
+        reason: None,
+        last_attempt_at: Some(chrono::Utc::now()),
+        last_success_at: Some(chrono::Utc::now()),
+        local_config_digest: None,
+        remote_config_digest: None,
+        remote_manifest_digest: None,
+        is_stale: false,
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &old, &result, false)
+            .await
+            .unwrap()
+    );
+    let before = store.candidates(Uuid::nil()).await.unwrap();
+    for row in before.iter().filter(|row| row.platform == platform) {
+        store
+            .schedule(row.id, generation, row.check_revision, future)
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .candidates(Uuid::nil())
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.platform != platform)
+    );
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+        .await
+        .unwrap();
+    listener.listen("citadel_schedules").await.unwrap();
+    const ROTATE: &str = "UPDATE credentials SET materialrevision=materialrevision+1 WHERE id=$1";
+    sqlx::query("UPDATE credentials SET description='edited' WHERE id=$1")
+        .bind(login)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(ROTATE)
+        .bind(unused)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(ROTATE)
+        .bind(login)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(ROTATE)
+        .bind(login)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), listener.recv())
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(2), listener.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .payload(),
+        "Image"
+    );
+    assert!(
+        timeout(Duration::from_millis(100), listener.recv())
+            .await
+            .is_err()
+    );
+    for row in before
+        .iter()
+        .filter(|row| row.platform == platform && row.id != other)
+    {
+        store
+            .schedule(row.id, generation, row.check_revision, future)
+            .await
+            .unwrap();
+    }
+    let due = store.candidates(Uuid::nil()).await.unwrap();
+    let ids: std::collections::BTreeSet<_> = due
+        .iter()
+        .filter(|row| row.platform == platform)
+        .map(|row| {
+            assert_eq!(row.registry_generation, generation);
+            row.id
+        })
+        .collect();
+    assert_eq!(ids, [direct, observed].into());
+    let current = ImageUpdateRegistry {
+        revision: "1:2".into(),
+        ..old.clone()
+    };
+    let updated = ImageTagUpdate {
+        status: ImageUpdateStatus::UpToDate,
+        last_attempt_at: Some(chrono::Utc::now()),
+        ..result.clone()
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &current, &updated, false)
+            .await
+            .unwrap()
+    );
+    let late = ImageTagUpdate {
+        last_attempt_at: Some(chrono::Utc::now()),
+        ..result
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &old, &late, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT registryrevision FROM imageupdateobservations WHERE imageid=$1"
+        )
+        .bind(observed)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "1:2"
+    );
+}

@@ -82,6 +82,18 @@ pub(super) fn qualify_reference(
         Ok(with_default_tag(format!("{host}/{image}")))
     }
 }
+/// Deployment and Service inputs can be Registry-relative. Resolve their scope
+/// before sharing a cache key with a fully qualified Compose image.
+pub(crate) fn scan_reference(
+    scope: &citadel_platforms::image_updates::ImageUpdateRegistry,
+    reference: &str,
+) -> Result<String, &'static str> {
+    let image = qualify_reference(&scope.host, scope.namespace.as_deref(), reference)?;
+    Ok(citadel_platforms::image_reference::canonical_reference(
+        &image,
+    ))
+}
+
 pub(crate) async fn registry_auth(
     registry: &PullConfiguration,
     credentials: Option<&CredentialService>,

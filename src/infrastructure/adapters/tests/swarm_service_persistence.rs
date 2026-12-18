@@ -1331,9 +1331,15 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         scanner.run_cycle(&CancellationToken::new()).await.unwrap(),
         1
     );
-    assert_eq!(*inspector.0.lock().unwrap(), vec!["nginx:latest"]);
     assert_eq!(
-        cache.get(registry, "nginx").unwrap().digest,
+        *inspector.0.lock().unwrap(),
+        vec!["docker.io/library/nginx:latest"]
+    );
+    assert_eq!(
+        cache
+            .get(registry, "docker.io/library/nginx")
+            .unwrap()
+            .digest,
         image_peer::remote_digest()
     );
     sqlx::query("UPDATE platforms SET platformdescriptor='{\"$type\":\"DockerSwarm\",\"clusterId\":\"scanner\",\"controlAvailable\":true}' WHERE id=$1").bind(platform).execute(&pool).await.unwrap();
@@ -1343,7 +1349,10 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         1,
         "Swarm Stack image checks remain scheduled; standalone Deployment checks are excluded"
     );
-    assert_eq!(*inspector.0.lock().unwrap(), vec!["nginx:latest"]);
+    assert_eq!(
+        *inspector.0.lock().unwrap(),
+        vec!["docker.io/library/nginx:latest"]
+    );
     inspector.0.lock().unwrap().clear();
     let stack_store =
         citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(pool.clone());
@@ -1386,7 +1395,10 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
     );
     assert_eq!(
         *inspector.0.lock().unwrap(),
-        vec!["nginx:latest", "redis:7-alpine"]
+        vec![
+            "docker.io/library/nginx:latest",
+            "docker.io/library/redis:7-alpine"
+        ]
     );
     sqlx::query("UPDATE swarmservices SET dockerserviceid='service-1',appliedimagedigest=$2,health='Healthy',lastapplieddesiredspechash=desiredspechash WHERE id=$1").bind(service.id).bind(image_peer::deployed_digest()).execute(&pool).await.unwrap();
     let edge = citadel_adapters::connectors::edge::EdgeRegistry::default();

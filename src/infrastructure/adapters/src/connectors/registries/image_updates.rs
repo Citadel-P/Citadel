@@ -32,24 +32,33 @@ impl MetadataAttempt {
     }
 }
 impl ImageUpdateAdapter {
+    pub(super) async fn check_revision(
+        &self,
+        registry: &ImageUpdateRegistry,
+    ) -> Result<(), RuntimeCapabilityError> {
+        if !registry.id.is_nil()
+            && crate::persistence::postgres::registries::pull_configuration::current_revision(
+                &self.pool,
+                registry.id,
+            )
+            .await
+            .map_err(|_| failure("Registry configuration is unavailable."))?
+            .as_ref()
+                != Some(&registry.revision)
+        {
+            return Err(failure("Registry changed during inspection."));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn load_registry(
         &self,
         id: Uuid,
     ) -> Result<ImageUpdateRegistry, RuntimeCapabilityError> {
-        let config =
-            crate::persistence::postgres::registries::pull_configuration::load(&self.pool, id)
-                .await
-                .map_err(|_| failure("Registry configuration is unavailable."))?
-                .filter(|config| config.status != "Disabled")
-                .ok_or_else(|| failure("Registry configuration is unavailable."))?;
-        Ok(ImageUpdateRegistry {
-            id,
-            namespace: config.configuration["nameSpace"]
-                .as_str()
-                .map(str::to_owned),
-            revision: config.revision(),
-            host: config.host,
-        })
+        crate::persistence::postgres::registries::pull_configuration::load_scope(&self.pool, id)
+            .await
+            .map_err(|_| failure("Registry configuration is unavailable."))?
+            .ok_or_else(|| failure("Registry configuration is unavailable."))
     }
 }
 impl ImageUpdateResolver for ImageUpdateAdapter {
@@ -105,14 +114,10 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
             let mut entry = tokio::select! {()=cancel.cancelled()=>return Err(failure("Image check cancelled.")),entry=slot.lock()=>entry};
             // Pinned documents are immutable. Share successful platform-specific
             // observations across workload checks without reusing mutable tags.
-            if !registry.id.is_nil()
-                && self.load_registry(registry.id).await?.revision != registry.revision
-            {
-                return Err(failure("Registry configuration changed. Check again."));
-            }
             if entry.reusable(reference, requested)
                 && let Some(result) = &entry.result
             {
+                self.check_revision(registry).await?;
                 return result
                     .clone()
                     .map_err(|(kind, message)| RuntimeCapabilityError::new(kind, message, false));
@@ -157,11 +162,7 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
                 }
                 Ok(RegistryImageObservation {config_digest:response.config_digest,manifest_digest:response.manifest_digest,index_digest:response.descriptor.map(|d|d.digest).unwrap_or_default(),observed_at:chrono::Utc::now()})
             }.await;
-            if !registry.id.is_nil()
-                && self.load_registry(registry.id).await?.revision != registry.revision
-            {
-                return Err(failure("Registry changed during inspection."));
-            }
+            self.check_revision(registry).await?;
             if let Ok(observed) = &result {
                 self.cache.set_revision(
                     registry.id,

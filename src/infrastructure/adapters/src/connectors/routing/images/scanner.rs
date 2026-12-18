@@ -60,18 +60,58 @@ impl ImageScanner {
         self
     }
     pub async fn run_cycle(&self, cancel: &CancellationToken) -> Result<usize, sqlx::Error> {
-        let tasks = self.load_tasks(cancel).await?;
+        let (mut tasks, pending) = self.load_tasks(cancel).await?;
         // A slow cycle must never supersede a newer observation made after rotation.
         let started = chrono::Utc::now();
-        let scanned = if tasks.is_empty() || cancel.is_cancelled() {
+        let scanned = if (tasks.is_empty() && pending.is_empty()) || cancel.is_cancelled() {
             0
         } else {
-            let ids: Vec<_> = tasks.iter().map(|task| task.registry).collect();
-            let revisions =
-                crate::persistence::postgres::registries::pull_configuration::scan_revisions(
-                    &self.pool, &ids,
-                )
-                .await?;
+            let ids: std::collections::BTreeSet<_> = tasks
+                .iter()
+                .map(|task| task.registry)
+                .chain(pending.iter().map(|(_, check)| check.key.registry_id))
+                .collect();
+            let ids: Vec<_> = ids.into_iter().collect();
+            let mut scopes = BTreeMap::new();
+            for batch in ids.chunks(256) {
+                if cancel.is_cancelled() {
+                    return Ok(0);
+                }
+                scopes.extend(
+                    crate::persistence::postgres::registries::pull_configuration::scan_scopes(
+                        &self.pool, batch,
+                    )
+                    .await?,
+                );
+            }
+            tasks.retain_mut(|task| {
+                let Some(scope) = scopes.get(&task.registry) else {
+                    return false;
+                };
+                let Ok(reference) = crate::connectors::registries::credentials::scan_reference(
+                    scope,
+                    &task.reference,
+                ) else {
+                    return false;
+                };
+                task.reference = reference;
+                true
+            });
+            for (platform, mut check) in pending {
+                if let Some(scope) = scopes.get(&check.key.registry_id)
+                    && check.resolve_registry(scope).is_ok()
+                {
+                    tasks.push(ImageScanTask {
+                        platform,
+                        registry: check.key.registry_id,
+                        reference: check.lookup_reference(),
+                    });
+                }
+            }
+            let revisions = scopes
+                .into_iter()
+                .map(|(id, scope)| (id, scope.revision))
+                .collect();
             scan_unique(
                 self.runtime.as_ref(),
                 &self.cache,
@@ -90,8 +130,15 @@ impl ImageScanner {
     async fn load_tasks(
         &self,
         cancel: &CancellationToken,
-    ) -> Result<Vec<ImageScanTask>, sqlx::Error> {
+    ) -> Result<
+        (
+            Vec<ImageScanTask>,
+            Vec<(Uuid, citadel_stacks::ManualStackImageCheck)>,
+        ),
+        sqlx::Error,
+    > {
         let mut tasks = Vec::new();
+        let mut pending = Vec::new();
         self.external_tasks(false, cancel, &mut tasks).await?;
         let mut after = Uuid::nil();
         while !cancel.is_cancelled() {
@@ -99,7 +146,7 @@ impl ImageScanner {
             let full = page.len() == image_scan::STACK_PAGE as usize;
             for (id, platform, spec, source) in page {
                 if cancel.is_cancelled() {
-                    return Ok(tasks);
+                    return Ok((tasks, pending));
                 }
                 after = id;
                 let Ok(spec) = StackSpec::from_storage_value(spec) else {
@@ -120,11 +167,7 @@ impl ImageScanner {
                 .await
                     && let Ok(checks) = citadel_stacks::stack_checks_for_compose(&spec, &files)
                 {
-                    tasks.extend(checks.into_iter().map(|check| ImageScanTask {
-                        platform,
-                        registry: check.key.registry_id,
-                        reference: check.image_name,
-                    }));
+                    pending.extend(checks.into_iter().map(|check| (platform, check)));
                 }
             }
             if !full {
@@ -132,7 +175,7 @@ impl ImageScanner {
             }
         }
         self.external_tasks(true, cancel, &mut tasks).await?;
-        Ok(tasks)
+        Ok((tasks, pending))
     }
     async fn external_tasks(
         &self,
@@ -181,7 +224,11 @@ async fn scan_unique(
     }
     let mut count = 0;
     for task in unique.into_values() {
-        let Some(revision) = revisions.get(&task.registry) else {
+        let revision = if task.registry.is_nil() {
+            "anonymous"
+        } else if let Some(revision) = revisions.get(&task.registry) {
+            revision.as_str()
+        } else {
             continue;
         };
         let result = tokio::select! {biased;()=cancel.cancelled()=>break,result=tokio::time::timeout(Duration::from_secs(30),runtime.inspect(&task,cancel))=>result};
@@ -189,7 +236,7 @@ async fn scan_unique(
             Ok(Ok(digest)) => {
                 cache.set_revision(
                     task.registry,
-                    revision.clone(),
+                    revision.to_owned(),
                     &task.reference,
                     digest,
                     started,
@@ -197,7 +244,8 @@ async fn scan_unique(
                 count += 1;
             }
             _ => {
-                tracing::warn!(platform_id=%task.platform,"Registry image scan failed; retaining the last successful observation")
+                cache.failed(task.registry, &task.reference, started);
+                tracing::warn!(platform_id=%task.platform,"Registry image scan failed")
             }
         }
     }
@@ -226,10 +274,54 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn anonymous_checks_survive_revision_filtering_but_never_share_authenticated_entries() {
+        let runtime = Runtime::default();
+        let cache = ImageDigestCache::default();
+        let registry = Uuid::now_v7();
+        let reference = "docker.io/library/redis:Release";
+        let tasks = [registry, Uuid::nil(), Uuid::nil(), Uuid::now_v7()]
+            .into_iter()
+            .map(|registry| ImageScanTask {
+                platform: Uuid::now_v7(),
+                registry,
+                reference: reference.into(),
+            })
+            .collect();
+        let started = chrono::Utc::now();
+        let scanned = scan_unique(
+            &runtime,
+            &cache,
+            tasks,
+            &BTreeMap::from([(registry, "3:7".into())]),
+            started,
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(scanned, 2);
+        assert!(cache.get_revision(registry, reference, "3:7").is_some());
+        assert!(cache.get_revision(registry, reference, "3:8").is_none());
+        assert!(
+            cache
+                .get_revision(Uuid::nil(), reference, "anonymous")
+                .is_some()
+        );
+        cache.failed(Uuid::nil(), reference, started);
+        assert!(cache.get(Uuid::nil(), reference).is_none());
+        assert!(cache.get_revision(registry, reference, "3:7").is_some());
+    }
+
+    #[tokio::test]
     async fn scanner_inspects_unique_image_once_across_platforms_and_continues_after_failure() {
         let runtime = Runtime::default();
         let cache = ImageDigestCache::default();
         let registry = Uuid::now_v7();
+        cache.set_revision(
+            registry,
+            "1:2".into(),
+            "bad",
+            "old".into(),
+            chrono::Utc::now(),
+        );
         let tasks = ["nginx", "nginx:latest", "bad", "redis"]
             .into_iter()
             .map(|reference| ImageScanTask {

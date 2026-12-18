@@ -80,12 +80,38 @@ impl ImageDigestCache {
         registry: Uuid,
         reference: &str,
     ) -> Option<ImageDigestEntry> {
-        let entry = self.get(registry, reference)?;
-        let current =
-            crate::persistence::postgres::registries::pull_configuration::load(pool, registry)
-                .await
-                .ok()??;
-        (current.status != "Disabled" && entry.revision == current.revision()).then_some(entry)
+        if registry.is_nil() {
+            return self.get_revision(registry, reference, "anonymous");
+        }
+        let scope = crate::persistence::postgres::registries::pull_configuration::load_scope(
+            pool, registry,
+        )
+        .await
+        .ok()??;
+        let canonical = super::credentials::scan_reference(&scope, reference).ok()?;
+        self.get_revision(registry, &canonical, &scope.revision)
+    }
+    pub(crate) fn get_revision(
+        &self,
+        registry: Uuid,
+        reference: &str,
+        revision: &str,
+    ) -> Option<ImageDigestEntry> {
+        self.get(registry, reference)
+            .filter(|entry| entry.revision == revision)
+    }
+
+    // A failed refresh must not authorize auto-apply from an older observation.
+    pub(crate) fn failed(&self, registry: Uuid, reference: &str, started: DateTime<Utc>) {
+        if let Some(key) = key(registry, reference) {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            if entries
+                .get(&key)
+                .is_some_and(|entry| entry.checked_at <= started)
+            {
+                entries.remove(&key);
+            }
+        }
     }
     pub fn get(&self, registry: Uuid, reference: &str) -> Option<ImageDigestEntry> {
         self.get_at(registry, reference, Utc::now())
@@ -158,7 +184,7 @@ impl ImageDigestCache {
 }
 pub(crate) fn key(registry: Uuid, reference: &str) -> Option<(Uuid, String, String)> {
     let reference = reference.trim();
-    if registry.is_nil() || reference.is_empty() || reference.contains('@') {
+    if reference.is_empty() || reference.contains('@') {
         return None;
     }
     let (repository, tag) = reference

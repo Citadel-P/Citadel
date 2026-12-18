@@ -1,3 +1,4 @@
+use citadel_platforms::image_updates::ImageUpdateRegistry;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -16,23 +17,66 @@ impl PullConfiguration {
         format!("{}:{}", self.association_version, self.material_revision)
     }
 }
-/// Capture all effective registry revisions for one digest scan without loading secrets.
-pub(crate) async fn scan_revisions(
+/// Only public scope data and revisions cross a scan boundary.
+pub(crate) async fn scan_scopes(
     pool: &PgPool,
     ids: &[Uuid],
-) -> Result<std::collections::BTreeMap<Uuid, String>, sqlx::Error> {
-    let rows = sqlx::query_as::<_, (Uuid, i64, i64)>(
-        "SELECT r.id, r.associationversion, COALESCE(c.materialrevision, 0)
-         FROM registries r LEFT JOIN credentials c ON r.credentialid = c.id
-         WHERE r.id = ANY($1) AND r.status <> 'Disabled'",
-    )
-    .bind(ids)
-    .fetch_all(pool)
-    .await?;
+) -> Result<std::collections::BTreeMap<Uuid, ImageUpdateRegistry>, sqlx::Error> {
+    let rows = sqlx::query_as::<_,(Uuid,String,Option<String>,i64,i64)>(
+        "SELECT r.id,r.registryhost,r.configuration->>'nameSpace',r.associationversion,COALESCE(c.materialrevision,0)
+         FROM registries r LEFT JOIN credentials c ON r.credentialid=c.id
+         WHERE r.id=ANY($1) AND r.status <> 'Disabled'"
+    ).bind(ids).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
-        .map(|(id, association, material)| (id, format!("{association}:{material}")))
+        .map(|(id, host, namespace, association, material)| {
+            (
+                id,
+                ImageUpdateRegistry {
+                    id,
+                    host,
+                    namespace,
+                    revision: format!("{association}:{material}"),
+                },
+            )
+        })
         .collect())
+}
+
+// PostgreSQL's generic plan for ANY($1) can scan the entire credentials table
+// even for a single ID. Use an equality lookup for individual workload fences.
+pub(crate) async fn load_scope(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<ImageUpdateRegistry>, sqlx::Error> {
+    let row = sqlx::query_as::<_, (String,Option<String>,i64,i64)>(
+        "SELECT r.registryhost, r.configuration->>'nameSpace', r.associationversion, COALESCE(c.materialrevision, 0)
+         FROM registries r LEFT JOIN credentials c ON r.credentialid = c.id
+         WHERE r.id = $1 AND r.status <> 'Disabled'",
+    ).bind(id).fetch_optional(pool).await?;
+    Ok(row.map(
+        |(host, namespace, association, material)| ImageUpdateRegistry {
+            id,
+            host,
+            namespace,
+            revision: format!("{association}:{material}"),
+        },
+    ))
+}
+
+pub(crate) async fn current_revision(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT r.associationversion, COALESCE(c.materialrevision, 0)
+         FROM registries r LEFT JOIN credentials c ON r.credentialid = c.id
+         WHERE r.id = $1 AND r.status <> 'Disabled'",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(association, material)| format!("{association}:{material}")))
 }
 
 pub(crate) async fn load(

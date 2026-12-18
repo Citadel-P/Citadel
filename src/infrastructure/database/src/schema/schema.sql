@@ -4588,6 +4588,9 @@ BEGIN
     WHERE i.registryid IN (SELECT id FROM registries WHERE credentialid=NEW.id)
        OR i.id IN (SELECT o.imageid FROM imageupdateobservations o
                    JOIN registries r ON r.id=o.registrykey WHERE r.credentialid=NEW.id);
+    IF FOUND THEN
+        PERFORM pg_notify('citadel_schedules', 'Image');
+    END IF;
     RETURN NULL;
 END $$;
 CREATE TRIGGER credential_material_change AFTER UPDATE ON credentials

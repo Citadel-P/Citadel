@@ -966,6 +966,9 @@ function clearDraft(key: string, storage?: DraftStorage) {
 /*                                 FormShell                                  */
 /* -------------------------------------------------------------------------- */
 
+export const formSectionItemClass =
+  'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20';
+
 export function FormShell<T>({
   title,
   schema,
@@ -1332,10 +1335,7 @@ export function FormShell<T>({
   );
 
   const groupedSections = mode === 'edit';
-  const sectionItemClass = cn(
-    'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20',
-    groupedSections && 'sm:px-6 sm:py-5',
-  );
+  const sectionItemClass = cn(formSectionItemClass, groupedSections && 'sm:px-6 sm:py-5');
 
   return (
     <div

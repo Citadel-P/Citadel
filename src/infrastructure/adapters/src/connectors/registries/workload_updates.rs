@@ -18,19 +18,30 @@ pub(crate) struct WorkloadImageCheck<'a> {
 }
 
 impl ImageUpdateAdapter {
+    async fn workload_registry(
+        &self,
+        check: &WorkloadImageCheck<'_>,
+    ) -> Result<ImageUpdateRegistry, RuntimeCapabilityError> {
+        if check.registry.is_nil() {
+            return Ok(ImageUpdateRegistry {
+                id: Uuid::nil(),
+                host: citadel_platforms::image_reference::reference_host(check.reference),
+                namespace: None,
+                revision: "anonymous".into(),
+            });
+        }
+        self.load_registry(check.registry).await
+    }
+
     pub(crate) async fn workload_content_changed(
         &self,
         check: &WorkloadImageCheck<'_>,
         targets: &[ImagePlatform],
         cancel: &CancellationToken,
     ) -> Result<bool, RuntimeCapabilityError> {
-        let registry = self.load_registry(check.registry).await?;
+        let registry = self.workload_registry(check).await?;
         let changed = compare_content(self, &registry, check, targets, cancel).await?;
-        if self.load_registry(check.registry).await?.revision != registry.revision {
-            return Err(unavailable(
-                "Registry configuration changed during the check.",
-            ));
-        }
+        self.check_revision(&registry).await?;
         Ok(changed)
     }
 
@@ -40,7 +51,7 @@ impl ImageUpdateAdapter {
         image_id: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<ImagePlatform, RuntimeCapabilityError> {
-        let registry = self.load_registry(check.registry).await?;
+        let registry = self.workload_registry(check).await?;
         let reference = pinned_reference(
             &registry.host,
             registry.namespace.as_deref(),
@@ -65,11 +76,7 @@ impl ImageUpdateAdapter {
         {
             return Err(unavailable("The deployed image's platform is unavailable."));
         }
-        if self.load_registry(check.registry).await?.revision != registry.revision {
-            return Err(unavailable(
-                "Registry configuration changed during the check.",
-            ));
-        }
+        self.check_revision(&registry).await?;
         Ok(ImagePlatform {
             os: image.os,
             architecture: image.architecture,

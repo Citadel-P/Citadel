@@ -347,12 +347,21 @@ pub async fn verify(
             .unwrap(),
         1
     );
-    let cached = cache.get(registry, "nginx:alpine").unwrap();
+    let cached = cache
+        .get(registry, "docker.io/library/nginx:alpine")
+        .unwrap();
     assert_eq!(cached.digest, stack_images::remote_digest());
     let mut owners = vec![stack.id];
     owners.extend((1..25).map(|_| Uuid::now_v7()));
     let edge = citadel_adapters::connectors::edge::EdgeRegistry::default();
-    let (done, peer) = stack_images::start(pool, &edge, platform, owners.clone(), "nginx").await;
+    let (done, peer) = stack_images::start(
+        pool,
+        &edge,
+        platform,
+        owners.clone(),
+        "docker.io/library/nginx",
+    )
+    .await;
     let image_runtime = StackUpdateRuntime::new(
         StackRuntimeRouter::new(
             pool.clone(),
@@ -377,6 +386,7 @@ pub async fn verify(
     };
     let image = &recreate_stack_on_new_image_state.auto_update_states[0];
     assert!(image.update_available);
+    assert_eq!(image.image_name, "nginx:alpine");
     assert_eq!(image.last_checked_at, cached.checked_at);
     assert_eq!(image.current_digest, stack_images::deployed_digest());
     assert_eq!(
@@ -424,7 +434,8 @@ pub async fn verify(
     // Both immutable manifests are shared by the existing registry cache.
     assert_eq!(peer.await.unwrap(), (2 + 25 + 2, 1, 1));
     edge.disconnect_platform(platform);
-    let (done, replacement) = stack_images::start(pool, &edge, platform, vec![], "nginx").await;
+    let (done, replacement) =
+        stack_images::start(pool, &edge, platform, vec![], "docker.io/library/nginx").await;
     assert!(
         scanner
             .scan_images_cached(&stack, &CancellationToken::new())
@@ -445,8 +456,14 @@ pub async fn verify(
         .execute(pool)
         .await
         .unwrap();
-    let (done, swarm_peer) =
-        stack_images::start(pool, &edge, platform, owners.clone(), "nginx").await;
+    let (done, swarm_peer) = stack_images::start(
+        pool,
+        &edge,
+        platform,
+        owners.clone(),
+        "docker.io/library/nginx",
+    )
+    .await;
     let swarm_page = image_runtime.image_batch().unwrap();
     for owner in owners {
         let mut member = stack.resource.clone();
@@ -506,7 +523,7 @@ impl citadel_adapters::connectors::routing::images::scanner::ImageScanRuntime fo
         _: &'a CancellationToken,
     ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            assert_eq!(task.reference, "nginx:alpine");
+            assert_eq!(task.reference, "docker.io/library/nginx:alpine");
             Ok(stack_images::remote_digest())
         })
     }

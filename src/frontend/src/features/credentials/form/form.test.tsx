@@ -149,3 +149,62 @@ it('stops offering a selected login when Use is revoked during an edit', async (
   expect(await screen.findByText(/This selection is unavailable/)).toBeVisible();
   expect(read).toHaveBeenCalledOnce();
 });
+
+it('cancels inline creation without changing a restricted association or retaining the secret', async () => {
+  const change = vi.fn();
+  server.use(
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: resource.capabilities })),
+  );
+  const { user } = renderCitadel(
+    <CredentialPicker
+      usage="Git"
+      target="https://git.example.test/project"
+      existing={{ authenticated: true }}
+      onChange={change}
+    />,
+    { groups: { realtimeTransport: 'Disabled' } },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Create credential' }));
+  await user.type(screen.getByLabelText('Access token'), 'cancel-sentinel');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByText('Existing credential')).toBeVisible();
+  expect(change).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Create credential' }));
+  expect(screen.getByLabelText('Access token')).toHaveValue('');
+});
+
+it('retries standalone creation privately after a failed request', async () => {
+  const created = vi.fn();
+  let attempts = 0;
+  server.use(
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.post('*/api/v1/credentials', () =>
+      ++attempts === 1 ? new HttpResponse(null, { status: 409 }) : HttpResponse.json(resource),
+    ),
+  );
+  const { user, queryClient } = renderCitadel(<CredentialForm mode="add" onCreated={created} />);
+  expect(screen.getByRole('heading', { name: 'Credential details' })).toBeVisible();
+  await user.type(screen.getByLabelText('Name'), 'git-login');
+  await user.type(screen.getByLabelText('Destination'), resource.destination);
+  await user.type(screen.getByLabelText('Access token'), 'retry-sentinel');
+  const submit = screen.getByRole('button', { name: 'Create credential' });
+  await user.click(submit);
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(attempts).toBe(1);
+  expect(created).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Access token')).toHaveValue('retry-sentinel');
+  await user.click(submit);
+  await waitFor(() => expect(created).toHaveBeenCalledOnce());
+  expect(screen.getByLabelText('Access token')).toHaveValue('');
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  expect(
+    JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state),
+    ),
+  ).not.toContain('retry-sentinel');
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('retry-sentinel');
+});

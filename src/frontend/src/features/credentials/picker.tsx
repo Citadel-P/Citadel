@@ -38,13 +38,12 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
   const { data, credentials, isError } = useCredentialsGroup([], true);
   const destination = usage === 'Git' ? gitDestination(target) : target.trim().toLowerCase();
   const method = provider ? Method[provider] : destination.startsWith('ssh:') ? Method.SshKey : undefined;
-  const items = (credentials ?? []).filter(
-    (item) =>
-      item.canUse &&
-      item.usage === usage &&
-      (!method || item.method === method) &&
-      (!destination || item.destination === destination),
-  );
+  const compatible = (item: NonNullable<typeof credentials>[number]) =>
+    item.canUse &&
+    item.usage === usage &&
+    (!method || item.method === method) &&
+    (!destination || item.destination === destination);
+  const items = (credentials ?? []).filter(compatible);
   const linked = credentials?.find((item) => item.id === existing?.credentialId);
   const selected = value?.kind === 'Credential' ? items.find((item) => item.id === value.credentialId) : undefined;
   const canCreate = !!data?.data.capabilities.canWrite && !disabled;
@@ -111,6 +110,7 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
             <FormFieldAccessibilityContext.Provider value={undefined}>
               <CredentialForm
                 mode="add"
+                inline
                 usage={usage}
                 method={method}
                 destination={destination}
@@ -119,7 +119,7 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
                   setOpen(false);
                   // The form already refreshed active lists. Use that authorized response.
                   const result = client.getQueryData<ResourceResponse<'listCredentials'>>(credentialKeys.list());
-                  if (result?.data.credentials.some((item) => item.id === created.id && item.canUse))
+                  if (result?.data.credentials.some((item) => item.id === created.id && compatible(item)))
                     onChange({ kind: 'Credential', credentialId: created.id });
                   else
                     toast.info(

@@ -763,6 +763,14 @@ def accepted_upgrade_descriptor(record):
     return descriptor
 
 
+def deployment_catalog(record):
+    descriptor = (record.get("upgradeDescriptor") if record.get("publicManifest")
+                  else accepted_upgrade_descriptor(record))
+    if descriptor != expected_upgrade_descriptor(record["metadata"]):
+        raise ValueError("Published upgrade descriptor differs from the release checkout")
+    return {key: descriptor[key] for key in ("migrationCatalog", "targetCatalogSha256")}
+
+
 def public_files(record, directory):
     """Small, deterministic public provenance; no operational journals or tarballs."""
     signed = {}

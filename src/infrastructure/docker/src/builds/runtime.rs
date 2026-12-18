@@ -189,11 +189,7 @@ impl DockerBuildSession {
     ) -> Result<(), BuildRuntimeError> {
         use std::io::Write;
         let host = normalize_registry_host(host)?;
-        let host = if host == "docker.io" {
-            "https://index.docker.io/v1/"
-        } else {
-            host
-        };
+        let host = crate::cli_auth::config_key(host);
         let config = serde_json::json!({"auths": {host: {"identitytoken": token.as_str()}}});
         let bytes = Zeroizing::new(
             serde_json::to_vec(&config)
