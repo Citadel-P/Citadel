@@ -311,27 +311,6 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                     );
                     context.image_id = Some(image_id);
                 }
-                DeploymentImageInfo::External {
-                    registry_id,
-                    image_tag,
-                    ..
-                } => {
-                    let host: String = sqlx::query_scalar(
-                        "SELECT registryhost FROM registries WHERE id=$1 AND status != 'Disabled'",
-                    )
-                    .bind(registry_id)
-                    .fetch_optional(&self.pool)
-                    .await
-                    .map_err(storage)?
-                    .ok_or(DeploymentError::NotFound)?;
-                    let reference = citadel_platforms::image_reference::qualify_image_reference(
-                        &host, image_tag,
-                    )
-                    .map_err(|message| DeploymentError::Validation(message.into()))?;
-                    if !same_repository(&context, &[reference]) {
-                        return Err(DeploymentError::Validation("Select an external image from the container's original image repository.".into()));
-                    }
-                }
                 DeploymentImageInfo::Build { .. } if context.image_id.is_none() => {
                     return Err(DeploymentError::Validation(
                         "Select a local replacement or an external image before adopting.".into(),
@@ -403,8 +382,48 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 ));
             }
             validate_tags(&mut tx, &input.tag_ids).await?;
-            validate_image_references(&mut tx, context.source.platform_id, &input.spec.image)
+            if let DeploymentImageInfo::External {
+                registry_id,
+                image_tag,
+                ..
+            } = &input.spec.image
+            {
+                ensure_access(
+                    &mut tx,
+                    actor,
+                    administrator,
+                    *registry_id,
+                    PermissionRequirement {
+                        resource_type: citadel_primitives::ResourceType::Registry,
+                        level: PermissionLevel::Read,
+                        specific: None,
+                    },
+                )
                 .await?;
+                let (host, namespace) =
+                    super::super::registries::pull_configuration::adoption_scope(
+                        &mut tx,
+                        *registry_id,
+                    )
+                    .await
+                    .map_err(storage)?
+                    .ok_or(DeploymentError::NotFound)?;
+                let reference = citadel_platforms::image_reference::qualify_reference(
+                    &host,
+                    namespace.as_deref(),
+                    image_tag,
+                )
+                .map_err(|message| DeploymentError::Validation(message.into()))?;
+                if !same_repository(&context, &[reference]) {
+                    return Err(DeploymentError::Validation(
+                        "Select an external image from the container's original image repository."
+                            .into(),
+                    ));
+                }
+            } else {
+                validate_image_references(&mut tx, context.source.platform_id, &input.spec.image)
+                    .await?;
+            }
             let globals: Vec<String> =
                 sqlx::query_scalar("SELECT name FROM resourcebindings WHERE scope='Global'")
                     .fetch_all(&mut *tx)

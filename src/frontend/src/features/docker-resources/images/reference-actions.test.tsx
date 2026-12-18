@@ -72,10 +72,10 @@ it('checks the selected tag without dispatching a pull or a workload command', a
   await user.click(screen.getByRole('button', { name: 'Check for updates' }));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByLabelText('Image tag')).toHaveTextContent('nginx:17');
-  expect(dialog.getByRole('heading', { name: 'Registry credentials' })).toBeVisible();
-  expect(dialog.getByRole('link', { name: 'Manage Registries' })).toHaveAttribute('href', '/registries');
+  expect(dialog.getByRole('heading', { name: 'Container registry credentials' })).toBeVisible();
+  expect(dialog.getByRole('link', { name: 'Manage Container Registries' })).toHaveAttribute('href', '/registries');
   expect(dialog.getByRole('button', { name: 'Check for updates' })).toBeDisabled();
-  await user.click(dialog.getByRole('combobox', { name: 'Registry' }));
+  await user.click(dialog.getByRole('combobox', { name: 'Container Registry' }));
   await user.click(dialog.getByRole('button', { name: 'Check for updates' }));
   expect(await dialog.findByText('Update available')).toBeVisible();
   expect(dialog.getByRole('heading', { name: 'Check result' })).toBeVisible();
@@ -106,7 +106,7 @@ it('offers an explicit pull of the checked tag and Registry after finding an upd
   expect(dialog.queryByRole('button', { name: 'Pull latest' })).not.toBeInTheDocument();
   await user.click(dialog.getByRole('combobox', { name: 'Image tag' }));
   await user.click(screen.getByRole('option', { name: 'nginx:17' }));
-  await user.click(dialog.getByRole('combobox', { name: 'Registry' }));
+  await user.click(dialog.getByRole('combobox', { name: 'Container Registry' }));
   await user.click(dialog.getByRole('button', { name: 'Check for updates' }));
   const pull = await dialog.findByRole('button', { name: 'Pull latest' });
   expect(openTask).not.toHaveBeenCalled();
@@ -149,7 +149,7 @@ it.each(['image permission', 'platform permission', 'stale result', 'up to date'
     );
     await user.click(screen.getByRole('button', { name: 'Check for updates' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.click(dialog.getByRole('combobox', { name: 'Registry' }));
+    await user.click(dialog.getByRole('combobox', { name: 'Container Registry' }));
     await user.click(dialog.getByRole('button', { name: 'Check for updates' }));
     await dialog.findByRole('heading', { name: 'Check result' });
     const pull = dialog.queryByRole('button', { name: 'Pull latest' });
@@ -172,7 +172,7 @@ it('clears the pull action when the checked tag selection changes', async () => 
   const dialog = within(screen.getByRole('dialog'));
   await user.click(dialog.getByRole('combobox', { name: 'Image tag' }));
   await user.click(screen.getByRole('option', { name: 'nginx:17' }));
-  await user.click(dialog.getByRole('combobox', { name: 'Registry' }));
+  await user.click(dialog.getByRole('combobox', { name: 'Container Registry' }));
   await user.click(dialog.getByRole('button', { name: 'Check for updates' }));
   expect(await dialog.findByRole('button', { name: 'Pull latest' })).toBeEnabled();
   await user.click(dialog.getByRole('combobox', { name: 'Image tag' }));
@@ -189,7 +189,7 @@ it('requires a tag choice and prefills the existing pull task without replacing 
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByRole('combobox', { name: 'Image tag' })).toHaveTextContent('Select a tag');
   expect(dialog.getByRole('button', { name: 'Pull latest' })).toBeDisabled();
-  expect(dialog.queryByRole('combobox', { name: 'Registry' })).not.toBeInTheDocument();
+  expect(dialog.queryByRole('combobox', { name: 'Container Registry' })).not.toBeInTheDocument();
   await user.click(dialog.getByRole('combobox', { name: 'Image tag' }));
   await user.click(screen.getByRole('option', { name: 'nginx:17' }));
   await user.click(dialog.getByRole('button', { name: 'Pull latest' }));
@@ -233,7 +233,7 @@ it('displays a denied registry check without reporting an update', async () => {
   await user.click(screen.getByRole('button', { name: 'Check for updates' }));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText(/This check does not download or deploy anything/)).toBeVisible();
-  await user.click(dialog.getByRole('combobox', { name: 'Registry' }));
+  await user.click(dialog.getByRole('combobox', { name: 'Container Registry' }));
   await user.click(dialog.getByRole('button', { name: 'Check for updates' }));
   expect(await dialog.findByText('Check failed')).toBeVisible();
   expect(dialog.getByText(reason)).toBeVisible();

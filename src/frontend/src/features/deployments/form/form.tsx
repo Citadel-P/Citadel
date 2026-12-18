@@ -528,7 +528,7 @@ export const DeploymentForm = ({
                       fields: [
                         defineField<DeploymentInput, 'spec.image.registryId'>({
                           key: 'spec.image.registryId',
-                          label: 'Registry',
+                          label: 'Container Registry',
                           required: true,
                           description: 'Select the registry to pull the image from.',
                           render: (val, set) => {
@@ -550,7 +550,7 @@ export const DeploymentForm = ({
                                     },
                                   }))
                                 }
-                                placeholder="Select Registry"
+                                placeholder="Select Container Registry"
                                 className="sm:min-w-100"
                               />
                             );

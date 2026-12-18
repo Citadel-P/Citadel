@@ -53,6 +53,35 @@ function RegistryConfigPage() {
   return data ? <Config resource={data.data} /> : null;
 }
 
+it('updates destination hints and examples when the provider or GitHub owner type changes', async () => {
+  server.use(http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })));
+  const { user } = renderCitadel(<RegistryForm mode="add" />, { groups: { realtimeTransport: 'Disabled' } });
+  const namespace = () => screen.getByRole('textbox', { name: 'Namespace' });
+  const provider = screen.getByRole('combobox', { name: 'Provider' });
+
+  expect(namespace()).toHaveAccessibleDescription(/Docker Hub username or organization/);
+  expect(namespace()).toHaveAttribute('placeholder', 'acme');
+  await user.click(provider);
+  await user.click(screen.getByRole('option', { name: /GitHub/ }));
+  expect(namespace()).toHaveAccessibleDescription(/owns the packages on ghcr.io/);
+  expect(namespace()).toHaveAttribute('placeholder', 'acme-org');
+  const owner = screen.getByRole('combobox', { name: 'Owner type' });
+  expect(owner).toHaveAccessibleDescription(/User for a personal account/);
+  await user.click(owner);
+  await user.click(screen.getByRole('option', { name: 'User' }));
+  expect(namespace()).toHaveAttribute('placeholder', 'alex-dev');
+  expect(namespace()).toHaveValue('');
+
+  await user.click(provider);
+  await user.click(screen.getByRole('option', { name: /Custom/ }));
+  expect(screen.getByRole('textbox', { name: 'Registry host' })).toHaveAccessibleDescription(
+    /hostname and optional port/,
+  );
+  expect(namespace()).toHaveAccessibleDescription(/leave blank/);
+  expect(namespace()).toHaveAttribute('placeholder', 'team/platform');
+  expect(screen.queryByRole('combobox', { name: 'Owner type' })).toBeNull();
+});
+
 it.each([
   ['DockerHub', RegistryStatus.Active],
   ['Custom', RegistryStatus.Active],
@@ -87,14 +116,24 @@ it.each([
   if (provider === 'Custom')
     await user.type(screen.getByPlaceholderText('registry.example.com:5000'), 'registry.example');
   else await user.type(screen.getByRole('textbox', { name: 'Namespace' }), 'example');
+  await user.click(screen.getByLabelText('Credential'));
   if (provider === 'DockerHub') {
-    await user.click(screen.getByLabelText('Credential'));
+    expect(screen.queryByRole('option', { name: 'Use anonymous access' })).toBeNull();
     await user.click(await screen.findByText(/docker-login/));
-  } else await user.click(screen.getByText('Use anonymous access'));
+  } else {
+    await user.click(screen.getByRole('option', { name: 'Use anonymous access' }));
+    expect(screen.getByLabelText('Credential')).toHaveTextContent('Anonymous');
+  }
   expect(selector).toHaveTextContent(status);
   await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   await screen.findByText('Registry created');
-  expect(payload).toMatchObject({ name: 'test-registry', status, configuration: { $type: provider } });
+  expect(payload).toMatchObject({
+    name: 'test-registry',
+    status,
+    configuration: { $type: provider },
+    authentication:
+      provider === 'DockerHub' ? { kind: 'Credential', credentialId: 'docker-id' } : { kind: 'Anonymous' },
+  });
 });
 
 it.each<RegistryConfigResponse['configuration']>([
@@ -160,6 +199,6 @@ it('blocks a stale credential selection after a concurrent registry edit', async
   await user.click(await screen.findByText(/docker-login/));
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
   rerender(page(2));
-  expect(screen.getByText('Registry changed')).toBeInTheDocument();
+  expect(screen.getByText('Container Registry changed')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
 });

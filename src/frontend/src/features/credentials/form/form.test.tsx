@@ -1,11 +1,13 @@
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { renderCitadel } from '@/test/render-citadel';
+import { ResourceFormView } from '@/pages/resource-form-view';
+import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { CredentialMethod, type AuthorizedCredentialView } from '@/api/generated/api.types';
+import { CredentialMethod, RegistryKind, type AuthorizedCredentialView } from '@/api/generated/api.types';
 import { CredentialForm } from './form';
-import { Overview, Usage } from './details';
+import { ResourceTabs } from '@/components/custom/resource-tabs';
+import { CredentialFormComponents } from './index';
 import { CredentialPicker, gitDestination } from '../picker';
 
 const resource: AuthorizedCredentialView = {
@@ -26,6 +28,61 @@ const resource: AuthorizedCredentialView = {
   canReplace: true,
   capabilities: { canRead: true, canWrite: true, canExecute: true },
 };
+
+beforeEach(() => {
+  server.use(
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('*/api/v1/credentials/login-1/usage', () => HttpResponse.json([])),
+    http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json(resource)),
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+  );
+});
+
+function renderCredentialPage() {
+  return renderCitadelRoutes(
+    [
+      {
+        path: '/credentials/edit/:id',
+        element: <ResourceFormView type="Credential" mode="edit" Components={CredentialFormComponents} />,
+      },
+    ],
+    { route: '/credentials/edit/login-1', groups: { realtimeTransport: 'Disabled' } },
+  );
+}
+
+it('opens Config with independent actions and no duplicate metadata fields or save bar', async () => {
+  renderCitadel(
+    <ResourceTabs
+      localKey="credential-tabs"
+      resource={{ ...resource, visibleUses: 0 }}
+      tabs={CredentialFormComponents.EditForm!.Tabs}
+    />,
+  );
+  const first = screen.getAllByRole('tab')[0];
+  expect(first).toHaveAccessibleName('Config');
+  expect(first).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByText('Credential details')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Preview Changes' })).toBeNull();
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(screen.getByRole('tab', { name: 'Activities' })).toBeVisible();
+  const nav = within(screen.getByRole('navigation', { name: 'Form sections' }));
+  expect(nav.getAllByRole('link')).toHaveLength(2);
+  for (const name of ['Authentication', 'Linked resources']) {
+    expect(nav.getByRole('link', { name })).toBeInTheDocument();
+  }
+  expect(screen.getByText('Git Repository')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Access token' })).toBeVisible();
+  expect(screen.getByText(resource.destination)).toBeVisible();
+  expect(screen.getByText('Revision 3')).toBeVisible();
+  expect(screen.getByText('Created')).toBeVisible();
+  expect(screen.getByText('Updated')).toBeVisible();
+  expect(screen.getByText('0 visible')).toBeVisible();
+  expect(await screen.findByText('No linked resources are visible to you.')).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Your permissions' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Replace credential material' })).toBeVisible();
+});
 
 it('uses the saved version for rotation and clears the local secret without caching it', async () => {
   let payload: unknown;
@@ -63,18 +120,55 @@ it('removes material controls on access loss and requires target write for tests
       ]),
     ),
   );
-  const { rerender } = renderCitadel(<CredentialForm mode="replace" resource={resource} />);
+  const { user, rerender } = renderCitadel(<CredentialForm mode="edit" resource={resource} />);
+  await user.click(screen.getByRole('button', { name: 'Replace credential material' }));
   expect(screen.getByLabelText('Access token')).toBeInTheDocument();
-  rerender(
-    <>
-      <Overview resource={{ ...resource, canReplace: false }} />
-      <Usage resource={resource} />
-    </>,
-  );
+  rerender(<CredentialForm mode="edit" resource={{ ...resource, canReplace: false }} />);
   expect(await screen.findByRole('link', { name: 'project' })).toHaveAttribute('href', '/git-repos/edit/repo');
   expect(screen.queryByLabelText('Access token')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Test read access' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Replace credential material' })).toBeNull();
+});
+
+it('lets a credential reader with Use test a writable target independently of metadata edits', async () => {
+  let payload: unknown;
+  server.use(
+    http.get('*/api/v1/credentials/login-1/usage', () =>
+      HttpResponse.json([
+        { id: 'repo', name: 'project', resourceType: 'GitRepository', canWrite: true, supportsReadCheck: true },
+      ]),
+    ),
+    http.post('*/api/v1/credentials/login-1/test', async ({ request }) => {
+      payload = await request.json();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const reader = {
+    ...resource,
+    canReplace: false,
+    capabilities: { ...resource.capabilities, canWrite: false, canExecute: false },
+  };
+  const { user, rerender } = renderCitadel(<CredentialForm mode="edit" resource={reader} disabled />);
+  expect(screen.queryByRole('button', { name: 'Replace credential material' })).toBeNull();
+  const check = await screen.findByRole('button', { name: 'Test read access' });
+  expect(check).toHaveAccessibleDescription('project');
+  await user.click(check);
+  await waitFor(() => expect(payload).toEqual({ targetId: 'repo' }));
+  rerender(<CredentialForm mode="edit" resource={{ ...reader, canUse: false }} disabled />);
+  expect(screen.queryByRole('button', { name: 'Test read access' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'project' })).toBeVisible();
+});
+
+it('retries a failed linked resource read without losing unsaved changes', async () => {
+  server.use(
+    http.get('*/api/v1/credentials/login-1/usage', () => new HttpResponse(null, { status: 403 }), { once: true }),
+  );
+  const { user } = renderCredentialPage();
+  await user.click(await screen.findByRole('button', { name: 'Edit name' }));
+  await user.type(screen.getByPlaceholderText('Name'), '-local');
+  await user.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No linked resources are visible to you.')).toBeVisible();
+  expect(screen.getByPlaceholderText('Name')).toHaveValue('git-login-local');
 });
 
 it('lists disabled registries without offering an unavailable read check', async () => {
@@ -86,7 +180,9 @@ it('lists disabled registries without offering an unavailable read check', async
       ]),
     ),
   );
-  renderCitadel(<Usage resource={{ ...resource, usage: 'Registry', method: CredentialMethod.GitHub }} />);
+  renderCitadel(
+    <CredentialForm mode="edit" resource={{ ...resource, usage: 'Registry', method: CredentialMethod.GitHub }} />,
+  );
   expect(await screen.findByRole('link', { name: 'disabled' })).toBeVisible();
   expect(screen.getAllByRole('button', { name: 'Test read access' })).toHaveLength(1);
 });
@@ -133,15 +229,80 @@ it.each([
   expect(gitDestination(url)).toBe(expected);
 });
 
-it('keeps unsaved metadata on its original version until reload', async () => {
-  const { user, rerender } = renderCitadel(<CredentialForm mode="edit" resource={resource} />);
-  await user.type(screen.getByDisplayValue(resource.name), '-local');
-  rerender(<CredentialForm mode="edit" resource={{ ...resource, name: 'changed-elsewhere', rowVersion: 8 }} />);
-  expect(screen.getByDisplayValue('git-login-local')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await user.click(screen.getByRole('button', { name: 'Reload credential' }));
-  expect(screen.getByDisplayValue('changed-elsewhere')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+it('saves only the edited header field and uses the new version for the next edit', async () => {
+  let saved = resource;
+  const patches: unknown[] = [];
+  server.use(
+    http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json(saved)),
+    http.patch('*/api/v1/credentials/login-1', async ({ request }) => {
+      const patch = (await request.json()) as { name?: string; description?: string };
+      patches.push(patch);
+      saved = { ...saved, ...patch, rowVersion: saved.rowVersion + 1 };
+      return HttpResponse.json(saved);
+    }),
+  );
+  const { user } = renderCredentialPage();
+  await user.click(await screen.findByRole('button', { name: 'Edit name' }));
+  const name = screen.getByPlaceholderText('Name');
+  await user.clear(name);
+  await user.type(name, 'f{Enter}');
+  expect(screen.getByText('Use 3 to 64 letters, digits, hyphens or underscores.')).toBeVisible();
+  expect(patches).toHaveLength(0);
+  await user.type(name, 'oo{Enter}');
+  expect(await screen.findByRole('button', { name: 'foo' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Edit description' }));
+  const description = screen.getByLabelText('Description');
+  await user.click(description);
+  await user.paste('x'.repeat(601));
+  expect(screen.getByText('Use up to 600 characters.')).toBeVisible();
+  await user.clear(description);
+  await user.type(description, '**Build pipeline**');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByLabelText('Description')).toBeNull());
+  expect(screen.getByText('Build pipeline').tagName).toBe('STRONG');
+  expect(patches).toEqual([
+    { name: 'foo', rowVersion: 7 },
+    { description: '**Build pipeline**', rowVersion: 8 },
+  ]);
+});
+
+it('preserves the draft on conflict and blocks a stale retry until the editor is reopened', async () => {
+  let saved = resource;
+  const patches: unknown[] = [];
+  server.use(
+    http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json(saved)),
+    http.patch('*/api/v1/credentials/login-1', async ({ request }) => {
+      patches.push(await request.json());
+      saved = { ...resource, name: 'changed-elsewhere', rowVersion: 8 };
+      return new HttpResponse(null, { status: 409 });
+    }),
+  );
+  const { user } = renderCredentialPage();
+  await user.click(await screen.findByRole('button', { name: 'Edit name' }));
+  const input = screen.getByPlaceholderText('Name');
+  await user.type(input, '-local{Enter}');
+  expect(await screen.findByText(/This resource changed/)).toBeVisible();
+  expect(input).toHaveValue('git-login-local');
+  await user.keyboard('{Enter}');
+  expect(patches).toEqual([{ name: 'git-login-local', rowVersion: 7 }]);
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', { name: 'changed-elsewhere' })).toBeVisible();
+});
+
+it('keeps the header read-only without Write', async () => {
+  server.use(
+    http.get('*/api/v1/credentials/login-1/_cfg', () =>
+      HttpResponse.json({
+        ...resource,
+        canReplace: false,
+        capabilities: { ...resource.capabilities, canWrite: false, canExecute: false },
+      }),
+    ),
+  );
+  renderCredentialPage();
+  expect(await screen.findByText(resource.name)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Edit name' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
 });
 
 it('stops offering a selected login when Use is revoked during an edit', async () => {
@@ -190,6 +351,40 @@ it('cancels inline creation without changing a restricted association or retaini
   expect(screen.getByLabelText('Access token')).toHaveValue('');
 });
 
+it.each([false, true])('keeps the description draft when closing Markdown help (inline=%s)', async (inline) => {
+  server.use(
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: resource.capabilities })),
+  );
+  const { user } = renderCitadel(
+    inline ? (
+      <CredentialPicker usage="Git" target="https://git.example.test/project" onChange={vi.fn()} />
+    ) : (
+      <CredentialForm mode="add" />
+    ),
+    { groups: { realtimeTransport: 'Disabled' } },
+  );
+  if (inline) {
+    await user.click(await screen.findByRole('button', { name: 'Create credential' }));
+    await user.click(screen.getByText('Description and tags'));
+  }
+  const description = screen.getByRole('textbox', { name: 'Description' });
+  await user.type(description, '**Release** reader');
+  await user.click(screen.getByRole('button', { name: 'Markdown formatting help' }));
+  expect(screen.getByRole('dialog', { name: 'Markdown formatting' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Markdown formatting' })).toBeNull();
+  expect(description).toBeVisible();
+  expect(description).toHaveValue('**Release** reader');
+});
+
+it('uses the Deployment form actions for invalid credentials on creation', async () => {
+  const { user } = renderCitadel(<CredentialForm mode="add" />);
+  await user.type(screen.getByLabelText('Name'), 'f');
+  expect(screen.getByText('Enter a valid credential name.')).toBeVisible();
+  for (const button of screen.getAllByRole('button', { name: 'Save' })) expect(button).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Review errors' })).toBeNull();
+});
+
 it('retries standalone creation privately after a failed request', async () => {
   const created = vi.fn();
   let attempts = 0;
@@ -204,7 +399,7 @@ it('retries standalone creation privately after a failed request', async () => {
   await user.type(screen.getByLabelText('Name'), 'git-login');
   await user.type(screen.getByLabelText('Destination'), resource.destination);
   await user.type(screen.getByLabelText('Access token'), 'retry-sentinel');
-  const submit = screen.getByRole('button', { name: 'Create credential' });
+  const submit = screen.getAllByRole('button', { name: 'Save' })[0];
   await user.click(submit);
   await waitFor(() => expect(submit).toBeEnabled());
   expect(attempts).toBe(1);
@@ -223,4 +418,203 @@ it('retries standalone creation privately after a failed request', async () => {
     ),
   ).not.toContain('retry-sentinel');
   expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('retry-sentinel');
+});
+
+it.each(['Git', 'Registry'] as const)(
+  'shows decorative icons in the %s method menu and selected value',
+  async (usage) => {
+    const { user } = renderCitadel(<CredentialForm mode="add" usage={usage} />);
+    const trigger = screen.getByRole('combobox', { name: 'Method' });
+    await user.click(trigger);
+    const options = screen.getAllByRole('option');
+    for (const option of options) {
+      expect(option.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    }
+    await user.click(options[1]);
+    expect(trigger.querySelector('[data-slot="select-value"] svg[aria-hidden="true"]')).toBeInTheDocument();
+  },
+);
+
+it('resets login material when changing method and keeps registry hosts tied to the provider', async () => {
+  server.use(http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })));
+  const { user } = renderCitadel(<CredentialForm mode="add" />);
+  const choose = async (label: string, option: string) => {
+    await user.click(screen.getByRole('combobox', { name: label }));
+    await user.click(screen.getByRole('option', { name: option }));
+  };
+  await user.type(screen.getByLabelText('Access token'), 'test-token');
+  await choose('Method', 'Username and password');
+  expect(screen.getByLabelText('Password')).toHaveValue('');
+  await choose('Method', 'SSH private key');
+  const key = screen.getByLabelText('SSH private key');
+  expect(key).toHaveValue('');
+  expect(key).toHaveAttribute(
+    'placeholder',
+    '-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----',
+  );
+  expect(key).toHaveAccessibleDescription(/unencrypted private key/);
+  await user.type(screen.getByLabelText('Login username'), 'git');
+  await choose('Resource type', 'Container Registry');
+  expect(screen.getByLabelText('Destination')).toHaveValue('docker.io');
+  expect(screen.getByLabelText('Destination')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Login username')).toHaveValue('');
+  expect(screen.getByLabelText('Login username')).toHaveAccessibleDescription(/Docker ID/);
+  expect(screen.getByLabelText('Personal access token (PAT)')).toHaveValue('');
+  expect(screen.getByLabelText('Personal access token (PAT)')).toHaveAccessibleDescription(
+    /read access for pulls and write access for pushes/,
+  );
+  const guide = screen.getByRole('link', { name: /official Docker Hub guide/ });
+  expect(guide).toHaveAttribute('href', 'https://docs.docker.com/security/for-developers/access-tokens/');
+  expect(guide).toHaveAttribute('target', '_blank');
+  await choose('Method', 'GitHub Container Registry');
+  expect(screen.queryByRole('link', { name: /official Docker Hub guide/ })).toBeNull();
+  expect(screen.getByLabelText('Destination')).toHaveValue('ghcr.io');
+  const token = screen.getByLabelText('Personal access token (classic)');
+  expect(token).toHaveAccessibleDescription(/read:packages.*write:packages/);
+  expect(screen.getByRole('link', { name: /GitHub documentation/ })).toHaveAttribute(
+    'href',
+    'https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-with-a-personal-access-token-classic',
+  );
+  await user.type(token, 'github-sentinel');
+  await choose('Method', 'Custom registry');
+  expect(screen.getByLabelText('Destination')).toHaveValue('');
+  expect(screen.getByLabelText('Destination')).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Password or access token')).toHaveValue('');
+  expect(screen.queryByText(/read:packages/)).toBeNull();
+  expect(screen.queryByRole('link', { name: /GitHub documentation/ })).toBeNull();
+});
+
+it('shows GitHub package scopes in the inline registry and replacement dialogs', async () => {
+  server.use(
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: resource.capabilities })),
+  );
+  const { user, rerender } = renderCitadel(
+    <CredentialPicker usage="Registry" provider={RegistryKind.GitHub} target="ghcr.io" onChange={vi.fn()} />,
+    { groups: { realtimeTransport: 'Disabled' } },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Create credential' }));
+  const token = () => screen.getByLabelText('Personal access token (classic)');
+  const username = screen.getByLabelText('Login username');
+  expect(username).toBeRequired();
+  expect(username).toHaveAccessibleDescription(/account that created the token/);
+  expect(token()).toHaveAccessibleDescription(/read:packages.*write:packages/);
+  expect(token()).toHaveAttribute('type', 'password');
+  expect(token()).toBeRequired();
+  await user.type(screen.getByLabelText('Name'), 'github-login');
+  await user.type(token(), 'github-sentinel');
+  const submit = screen.getByRole('button', { name: 'Create credential' });
+  expect(submit).toBeDisabled();
+  await user.type(username, 'octocat');
+  expect(submit).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  rerender(
+    <CredentialForm
+      mode="edit"
+      resource={{ ...resource, method: CredentialMethod.GitHub, usage: 'Registry', destination: 'ghcr.io' }}
+    />,
+  );
+  expect(screen.getByText('Container Registry')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'GitHub Container Registry' })).toBeVisible();
+  expect(screen.getByText('ghcr.io')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Replace credential material' }));
+  expect(screen.getByLabelText('Login username')).toHaveAccessibleDescription(/account that created the token/);
+  expect(token()).toHaveAccessibleDescription(/read:packages.*write:packages/);
+  expect(token()).toHaveValue('');
+});
+
+it('requires explicit HTTP acknowledgement for the current destination', async () => {
+  server.use(http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })));
+  const { user } = renderCitadel(<CredentialForm mode="add" />);
+  await user.type(screen.getByLabelText('Name'), 'git-login');
+  await user.type(screen.getByLabelText('Destination'), 'http://git.example.test');
+  await user.type(screen.getByLabelText('Access token'), 'test-token');
+  const submit = screen.getAllByRole('button', { name: 'Save' })[0];
+  expect(submit).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: /HTTP sends credentials/ }));
+  expect(submit).toBeEnabled();
+  await user.type(screen.getByLabelText('Destination'), ':8080');
+  expect(submit).toBeDisabled();
+});
+
+it('blocks replacement if the credential changes while the dialog is open', async () => {
+  const { user, rerender } = renderCitadel(<CredentialForm mode="edit" resource={resource} />);
+  await user.click(screen.getByRole('button', { name: 'Replace credential material' }));
+  await user.type(screen.getByLabelText('Access token'), 'replacement');
+  rerender(<CredentialForm mode="edit" resource={{ ...resource, rowVersion: 8 }} />);
+  expect(screen.getByText('Credential changed')).toBeVisible();
+  expect(screen.getByLabelText('Access token')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Replace credential material' })).toBeDisabled();
+});
+
+it('shows the saved login without reattaching it and accepts an explicit anonymous choice', async () => {
+  const change = vi.fn();
+  server.use(
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({ credentials: [resource], capabilities: { canWrite: false } }),
+    ),
+  );
+  const props = {
+    usage: 'Git' as const,
+    target: resource.destination + '/team/project',
+    existing: { authenticated: true, credentialId: resource.id },
+    onChange: change,
+  };
+  const { user, rerender } = renderCitadel(<CredentialPicker {...props} />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  const link = await screen.findByRole('link', { name: /View credential/ });
+  expect(link).toHaveAttribute('href', '/credentials/edit/' + resource.id);
+  expect(link).toHaveAttribute('target', '_blank');
+  const picker = screen.getByRole('combobox', { name: 'Credential' });
+  expect(picker).toHaveTextContent(resource.name);
+  expect(screen.queryByRole('button', { name: 'Create credential' })).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  await user.click(picker);
+  const anonymous = screen.getByRole('option', { name: 'Use anonymous access' });
+  expect(anonymous.querySelector('svg')).toHaveClass('opacity-0');
+  await user.click(anonymous);
+  expect(change).toHaveBeenCalledExactlyOnceWith({ kind: 'Anonymous' });
+  rerender(<CredentialPicker {...props} value={{ kind: 'Anonymous' }} />);
+  expect(picker).toHaveTextContent('Anonymous');
+  expect(screen.queryByRole('link', { name: /View credential/ })).toBeNull();
+  await user.click(picker);
+  expect(screen.getByRole('option', { name: 'Use anonymous access' }).querySelector('svg')).toHaveClass('opacity-100');
+});
+
+it('does not mark anonymous access as selected before a choice or for a hidden association', async () => {
+  const change = vi.fn();
+  server.use(http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: {} })));
+  const props = { usage: 'Git' as const, target: resource.destination + '/team/project', onChange: change };
+  const { user, rerender } = renderCitadel(<CredentialPicker {...props} />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  const picker = screen.getByLabelText('Credential');
+  await user.click(picker);
+  expect(screen.getByRole('option', { name: 'Use anonymous access' }).querySelector('svg')).toHaveClass('opacity-0');
+  await user.keyboard('{Escape}');
+  rerender(<CredentialPicker {...props} existing={{ authenticated: true }} />);
+  expect(picker).toHaveTextContent('Existing credential');
+  await user.click(picker);
+  expect(screen.getByRole('option', { name: 'Use anonymous access' }).querySelector('svg')).toHaveClass('opacity-0');
+  expect(change).not.toHaveBeenCalled();
+});
+
+it('keeps inline SSH creation scoped to the Git host and exposes optional metadata', async () => {
+  server.use(
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: resource.capabilities })),
+  );
+  const { user } = renderCitadel(
+    <CredentialPicker usage="Git" target="git@host.test:team/project" onChange={vi.fn()} />,
+    { groups: { realtimeTransport: 'Disabled' } },
+  );
+  await user.click(screen.getByLabelText('Credential'));
+  expect(screen.queryByRole('option', { name: 'Use anonymous access' })).toBeNull();
+  await user.keyboard('{Escape}');
+  await user.click(await screen.findByRole('button', { name: 'Create credential' }));
+  expect(screen.getByLabelText('SSH private key')).toBeVisible();
+  expect(screen.queryByLabelText('Access token')).toBeNull();
+  expect(screen.getByLabelText('Description')).not.toBeVisible();
+  await user.click(screen.getByText('Description and tags'));
+  expect(screen.getByLabelText('Description')).toBeVisible();
 });

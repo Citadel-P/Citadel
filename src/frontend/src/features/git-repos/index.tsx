@@ -20,12 +20,10 @@ export const GitRepoComponents: RequiredComponents = {
   ),
   header: {
     joined: true,
-    title: 'Repositories',
     subtitle: 'Manage Git repositories and sync settings.',
     showSearch: true,
     showAdd: true,
     showTagFilter: true,
-    addButtonTitle: 'Add Repository',
   },
   useData(): ResourceDataHookResult<AuthorizedGitRepositoryView> {
     const { gitRepos, capabilities, isLoading, error, refetch, isFetching } = useGitReposGroup();

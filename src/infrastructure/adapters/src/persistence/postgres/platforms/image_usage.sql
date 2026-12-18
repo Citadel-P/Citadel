@@ -20,23 +20,23 @@ workloads AS (
 ), candidates AS (
     SELECT 'Container' relationship,a.kind,a.ownerid,w.name ownername,w.status ownerstatus,a.dockercontainerid containerid,
         a.name containername,a.state,NULL::text reference,to_timestamp(a.projectionobservedat/1000.0) observedat,
-        a.projectionstalesince IS NOT NULL OR a.projectionobservedat IS NULL isstale,NULL::text compose,NULL::text registryhost
+        a.projectionstalesince IS NOT NULL OR a.projectionobservedat IS NULL isstale,NULL::text compose,NULL::text registryhost,NULL::text registrynamespace
     FROM actual a LEFT JOIN authorized w ON w.kind=a.kind AND w.id=a.ownerid
     WHERE a.ownerid IS NULL OR w.id IS NOT NULL
     UNION ALL
     SELECT CASE WHEN d.spec->'Image'->>'$type'='Local' THEN 'Local' ELSE 'Reference' END,
-        1,d.id,w.name,w.status,NULL,NULL,NULL,COALESCE(d.spec->'Image'->>'ImageTag',d.spec->'Image'->>'ImageId'),NULL,false,NULL,registry.registryhost
+        1,d.id,w.name,w.status,NULL,NULL,NULL,COALESCE(d.spec->'Image'->>'ImageTag',d.spec->'Image'->>'ImageId'),NULL,false,NULL,registry.registryhost,registry.configuration->>'nameSpace'
     FROM deployments d JOIN authorized w ON w.kind=1 AND w.id=d.id
     LEFT JOIN registries registry ON registry.id::text=d.spec->'Image'->>'RegistryId'
     WHERE (d.spec->'Image'->>'$type'='Local' AND $5::text IS NULL AND (d.spec->'Image'->>'ImageId'=$4 OR translate(replace(lower(d.spec->'Image'->>'ImageId'),'urn:uuid:',''),'{}-','')=replace($6,'-','')))
         OR d.spec->'Image'->>'ImageTag' IS NOT NULL
     UNION ALL
-    SELECT 'Reference',20,s.id,w.name,w.status,NULL,NULL,NULL,s.spec->'image'->>'imageTag',NULL,false,NULL,registry.registryhost
+    SELECT 'Reference',20,s.id,w.name,w.status,NULL,NULL,NULL,s.spec->'image'->>'imageTag',NULL,false,NULL,registry.registryhost,registry.configuration->>'nameSpace'
     FROM swarmservices s JOIN authorized w ON w.kind=20 AND w.id=s.id
     LEFT JOIN registries registry ON registry.id::text=s.spec->'image'->>'registryId'
     WHERE s.spec->'image'->>'imageTag' IS NOT NULL
     UNION ALL
-    SELECT 'Compose',2,s.id,w.name,w.status,NULL,NULL,NULL,NULL,NULL,false,r.spec->>'composeFile',NULL
+    SELECT 'Compose',2,s.id,w.name,w.status,NULL,NULL,NULL,NULL,NULL,false,r.spec->>'composeFile',NULL,NULL
     FROM stacks s JOIN authorized w ON w.kind=2 AND w.id=s.id
     JOIN stackreleases r ON r.id=s.currentstackreleaseid
     WHERE r.spec->>'composeFile' IS NOT NULL

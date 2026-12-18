@@ -1204,10 +1204,11 @@ async fn synchronize_input(
         .await
         .map_err(|error| BuildFailure::Io(error.to_string()))?;
     let commit = git
-        .synchronize_commit(
+        .synchronize_build_commit(
             citadel_primitives::ActorId::new(claim.run.triggered_by_actor_id),
             claim.run.git_repository_id,
             &claim.run.branch,
+            claim.git_association_version,
             cancellation,
         )
         .await

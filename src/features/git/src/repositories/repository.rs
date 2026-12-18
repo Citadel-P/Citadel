@@ -20,6 +20,13 @@ pub trait GitRepositoryExecutionPersistence: Send + Sync {
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
         self.enqueue_sync(actor_id, id, Some(branch))
     }
+    fn enqueue_build<'a>(
+        &'a self,
+        actor: ActorId,
+        id: Uuid,
+        branch: &'a str,
+        association_version: i64,
+    ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>>;
     fn enqueue_webhook<'a>(
         &'a self,
         actor_id: ActorId,

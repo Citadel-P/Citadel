@@ -3,13 +3,15 @@ title: "Credentials"
 description: "Create, reuse, test and rotate Git and registry logins."
 ---
 
-Open **Configuration → Credentials** to manage logins for [Git repositories](/resources/git-repositories) and [Registries](/resources/registries). Stacks, Deployments, Services and Builds continue to select those resources.
+Open **Configuration → Credentials** to manage logins for [Git Repositories](/resources/git-repositories) and [Container Registries](/resources/registries). Choose a Git repository for source files or a container registry for images. Each resource can use a saved credential.
+
+Search by name, destination, resource type, method or ID. Combine **Tag**, **Resource type** and **Method** filters to narrow the list. On small screens, open **Filters** to see these controls.
 
 ## Create and attach a login
 
-1. Select **Create Credential** and choose **Git** or **Registry**.
-2. Choose a method and destination, then give the login a name that describes its purpose, such as `acme-pull` or `acme-publisher`.
-3. Supply the login material and save. You can also create the credential from a Repository or Registry form. Cancelling that form leaves the saved credential available.
+1. Select **Add Credential** and give the login a name that describes its purpose, such as `acme-pull` or `acme-publisher`. The optional description supports Markdown.
+2. Under **Destination and access**, set **Resource type** to **Git Repository** or **Container Registry**, then choose a **Method**. Enter the destination unless Citadel supplies a fixed host.
+3. Enter the login details and select **Save**. You can also select **Create credential** from a Git repository or container registry form. Cancelling that form leaves the saved credential available.
 4. Select the credential on each compatible resource. Grant the upstream identity only the rights that resource needs.
 
 | Method | What to provide |
@@ -17,9 +19,11 @@ Open **Configuration → Credentials** to manage logins for [Git repositories](/
 | Git access token | HTTPS origin such as `https://git.example.com` and a token |
 | Git username and password | HTTP or HTTPS origin and both fields |
 | SSH private key | SSH origin including any custom port, username and an unencrypted private key. Configure trusted host keys on Core. |
-| Docker Hub | Login username and personal access token for `docker.io` |
-| GitHub Container Registry | Login username and personal access token for `ghcr.io`. Set the package owner on the Registry. |
+| Docker Hub | Enter the Docker ID of the account that created the [personal access token (PAT)](https://docs.docker.com/security/for-developers/access-tokens/). Grant read access for pulls and write access for pushes. |
+| GitHub Container Registry | Enter the username of the GitHub account that created the [personal access token (classic)](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-with-a-personal-access-token-classic). Use `read:packages` for pulls or `write:packages` for pushes. |
 | Custom registry | Registry authority, username and password or compatible token |
+
+For example, if `octocat` created the token for `ghcr.io/acme/api`, enter `octocat` as the **Login username** and set the Registry’s **Namespace** to `acme`.
 
 Prefer HTTPS. Explicit HTTP destinations transmit credentials without encryption. Never put secrets in a URL, name, description or tag.
 
@@ -33,9 +37,13 @@ Admin has both Use and Manage Credentials. Operator can create, edit and use cre
 
 ## Test and rotate
 
-Open **Usage** to see directly linked resources visible to you. A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. Disabled and custom registries remain visible in Usage but have no read check. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
+Open a credential and select its name or description in the header to edit it. Save each field separately, or press Escape to cancel. Changing the method or destination requires a new credential.
 
-Choose **Replace credential material** from Overview. Supply the complete new login. Citadel keeps the destination and method fixed. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
+In **Config**, **Linked resources** lists only the Git repositories and container registries you can read.
+
+A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. Disabled and custom registries appear in the list without a read check. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
+
+Under **Authentication**, review the destination and current revision, then choose **Replace credential material**. Supply the complete new login. Citadel keeps the destination and method fixed. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
 
 Verify the new login on each intended execution path before revoking the old one. If another user edited the credential, reload and review the current revision before retrying.
 

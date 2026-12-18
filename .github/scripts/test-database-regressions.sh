@@ -48,8 +48,6 @@ for _ in {1..60}; do
 done
 docker exec "$container" psql -h 127.0.0.1 -U citadel_test -d citadel_authorization \
   -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_stat_statements'
-CITADEL_PREFLIGHT_PG19_CONTAINER="$container" CITADEL_PREFLIGHT_PG19_USER=citadel_test \
-  PYTHONPATH=test/release python3 -m unittest -v test_development.JournalTests.test_read_only_pg19_inspection
 port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 export CITADEL_WORKLOAD_DATABASE_URL="postgres://citadel_test:citadel_test@127.0.0.1:$port/citadel_authorization"
 export CITADEL_IDENTITY_DATABASE_URL="$CITADEL_WORKLOAD_DATABASE_URL"
@@ -63,6 +61,8 @@ export CITADEL_TEST_DATABASE_URL="postgres://citadel_test:citadel_test@127.0.0.1
 # Keep workspace feature resolution identical to the unit-test build.
 run_cargo test --locked --workspace --test deployments_http \
   deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle -- --ignored --exact --nocapture
+CITADEL_PREFLIGHT_PG19_CONTAINER="$container" CITADEL_PREFLIGHT_PG19_USER=citadel_test \
+  PYTHONPATH=test/release python3 -m unittest -v test_development.JournalTests.test_read_only_pg19_inspection
 stack_test=stack_endpoints_enforce_auth_and_persist_apply_release_and_delete
 run_cargo test --locked --workspace --test stacks_http "$stack_test" -- --ignored --exact --list | grep -Fx "$stack_test: test"
 run_cargo test --locked --workspace --test stacks_http "$stack_test" -- --ignored --exact --test-threads=1

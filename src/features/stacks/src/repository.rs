@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 /// Identifies the release configuration and healthy Git ref evaluated by a scheduled check.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitCheckInputs {
     pub release_revision: Uuid,
     pub ref_revision: Uuid,

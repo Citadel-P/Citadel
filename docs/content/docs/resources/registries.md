@@ -1,5 +1,5 @@
 ---
-title: "Registries"
+title: "Container Registries"
 description: "Configure image registries used by Deployments, Stacks, Services, and Builds."
 ---
 
@@ -18,7 +18,9 @@ Use registries when:
 For a public Docker Hub image, select the built-in **Docker Hub** registry in
 the application form. You do not need to add credentials.
 
-For a private image, open **Registries** and select **Add Registry**. Enter the provider, name, optional description, tags and status. Configure the destination and choose a compatible [credential](/resources/credentials) or create one inline. Save the Registry and select it in the application or Build Project.
+For a private image, open **Providers → Container Registries** and select **Add Container Registry**. Enter the provider, name, optional description, tags and status. Configure the destination. Under **Authentication**, select a compatible [credential](/resources/credentials) or choose **Create credential**. Save the Registry and select it in the application or Build Project.
+
+For GitHub and Custom registries that allow public access, choose **Use anonymous access** in the selector. To review a linked login, choose **View credential**. It opens in a new tab if you have read access. Credentials created here remain saved even if you cancel the registry form.
 
 ## Supported providers
 
@@ -73,7 +75,7 @@ For deployment setup, see [Deployments](/resources/deployments).
 
 ## Using Registries In Web Editor Stacks
 
-Select a Registry when creating a Web Editor Stack. Citadel uses its credentials
+Select a **Container Registry** when creating a Web Editor Stack. Citadel uses its credentials
 for deployment and service-image update checks on Docker Standalone and Swarm.
 The selected Platform determines whether deployment uses Docker Compose or a
 native Swarm Stack. The Compose definition or Build Images bindings determine
@@ -127,11 +129,11 @@ Citadel uses the registry credentials to pull the image onto the selected Docker
 
 The Registry stores a reference to a [credential](/resources/credentials). Its provider settings contain no login material.
 
-Use least-privilege tokens:
+Grant each login only the access it needs.
 
-- DockerHub: token that can read or write the required repositories, depending on use
-- GitHub Container Registry: token with package read or write access, depending on use
-- Custom registry: read-only credentials for pull-only use, or write credentials for builds
+- For Docker Hub, use a personal access token (PAT) with read or write access to the required repositories.
+- For GitHub Container Registry, use a personal access token (classic) with `read:packages` for pulls or `write:packages` for pushes.
+- For a custom registry, use read-only credentials for pulls and grant write access to builds that push images.
 
 To rotate a token, issue a replacement at the provider, choose **Replace credential material** on the credential, and save. Verify a pull on an intended Platform, or a Build push if the
 Registry is a build destination, before revoking the old token. Updating

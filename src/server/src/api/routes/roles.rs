@@ -386,6 +386,7 @@ const fn resource_label(resource: ResourceType) -> &'static str {
         ResourceType::Tag => "Tags",
         ResourceType::Alert => "Alert Rules",
         ResourceType::GitRepository => "Git Repository",
+        ResourceType::Registry => "Container Registry",
         ResourceType::Credential => "Credential",
         ResourceType::AlertChannel => "Alert Channel",
         ResourceType::Script => "Script",

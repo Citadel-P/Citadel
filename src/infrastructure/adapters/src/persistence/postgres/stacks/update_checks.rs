@@ -31,6 +31,31 @@ pub(super) async fn lock_registry(
         .ok_or_else(stale)
 }
 
+/// Keep the observed revisions stable through the decision or Apply claim.
+/// Always take the Stack lock first, in the same order as Apply.
+pub(super) async fn lock_git_inputs(
+    tx: &mut Transaction<'_, Postgres>,
+    release: Uuid,
+    inputs: GitCheckInputs,
+) -> Result<(), StackError> {
+    sqlx::query(
+        "SELECT 1 FROM stackreleases r JOIN gitrepositoryrefs ref
+        ON ref.gitrepositoryid=CASE WHEN pg_input_is_valid(r.spec->>'GitRepoId','uuid')
+            THEN (r.spec->>'GitRepoId')::uuid END AND ref.branch=r.spec->>'Branch'
+        WHERE r.id=$1 AND ref.status='Healthy'
+          AND COALESCE(r.gitcheckrevision,r.id)=$2 AND COALESCE(ref.gitcheckrevision,ref.id)=$3
+        FOR SHARE OF r,ref",
+    )
+    .bind(release)
+    .bind(inputs.release_revision)
+    .bind(inputs.ref_revision)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?
+    .ok_or_else(|| StackError::Conflict("The Stack Git inputs changed. Check again.".into()))?;
+    Ok(())
+}
+
 pub(super) async fn save(
     store: &PostgresStackRepository,
     actor: ActorId,
@@ -50,19 +75,39 @@ pub(super) async fn save(
     .await?;
     let state = &check.state;
     let inputs = git_inputs.map(|pair| vec![pair.release_revision, pair.ref_revision]);
-    if sqlx::query("UPDATE stacks SET stackupdatestate=$4,rowversion=rowversion+1,
+    if sqlx::query(
+        "UPDATE stacks SET stackupdatestate=$4,rowversion=rowversion+1,
         checkedgitinputs=COALESCE($5,checkedgitinputs)
-        WHERE id=$1 AND rowversion=$2 AND currentstackreleaseid=$3 AND controlstate='Idle'
-        AND ($5::uuid[] IS NULL OR EXISTS (
-            SELECT 1 FROM stackreleases r JOIN gitrepositoryrefs ref
-              ON ref.gitrepositoryid=CASE WHEN pg_input_is_valid(r.spec->>'GitRepoId','uuid')
-                  THEN (r.spec->>'GitRepoId')::uuid END AND ref.branch=r.spec->>'Branch'
-            WHERE r.id=$3 AND ref.status='Healthy'
-              AND ARRAY[COALESCE(r.gitcheckrevision,r.id),COALESCE(ref.gitcheckrevision,ref.id)]=$5))")
-        .bind(expected.id).bind(expected.row_version).bind(expected.current_stack_release_id)
-        .bind(state.to_storage_value()?).bind(inputs)
-        .execute(&mut *tx).await.map_err(storage)?.rows_affected()!=1 {
-        return Err(StackError::Conflict("The Stack or its Git inputs changed during the update check. Check again.".into()));
+        WHERE id=$1 AND rowversion=$2 AND currentstackreleaseid=$3 AND controlstate='Idle'",
+    )
+    .bind(expected.id)
+    .bind(expected.row_version)
+    .bind(expected.current_stack_release_id)
+    .bind(state.to_storage_value()?)
+    .bind(inputs)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage)?
+    .rows_affected()
+        != 1
+    {
+        return Err(StackError::Conflict(
+            "The Stack or its Git inputs changed during the update check. Check again.".into(),
+        ));
+    }
+    if let Some(inputs) = git_inputs {
+        lock_git_inputs(&mut tx, expected.current_stack_release_id, inputs).await?;
+    }
+    if let Some((id, version)) = check.git_association {
+        sqlx::query(
+            "SELECT id FROM gitrepositories WHERE id=$1 AND associationversion=$2 FOR SHARE",
+        )
+        .bind(id)
+        .bind(version)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| StackError::Conflict("The Stack Git source changed. Check again.".into()))?;
     }
     // The Stack CAS and revision locks must both succeed before committing
     // the state or queuing any alert resolution.

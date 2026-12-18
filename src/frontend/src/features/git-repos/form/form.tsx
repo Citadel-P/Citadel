@@ -81,7 +81,7 @@ export const GitRepoForm = ({
   const { save: handleSave, isPending } = useSaveResource<GitRepositoryInput, any>({
     mode,
     basePath: 'git-repos',
-    entityName: 'Repository',
+    entityName: 'Git Repository',
     onCreate: (payload) => createGitRepository({ data: payload as NewGitRepository }),
     onUpdate: async () => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
@@ -122,7 +122,7 @@ export const GitRepoForm = ({
                           markdown
                           value={val}
                           onChange={(v) => set({ description: v || null })}
-                          placeholder="Repository description..."
+                          placeholder="Git repository description..."
                         />
                       ),
                     }),
@@ -141,15 +141,15 @@ export const GitRepoForm = ({
 
           defineGroupField<GitRepositoryInput>({
             id: 'repository',
-            label: 'Repository',
+            label: 'Git Repository',
             items: [
               defineField({
                 key: 'url',
-                label: 'Repo url',
+                label: 'Repository URL',
                 required: true,
-                description: 'The repository URL.',
+                description: 'Enter the clone URL or a path relative to the credential’s Git host.',
                 validate: (v) => {
-                  if (!v) return 'Repo url is required';
+                  if (!v) return 'Repository URL is required';
                   return containsCredential(v, 'url') ? 'Remove embedded credentials and select a login below.' : null;
                 },
                 render: (val, set) => (
@@ -177,26 +177,21 @@ export const GitRepoForm = ({
             ],
           }),
 
-          defineGroupField<GitRepositoryInput>({
-            id: 'authentication',
+          defineField({
+            key: 'authentication',
             label: 'Authentication',
-            items: [
-              defineField({
-                key: 'authentication',
-                label: 'Access',
-                validate: (v) => (!v && requiresChoice ? 'Choose how to authenticate' : null),
-                render: (val, set) => (
-                  <CredentialPicker
-                    usage="Git"
-                    target={url}
-                    existing={requiresChoice ? undefined : resource}
-                    value={val}
-                    disabled={disabled}
-                    onChange={(authentication) => set({ authentication })}
-                  />
-                ),
-              }),
-            ],
+            required: requiresChoice,
+            validate: (v) => (!v && requiresChoice ? 'Choose how to authenticate' : null),
+            render: (value, set) => (
+              <CredentialPicker
+                usage="Git"
+                target={url}
+                existing={requiresChoice ? undefined : resource}
+                value={value}
+                disabled={disabled}
+                onChange={(authentication) => set({ authentication })}
+              />
+            ),
           }),
 
           defineGroupField<GitRepositoryInput>({
@@ -409,7 +404,7 @@ export const GitRepoForm = ({
   return (
     <>
       {stale && !isPending && (
-        <AlertMessage type="warning" title="Repository changed">
+        <AlertMessage type="warning" title="Git Repository changed">
           Copy your edits, then reset the form to load the latest version before saving.
         </AlertMessage>
       )}

@@ -28,9 +28,12 @@ pub(crate) async fn inspect(
         if canonical_reference(reference) != reference {
             return Err(CHECK_FAILED);
         }
-        let image =
-            super::credentials::qualify_reference(&reference_host(reference), None, reference)
-                .map_err(|_| CHECK_FAILED)?;
+        let image = citadel_platforms::image_reference::qualify_reference(
+            &reference_host(reference),
+            None,
+            reference,
+        )
+        .map_err(|_| CHECK_FAILED)?;
         (image, None, None)
     } else {
         let configuration =

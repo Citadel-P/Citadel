@@ -151,8 +151,9 @@ fn pinned_reference(
     reference: &str,
     value: &str,
 ) -> Result<String, RuntimeCapabilityError> {
-    let reference = super::credentials::qualify_reference(host, namespace, reference)
-        .map_err(|_| unavailable("The image reference is unavailable."))?;
+    let reference =
+        citadel_platforms::image_reference::qualify_reference(host, namespace, reference)
+            .map_err(|_| unavailable("The image reference is unavailable."))?;
     Ok(citadel_platforms::image_reference::pin_to_digest(
         &reference,
         Some(digest(value)?),

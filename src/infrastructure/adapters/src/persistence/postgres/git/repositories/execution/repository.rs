@@ -42,6 +42,23 @@ impl GitRepositoryExecutionPersistence for PostgresGitRepositoryExecutionPersist
         self.enqueue_apply_impl(actor_id, id, branch)
     }
 
+    fn enqueue_build<'a>(
+        &'a self,
+        actor: ActorId,
+        id: Uuid,
+        branch: &'a str,
+        association_version: i64,
+    ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
+        self.enqueue(
+            actor,
+            id,
+            Some(branch),
+            None,
+            "Apply",
+            Some(association_version),
+        )
+    }
+
     fn enqueue_webhook<'a>(
         &'a self,
         actor_id: ActorId,

@@ -1275,13 +1275,14 @@ mod tests {
     #[test]
     fn image_reference_qualification_preserves_ports_and_adds_default_tag() {
         assert_eq!(
-            citadel_platforms::image_reference::qualify_image_reference("hub.docker.com", "nginx")
+            citadel_platforms::image_reference::qualify_reference("hub.docker.com", None, "nginx")
                 .unwrap(),
             "nginx:latest"
         );
         assert_eq!(
-            citadel_platforms::image_reference::qualify_image_reference(
+            citadel_platforms::image_reference::qualify_reference(
                 "registry.example:5000",
+                None,
                 "team/web"
             )
             .unwrap(),

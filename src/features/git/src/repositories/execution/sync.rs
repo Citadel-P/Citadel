@@ -24,6 +24,30 @@ impl GitRepositoryExecutionService {
         branch: &str,
         cancellation: &CancellationToken,
     ) -> Result<String, GitRepositoryExecutionError> {
+        self.synchronize(actor, id, branch, None, cancellation)
+            .await
+    }
+
+    pub async fn synchronize_build_commit(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        branch: &str,
+        association_version: i64,
+        cancellation: &CancellationToken,
+    ) -> Result<String, GitRepositoryExecutionError> {
+        self.synchronize(actor, id, branch, Some(association_version), cancellation)
+            .await
+    }
+
+    async fn synchronize(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        branch: &str,
+        build_version: Option<i64>,
+        cancellation: &CancellationToken,
+    ) -> Result<String, GitRepositoryExecutionError> {
         validate_branch_input(branch)?;
         if cancellation.is_cancelled() {
             return Err(GitError::Process(citadel_execution::ProcessError::Cancelled).into());
@@ -34,7 +58,11 @@ impl GitRepositoryExecutionService {
         // Enqueue changes Healthy/Failed to Pending under the repository lock,
         // and a request arriving during Syncing causes another Pending pass.
         let wait = async {
-            self.store.enqueue_apply(actor, id, branch).await?;
+            if let Some(version) = build_version {
+                self.store.enqueue_build(actor, id, branch, version).await?;
+            } else {
+                self.store.enqueue_apply(actor, id, branch).await?;
+            }
             self.changed(Some(id));
             completion::wait(completion, || self.store.get_ref(id, branch)).await
         };

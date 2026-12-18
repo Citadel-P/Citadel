@@ -196,6 +196,10 @@ impl StackService {
                     return Ok(());
                 }
                 let result = async {
+                    let git_inputs = match candidate.work {
+                        crate::StackCheckWork::CompareGit(inputs) | crate::StackCheckWork::PendingGit(inputs,_) => Some(inputs),
+                        crate::StackCheckWork::Images => None,
+                    };
                     let Some((checked, retry)) = self
                         .scheduled_update_action(actor, candidate, batch.as_deref(), cancellation)
                         .await?
@@ -231,6 +235,11 @@ impl StackService {
                             None => false,
                         };
                     if !auto {
+                        // Entitlement checks can yield after the candidate was read.
+                        if let Some(inputs)=git_inputs
+                            && self.store.pending_git_action(id,checked.row_version,inputs).await?.is_none() {
+                            return Ok(());
+                        }
                         self.report_update(
                             &checked,
                             if git {
@@ -280,6 +289,7 @@ impl StackService {
                                     source_commit: if images { checked.applied_commit.clone() } else { None },
                                     caller: None,
                                     expected_version: Some(checked.row_version),
+                                    git_inputs,
                                     image_observation: checked.image_observation.clone(),
                                     service_names,
                                 },
@@ -295,6 +305,10 @@ impl StackService {
                         Ok::<_, StackError>(success)
                     }
                     .await;
+                    if matches!(applied, Err(StackError::Conflict(_))) && let Some(inputs)=git_inputs
+                        && self.store.pending_git_action(id,checked.row_version,inputs).await?.is_none() {
+                        return Ok(());
+                    }
                     let success = matches!(applied, Ok(true));
                     let kind = match (
                         git,

@@ -24,7 +24,10 @@ export const ImageOverview = ({ image }: { image: ImageInspectionView }) => {
           { label: 'Architecture', value: image.architecture },
           { label: 'Update status', value: <ImageUpdateStatus updates={image.updates} compact /> },
           { label: 'Size', value: byteTransform(image.size, 2) },
-          { label: 'Registry', value: image.registry ? <RegistryDisplay registry={image.registry} /> : 'Not linked' },
+          {
+            label: 'Container Registry',
+            value: image.registry ? <RegistryDisplay registry={image.registry} /> : 'Not linked',
+          },
           { label: 'Created', value: <Timestamp value={image.created} formatDateTime={formatDateTime} /> },
           { label: 'Exposed ports', value: image.exposedPorts?.join(', ') || 'None' },
         ]}

@@ -1,5 +1,5 @@
 import { TableSelectionScope } from '@/components/ui/table-selection';
-import { cn } from '@/lib/utils';
+import { cn, humanizeResourceLabel } from '@/lib/utils';
 import { canShowCachedResource } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
@@ -11,7 +11,7 @@ import { Fragment, useCallback, useMemo, useState, useEffect, type ReactNode } f
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { RegularResourceComponents } from './types';
 import { ResourceHeader } from './resource-header';
-import { humanizeResourceLabel, resourceEmptyState } from './resource-empty-state';
+import { resourceEmptyState } from './resource-empty-state';
 
 type RegularResourceViewProps<T = any> = {
   Components: RegularResourceComponents<T>;

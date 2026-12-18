@@ -70,3 +70,55 @@ pub(crate) fn serialize_activity_value<T: Serialize>(
 ) -> Result<Option<Value>, GitRepositoryError> {
     value.map(serde_json::to_value).transpose().map_err(storage)
 }
+
+pub(super) async fn refresh_source(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    updated: &CreateGitRepository,
+    association_changed: bool,
+) -> Result<(), GitRepositoryError> {
+    if association_changed {
+        // Ref rows are observations, not release history. Missing tracked
+        // branches are due on the next poll. Keep independent requests
+        // and hook failures that still need operator review.
+        sqlx::query("DELETE FROM gitrepositoryrefs WHERE gitrepositoryid=$1
+                    AND (status='Healthy' OR (status='Pending' AND buildassociationversion IS NOT NULL))")
+                    .bind(id).execute(&mut **transaction).await.map_err(storage)?;
+        sqlx::query(
+            "UPDATE gitrepositoryrefs SET resolvedcommitsha=NULL,gitcheckrevision=gen_random_uuid()
+                    WHERE gitrepositoryid=$1",
+        )
+        .bind(id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage)?;
+    }
+
+    let hooks = [&updated.on_clone, &updated.on_pull]
+        .into_iter()
+        .flatten()
+        .any(|hook| !hook.commands.is_empty());
+    let queued = sqlx::query(
+                    r#"INSERT INTO gitrepositoryrefs(id,gitrepositoryid,branch,resolvedcommitsha,status,lasterror,lastsyncedat)
+VALUES($1,$2,$3,NULL,'Pending',NULL,CURRENT_TIMESTAMP)
+ON CONFLICT(gitrepositoryid,branch) DO UPDATE SET status='Pending',lasterror=NULL,synctrigger='Manual',buildassociationversion=NULL
+WHERE NOT ($4 AND gitrepositoryrefs.status='Degraded')"#,
+                )
+                .bind(Uuid::now_v7())
+                .bind(id)
+                .bind(&updated.default_branch)
+                .bind(hooks)
+                .execute(&mut **transaction)
+                .await
+                .map_err(storage)?;
+    if queued.rows_affected() == 0 {
+        sqlx::query("UPDATE gitrepositories SET controlstate='Idle',status='Degraded',controltriggeredby=NULL
+                        WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM gitrepositoryrefs WHERE gitrepositoryid=$1 AND status='Pending')")
+                        .bind(id).execute(&mut **transaction).await.map_err(storage)?;
+    }
+    sqlx::query("SELECT pg_notify('citadel_git_work','')")
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}

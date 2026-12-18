@@ -91,6 +91,9 @@ impl PostgresStackRepository {
                 ));
             }
             let current_release: Uuid = row.try_get("currentstackreleaseid").map_err(storage)?;
+            if let Some(inputs) = options.git_inputs {
+                update_checks::lock_git_inputs(&mut tx, current_release, inputs).await?;
+            }
             let mut release_id = current_release;
             let mut spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
             if let Some(job_id) = webhook_job_id {

@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "450c9dfb8d120062058cf921e950242c929eece39b99aebf0bf72031053239e6"
+    "sha256": "de75aec5e085b425dcd3ee3767e1675c6fe4048c2c626b754a86511805662ac1"
   },
   "migrations": [
     {
       "id": "0001",
       "name": "initial",
       "file": "0001_initial.sql",
-      "sha256": "16c06fc938258da058e4c128ec2197abcd5255b98a4c65215184b367af5ddc2a",
+      "sha256": "1b22c05d7ef2141cc9d983d8333d76d7edf303b0f82574bf6f17d74d26d2dab0",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

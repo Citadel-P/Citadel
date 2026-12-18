@@ -9,7 +9,7 @@ import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } f
 import TaskSheet from '@/components/custom/task-sheet';
 import { Link } from 'react-router';
 import { CitadelIcons } from '@/lib/icons';
-import { formatActivityEvent } from '@/lib/utils';
+import { formatActivityEvent, humanizeResourceLabel } from '@/lib/utils';
 import { useRead } from '@/lib/hooks';
 
 const activityEventPrefixes = {
@@ -84,7 +84,7 @@ export const getActivityResourceOptions = (isAdministrator: boolean) =>
     .filter((type) => isAdministrator || !administratorActivityResourceTypes.has(type))
     .map((type) => ({
       value: type,
-      label: activityResourceLabels[type] ?? type,
+      label: activityResourceLabels[type] ?? humanizeResourceLabel(type),
       icon: CitadelIcons[type],
     }));
 
@@ -201,7 +201,9 @@ function SearchSection() {
           onSelect={handleResourceChange as any}
           selected={query.resourceId}
           placeholder={
-            query.resourceType === ActivityResourceType.Volume ? 'Select Platform' : 'Select ' + query.resourceType
+            query.resourceType === ActivityResourceType.Volume
+              ? 'Select Platform'
+              : 'Select ' + humanizeResourceLabel(query.resourceType)
           }
           className={filterFieldClassName}
         />

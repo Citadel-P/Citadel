@@ -56,10 +56,10 @@ function renderTrail(route: string, pattern: string, name?: string) {
 describe('Resource breadcrumbs', () => {
   it.each<[string, string, string, string[]]>([
     ['/stacks/edit/stack-id', '/:type/edit/:id', 'wordpress', ['Stacks', 'wordpress']],
-    ['/registries/edit/registry-id', '/:type/edit/:id', 'Docker Hub', ['Registries', 'Docker Hub']],
+    ['/registries/edit/registry-id', '/:type/edit/:id', 'Docker Hub', ['Container Registries', 'Docker Hub']],
     ['/platforms/edit/platform-id', '/:type/edit/:id', 'Production', ['Platforms', 'Production']],
     ['/backup-policies/edit/policy-id', '/:type/edit/:id', 'nightly', ['Backups', 'nightly']],
-    ['/git-repos/edit/repo-id', '/:type/edit/:id', 'storefront', ['Repositories', 'storefront']],
+    ['/git-repos/edit/repo-id', '/:type/edit/:id', 'storefront', ['Git Repositories', 'storefront']],
     ['/builds/edit/build-id', '/:type/edit/:id', 'web', ['Build Projects', 'web']],
     [
       '/access/service-accounts/edit/account-id',
@@ -124,7 +124,9 @@ describe('Resource breadcrumbs', () => {
 
   it.each<[string, string, string | undefined, string]>([
     ['/', '/', undefined, 'Dashboard · Citadel'],
-    ['/registries', '/:type', undefined, 'Registries · Citadel'],
+    ['/registries', '/:type', undefined, 'Container Registries · Citadel'],
+    ['/registries/add', '/:type/add', undefined, 'Add Container Registry · Container Registries · Citadel'],
+    ['/git-repos/add', '/:type/add', undefined, 'Add Git Repository · Git Repositories · Citadel'],
     ['/stacks/add', '/:type/add', undefined, 'Add Stack · Stacks · Citadel'],
     ['/platforms', '/platforms', undefined, 'Platforms · Citadel'],
     ['/platforms/edit/platform-id', '/:type/edit/:id', 'Production', 'Production · Platforms · Citadel'],

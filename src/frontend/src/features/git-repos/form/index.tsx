@@ -20,12 +20,8 @@ import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { GitRepositoryBrowseAction } from '../browser/browser-dialog';
 import { GitRepositorySyncStatus } from './sync-status';
 
-const title = 'Repository';
 export const GitRepoFormComponents: RequiredFormComponents = {
   AddForm: {
-    Header: {
-      title,
-    },
     Content: () => {
       return <GitRepoForm mode="add" />;
     },

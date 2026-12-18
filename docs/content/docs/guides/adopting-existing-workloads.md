@@ -99,6 +99,12 @@ process defaults. A build image cannot replace a missing original image during
 adoption because selecting a build project does not guarantee that an inspectable
 artifact exists on the target Platform.
 
+For both containers and Swarm Services, Citadel resolves an external image
+using the selected Registry's host and namespace. With Docker Hub scoped to
+`acme`, entering `redis:8` selects `docker.io/acme/redis:8`. You can adopt a
+workload running `docker.io/acme/redis:7` this way. For the official
+`docker.io/library/redis:7` image, select a Registry that covers `library`.
+
 ## Environment Values And Secrets
 
 Docker inspection can contain passwords, tokens, and other sensitive

@@ -35,7 +35,7 @@ Use the **Health** filter to find failures or missing coverage. Hiding **Health*
 You need an online Docker Standalone Platform and an image name.
 
 1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform. Start the name with a letter or digit.
-2. Choose **External** and a Registry, then enter the image and tag.
+2. Choose **External** and a **Container Registry**, then enter the image and tag.
 3. Select at least one existing **Network**, then add the application's required ports and persistent storage.
 4. Select **Save**, then **Deploy**. Wait for the operation to finish.
 5. Open the Deployment to check its container and logs.
@@ -79,7 +79,7 @@ Use this for normal deployments:
 - Registry: the configured Citadel registry to pull from
 - Image reference: the image and tag, for example `nginx:1.27` or `ghcr.io/example/api:1.4.2`
 
-For registry setup, see [Registries](/resources/registries).
+For registry setup, see [Container Registries](/resources/registries).
 
 Local images are selected from images that already exist on the target Docker host.
 

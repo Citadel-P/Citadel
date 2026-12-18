@@ -56,8 +56,8 @@ export const globalSearchResourceMetadata: Record<GlobalSearchResourceType, Reso
   },
   [GlobalSearchResourceType.GitRepository]: {
     category: GlobalSearchCategory.Repositories,
-    label: 'Repositories',
-    singularLabel: 'Repository',
+    label: 'Git Repositories',
+    singularLabel: 'Git Repository',
     icon: iconFor(GlobalSearchResourceType.GitRepository),
     listPath: '/git-repos',
     getDetailsPath: (id) => `/git-repos/edit/${id}`,
@@ -72,8 +72,8 @@ export const globalSearchResourceMetadata: Record<GlobalSearchResourceType, Reso
   },
   [GlobalSearchResourceType.Registry]: {
     category: GlobalSearchCategory.Registries,
-    label: 'Registries',
-    singularLabel: 'Registry',
+    label: 'Container Registries',
+    singularLabel: 'Container Registry',
     icon: iconFor(GlobalSearchResourceType.Registry),
     listPath: '/registries',
     getDetailsPath: (id) => `/registries/edit/${id}`,
@@ -147,7 +147,7 @@ export const globalSearchCategories: CategorySearchMetadata[] = [
   },
   {
     category: GlobalSearchCategory.Repositories,
-    label: 'Repositories',
+    label: 'Git Repositories',
     icon: iconFor(GlobalSearchResourceType.GitRepository),
     listPath: '/git-repos',
   },
@@ -159,7 +159,7 @@ export const globalSearchCategories: CategorySearchMetadata[] = [
   },
   {
     category: GlobalSearchCategory.Registries,
-    label: 'Registries',
+    label: 'Container Registries',
     icon: iconFor(GlobalSearchResourceType.Registry),
     listPath: '/registries',
   },

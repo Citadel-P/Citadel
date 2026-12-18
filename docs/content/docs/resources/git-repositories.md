@@ -1,5 +1,5 @@
 ---
-title: "Git repositories"
+title: "Git Repositories"
 description: "Connect Git repositories and credentials for Stacks and Builds."
 ---
 
@@ -18,8 +18,8 @@ Use builds when a Dockerfile in the repository should produce an image pushed to
 Ask the application's maintainer for its clone URL and branch name. For a private
 repository, also prepare a read-only token or SSH deploy key.
 
-1. Open **Repositories**.
-2. Choose **Add Repository**.
+1. Open **Providers → Git Repositories**.
+2. Choose **Add Git Repository**.
 3. Enter its URL and default branch and select authentication.
 4. Select **Save** and wait for the initial sync to finish.
 5. Check that the repository files and branches are available before creating a Git Stack or Build Project.
@@ -29,7 +29,9 @@ synchronization. Review any configured commands before saving or synchronizing.
 
 ## Git authentication
 
-Choose **Use anonymous access** for a public HTTPS URL. For private source, select a credential with a matching scheme, host and port. Use **Create credential** to add one without leaving the repository form. The credential remains available even if you cancel the repository.
+Under **Authentication**, open the selector and choose **Use anonymous access** for a public HTTPS URL. For private source, select a credential with a matching scheme, host and port. Use **Create credential** to add one without leaving the repository form. The credential remains available even if you cancel the repository.
+
+On an existing repository, leave **Authentication** unchanged to keep the current login. If you have read access, **View credential** opens its details in a new tab.
 
 A credential with destination `https://git.example.com` can resolve the relative path `team/app.git`. A full URL must use the same destination. For SSH on a custom port, use a URL such as `ssh://git@git.example.com:2222/team/app.git`. Keep passwords and tokens out of URLs.
 
@@ -66,9 +68,17 @@ Repository sync refreshes the cache and the branches available to Git Stacks.
 Available sync modes:
 
 - `Pull on interval`: Citadel checks the repository on a schedule. The pull interval is configured in minutes and must be at least `1`.
-- `Manual only`: Citadel syncs when you select **Sync Repo** or when another explicit workflow queues a repository sync.
+- `Manual only`: Citadel syncs when you select **Sync** or when another explicit workflow queues a repository sync.
 
-Creating a repository queues an initial sync. Editing the repository URL, default branch, or linked credential clears the previous cache and queues a new sync.
+Creating a repository or changing its default branch queues a sync of the
+default branch. Changing the URL or selecting a different credential also
+invalidates previously synchronized branch results. Each tracked branch must
+sync successfully against the new source before scheduled Stack checks can use
+it. A branch awaiting manual review after a hook failure still requires review.
+
+A Build queued against the previous source cannot request a sync against the
+replacement. Review the new source before starting another Build. Rotating
+the secret in the same credential keeps the repository association intact.
 
 Repository webhooks are separate from sync mode. A repository can be manual-only and still accept provider webhooks, or it can use interval polling and webhooks together.
 
@@ -85,14 +95,14 @@ of activity history.
 
 ## Browsing Repository Source
 
-Open a repository and select **Browse Repo** from the action bar to inspect
+Open a repository and select **Browse files** from the action bar to inspect
 source already available in Citadel's local cache. The toolbar identifies the
 synchronized default branch and revision. Expand directories lazily and choose
 a supported text file to open a read-only preview.
 
 The browser is commit-aware. The revision displayed in the toolbar remains
 fixed while you browse, even if another synchronization advances the branch.
-Use **Sync Repo** in the repository page action bar before opening the browser
+Use **Sync** in the repository page action bar before opening the browser
 when you need to retrieve the latest remote revision.
 
 Repository Read permission grants access to committed source, including `.env`
@@ -235,7 +245,7 @@ For a public HTTPS repository, choose anonymous access. For a private HTTPS repo
    use `[git.example.com]:2222` as the known-hosts hostname.
 4. Recreate Core with the overlay, preserving its existing volumes and project
    name. Use `git@git.example.com:team/app.git`, link the matching Git credential,
-   save, and select **Sync Repo**. Confirm the sync succeeds and **Browse Repo**
+   save, and select **Sync**. Confirm the sync succeeds and **Browse files**
    shows the expected committed files.
 
 Citadel enforces strict host verification and non-interactive SSH. Never disable

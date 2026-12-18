@@ -152,6 +152,8 @@ it('shows Configuration independently of Administration for permitted non-admini
   await user.click(configuration);
   expect(screen.getByRole('menuitem', { name: 'Tags' })).toHaveAttribute('aria-current', 'page');
   expect(screen.getByRole('menuitem', { name: 'Bindings' })).toHaveAttribute('href', '/bindings');
+  const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
+  expect(items[items.indexOf('Bindings') + 1]).toBe('Credentials');
   expect(screen.queryByRole('menuitem', { name: 'Instance' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
   expect(configuration).toHaveAttribute('aria-expanded', 'false');
@@ -176,7 +178,7 @@ it('lists Credentials and opens Dashboards under Configuration for regular users
   expect(screen.queryByRole('link', { name: 'Dashboards' })).not.toBeInTheDocument();
   const configuration = screen.getByRole('button', { name: 'Configuration' });
   await user.click(configuration);
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Credentials', 'Dashboards']);
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Dashboards', 'Credentials']);
   await user.click(screen.getByRole('menuitem', { name: 'Dashboards' }));
   expect(screen.getByTestId('location')).toHaveTextContent(/^\/dashboards$/);
   expect(configuration).toHaveAttribute('data-active', 'true');

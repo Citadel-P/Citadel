@@ -42,9 +42,9 @@ describe('GitRepositoryBrowseAction', () => {
 
     expect(screen.queryByTestId('repository-browser')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Browse Repo' }));
+    await user.click(screen.getByRole('button', { name: 'Browse files' }));
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Browse Git repository' })).toBeInTheDocument();
     expect(screen.getByTestId('repository-browser')).toHaveTextContent('infrastructure');
 
     await user.click(screen.getByRole('button', { name: 'Close' }));

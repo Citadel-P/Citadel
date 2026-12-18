@@ -89,7 +89,7 @@ it('shows additional tags on demand and remembers optional columns', async () =>
     </Provider>,
   );
   expect(screen.getByRole('columnheader', { name: 'Created' })).toBeVisible();
-  expect(screen.queryByRole('columnheader', { name: 'Registry' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('columnheader', { name: 'Container Registry' })).not.toBeInTheDocument();
   expect(screen.getByRole('columnheader', { name: 'ID' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Copy to clipboard' })).toBeInTheDocument();
   localStorage.removeItem('images-show-id');
@@ -111,7 +111,7 @@ it('does not refetch profile preferences when toggling image columns', async () 
   await waitFor(() => expect(preferences).toHaveBeenCalled());
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   const before = preferences.mock.calls.length;
-  for (const column of ['Registry', 'Created', 'ID']) {
+  for (const column of ['Container Registry', 'Created', 'ID']) {
     for (const visible of [true, false]) {
       await user.click(screen.getByRole('button', { name: 'Columns' }));
       await user.click(screen.getByRole('menuitemcheckbox', { name: column }));

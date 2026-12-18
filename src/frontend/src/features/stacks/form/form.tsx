@@ -1399,10 +1399,10 @@ export const StackForm = ({
                   items: [
                     defineField<StackInput, 'spec.gitRepoId'>({
                       key: 'spec.gitRepoId',
-                      label: 'Repository',
+                      label: 'Git Repository',
                       required: true,
                       description: 'Repository that contains the Compose project for this stack.',
-                      validate: (v) => (!v ? 'Repository is required' : null),
+                      validate: (v) => (!v ? 'Git repository is required' : null),
                       render: (value, set) => (
                         <div className="flex w-full max-w-lg items-center gap-2">
                           <ResourceSelectorField
@@ -1420,7 +1420,7 @@ export const StackForm = ({
                                 } as any,
                               }))
                             }
-                            placeholder="Select Repository"
+                            placeholder="Select Git Repository"
                             className="max-w-none flex-1"
                           />
                           <GitRepositoryBrowseAction
@@ -1703,11 +1703,11 @@ export const StackForm = ({
             ? [
                 defineField<StackInput, 'spec.registryId'>({
                   key: 'spec.registryId',
-                  label: 'Registry',
+                  label: 'Container Registry',
                   required: requiresImageRegistry,
                   validate: (value) =>
                     requiresImageRegistry && !value
-                      ? 'Select a Registry to enable image update notifications or automatic updates.'
+                      ? 'Select a container registry to enable image update notifications or automatic updates.'
                       : null,
                   description:
                     'Used for private image pulls and image update checks. Optional when deploying public images without image update checks.',
@@ -1726,7 +1726,7 @@ export const StackForm = ({
                             },
                           }))
                         }
-                        placeholder="Select Registry"
+                        placeholder="Select Container Registry"
                         className="sm:min-w-100"
                       />
                     );

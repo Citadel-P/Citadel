@@ -281,7 +281,16 @@ export type DropdownActionComponent<T = any> = React.FC<{
 
 export type RequiredFormFields = { name: string; description?: string | null; status?: unknown };
 
+// Resources with a single versioned PATCH can still use the standard inline editors.
+export interface HeaderEdits {
+  version: number;
+  save: (patch: { name: string } | { description: string }) => Promise<void>;
+  validateName?: (value: string) => string | null;
+  validateDescription?: (value: string) => string | null;
+}
+
 export interface ResourceFormDataHookResult extends ResourceReadState {
+  headerEdits?: HeaderEdits;
   item?: RequiredFormFields;
   isLoading: boolean;
 }

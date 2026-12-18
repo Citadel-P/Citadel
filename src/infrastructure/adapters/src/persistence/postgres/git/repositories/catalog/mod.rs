@@ -259,9 +259,10 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             if patch.tag_ids.is_some() {
                 validate_tag_ids(&mut transaction, &updated.tag_ids).await?;
             }
-            let source_changed = old.url != updated.url
-                || old.default_branch != updated.default_branch
-                || old.credential_id != updated.credential_id;
+            let association_changed =
+                old.url != updated.url || old.credential_id != updated.credential_id;
+            let source_changed =
+                association_changed || old.default_branch != updated.default_branch;
             if source_changed || old.on_clone != updated.on_clone || old.on_pull != updated.on_pull
             {
                 ensure_not_syncing(&mut transaction, &[id]).await?;
@@ -275,17 +276,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             .execute(&mut *transaction).await.map_err(database_error)?.rows_affected();
             exactly_one(affected)?;
             if source_changed {
-                sqlx::query(
-                    r#"INSERT INTO gitrepositoryrefs(id,gitrepositoryid,branch,resolvedcommitsha,status,lasterror,lastsyncedat)
-VALUES($1,$2,$3,NULL,'Pending',NULL,CURRENT_TIMESTAMP)
-ON CONFLICT(gitrepositoryid,branch) DO UPDATE SET status='Pending',lasterror=NULL,synctrigger='Manual'"#,
-                )
-                .bind(Uuid::now_v7())
-                .bind(id)
-                .bind(&updated.default_branch)
-                .execute(&mut *transaction)
-                .await
-                .map_err(storage)?;
+                refresh_source(&mut transaction, id, &updated, association_changed).await?;
             }
             if patch.tag_ids.is_some() {
                 replace_resource_tags_tx(

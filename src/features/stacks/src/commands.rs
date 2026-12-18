@@ -82,6 +82,7 @@ pub struct RollbackStack {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StackApplyOptions {
+    pub git_inputs: Option<crate::GitCheckInputs>,
     pub image_observation: Option<StackRegistryObservation>,
     pub source_commit: Option<String>,
     pub caller: Option<StackCaller>,

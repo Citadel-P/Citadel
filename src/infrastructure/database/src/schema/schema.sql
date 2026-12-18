@@ -1177,6 +1177,7 @@ CREATE TABLE gitrepositories (
 );
 
 CREATE TABLE gitrepositoryrefs (
+    buildassociationversion bigint,
     synctrigger text DEFAULT 'Manual'::text NOT NULL,
     id uuid NOT NULL,
     branch text NOT NULL,

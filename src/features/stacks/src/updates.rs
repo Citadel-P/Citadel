@@ -24,6 +24,8 @@ pub struct StackRegistryObservation {
 
 #[derive(Debug, Clone)]
 pub struct StackUpdateCheck {
+    /// Manual checks synchronize first and have no scheduled revision pair.
+    pub git_association: Option<(Uuid, i64)>,
     pub state: StackUpdateState,
     pub registry: Option<StackRegistryObservation>,
 }
@@ -32,6 +34,7 @@ impl From<StackUpdateState> for StackUpdateCheck {
     fn from(state: StackUpdateState) -> Self {
         Self {
             state,
+            git_association: None,
             registry: None,
         }
     }

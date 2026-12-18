@@ -487,7 +487,7 @@ function BuildRunLogsSheet({
                 />
                 <MetadataRow
                   icon={GitBranch}
-                  label="Repository"
+                  label="Git Repository"
                   value={run.gitRepositoryNameSnapshot ?? shortId(run.gitRepositoryId)}
                 />
                 <MetadataRow

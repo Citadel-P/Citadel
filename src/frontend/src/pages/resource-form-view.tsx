@@ -2,7 +2,7 @@ import { SaveNoticeContext, type SaveNotice } from '@/lib/context/save-notice';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { InlineTitleLabel } from '@/components/custom/inline-title-label';
 import type { KnownResourceName } from '@/api/types';
-import { canShowCachedResource } from '@/lib/request-error';
+import { canShowCachedResource, notifyRequestError } from '@/lib/request-error';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { AppContent } from '@/components/custom/app-content';
 import { BackToTop } from '@/components/custom/back-to-top';
@@ -17,7 +17,8 @@ import { Pencil, Plus, Save, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useMutate } from '@/lib/hooks';
-import { capitalize } from '@/lib/utils';
+import { humanizeResourceLabel } from '@/lib/utils';
+import { inSentence } from './resource-empty-state';
 import { CitadelIcons } from '@/lib/icons';
 import { PageHeader } from '@/components/custom/page-header';
 
@@ -26,7 +27,7 @@ import { Button } from '@/components/ui/button';
 import { MarkdownDescription, MarkdownDescriptionEditor } from '@/components/custom/markdown-description';
 
 import NotFound from './not-found';
-import { RequiredFormFields, RequiredFormComponents } from './types';
+import { type HeaderEdits, RequiredFormFields, RequiredFormComponents } from './types';
 import { ResourceType } from '@/api/types';
 import { ResourceSkeleton } from './resource-skeleton';
 import { ResourceTabs } from '@/components/custom/resource-tabs';
@@ -109,7 +110,7 @@ const EditFormData = ({
   return (
     <>
       {!!error && <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} stale />}
-      <Content key={id} id={id!} item={item} Components={Components} type={type} />
+      <Content key={id} id={id!} item={item} headerEdits={formData.headerEdits} Components={Components} type={type} />
     </>
   );
 };
@@ -161,6 +162,7 @@ const EditFormPageWithMetadata = ({
 const EditFormContent = ({
   id,
   item,
+  headerEdits,
   updateMetadata,
   renameResource,
   Components,
@@ -168,6 +170,7 @@ const EditFormContent = ({
 }: {
   id: string;
   item: RequiredFormFields;
+  headerEdits?: HeaderEdits;
   updateMetadata?: (variables: { id: string; data: Partial<PatchResourceMetadataInput> }) => Promise<any>;
   renameResource?: (variables: { data: { id: string; name: string } }) => Promise<any>;
   Components: any;
@@ -214,7 +217,8 @@ const EditFormContent = ({
         SecondaryActions={Header.SecondaryActions}
         Footer={Header.Footer}
         Actions={Header.ActionButtons}
-        onRename={(name) => handleRenameResource(name)}
+        headerEdits={headerEdits}
+        onRename={handleRenameResource}
         onChangeDescription={updateMetadata ? (description) => handleUpdateMetadata({ description }) : undefined}
       />
       <ResourceDetailContent>
@@ -239,15 +243,13 @@ const PageShell = ({ children }: { mode: 'add' | 'edit'; children: React.ReactNo
   </AppContent>
 );
 
-const resourceLabel = (type: string) => capitalize(type.replace(/([a-z])([A-Z])/g, '$1 $2'));
-
 const AddHeader = ({ type, title }: { type: ResourceType; title?: string }) => {
   const Icon = CitadelIcons[type] ?? Plus;
-  const label = title ?? resourceLabel(type);
+  const label = title ?? humanizeResourceLabel(type);
   return (
     <PageHeader
       title={`Add ${label}`}
-      description={`Configure your ${label.toLowerCase()} using the sections below.`}
+      description={`Configure your ${inSentence(label)} using the sections below.`}
       icon={<Icon className="size-5" />}
     />
   );
@@ -266,8 +268,9 @@ type EditHeaderProps<T> = {
   SecondaryActions?: React.ComponentType<{ resource: T }>;
   Footer?: React.ComponentType<{ resource: T }>;
   Actions: React.ComponentType<{ resource: T }>;
-  onRename?: (name: string) => void;
-  onChangeDescription?: (description: string) => void;
+  headerEdits?: HeaderEdits;
+  onRename?: (name: string) => Promise<void>;
+  onChangeDescription?: (description: string) => Promise<void>;
 };
 
 const EditHeader = <T extends RequiredFormFields>({
@@ -283,6 +286,7 @@ const EditHeader = <T extends RequiredFormFields>({
   SecondaryActions,
   Footer,
   Actions,
+  headerEdits,
   onRename,
   onChangeDescription,
 }: EditHeaderProps<T>) => {
@@ -300,8 +304,10 @@ const EditHeader = <T extends RequiredFormFields>({
         showDescription && (
           <EditableDescription
             readOnly={!canEditDescription}
+            version={headerEdits?.version}
+            validate={headerEdits?.validateDescription}
             value={item.description ?? ''}
-            onSave={onChangeDescription}
+            onSave={headerEdits ? (description) => headerEdits.save({ description }) : onChangeDescription}
           />
         )
       }
@@ -312,52 +318,72 @@ const EditHeader = <T extends RequiredFormFields>({
       <EditableTitle
         value={item.name}
         readOnly={!canEditTitle}
-        onSave={onRename}
+        version={headerEdits?.version}
+        validate={headerEdits?.validateName}
+        onSave={headerEdits ? (name) => headerEdits.save({ name }) : onRename}
         status={<Indicator resource={item} />}
       />
     </ResourceDetailHeader>
   );
 };
 
-const useInlineEdit = (initial: string) => {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(initial);
+type InlineEditOptions = {
+  version?: number;
+  validate?: (value: string) => string | null;
+};
 
-  const value = editing ? draft : initial;
+const useInlineEdit = (initial: string, readOnly: boolean, { version, validate }: InlineEditOptions) => {
+  const [draft, setDraft] = useState<{ value: string; version?: number }>();
+  const [pending, setPending] = useState(false);
+  if (readOnly && draft) setDraft(undefined);
 
-  const isDirty = draft.trim() !== initial.trim();
+  const value = draft?.value ?? initial;
+  const isDirty = value.trim() !== initial.trim();
+  const error =
+    !draft || pending
+      ? null
+      : draft.version !== version
+        ? 'This resource changed. Copy your edits, then cancel and reopen the editor.'
+        : validate?.(value);
 
-  const start = () => {
-    setDraft(initial);
-    setEditing(true);
-  };
-
+  // Keep the version from when editing started across realtime refreshes.
+  const start = () => setDraft({ value: initial, version });
   const cancel = () => {
-    setEditing(false);
+    if (!pending) setDraft(undefined);
   };
+  const setValue = (value: string) => setDraft((current) => current && { ...current, value });
 
-  const commit = async (onSave?: (v: string) => void) => {
-    if (isDirty) {
-      onSave?.(draft);
+  const commit = async (onSave?: (v: string) => void | Promise<void>) => {
+    if (pending || readOnly || error) return;
+    if (!isDirty || !onSave) return cancel();
+    setPending(true);
+    try {
+      await onSave(value);
+      setDraft(undefined);
+    } catch (error) {
+      notifyRequestError(error);
+    } finally {
+      setPending(false);
     }
-    setEditing(false);
   };
 
-  return { value, setValue: setDraft, editing, isDirty, start, cancel, commit };
+  return { value, setValue, editing: !!draft, isDirty, start, cancel, commit, error, pending };
 };
 
 const EditableTitle = ({
   value,
   readOnly,
+  version,
+  validate,
   onSave,
   status,
 }: {
   value: string;
   status: React.ReactNode;
   readOnly?: boolean;
-  onSave?: (v: string) => void;
-}) => {
-  const edit = useInlineEdit(value);
+  onSave?: (v: string) => void | Promise<void>;
+} & InlineEditOptions) => {
+  const edit = useInlineEdit(value, !!readOnly, { version, validate });
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -372,11 +398,14 @@ const EditableTitle = ({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <InlineEditActions
-        dirty={edit.isDirty && edit.value.trim().length > 0}
+        dirty={edit.isDirty && !edit.error && edit.value.trim().length > 0}
+        pending={edit.pending}
+        error={edit.error}
         onSave={() => edit.commit(onSave)}
         onCancel={edit.cancel}>
         <FieldInput
           ref={inputRef}
+          readOnly={edit.pending}
           value={edit.value}
           onChange={edit.setValue}
           placeholder="Name"
@@ -396,14 +425,16 @@ export const EditableDescription = ({
   value = '',
   maxLength,
   readOnly,
+  version,
+  validate,
   onSave,
 }: {
   value?: string;
   maxLength?: number;
   readOnly: boolean;
-  onSave?: (v: string) => void;
-}) => {
-  const edit = useInlineEdit(value);
+  onSave?: (v: string) => void | Promise<void>;
+} & InlineEditOptions) => {
+  const edit = useInlineEdit(value, !!readOnly, { version, validate });
 
   if (!edit.editing)
     return (
@@ -441,9 +472,15 @@ export const EditableDescription = ({
     );
 
   return (
-    <InlineEditActions dirty={edit.isDirty} onSave={() => edit.commit(onSave)} onCancel={edit.cancel}>
+    <InlineEditActions
+      pending={edit.pending}
+      error={edit.error}
+      dirty={edit.isDirty && !edit.error}
+      onSave={() => edit.commit(onSave)}
+      onCancel={edit.cancel}>
       <MarkdownDescriptionEditor
         aria-label="Description"
+        readOnly={edit.pending}
         maxLength={maxLength}
         value={edit.value}
         onChange={(e) => edit.setValue(e.target.value)}
@@ -470,24 +507,36 @@ const GhostIconButton = ({ children, ...props }: React.ComponentProps<typeof But
 
 const InlineEditActions = ({
   dirty,
+  pending,
+  error,
   onSave,
   onCancel,
   children,
 }: {
   dirty: boolean;
+  pending: boolean;
+  error?: string | null;
   onSave: () => void;
   onCancel: () => void;
   children: React.ReactNode;
 }) => (
-  <div className="flex gap-2 w-full">
-    {children}
-    <Button
-      size="icon-sm"
-      className="h-7.25"
-      variant="outline"
-      onClick={dirty ? onSave : onCancel}
-      title={`${dirty ? 'Save' : 'Cancel'}`}>
-      {dirty ? <Save className="h-3.5 w-3.5" xlinkTitle="Save" /> : <X className="h-3.5 w-3.5" />}
-    </Button>
+  <div className="flex flex-col gap-1 w-full">
+    <div className="flex gap-2 w-full">
+      {children}
+      <Button
+        size="icon-sm"
+        className="h-7.25"
+        variant="outline"
+        disabled={pending}
+        onClick={dirty ? onSave : onCancel}
+        title={dirty ? 'Save' : 'Cancel'}>
+        {dirty ? <Save className="h-3.5 w-3.5" xlinkTitle="Save" /> : <X className="h-3.5 w-3.5" />}
+      </Button>
+    </div>
+    {error && (
+      <span role="alert" className="text-xs text-destructive">
+        {error}
+      </span>
+    )}
   </div>
 );

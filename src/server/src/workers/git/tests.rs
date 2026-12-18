@@ -18,6 +18,15 @@ struct SlowStore {
     schedules: AtomicUsize,
 }
 impl GitRepositoryExecutionPersistence for SlowStore {
+    fn enqueue_build<'a>(
+        &'a self,
+        _: ActorId,
+        _: Uuid,
+        _: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
+        unreachable!()
+    }
     fn enqueue_webhook<'a>(
         &'a self,
         _: citadel_primitives::ActorId,

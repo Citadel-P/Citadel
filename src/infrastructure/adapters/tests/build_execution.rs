@@ -932,11 +932,14 @@ async fn assert_local_build_skips_registry(
     assert!(args.contains(&result.image_references[0]));
     let store = PostgresBuildRepository::new(pool.clone());
     assert!(store.finish(claim, &result, None).await.unwrap());
-    for scenario in ["context", "dockerfile", "secret"] {
+    for scenario in ["context", "dockerfile", "secret", "source"] {
         let mut input = BuildProjectConfiguration::from(&claim.project);
         input.name = format!("invalid-{scenario}-{}", Uuid::now_v7());
         if scenario == "context" {
             input.context_path = Some("missing-context".into());
+        }
+        if scenario == "source" {
+            input.branch = Some("build-only".into());
         }
         if scenario == "dockerfile" {
             input.dockerfile_path = Some("missing-Dockerfile".into());
@@ -969,7 +972,16 @@ async fn assert_local_build_skips_registry(
                 });
         }
         std::fs::remove_file(root.join("docker-stub.args")).ok();
-        let execution = executor.execute(&invalid, &citadel_builds::NoopBuildLogSink, &token);
+        let edit = EditAtSync {
+            pool,
+            repository: claim.run.git_repository_id,
+        };
+        let logs: &dyn citadel_builds::BuildLogSink = if scenario == "source" {
+            &edit
+        } else {
+            &citadel_builds::NoopBuildLogSink
+        };
+        let execution = executor.execute(&invalid, logs, &token);
         let synchronize = async {
             loop {
                 if git.process_one(&token).await.unwrap() {
@@ -980,7 +992,12 @@ async fn assert_local_build_skips_registry(
         };
         let failed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             tokio::pin!(execution);
-            tokio::select! {result=&mut execution=>result,()=synchronize=>execution.await}
+            if scenario == "source" {
+                // A stale request must fail before waiting for a worker.
+                execution.await
+            } else {
+                tokio::select! {result=&mut execution=>result,()=synchronize=>execution.await}
+            }
         })
         .await
         .unwrap();
@@ -993,6 +1010,21 @@ async fn assert_local_build_skips_registry(
             !root.join("docker-stub.args").exists(),
             "invalid preparation must not dispatch Docker"
         );
+        if scenario == "source" {
+            let state:(i64,String,bool)=sqlx::query_as("SELECT associationversion,controlstate,EXISTS(SELECT FROM gitrepositoryrefs WHERE gitrepositoryid=$1 AND branch='build-only') FROM gitrepositories WHERE id=$1")
+                .bind(claim.run.git_repository_id).fetch_one(pool).await.unwrap();
+            assert_eq!(
+                state,
+                (invalid.git_association_version + 1, "Idle".into(), false)
+            );
+            assert!(
+                failed
+                    .error_message
+                    .as_deref()
+                    .unwrap()
+                    .contains(&citadel_git::GitRepositoryExecutionError::Conflict.to_string())
+            );
+        }
         assert!(store.finish(&invalid, &failed, None).await.unwrap());
         let held: i64 =
             sqlx::query_scalar("SELECT count(*) FROM buildexecutorreservations WHERE runid=$1")
@@ -1041,4 +1073,34 @@ async fn assert_local_build_skips_registry(
     shutdown.cancel();
     daemon.await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+struct EditAtSync<'a> {
+    pool: &'a sqlx::PgPool,
+    repository: Uuid,
+}
+
+#[cfg(unix)]
+impl citadel_builds::BuildLogSink for EditAtSync<'_> {
+    fn append<'a>(
+        &'a self,
+        _: &'a str,
+        message: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), citadel_builds::BuildError>> {
+        Box::pin(async move {
+            if message == "Synchronizing Build Git source..." {
+                // Change only the locked association, isolating the enqueue race
+                // from the catalog edit's own default branch refresh.
+                sqlx::query(
+                    "UPDATE gitrepositories SET url='https://example.test/other.git' WHERE id=$1",
+                )
+                .bind(self.repository)
+                .execute(self.pool)
+                .await
+                .unwrap();
+            }
+            Ok(())
+        })
+    }
 }

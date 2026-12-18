@@ -51,20 +51,32 @@ impl StackUpdateScanner for StackUpdateRuntime {
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
             let mut checked = stack.clone();
-            if matches!(&stack.spec, Some(StackSpec::Git { commit_sha, .. }) if commit_sha.as_deref().is_none_or(|sha| sha.trim().is_empty()))
+            let mut git_association = None;
+            if let Some(StackSpec::Git {
+                git_repo_id,
+                commit_sha,
+                ..
+            }) = &stack.spec
+                && commit_sha
+                    .as_deref()
+                    .is_none_or(|sha| sha.trim().is_empty())
             {
+                let source = self.git.source(*git_repo_id).await.map_err(git_failure)?;
+                git_association = Some((*git_repo_id, source.association_version));
                 checked.stack_update_state = self.scan_mode(stack, false, cancel).await?.state;
             }
-            if checked.spec.as_ref().is_some_and(|spec| {
+            let mut result = if checked.spec.as_ref().is_some_and(|spec| {
                 matches!(spec, StackSpec::WebEditor { .. }) || spec.common().registry_id.is_some()
             }) {
-                self.scan_images(&checked, false, cancel).await
+                self.scan_images(&checked, false, cancel).await?
             } else if matches!(&stack.spec, Some(StackSpec::Git { commit_sha, .. }) if commit_sha.as_deref().is_some_and(|sha| !sha.trim().is_empty()))
             {
-                Err(StackError::Validation("The Stack is pinned to a Git commit and has no Registry configured for image checks.".into()))
+                return Err(StackError::Validation("The Stack is pinned to a Git commit and has no Registry configured for image checks.".into()));
             } else {
-                Ok(checked.stack_update_state.into())
-            }
+                checked.stack_update_state.into()
+            };
+            result.git_association = git_association;
+            Ok(result)
         })
     }
     fn scan_cached<'a>(
@@ -558,6 +570,7 @@ impl StackUpdateRuntime {
                 Some(&content_changes),
             );
             Ok(StackUpdateCheck {
+                git_association: None,
                 state: evaluation.state,
                 registry: Some(StackRegistryObservation {
                     registry_id: selected,

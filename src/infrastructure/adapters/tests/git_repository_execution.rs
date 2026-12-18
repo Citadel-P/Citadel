@@ -23,6 +23,8 @@ use citadel_stacks::{
 use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+#[path = "git_repository_execution/association.rs"]
+mod association;
 #[path = "git_repository_execution/stack_updates.rs"]
 mod git_stack_updates;
 #[path = "git_repository_execution/schedule_edit.rs"]
@@ -123,6 +125,44 @@ async fn unchanged_sync_commits_fresh_observation_and_wakes_explicit_waiters() {
             .await
             .unwrap();
     assert_eq!(control, "Idle");
+    // Both Build requests commit before the worker is released. Cancelling one
+    // waiter must leave the single shared request available to the other.
+    let enqueued = Arc::new(tokio::sync::Semaphore::new(0));
+    let signals = enqueued.clone();
+    let service = service.with_change_notifier(Arc::new(move |_| signals.add_permits(1)));
+    let version = service
+        .source(repository)
+        .await
+        .unwrap()
+        .association_version;
+    let cancelled = CancellationToken::new();
+    let first = service.synchronize_build_commit(
+        ActorId::new(actor),
+        repository,
+        "main",
+        version,
+        &cancelled,
+    );
+    let second =
+        service.synchronize_build_commit(ActorId::new(actor), repository, "main", version, &cancel);
+    let worker = async {
+        enqueued.acquire_many(2).await.unwrap().forget();
+        cancelled.cancel();
+        assert!(service.process_one(&cancel).await.unwrap());
+        assert!(!service.process_one(&cancel).await.unwrap());
+    };
+    let (a, b, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(first, second, worker)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        a,
+        Err(citadel_git::GitRepositoryExecutionError::Git(
+            citadel_git::GitError::Process(citadel_execution::ProcessError::Cancelled)
+        ))
+    ));
+    assert_eq!(b.unwrap(), expected.trim());
     sqlx::query("DELETE FROM gitrepositories WHERE id=$1")
         .bind(repository)
         .execute(&pool)

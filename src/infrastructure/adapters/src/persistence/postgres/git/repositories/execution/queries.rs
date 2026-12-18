@@ -9,17 +9,26 @@ impl PostgresGitRepositoryExecutionPersistence {
         branch: Option<&'a str>,
         expected: Option<&'a WebhookConfig>,
         trigger: &'a str,
+        build_version: Option<i64>,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
         Box::pin(async move {
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let row = sqlx::query(
-                "SELECT defaultbranch,webhook FROM gitrepositories WHERE id=$1 FOR NO KEY UPDATE",
+                "SELECT defaultbranch,webhook,associationversion,controlstate FROM gitrepositories WHERE id=$1 FOR NO KEY UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut *transaction)
             .await
             .map_err(storage)?
             .ok_or(GitRepositoryExecutionError::NotFound)?;
+            if let Some(version) = build_version
+                && row
+                    .try_get::<i64, _>("associationversion")
+                    .map_err(storage)?
+                    != version
+            {
+                return Err(GitRepositoryExecutionError::Conflict);
+            }
             if let Some(expected) = expected {
                 let value = row.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>("webhook").map_err(storage)?.and_then(|v| v.0);
                 if value.as_ref() != Some(expected) {
@@ -49,9 +58,20 @@ impl PostgresGitRepositoryExecutionPersistence {
             .await
             .map_err(storage)?;
             if currently_syncing {
-                sqlx::query("UPDATE gitrepositoryrefs SET synctrigger=$3 WHERE gitrepositoryid=$1 AND branch=$2")
-                    .bind(id).bind(branch).bind(trigger)
-                    .execute(&mut *transaction).await.map_err(storage)?;
+                let rerun = row.try_get::<&str, _>("controlstate").map_err(storage)? == "Queued";
+                sqlx::query(
+                    "UPDATE gitrepositoryrefs SET synctrigger=$3,buildassociationversion=$4
+                    WHERE gitrepositoryid=$1 AND branch=$2
+                      AND NOT ($5 AND $4::bigint IS NOT NULL AND buildassociationversion IS NULL)",
+                )
+                .bind(id)
+                .bind(branch)
+                .bind(trigger)
+                .bind(build_version)
+                .bind(rerun)
+                .execute(&mut *transaction)
+                .await
+                .map_err(storage)?;
                 sqlx::query(
                     "UPDATE gitrepositories SET status='Pending', controlstate='Queued', controltriggeredby=$2, rowversion=rowversion+1 WHERE id=$1",
                 )
@@ -61,7 +81,7 @@ impl PostgresGitRepositoryExecutionPersistence {
                 .await
                 .map_err(storage)?;
             } else {
-                upsert_pending_ref(&mut transaction, id, branch, trigger).await?;
+                upsert_pending_ref(&mut transaction, id, branch, trigger, build_version).await?;
                 sqlx::query(
                     "UPDATE gitrepositories SET status='Pending', controlstate=CASE WHEN controlstate='Processing' THEN 'Processing' ELSE 'Queued' END, controltriggeredby=$2, rowversion=rowversion+1 WHERE id=$1",
                 )
@@ -96,7 +116,7 @@ impl PostgresGitRepositoryExecutionPersistence {
         id: Uuid,
         branch: &'a str,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, Some(branch), None, "Apply")
+        self.enqueue(actor_id, id, Some(branch), None, "Apply", None)
     }
 }
 

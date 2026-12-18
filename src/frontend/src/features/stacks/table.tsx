@@ -263,7 +263,7 @@ const StackGitUpdateStateRow = ({ stack, state }: { stack: StackView; state: Rec
 
   return (
     <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-      <span className="text-muted-foreground text-xs">Repository</span>
+      <span className="text-muted-foreground text-xs">Git Repository</span>
       <span className="truncate" title={source?.gitRepositoryName ?? undefined}>
         {source?.gitRepositoryName ?? <EmptyValue />}
       </span>

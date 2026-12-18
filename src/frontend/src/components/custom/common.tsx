@@ -28,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useMeasuredWidth, useRead } from '@/lib/hooks';
 import { truncate } from '@/lib/truncate';
-import { cn, filterBySplit, formatId, normalizeDockerId, toFixedNumber } from '@/lib/utils';
+import { cn, filterBySplit, formatId, humanizeResourceLabel, normalizeDockerId, toFixedNumber } from '@/lib/utils';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import {
   ArrowRight,
@@ -211,7 +211,9 @@ export const IntegrationAddCard = ({
 
 const getLookupResourceName = (type: LookupResourceType | undefined) => {
   if (!type) return 'Resources';
-  return type in PluralResourceMap ? PluralResourceMap[type as keyof typeof PluralResourceMap] : 'Resources';
+  return type in PluralResourceMap
+    ? humanizeResourceLabel(PluralResourceMap[type as keyof typeof PluralResourceMap])
+    : 'Resources';
 };
 
 export function ResourceSelectorField<T extends { id: string; name: string }>({
@@ -235,6 +237,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   queryEnabled = true,
   allowClear = true,
   clearLabel = 'None',
+  clearSelected,
   emptyMessage = 'No results found.',
   isItemDisabled,
 }: {
@@ -256,6 +259,8 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   queryEnabled?: boolean;
   allowClear?: boolean;
   clearLabel?: string;
+  /** Distinguish an explicit clear choice from a field that still needs a selection. */
+  clearSelected?: boolean;
   emptyMessage?: ReactNode;
   isItemDisabled?: (item: T) => boolean;
 } & ({ targetType: LookupResourceType; items?: T[] } | { targetType?: never; items: T[] })) {
@@ -338,7 +343,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           aria-label={ariaLabel ?? accessibility?.label}
           aria-describedby={accessibility?.describedBy}
           aria-invalid={accessibility?.invalid || undefined}
-          data-placeholder={selectedItem ? undefined : ''}
+          data-placeholder={selectedItem || clearSelected ? undefined : ''}
           className={cn(
             'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
             className,
@@ -356,7 +361,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
         style={contentWidth ? { width: `${contentWidth}px` } : undefined}>
         <Command shouldFilter={false} defaultValue={selectedItem?.name ?? '__none__'}>
           <CommandInput
-            placeholder={searchPlaceholder ?? `Search ${getLookupResourceName(sourceType ?? targetType)}`}
+            placeholder={searchPlaceholder ?? `Search ${getLookupResourceName(targetType ?? sourceType)}`}
             value={search}
             onValueChange={(value) => {
               setSearch(value);
@@ -374,7 +379,12 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
                   onSelect={() => handleSelect(undefined)}
                   className="flex items-center justify-between cursor-pointer my-0.5 px-2 py-2 rounded-sm">
                   <span>{clearLabel}</span>
-                  <Check className={cn('h-4 w-4 transition-opacity', !selectedItem ? 'opacity-100' : 'opacity-0')} />
+                  <Check
+                    className={cn(
+                      'h-4 w-4 transition-opacity',
+                      (clearSelected ?? !selectedItem) ? 'opacity-100' : 'opacity-0',
+                    )}
+                  />
                 </CommandItem>
               )}
             </CommandGroup>

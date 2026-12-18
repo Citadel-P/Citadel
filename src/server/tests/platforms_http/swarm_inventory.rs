@@ -8,7 +8,7 @@ use citadel_primitives::{PermissionLevel, ResourceType, SpecificPermission};
 // versions, managed Service guards and committed partial-failure recovery.
 #[derive(Default)]
 pub(super) struct DockerState {
-    nodes: BTreeMap<String, Value>,
+    pub(super) nodes: BTreeMap<String, Value>,
     pub(super) services: BTreeMap<String, Value>,
     secrets: BTreeMap<String, Value>,
     configs: BTreeMap<String, Value>,

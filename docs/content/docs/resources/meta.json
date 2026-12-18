@@ -11,8 +11,8 @@
     "builds",
     "build-pools",
     "credentials",
-    "registries",
     "git-repositories",
+    "registries",
     "backups",
     "scripts",
     "alert-rules"

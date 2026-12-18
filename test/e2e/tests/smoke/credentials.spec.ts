@@ -57,7 +57,7 @@ test.describe('Credentials', () => {
         if (source === 'registries') await form.getByLabel('Login username').fill('fixture');
         await form.locator('[name=material]').fill(secret);
         const saved = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST');
-        await form.getByRole('button', { name: 'Create credential' }).click();
+        await form.getByRole('button', { name: inline ? 'Create credential' : 'Save', exact: true }).click();
         const result = await saved;
         expect(result.ok()).toBeTruthy();
         const value = await result.json();
@@ -70,6 +70,10 @@ test.describe('Credentials', () => {
           await expect(page).toHaveURL(new RegExp(`/${source}/add`));
         } else {
           await expect(page).toHaveURL(new RegExp(`/credentials/edit/${id}`));
+          await expect(page.getByRole('tab', { name: 'Config', exact: true })).toHaveAttribute('aria-selected', 'true');
+          await expect(page.getByRole('tablist', { name: 'Resource sections' }).getByRole('tab')).toHaveText([
+            'Config', 'Activities',
+          ]);
           await page.getByRole('button', { name: 'Replace credential material' }).click();
           const dialog = page.getByRole('dialog');
           await expect(dialog.locator('[name=material]')).toHaveValue('');
@@ -79,10 +83,42 @@ test.describe('Credentials', () => {
           await expect(page.getByText(/Revision 2/)).toBeVisible();
           await page.goto('/credentials');
           await page.getByRole('searchbox', { name: 'Search resources by name' }).fill(name);
-          await page.getByRole('combobox', { name: 'Usage' }).selectOption('Git');
-          await page.getByRole('combobox', { name: 'Method' }).selectOption('Token');
+          for (const [label, option] of [['Resource type', 'Git Repository'], ['Method', 'Access token']]) {
+            await page.getByRole('button', { name: `${label} filter`, exact: true }).click();
+            await page.getByRole('option', { name: option, exact: true }).click();
+            await page.keyboard.press('Escape');
+            const removeLabel = `Remove ${option} ${label.toLowerCase()} filter`;
+            await expect(page.getByRole('button', { name: removeLabel })).toBeVisible();
+          }
           await page.getByRole('link', { name, exact: true }).click();
           await expect(page.getByText(/Revision 2/)).toBeVisible();
+          await expect(page.locator('[name=material]')).toHaveCount(0);
+          await expect(page.getByText('Credential details', { exact: true })).toHaveCount(0);
+          await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+          await page.getByRole('button', { name, exact: true }).click();
+          const renamed = page.waitForResponse(
+            r => r.url().endsWith(`${path}/${id}`) && r.request().method() === 'PATCH',
+          );
+          const title = page.getByPlaceholder('Name', { exact: true });
+          await title.fill(`${name}-edited`);
+          await title.press('Enter');
+          const rename = await renamed;
+          expect(rename.ok()).toBeTruthy();
+          expect(rename.request().postDataJSON()).toEqual({ name: `${name}-edited`, rowVersion: expect.any(Number) });
+          await expect(page.getByRole('button', { name: `${name}-edited` })).toBeVisible();
+          await page.getByRole('button', { name: 'Edit description' }).click();
+          await page.getByLabel('Description', { exact: true }).fill('Build pipeline');
+          const patched = page.waitForResponse(
+            r => r.url().endsWith(`${path}/${id}`) && r.request().method() === 'PATCH',
+          );
+          await page.getByRole('button', { name: 'Save', exact: true }).click();
+          const response = await patched;
+          expect(response.ok()).toBeTruthy();
+          expect(response.request().postDataJSON()).toEqual({
+            description: 'Build pipeline', rowVersion: (await rename.json()).rowVersion,
+          });
+          await page.reload();
+          await expect(page.getByText('Build pipeline', { exact: true }).first()).toBeVisible();
         }
         const cached = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
         expect(cached.includes(secret)).toBe(false);

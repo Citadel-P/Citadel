@@ -171,3 +171,13 @@ pub(crate) async fn claim_association(
     .fetch_optional(&mut **tx)
     .await
 }
+
+/// Keep the selected destination stable through the adoption transaction.
+/// The caller has already checked Registry read permission.
+pub(crate) async fn adoption_scope(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as("SELECT registryhost,configuration->>'nameSpace' FROM registries WHERE id=$1 AND status <> 'Disabled' FOR SHARE")
+        .bind(id).fetch_optional(&mut **tx).await
+}

@@ -924,6 +924,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    git_inputs: None,
                     image_observation: None,
                     source_commit: None,
                     caller: None,
@@ -940,6 +941,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                git_inputs: None,
                 image_observation: None,
                 source_commit: None,
                 caller: None,
@@ -970,6 +972,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                git_inputs: None,
                 image_observation: None,
                 source_commit: None,
                 caller: None,

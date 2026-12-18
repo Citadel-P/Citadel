@@ -631,7 +631,7 @@ export const BuildForm = ({
             items: [
               defineField({
                 key: 'gitRepositoryId',
-                label: 'Repository',
+                label: 'Git Repository',
                 description: 'Git repository that contains the Docker build context and Dockerfile.',
                 required: true,
                 render: (value, set) => (
@@ -639,7 +639,7 @@ export const BuildForm = ({
                     targetType={LookupResourceType.GitRepository}
                     selected={value}
                     onSelect={(item) => set({ gitRepositoryId: item?.id ?? '' })}
-                    placeholder="Select repository"
+                    placeholder="Select Git Repository"
                   />
                 ),
               }),
@@ -811,15 +811,15 @@ export const BuildForm = ({
                 ? [
                     defineField<BuildInput, 'registryId'>({
                       key: 'registryId',
-                      label: 'Registry',
-                      description: 'Registry Citadel pushes the generated image tags to.',
+                      label: 'Container Registry',
+                      description: 'Where Citadel pushes the generated image tags.',
                       required: true,
                       render: (value, set) => (
                         <ResourceSelectorField
                           targetType={LookupResourceType.Registry}
                           selected={value}
                           onSelect={(item) => set({ registryId: item?.id ?? null })}
-                          placeholder="Select registry"
+                          placeholder="Select Container Registry"
                         />
                       ),
                     }),

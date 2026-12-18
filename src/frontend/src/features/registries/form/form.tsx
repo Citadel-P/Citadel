@@ -66,6 +66,21 @@ const registry_status = {
 
 const registryOptions = Object.entries(registryInfo).map(([value, info]) => ({ value, ...info }));
 
+const namespaceHints = {
+  DockerHub: {
+    description: 'Enter the Docker Hub username or organization that owns the images.',
+    placeholder: 'acme',
+  },
+  GitHub: {
+    description: 'Enter the GitHub username or organization that owns the packages on ghcr.io.',
+    placeholder: 'acme-org',
+  },
+  Custom: {
+    description: 'Limit images to a repository path, or leave blank to allow any path on this host.',
+    placeholder: 'team/platform',
+  },
+};
+
 const RegistryKindSelector = ({ value, onChange, disabled }: any) => (
   <DescribedSelect
     aria-label="Provider"
@@ -104,7 +119,7 @@ export const RegistryForm = ({
   const { save: handleSave, isPending } = useSaveResource<RegistryInput, any>({
     mode,
     basePath: 'registries',
-    entityName: 'Registry',
+    entityName: 'Container Registry',
     onCreate: (payload) => createRegistry({ data: payload as NewRegistry }),
     onUpdate: () => {
       if (!id) throw new Error('Missing registry ID');
@@ -152,6 +167,7 @@ export const RegistryForm = ({
           defineField({
             key: 'configuration.$type',
             label: 'Provider',
+            description: mode === 'add' ? 'Choose where your container images are hosted.' : undefined,
             required: true,
             disabled: mode === 'edit',
             render: (value, set) => (
@@ -173,7 +189,7 @@ export const RegistryForm = ({
                     defineField({
                       key: 'name',
                       label: 'Name',
-                      description: 'Provide a unique name to identify this registry.',
+                      description: 'Use a unique name with 3 to 64 letters, digits, hyphens or underscores.',
                       required: true,
                       validate: (v) =>
                         !new RegExp(Constants.validNameIdentifier).test(v) ? 'Invalid name format' : null,
@@ -185,9 +201,14 @@ export const RegistryForm = ({
                       key: 'description',
                       label: 'Description',
                       required: false,
-                      description: 'Optional notes to describe the registry’s purpose or usage.',
+                      description: 'Describe what this registry is used for.',
                       render: (val, set) => (
-                        <FieldTextArea markdown value={val} onChange={(v) => set({ description: v })} />
+                        <FieldTextArea
+                          markdown
+                          value={val}
+                          placeholder="Private images for production deployments"
+                          onChange={(v) => set({ description: v })}
+                        />
                       ),
                     }),
                     defineField({
@@ -208,7 +229,7 @@ export const RegistryForm = ({
             label: 'Status',
             key: 'status',
             required: true,
-            description: 'Choose the current state of the registry.',
+            description: 'Control whether this registry is available for selection.',
             render: (val, set) => (
               <ItemSelector
                 collection={registry_status}
@@ -228,6 +249,7 @@ export const RegistryForm = ({
                 defineField<RegistryInput, 'registryHost'>({
                   key: 'registryHost',
                   label: 'Registry host',
+                  description: 'Enter the hostname and optional port. Leave out the scheme and repository path.',
                   required: true,
                   validate: (v) => {
                     if (!v) return 'Enter a registry host';
@@ -248,11 +270,17 @@ export const RegistryForm = ({
           defineField({
             key: 'configuration.nameSpace',
             label: 'Namespace',
+            description: namespaceHints[provider].description,
             required: provider !== RegistryKind.Custom,
             validate: (v) => (provider !== RegistryKind.Custom && !v ? 'Enter the image namespace' : null),
             render: (_, set) => (
               <FieldInput
                 value={config.nameSpace ?? ''}
+                placeholder={
+                  config.$type === 'GitHub' && config.ownerKind === RegistryOwnerKind.User
+                    ? 'alex-dev'
+                    : namespaceHints[provider].placeholder
+                }
                 onChange={(nameSpace) =>
                   set({
                     configuration:
@@ -270,9 +298,11 @@ export const RegistryForm = ({
                 defineField<RegistryInput, 'configuration'>({
                   key: 'configuration',
                   label: 'Owner type',
+                  description: 'Choose User for a personal account or Organization for a GitHub organization.',
                   render: (_, set) => (
                     <FieldSelect
                       value={config.ownerKind}
+                      placeholder="Select owner type"
                       options={Object.values(RegistryOwnerKind).map((value) => ({ value, label: value }))}
                       onChange={(v) =>
                         set({
@@ -288,6 +318,7 @@ export const RegistryForm = ({
           defineField({
             key: 'authentication',
             label: 'Authentication',
+            required: mode === 'add' || changed,
             validate: (v) => (!v && (mode === 'add' || changed) ? 'Choose how to authenticate' : null),
             render: (value, set) => (
               <CredentialPicker
@@ -309,7 +340,7 @@ export const RegistryForm = ({
   return (
     <>
       {stale && !isPending && (
-        <AlertMessage type="warning" title="Registry changed">
+        <AlertMessage type="warning" title="Container Registry changed">
           Copy your edits, then reset the form to load the latest version before saving.
         </AlertMessage>
       )}

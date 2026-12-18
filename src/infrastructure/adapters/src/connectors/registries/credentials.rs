@@ -1,7 +1,7 @@
 use crate::persistence::postgres::registries::pull_configuration::PullConfiguration;
 use base64::Engine;
 use citadel_credentials::{CredentialService, Material};
-use citadel_platforms::image_reference::{reference_host, registry_host, with_default_tag};
+use citadel_platforms::image_reference::qualify_reference;
 use serde::Serialize;
 use zeroize::Zeroizing;
 const INVALID: &str = "Registry credentials unavailable or incompatible with this destination.";
@@ -38,50 +38,6 @@ pub(crate) fn qualify(
     )
 }
 
-pub(super) fn qualify_reference(
-    host: &str,
-    namespace: Option<&str>,
-    reference: &str,
-) -> Result<String, &'static str> {
-    let image = reference.trim();
-    let host = registry_host(host);
-    if !host.contains(['.', ':']) && host != "localhost" {
-        return Err(INVALID);
-    }
-    let explicit = citadel_platforms::image_reference::explicit_host(image).is_some();
-    if image.is_empty()
-        || image.len() > 2048
-        || image.contains(['\\', '?', '#', '%'])
-        || image.chars().any(|c| c.is_control() || c.is_whitespace())
-        || image
-            .rsplit_once('/')
-            .is_some_and(|(path, _)| path.contains('@'))
-        || image.split('/').any(|p| matches!(p, "" | "." | ".."))
-        || explicit && reference_host(image) != host
-    {
-        return Err(INVALID);
-    }
-    let path = if explicit {
-        image.split_once('/').ok_or(INVALID)?.1
-    } else {
-        image
-    };
-    let ns = namespace.unwrap_or_default();
-    if !ns.is_empty() && !path.starts_with(&format!("{ns}/")) {
-        if explicit || path.contains('/') {
-            return Err(INVALID);
-        }
-        return Ok(with_default_tag(format!("{host}/{ns}/{path}")));
-    }
-    if explicit {
-        return Ok(with_default_tag(format!("{host}/{path}")));
-    }
-    if host == "docker.io" {
-        Ok(with_default_tag(image.into()))
-    } else {
-        Ok(with_default_tag(format!("{host}/{image}")))
-    }
-}
 /// Deployment and Service inputs can be Registry-relative. Resolve their scope
 /// before sharing a cache key with a fully qualified Compose image.
 pub(crate) fn scan_reference(

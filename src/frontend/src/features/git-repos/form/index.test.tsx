@@ -124,7 +124,7 @@ describe('Git repository subheader', () => {
 
   it('renders without a latest activity', () => {
     renderSubHeader(null);
-    expect(screen.getByRole('button', { name: 'Repository check details' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Git repository check details' })).toBeVisible();
     expect(screen.queryByText('Last update activity')).not.toBeInTheDocument();
   });
 
@@ -136,7 +136,7 @@ describe('Git repository subheader', () => {
   ])('does not treat %s as a successful synchronization', (eventType) => {
     renderSubHeader(activity(eventType));
     expect(screen.queryByText('Last update activity')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Repository check details' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Git repository check details' })).toBeVisible();
   });
 
   it.each([ActivityEventType.GitRepoCloned, ActivityEventType.GitRepoPulled])(
@@ -157,9 +157,9 @@ describe('Git repository subheader', () => {
 
       expect(screen.getByText('Last update activity')).toBeVisible();
       expect(screen.queryByText('Last checked')).not.toBeInTheDocument();
-      const trigger = screen.getByRole('button', { name: 'Repository check details' });
+      const trigger = screen.getByRole('button', { name: 'Git repository check details' });
       await user.click(trigger);
-      const details = screen.getByRole('dialog', { name: 'Repository checks' });
+      const details = screen.getByRole('dialog', { name: 'Git repository checks' });
       expect(within(details).getByText('Last checked')).toBeVisible();
       expect(within(details).getByText('Every 5 minutes')).toBeVisible();
       expect(screen.getByText('Successful background syncs do not create activity entries.')).toBeVisible();
@@ -197,7 +197,7 @@ describe('Git repository subheader', () => {
       });
       renderSubHeader(view);
       expect(screen.queryByText('Last update activity')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Repository check details' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Git repository check details' })).toBeVisible();
     },
   );
 

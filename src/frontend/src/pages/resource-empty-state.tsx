@@ -15,14 +15,11 @@ type ResourceEmptyStateOptions = {
   unfiltered?: { title?: string; description?: string };
 };
 
-/** Readable form of a route-style plural such as "BackupPolicies" → "Backup Policies". */
-export const humanizeResourceLabel = (label: string) => label.replace(/([a-z])([A-Z])/g, '$1 $2');
-
 /** Lowercase a label for use mid-sentence while keeping acronyms such as "OIDC". */
 export const inSentence = (label: string) =>
   label
     .split(' ')
-    .map((word) => (word.length > 1 && word === word.toUpperCase() ? word : word.toLowerCase()))
+    .map((word) => (word === 'Git' || (word.length > 1 && word === word.toUpperCase()) ? word : word.toLowerCase()))
     .join(' ');
 
 /** Default empty state for a resource list: explain what is missing and offer the next step. */
