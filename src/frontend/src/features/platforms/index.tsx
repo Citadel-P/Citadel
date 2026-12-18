@@ -11,9 +11,8 @@ const EMPTY_PLATFORMS: never[] = [];
 export const PlatformComponents: RegularResourceComponents<PlatformView> = {
   Icon: CitadelIcons.Platform,
   header: {
+    joined: false,
     subtitle: 'Connect platforms for real-time monitoring, alerts, and container workloads.',
-    showSearch: true,
-    showAdd: true,
     showTagFilter: true,
     addButtonUrl: '/platforms/add',
   },

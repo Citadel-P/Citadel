@@ -1,5 +1,5 @@
 import { BackupRepositoryView } from '@/api/generated/api.types';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { BackupRepositoryDropdownActions, BackupRepositoryGroupActions } from './actions';
@@ -10,20 +10,13 @@ const EMPTY_REPOSITORIES: BackupRepositoryView[] = [];
 
 export const BackupRepositoryComponents: RequiredComponents<BackupRepositoryView> = {
   Icon: CitadelIcons.BackupRepository,
-  Content: ({ items, actions, isLoading }) => (
-    <BackupRepositoriesTable items={items} actions={actions} isLoading={isLoading} />
-  ),
+  Content: BackupRepositoriesTable,
   header: {
-    joined: true,
     title: 'Backup Repositories',
     subtitle: 'Configure encrypted destinations used by backup policies and maintenance operations.',
-    showSearch: true,
-    showAdd: true,
   },
   DropdownActions: BackupRepositoryDropdownActions,
-  GroupActions: ({ items }) => (
-    <ActionBar type="BackupRepository" items={items} actions={Object.values(BackupRepositoryGroupActions)} />
-  ),
+  GroupActions: resourceGroupActions('BackupRepository', BackupRepositoryGroupActions),
   useData(): ResourceDataHookResult<BackupRepositoryView> {
     const { repositories, isLoading, capabilities, error, refetch, isFetching } = useBackupRepositoriesGroup();
     return { error, refetch, isFetching, items: repositories ?? EMPTY_REPOSITORIES, isLoading, capabilities };

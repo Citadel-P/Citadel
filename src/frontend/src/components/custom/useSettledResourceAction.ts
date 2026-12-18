@@ -57,16 +57,18 @@ export function useSettledResourceAction<T extends Item>(
   };
 }
 
+export type RemoveOptions<T, K extends KnownResourceName> = SettledOptions & {
+  type: ResourceType;
+  listPath?: string;
+  mutateKey: K;
+  variables: (item: T) => UseMutateVariables<K>;
+  onRemoved?: () => void | Promise<unknown>;
+  message: (success: number, total: number) => string;
+};
+
 export function useRemoveResourceAction<T extends Item, K extends KnownResourceName>(
   items: T[],
-  options: SettledOptions & {
-    type: ResourceType;
-    listPath?: string;
-    mutateKey: K;
-    variables: (item: T) => UseMutateVariables<K>;
-    onRemoved?: () => void | Promise<unknown>;
-    message: (success: number, total: number) => string;
-  },
+  options: RemoveOptions<T, K>,
 ) {
   const { mutateAsync } = useMutate(options.mutateKey, ownsErrorFeedback);
   const setSelected = useSetSelectedResources<T>(options.type);

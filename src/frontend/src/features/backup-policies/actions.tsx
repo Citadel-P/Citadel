@@ -1,12 +1,11 @@
-import { editAction, singleSelection } from '@/components/custom/resource-actions';
+import { editAction, removeEachAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBackupPolicy } from './cache';
 import { invalidatePolicyCoverage } from './coverage';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { BackupPolicyView, BackupQueueTrigger, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { Play, Trash2 } from 'lucide-react';
+import { Play } from 'lucide-react';
 
 const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
   .addAction({ ...editAction((id) => `/backup-policies/edit/${id}`), requiredCapabilities: ['canRead'] })
@@ -38,29 +37,20 @@ const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
       };
     },
   })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    resourceType: 'BackupPolicy',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const client = useQueryClient();
-      const reconcile = useReconcileBackupPolicy();
-      return useRemoveResourceAction(selected, {
-        type: 'BackupPolicy',
-        listPath: '/backup-policies',
-        title,
-        mutateKey: 'archiveBackupPolicy',
-        variables: (item) => ({ id: item.id }),
-        onRemoved: () => Promise.all([reconcile(), invalidatePolicyCoverage(client)]),
-        message: (count, total) => `${count} of ${total} ${total === 1 ? 'policy' : 'policies'} archived`,
-      });
-    },
-  })
+  .addAction(
+    removeEachAction({
+      type: 'BackupPolicy',
+      listPath: '/backup-policies',
+      mutateKey: 'archiveBackupPolicy',
+      variables: (item) => ({ id: item.id }),
+      useOnRemoved: () => {
+        const client = useQueryClient();
+        const reconcile = useReconcileBackupPolicy();
+        return () => Promise.all([reconcile(), invalidatePolicyCoverage(client)]);
+      },
+      message: (count, total) => `${count} of ${total} ${total === 1 ? 'policy' : 'policies'} archived`,
+    }),
+  )
   .build();
 
 export const BackupPolicyDropdownActions = dropdown;

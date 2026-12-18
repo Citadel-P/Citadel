@@ -183,7 +183,6 @@ function ContainerList() {
         showSearch
         joined
         onSearch={setSearch}
-        onAdd={() => {}}
       />
       <DataTable
         columns={columns}

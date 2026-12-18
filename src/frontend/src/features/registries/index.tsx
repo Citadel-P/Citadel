@@ -2,7 +2,7 @@ import { filterByNameAndId } from '@/lib/resource-search';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { useRegistriesGroup } from './useRegistriesGroup';
 import type { AuthorizedRegistryView } from '@/api/generated/api.types';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { RegistryDropdownActions, RegistryGroupActions } from './actions';
 import { RegistriesTable } from './table';
 import { CitadelIcons } from '@/lib/icons';
@@ -12,20 +12,13 @@ const EMPTY_REGISTRIES: never[] = [];
 
 export const RegistryComponents: RequiredComponents = {
   Icon: CitadelIcons.Registry,
-  Content: ({ items, actions, isLoading }) => {
-    return <RegistriesTable items={items} actions={actions} isLoading={isLoading} />;
-  },
+  Content: RegistriesTable,
   header: {
-    joined: true,
     subtitle: 'Connect and configure container image registries.',
-    showSearch: true,
-    showAdd: true,
     showTagFilter: true,
   },
   DropdownActions: RegistryDropdownActions,
-  GroupActions: ({ items }) => {
-    return <ActionBar type="Registry" items={items} actions={Object.values(RegistryGroupActions)} />;
-  },
+  GroupActions: resourceGroupActions('Registry', RegistryGroupActions),
 
   useData: function (): ResourceDataHookResult<AuthorizedRegistryView> {
     const { selectedTagNames, filterReady } = useResourceTagFilter();

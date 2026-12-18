@@ -63,8 +63,6 @@ export const ContainerComponents: RegularResourceComponents = {
     subtitle: 'Monitor container state, resource usage, and workload operations.',
     activeFilterParams: ['unmanaged', 'backupStatus', 'health'],
     showAdd: false,
-    showSearch: true,
-    joined: true,
     Extra: ContainerColumnsButton,
     Filters: () => {
       const visibleColumns = useAtomValue(containerColumnsAtom);

@@ -31,10 +31,11 @@ const PlatformProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
     platformsMessage,
     isLoading: platformsIsLoading,
     isConnected: platformsLive,
+    retryJoin: retryPlatformsJoin,
   } = usePlatformsGroup({ useTagFilter: false });
   const inventory = useMemo(
-    () => ({ platforms: platformsMessage, platformsLive, isLoading: platformsIsLoading }),
-    [platformsMessage, platformsLive, platformsIsLoading],
+    () => ({ platforms: platformsMessage, platformsLive, retryPlatformsJoin, isLoading: platformsIsLoading }),
+    [platformsMessage, platformsLive, retryPlatformsJoin, platformsIsLoading],
   );
   const selected =
     (selectedPlatformId ? platformsMessage?.find((platform) => platform.id === selectedPlatformId) : undefined) ??

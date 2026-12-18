@@ -3,7 +3,7 @@ import { SwitchFilter } from '@/features/tags/components';
 import { SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { AlertEventDropdownActions, AlertEventGroupActions } from './actions';
 import { AlertEventsTable } from './table';
 import { useAlertEventsList } from './hooks/useAlertEventsList';
@@ -18,7 +18,6 @@ const EMPTY_ALERT_EVENTS: never[] = [];
 export const AlertEventComponents: RequiredComponents = {
   Icon: CitadelIcons.Alert,
   header: {
-    joined: true,
     title: 'Alerts',
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
@@ -28,9 +27,7 @@ export const AlertEventComponents: RequiredComponents = {
   },
   Content: ({ actions }) => <AlertEventsContent actions={actions as any} />,
   DropdownActions: AlertEventDropdownActions,
-  GroupActions: ({ items }) => {
-    return <ActionBar type="Alert" items={items} actions={Object.values(AlertEventGroupActions)} />;
-  },
+  GroupActions: resourceGroupActions('Alert', AlertEventGroupActions),
 
   useData: function (): ResourceDataHookResult<any> {
     const { pagedAlertEvents, isLoading, error, refetch, isFetching } = useAlertEventsList();

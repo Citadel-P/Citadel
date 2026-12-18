@@ -9,13 +9,11 @@ export const TaskComponents: RegularResourceComponents = {
   emptyState: { title: 'No tasks found', description: 'The Swarm manager returned no tasks.' },
   Icon: CitadelIcons.Task,
   header: {
-    joined: true,
     title: 'Tasks',
     subtitle: 'Current scheduler-owned tasks. Tasks are read-only.',
     showAdd: false,
-    showSearch: true,
   },
-  Content: ({ items, isLoading }) => <TasksTable items={items} isLoading={isLoading} />,
+  Content: TasksTable,
   useData: (platformId) => {
     const { items, isLoading, error, refetch, isFetching } = useTasksGroup(platformId);
     return { error, refetch, isFetching, items, isLoading, capabilities: undefined };

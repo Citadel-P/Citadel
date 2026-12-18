@@ -1,5 +1,6 @@
 * text=auto
 *.sh text eol=lf
+deploy/install/docker-compose.yml text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 *.verified.txt text eol=lf working-tree-encoding=UTF-8

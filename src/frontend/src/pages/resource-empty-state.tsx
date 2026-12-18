@@ -3,6 +3,17 @@ import { FilterX, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { EmptyStateContent } from '@/components/ui/empty-state';
 
+export type AddAction = { title: string; disabled: boolean; onAdd: () => void };
+
+export function ResourceAddButton({ action, small }: { action: AddAction; small?: boolean }) {
+  return (
+    <Button type="button" size={small ? 'sm' : 'default'} onClick={action.onAdd} disabled={action.disabled}>
+      <Plus className={small ? 'size-3.5' : 'size-3'} />
+      {action.title}
+    </Button>
+  );
+}
+
 type ResourceEmptyStateOptions = {
   /** Plural label shown in the page title, e.g. "Platforms". */
   label: string;
@@ -10,7 +21,7 @@ type ResourceEmptyStateOptions = {
   isFiltered: boolean;
   onClearFilters: () => void;
   /** The page's own Add action, when the page offers one. */
-  add?: { title: string; disabled: boolean; onAdd: () => void };
+  add?: AddAction;
   /** Resource-specific wording for the unfiltered state, e.g. inventory reported by Docker. */
   unfiltered?: { title?: string; description?: string };
 };
@@ -55,12 +66,6 @@ export function resourceEmptyState({
           ? `You need write access to add ${name}. Ask an administrator if you need one.`
           : 'Get started by adding the first one.'
         : undefined,
-    action:
-      add && !add.disabled ? (
-        <Button type="button" size="sm" onClick={add.onAdd}>
-          <Plus className="size-3.5" />
-          {add.title}
-        </Button>
-      ) : undefined,
+    action: add && !add.disabled ? <ResourceAddButton action={add} small /> : undefined,
   };
 }

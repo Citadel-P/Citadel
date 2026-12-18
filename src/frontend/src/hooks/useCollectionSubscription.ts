@@ -37,7 +37,7 @@ export function useCollectionSubscription<Key extends string, Row extends { id: 
     groupName,
     reload,
     query.isSuccess ? query.dataUpdatedAt : undefined,
-    merge,
+    { merge },
   );
   useRealtimeGroup({
     groupName,

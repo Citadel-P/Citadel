@@ -1,6 +1,6 @@
 import { ResourceReadsPaused } from '@/lib/context/resource-deletion';
 import { collectionListeners } from '@/lib/collection-scope';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useReducer, useRef, useState } from 'react';
 import { GROUP_CAPACITY_ERROR, RealtimeConnection, RealtimeConnectionState } from '@/lib/realtime-connection';
 import { useRealtimeContext } from '@/lib/context/realtime-context';
 
@@ -37,6 +37,8 @@ export const useRealtimeGroup = ({
   const [isLoading, setIsLoading] = useState(false);
   const [subscription, setSubscription] = useState<{ connection: RealtimeConnection; groupName: typeof groupName }>();
 
+  const [joinFailed, setJoinFailed] = useState(false);
+  const [attempt, retryJoin] = useReducer((current: number) => current + 1, 0);
   const onJoinedRef = useRef(onJoinedGroup);
   const onErrorRef = useRef(onSubscriptionError);
 
@@ -93,6 +95,7 @@ export const useRealtimeGroup = ({
       // A disconnected or disabled group releases its subscription.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSubscription(undefined);
+      setJoinFailed(false);
       return;
     }
 
@@ -107,6 +110,7 @@ export const useRealtimeGroup = ({
     const startSnapshot = () => scopedSnapshot?.(true);
     let listenersRemoved = false;
     let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const removeListeners = () => {
       if (listenersRemoved) return;
@@ -134,6 +138,10 @@ export const useRealtimeGroup = ({
             await joinGroup(currentGroupName);
           } catch (error) {
             if (!retryJoinOnce || disposed || connection.state !== RealtimeConnectionState.Connected) throw error;
+            await new Promise<void>((resolve) => {
+              retryTimer = setTimeout(resolve, 250);
+            });
+            if (disposed || connection.state !== RealtimeConnectionState.Connected) throw error;
             await joinGroup(currentGroupName);
           }
           joined.push(currentGroupName);
@@ -146,6 +154,7 @@ export const useRealtimeGroup = ({
           return;
         }
 
+        setJoinFailed(false);
         setSubscription({ connection, groupName });
         setLoading(false);
       } catch (err) {
@@ -154,6 +163,7 @@ export const useRealtimeGroup = ({
         await leaveJoinedGroups();
         removeListeners();
         if (!disposed) {
+          setJoinFailed(true);
           setSubscription(undefined);
           setLoading(false);
         }
@@ -164,6 +174,7 @@ export const useRealtimeGroup = ({
 
     return () => {
       disposed = true;
+      clearTimeout(retryTimer);
       removeListeners();
       leaveJoinedGroups().catch(console.warn);
     };
@@ -172,6 +183,7 @@ export const useRealtimeGroup = ({
     skip,
     enabled,
     retryJoinOnce,
+    attempt,
     state,
     connection,
     joinGroup,
@@ -181,5 +193,10 @@ export const useRealtimeGroup = ({
     onCollectionSnapshot,
   ]);
 
-  return { isLoading, isConnected: live, isCapacityLimited: !!limited };
+  return {
+    isLoading,
+    isConnected: live,
+    isCapacityLimited: !!limited,
+    retryJoin: joinFailed && !limited ? retryJoin : undefined,
+  };
 };

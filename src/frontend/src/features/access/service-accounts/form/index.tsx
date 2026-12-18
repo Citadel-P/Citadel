@@ -1,7 +1,6 @@
-import { activitiesTab } from '@/components/custom/resource-form-parts';
+import { activitiesTab, resourceActions } from '@/components/custom/resource-form-parts';
 import { KeyRound, SlidersHorizontal } from 'lucide-react';
 import { ServiceAccountDetailResponse } from '@/api/generated/api.types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { useRead } from '@/lib/hooks';
 import { hasCapability } from '@/lib/resource-capabilities';
@@ -22,9 +21,7 @@ export const ServiceAccountFormComponents: RequiredFormComponents = {
       Indicator: ({ resource }: { resource: ServiceAccountDetailResponse }) => (
         <StateIndicator variant="badge" value={!resource.archivedAtUtc && resource.isEnabled} enableLabel={true} />
       ),
-      ActionButtons: ({ resource }) => (
-        <GenericActionBarButtons resource={resource} actions={[ServiceAccountInfoActions.archive]} />
-      ),
+      ActionButtons: resourceActions({ archive: ServiceAccountInfoActions.archive }),
     },
     Tabs: [
       {

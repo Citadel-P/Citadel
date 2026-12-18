@@ -1,6 +1,6 @@
+import { resourceActions } from '@/components/custom/resource-form-parts';
 import { SlidersHorizontal } from 'lucide-react';
 import { BackupRepositoryView, BackupRepositoryStatus } from '@/api/generated/api.types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult, RequiredFormFields } from '@/pages/types';
 import { useBackupRepositoryGroup } from '../hooks/useBackupRepositoryGroup';
@@ -23,9 +23,7 @@ export const BackupRepositoryFormComponents: RequiredFormComponents = {
       Indicator: ({ resource }: { resource: RequiredFormFields }) => (
         <StateIndicator variant="badge" value={(resource as BackupRepositoryView).status} />
       ),
-      ActionButtons: ({ resource }) => (
-        <GenericActionBarButtons resource={resource} actions={Object.values(BackupRepositoryInfoActions)} />
-      ),
+      ActionButtons: resourceActions(BackupRepositoryInfoActions),
     },
     Tabs: [
       {

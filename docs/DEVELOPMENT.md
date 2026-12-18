@@ -100,6 +100,10 @@ Git SSH requires verified known hosts; do not disable verification.
 
 ## Checks
 
+After editing `deploy/install/docker-compose.yml`, review the template and run
+`python3 src/tools/dev/installer_checksum.py`. Commit the updated `install.sh`
+with the template. CI runs the same command with `--check` to detect a stale pin.
+
 Choose focused checks from [test/README.md](../test/README.md). For broader changes:
 
 ```bash

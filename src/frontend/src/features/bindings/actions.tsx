@@ -1,8 +1,7 @@
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
+import { editInPlaceAction, removeEachAction } from '@/components/custom/resource-actions';
 import { ResourceBindingView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useQueryClient } from '@tanstack/react-query';
-import { Pencil, Trash2 } from 'lucide-react';
 
 export type BindingPageAction =
   | { type: 'add-variable' }
@@ -29,46 +28,22 @@ export const invalidateBindingQueries = async (queryClient: ReturnType<typeof us
 };
 
 const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          dispatchBindingPageAction({ type: 'edit-entry', entry: selected });
-        },
-      };
-    },
-  })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    resourceType: 'Binding',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const queryClient = useQueryClient();
-      return useRemoveResourceAction(selected, {
-        type: 'Binding',
-        title,
-        mutateKey: 'deleteGlobalResourceBinding',
-        variables: (item) => ({ id: item.id }),
-        onRemoved: () => invalidateBindingQueries(queryClient),
-        message: (count) => `${count} ${count === 1 ? 'entry' : 'entries'} deleted`,
-        rejectOnFailure: true,
-      });
-    },
-  })
+  .addAction(
+    editInPlaceAction<ResourceBindingView>((entry) => dispatchBindingPageAction({ type: 'edit-entry', entry })),
+  )
+  .addAction(
+    removeEachAction({
+      type: 'Binding',
+      mutateKey: 'deleteGlobalResourceBinding',
+      variables: (item) => ({ id: item.id }),
+      useOnRemoved: () => {
+        const queryClient = useQueryClient();
+        return () => invalidateBindingQueries(queryClient);
+      },
+      message: (count) => `${count} ${count === 1 ? 'entry' : 'entries'} deleted`,
+      rejectOnFailure: true,
+    }),
+  )
   .build();
 
 export const BindingDropdownActions = dropdown;

@@ -12,13 +12,11 @@ export const ServiceComponents: RegularResourceComponents<SwarmServiceListView> 
   emptyState: { title: 'No services found', description: 'The Swarm manager returned no services.' },
   Icon: Boxes,
   header: {
-    joined: true,
     title: 'Services',
     subtitle: 'Swarm services and current replica state.',
     showAdd: false,
-    showSearch: true,
   },
-  Content: ({ items, isLoading, actions }) => <ServicesTable items={items} isLoading={isLoading} actions={actions} />,
+  Content: ServicesTable,
   DropdownActions: ServiceDropdownActions,
   GroupActions: ({ items }) => (
     <ActionBar

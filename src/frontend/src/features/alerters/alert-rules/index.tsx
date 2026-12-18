@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Separator } from '@radix-ui/react-dropdown-menu';
 import { AlertRuleDropdownActions, AlertRuleGroupActions } from './actions';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { FieldInput, FieldSwitch, ItemSelector } from '@/components/custom/form-builder';
@@ -400,14 +400,10 @@ export const AlertRuleComponents: RequiredComponents = {
     </div>
   ),
   DropdownActions: AlertRuleDropdownActions,
-  GroupActions: ({ items }) => (
-    <ActionBar type="AlertRule" items={items} actions={Object.values(AlertRuleGroupActions)} />
-  ),
+  GroupActions: resourceGroupActions('AlertRule', AlertRuleGroupActions),
   header: {
-    joined: true,
     title: 'Alert Rules',
     subtitle: 'Manage conditions and thresholds.',
-    showSearch: true,
     showAdd: false,
     activeFilterParams: ['channel', 'severity'],
     Filters: AlertRuleToolbar,

@@ -1,10 +1,9 @@
-import { editAction, singleSelection } from '@/components/custom/resource-actions';
+import { duplicateAction, editAction, removeEachAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBuildProject, useReconcileBuildRun } from './cache';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { AuthorizedProject, QueueBuildTrigger } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
-import { Copy, Play, Trash2 } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -12,26 +11,12 @@ import { isBuildProjectActive } from './build-run-state';
 
 const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
   .addAction({ ...editAction((id) => `/builds/edit/${id}`), requiredCapabilities: ['canRead'] })
-  .addAction({
-    key: 'duplicate',
-    title: 'Duplicate',
-    type: 'command',
-    icon: Copy,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-      const { data } = useRead('listBuildProjects');
-      const canCreate = data?.data.capabilities.canWrite === true;
-      return {
-        canExecute: !!selected && !multiSelect && canCreate,
-        disabledReason: !canCreate ? 'Create permission is required to duplicate this resource.' : undefined,
-        run: () => {
-          if (selected && !multiSelect && canCreate) navigate(`/builds/add?duplicateFrom=${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction(
+    duplicateAction({
+      path: '/builds/add',
+      useCanCreate: () => useRead('listBuildProjects').data?.data.capabilities.canWrite === true,
+    }),
+  )
   .addAction({
     key: 'build',
     type: 'command',
@@ -72,28 +57,16 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
       };
     },
   })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    resourceType: 'Build',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const reconcile = useReconcileBuildProject();
-      return useRemoveResourceAction(selected, {
-        type: 'Build',
-        listPath: '/builds',
-        title,
-        mutateKey: 'archiveBuildProject',
-        variables: (item) => ({ id: item.id }),
-        onRemoved: () => reconcile(),
-        message: (count, total) => `${count} of ${total} ${total === 1 ? 'build' : 'builds'} archived`,
-      });
-    },
-  })
+  .addAction(
+    removeEachAction({
+      type: 'Build',
+      listPath: '/builds',
+      mutateKey: 'archiveBuildProject',
+      variables: (item) => ({ id: item.id }),
+      useOnRemoved: useReconcileBuildProject,
+      message: (count, total) => `${count} of ${total} ${total === 1 ? 'build' : 'builds'} archived`,
+    }),
+  )
   .build();
 
 export const BuildDropdownActions = dropdown;

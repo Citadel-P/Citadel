@@ -205,18 +205,11 @@ const EditFormContent = ({
     <SaveNoticeContext.Provider value={saveNotice}>
       {Components.Navigation && <Components.Navigation />}
       <EditHeader
+        {...Header}
         type={type}
         canEditTitle={canWrite && Header.canEditTitle !== false}
         canEditDescription={canWrite && Header.canEditDescription !== false}
-        showDescription={Header.showDescription}
-        alignActions={Header.alignActions}
         item={item}
-        Indicator={Header.Indicator}
-        Tags={Header.Tags}
-        PrimaryAction={Header.PrimaryAction}
-        SecondaryActions={Header.SecondaryActions}
-        Footer={Header.Footer}
-        Actions={Header.ActionButtons}
         headerEdits={headerEdits}
         onRename={handleRenameResource}
         onChangeDescription={updateMetadata ? (description) => handleUpdateMetadata({ description }) : undefined}
@@ -255,19 +248,9 @@ const AddHeader = ({ type, title }: { type: ResourceType; title?: string }) => {
   );
 };
 
-type EditHeaderProps<T> = {
+type EditHeaderProps<T> = NonNullable<RequiredFormComponents<T>['EditForm']>['Header'] & {
   type: ResourceType;
-  canEditTitle?: boolean;
-  canEditDescription?: boolean;
-  showDescription?: boolean;
-  alignActions?: 'center' | 'start';
   item: T;
-  Indicator: React.ComponentType<{ resource: T }>;
-  Tags?: React.ComponentType<{ resource: T }>;
-  PrimaryAction?: React.ComponentType<{ resource: T }>;
-  SecondaryActions?: React.ComponentType<{ resource: T }>;
-  Footer?: React.ComponentType<{ resource: T }>;
-  Actions: React.ComponentType<{ resource: T }>;
   headerEdits?: HeaderEdits;
   onRename?: (name: string) => Promise<void>;
   onChangeDescription?: (description: string) => Promise<void>;
@@ -285,7 +268,7 @@ const EditHeader = <T extends RequiredFormFields>({
   PrimaryAction,
   SecondaryActions,
   Footer,
-  Actions,
+  ActionButtons: Actions,
   headerEdits,
   onRename,
   onChangeDescription,

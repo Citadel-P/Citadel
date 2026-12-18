@@ -1,14 +1,10 @@
+import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
 import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
-import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
-import { WorkloadHealthCard } from '@/features/workload-health/card';
-import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
+import { DuplicateWorkloadButton } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
-import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
-import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
-import { StateBadge } from '@/components/custom/state-badge';
 import { useMemo, useState } from 'react';
 import {
   Boxes,
@@ -17,7 +13,6 @@ import {
   RefreshCw,
   Workflow,
   type LucideIcon,
-  Waypoints,
   Braces,
   ChartNoAxesCombined,
   ScrollText,
@@ -31,9 +26,7 @@ import {
 } from '@/api/generated/api.types';
 import { RequiredFormComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { StateIndicator } from '@/components/custom/state-indicator';
 import { hasCapability } from '@/lib/resource-capabilities';
-import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { RuntimePanel } from '@/components/custom/runtime-panel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { InspectionPanel } from '@/components/custom/inspection-panel';
@@ -68,17 +61,13 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
   AddForm: { Header: { title: 'Swarm Service' }, Content: () => <SwarmServiceForm mode="add" /> },
   EditForm: {
     Header: {
-      Indicator: ({ resource }) => (
-        <StateBadge
-          indicator={<StateIndicator value={resource.health} className="mr-0" />}
-          value={resource.health}
-          isProcessing={resource.controlState === ResourceControlState.Processing}
-        />
-      ),
+      Indicator: WorkloadStatus,
       Tags: resourceTags('SwarmService'),
-      SecondaryActions: ({ resource }) => <DuplicateSwarmServiceConfigButton resource={resource} />,
+      SecondaryActions: ({ resource }) => (
+        <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.SwarmService} />
+      ),
       PrimaryAction: SwarmServiceInfoActions.apply,
-      ActionButtons: ({ resource }) => <ServiceActions resource={resource} />,
+      ActionButtons: ServiceActions,
     },
     SubHeader: ({ resource }) => (
       <>
@@ -86,17 +75,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
         <SwarmServicePendingChangesAlert resource={resource} />
       </>
     ),
-    TabActions: ({ resource }: { resource: ManagedSwarmServiceView }) => (
-      <div className="flex items-center gap-3">
-        <WorkloadNetworkAction resource={resource} kind="SwarmService" />
-        <WorkloadHealthCard resource={resource} kind="SwarmService" triggerVariant="icon" />
-        <ResourceBackupIndicator
-          source={{ $type: 'SwarmService', swarmServiceId: resource.id }}
-          coverage={resource.backupCoverage}
-        />
-        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="SwarmService" resourceId={resource.id} />
-      </div>
-    ),
+    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="SwarmService" />,
     Tabs: [
       configTab(SwarmServiceForm),
       {
@@ -105,18 +84,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
         disabled: (resource) => !resource.dockerServiceId,
         Content: ({ resource }) => <ServiceRuntime resource={resource} />,
       },
-      {
-        label: 'Bindings',
-        Icon: Waypoints,
-        disabled: (resource) => !hasCapability(resource, 'canViewResourceBindings'),
-        Content: ({ resource }) => (
-          <ResourceBindingsTab
-            scope={ResourceBindingScope.SwarmService}
-            resourceId={resource.id}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-        ),
-      },
+      bindingsTab(ResourceBindingScope.SwarmService),
       activitiesTab('SwarmService'),
     ],
     useData: (id) => {
@@ -148,20 +116,7 @@ const SwarmServicePendingChangesAlert = ({ resource }: { resource: ManagedSwarmS
   );
 };
 
-const DuplicateSwarmServiceConfigButton = ({ resource }: { resource: ManagedSwarmServiceView }) => {
-  return (
-    <DuplicateWorkload
-      kind={ResourceCopyKind.SwarmService}
-      sourceId={resource.id}
-      sourceName={resource.name}
-      copyEligibility={resource.copyEligibility}
-      configurationHref={`/platforms/${resource.platformId}/services/add?duplicateFrom=${resource.id}`}
-      disabled={!hasCapability(resource, 'canRead') || !hasCapability(resource, 'canWrite')}
-    />
-  );
-};
-
-const ServiceActions = ({ resource }: { resource: ManagedSwarmServiceView }) => {
+function ServiceActions({ resource }: { resource: ManagedSwarmServiceView }) {
   const actions = [
     SwarmServiceInfoActions.apply,
     SwarmServiceInfoActions.forceUpdate,
@@ -177,7 +132,7 @@ const ServiceActions = ({ resource }: { resource: ManagedSwarmServiceView }) => 
       />
     </div>
   );
-};
+}
 
 const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView }) => {
   const [open, setOpen] = useState(false);

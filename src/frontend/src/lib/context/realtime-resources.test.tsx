@@ -172,16 +172,21 @@ it('uses resource events to remove Volumes and Networks without refetching', asy
 
 function renderPlatformShell(fake: FakeRealtimeConnection, children: React.ReactNode, route = '/platforms') {
   function Shell() {
-    const { platformsMessage, isConnected } = usePlatformsGroup({ useTagFilter: false });
+    const { platformsMessage, isConnected, retryJoin, error, isFetching } = usePlatformsGroup({ useTagFilter: false });
     const [page, setPage] = useState(false);
     return (
       <PlatformInventoryContext.Provider
         value={{
           platforms: platformsMessage,
           platformsLive: isConnected,
+          retryPlatformsJoin: retryJoin,
           isLoading: false,
         }}>
-        <button disabled={!isConnected || !platformsMessage} onClick={() => setPage(!page)}>
+        <div data-testid="inventory">
+          {isFetching ? 'Loading' : error ? 'Failed' : 'Ready'} inventory{' '}
+          {platformsMessage?.map((row) => row.name).join(', ')}
+        </div>
+        <button disabled={(!isConnected && !retryJoin) || !platformsMessage} onClick={() => setPage(!page)}>
           Toggle page
         </button>
         {page && children}
@@ -231,6 +236,91 @@ it('keeps platform updates and deletions that precede the initial HTTP response'
   await user.click(toggle);
   expect(await screen.findByText('Renamed, Unchanged, Created')).toBeVisible();
   expect(read).toHaveBeenCalledOnce();
+});
+
+it('discards updates from a failed initial read when the inventory is retried offline', async () => {
+  const fake = new FakeRealtimeConnection();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(
+      '*/api/v1/platforms',
+      async () => {
+        await pending;
+        return HttpResponse.json({}, { status: 503 });
+      },
+      { once: true },
+    ),
+    http.get('*/api/v1/platforms', () =>
+      HttpResponse.json({ platforms: [{ id: 'p1', name: 'Fresh' }], capabilities: {} }),
+    ),
+  );
+  const { queryClient } = renderPlatformShell(fake, <PlatformNames />);
+  await waitFor(() => expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1));
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'Old' }));
+  release();
+  const inventory = screen.getByTestId('inventory');
+  await waitFor(() => expect(inventory).toHaveTextContent('Failed inventory Old'));
+  act(() => fake.reconnecting());
+  await act(() => queryClient.refetchQueries({ queryKey: ['listPlatforms'] }));
+  await waitFor(() => expect(inventory).toHaveTextContent('Ready inventory Fresh'));
+});
+
+it('keeps only updates overlapping a shared platform refresh and accepts the next fresh read', async () => {
+  const fake = new FakeRealtimeConnection();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi.fn(async () => {
+    const count = read.mock.calls.length;
+    if (count === 2) await pending;
+    return HttpResponse.json({
+      platforms: [
+        { id: 'p1', name: 'First ' + count },
+        { id: 'p2', name: 'Second ' + count },
+      ],
+      capabilities: {},
+    });
+  });
+  server.use(http.get('*/api/v1/platforms', read));
+  const { queryClient, user } = renderPlatformShell(fake, <PlatformNames />);
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  act(() => fake.emit('PlatformUpdated', { id: 'p2', name: 'Before' }));
+  const refresh = queryClient.refetchQueries({ queryKey: ['listPlatforms'] });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'During' }));
+  release();
+  await act(() => refresh);
+  await waitFor(() => expect(screen.getByTestId('inventory')).toHaveTextContent('Ready inventory During, Second 2'));
+  await user.click(toggle);
+  expect(screen.getByText('During, Second 2')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(() => queryClient.refetchQueries({ queryKey: ['listPlatforms'] }));
+  expect(await screen.findByText('First 3, Second 3')).toBeVisible();
+});
+
+it('restarts a failed shell subscription on navigation without a second live listener', async () => {
+  const fake = new FakeRealtimeConnection();
+  fake.invoke.mockRejectedValueOnce(new Error('busy')).mockRejectedValueOnce(new Error('still busy'));
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  server.use(http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [], capabilities: {} })));
+  const { user, unmount } = renderPlatformShell(fake, <PlatformNames />);
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(0);
+  await user.click(toggle);
+  await waitFor(() => expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1));
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'Rejoined' }));
+  expect(await screen.findByText('Rejoined')).toBeVisible();
+  expect(fake.invoke.mock.calls.filter(([method]) => method === 'JoinGroup')).toHaveLength(3);
+  await user.click(toggle);
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1);
+  unmount();
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(0);
 });
 
 it('recovers the shell subscription after a transient join failure', async () => {

@@ -6,7 +6,7 @@ import { CitadelIcons } from '@/lib/icons';
 import { ImagesTable } from './table';
 import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
 import { useImagesGroup } from './hooks/useImagesGroup';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { ImageDropdownActions, ImageGroupActions } from './actions';
 import PullImageForm, { PullButton } from './pull-image';
 import { ImageColumnsButton } from './table-columns';
@@ -34,10 +34,8 @@ export const ImageComponents: RegularResourceComponents<ImageView> = {
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
   header: {
-    joined: true,
     subtitle: 'Images stored on this platform and the workloads that use them.',
     showAdd: false,
-    showSearch: true,
     activeFilterParams: ['updates'],
     Extra: () => (
       <>
@@ -49,8 +47,6 @@ export const ImageComponents: RegularResourceComponents<ImageView> = {
   },
   SubHeader: PullImageForm,
   DropdownActions: ImageDropdownActions,
-  GroupActions: ({ items }) => {
-    return <ActionBar type="Image" items={items} actions={Object.values(ImageGroupActions)} />;
-  },
+  GroupActions: resourceGroupActions('Image', ImageGroupActions),
   filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.dockerImageId]),
 };

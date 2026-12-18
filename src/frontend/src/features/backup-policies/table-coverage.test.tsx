@@ -28,7 +28,7 @@ function Table({ rows = items }: { rows?: typeof items }) {
   const navigate = useNavigate();
   return (
     <>
-      <ResourceHeader type="Deployment" showSearch Extra={BackupStatusFilter} onSearch={() => {}} onAdd={() => {}} />
+      <ResourceHeader type="Deployment" showSearch Extra={BackupStatusFilter} onSearch={() => {}} />
       <button onClick={() => navigate(-1)}>Previous filters</button>
       <output aria-label="Current query">{location.search}</output>
       {filtered.map((item) => (

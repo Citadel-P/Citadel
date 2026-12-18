@@ -109,12 +109,21 @@ vi.mock('@/features/docker-resources/containers/container-info/stack-stats', () 
 }));
 vi.mock('monaco-editor', () => ({ MarkerSeverity: { Warning: 4 } }));
 
+const driftPolicy = {
+  mode: StackDriftMode.Disabled,
+  alertOnDrift: false,
+  autoResumePausedContainers: false,
+  autoStartStoppedContainers: false,
+  markDegraded: false,
+  removeExtraContainers: false,
+};
+
 const stack = (platformType: PlatformType): StackView =>
   ({
     id: '019f0000-0000-7000-8000-000000000001',
     platformType,
     status: StackReleaseStatus.Created,
-    driftPolicy: { mode: StackDriftMode.Disabled },
+    driftPolicy,
   }) as StackView;
 
 describe('Stack subheader', () => {
@@ -489,7 +498,7 @@ describe('Stack subheader', () => {
       latestActivityView: {
         ...failedApply,
         status: ActivityStatus.Warning,
-        info: { $type: type, reason: 'Service unavailable' },
+        info: { $type: type, reason: 'Service unavailable', fingerprint: 'drift' },
       },
     };
     const { rerender } = renderCitadel(<SubHeader resource={resource} />);
@@ -538,7 +547,7 @@ describe('Stack subheader', () => {
         resource={{
           ...stack(PlatformType.Docker),
           status: StackReleaseStatus.Degraded,
-          driftPolicy: { mode: StackDriftMode.DetectOnly },
+          driftPolicy: { ...driftPolicy, mode: StackDriftMode.DetectOnly },
         }}
       />,
     );
@@ -563,7 +572,7 @@ describe('Stack subheader', () => {
         resource={{
           ...stack(PlatformType.Docker),
           status: StackReleaseStatus.Healthy,
-          driftPolicy: { mode: StackDriftMode.DetectOnly },
+          driftPolicy: { ...driftPolicy, mode: StackDriftMode.DetectOnly },
         }}
       />,
     );
@@ -579,7 +588,7 @@ describe('Stack subheader', () => {
       ...stack(PlatformType.Docker),
       status: StackReleaseStatus.Healthy,
       controlState: ResourceControlState.Processing,
-      driftPolicy: { mode: StackDriftMode.DetectOnly },
+      driftPolicy: { ...driftPolicy, mode: StackDriftMode.DetectOnly },
     } as StackView;
     renderCitadel(<SubHeader resource={resource} />);
     expect(useReadMock).toHaveBeenCalledWith('getStackDrift', { stackId: resource.id }, { enabled: false });

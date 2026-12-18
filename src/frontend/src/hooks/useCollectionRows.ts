@@ -4,6 +4,7 @@ type Row = { id: string };
 const markerLimit = 256;
 type Collection<T> = {
   rows?: T[];
+  pending?: { read: Promise<unknown>; ids: ReadonlySet<string> };
   deleted: ReadonlySet<string>;
   liveSnapshot?: boolean;
   generation?: number;
@@ -22,6 +23,15 @@ export function collectionSnapshot<T extends Row>(previous: Collection<T>, snaps
       ? snapshot
       : snapshot.filter((row) => !previous.deleted.has(row.id) && (!known || known.has(row.id)));
   return { ...previous, rows };
+}
+
+function reconcileRead<T extends Row>(current: Collection<T>, snapshot: T[], initial = false) {
+  if (!current.rows?.length || (!initial && !current.pending)) return snapshot;
+  const rows = new Map(snapshot.map((row) => [row.id, row]));
+  for (const row of current.rows) {
+    if (initial || current.pending?.ids.has(row.id)) rows.set(row.id, row);
+  }
+  return [...rows.values()];
 }
 
 function collectionDelete<T extends Row>(previous: Collection<T>, id: string): Collection<T> {
@@ -71,7 +81,13 @@ export function useCollectionRows<T extends Row>(
   scope: string,
   reload: () => Promise<T[] | undefined>,
   successfulRead?: number,
-  merge?: (incoming: T, existing: T) => T,
+  {
+    merge,
+    currentRead,
+  }: {
+    merge?: (incoming: T, existing: T) => T;
+    currentRead?: () => Promise<unknown> | undefined;
+  } = {},
 ) {
   const [state, setState] = useState<Collection<T>>({ rows: snapshot, deleted: new Set() });
   const [baseline, setBaseline] = useState({ scope, snapshot, successfulRead });
@@ -91,16 +107,21 @@ export function useCollectionRows<T extends Row>(
       ) {
         return collectionSnapshot({ ...current, recovering: false }, snapshot);
       }
-      if (baseline.snapshot === snapshot) return current;
-      if (!baseline.snapshot && snapshot && current.rows?.length && !current.liveSnapshot && !current.recovering) {
-        // Unscoped groups can send individual rows before the first HTTP baseline.
-        const rows = new Map(snapshot.map((row) => [row.id, row]));
-        for (const row of current.rows) rows.set(row.id, row);
-        return collectionSnapshot(current, [...rows.values()]);
-      }
-      return collectionSnapshot(current, snapshot);
+      if (baseline.snapshot === snapshot && (!currentRead || successfulRead === undefined)) return current;
+      if (!snapshot || current.liveSnapshot || current.recovering) return collectionSnapshot(current, snapshot);
+      const rows = reconcileRead(current, snapshot, !currentRead && !baseline.snapshot);
+      return collectionSnapshot({ ...current, pending: undefined }, rows);
     });
   }
+
+  const pendingRead = state.pending?.read;
+  useEffect(() => {
+    if (!pendingRead) return;
+    // A canceled or failed read must not carry its updates into a later response.
+    void pendingRead.catch(() => {
+      setState((current) => (current.pending?.read === pendingRead ? { ...current, pending: undefined } : current));
+    });
+  }, [pendingRead]);
 
   // A scoped HTTP read started after these deletes can retire the markers. If a
   // delete overlaps that read, keep the fence and use the next fresh baseline.
@@ -139,7 +160,14 @@ export function useCollectionRows<T extends Row>(
         current.liveSnapshot || current.generation !== state.generation
           ? current
           : fence === deletes.current
-            ? { ...current, rows, deleted: new Set(), recovering: false, saturated: false, refreshAttempt: undefined }
+            ? {
+                ...current,
+                rows: reconcileRead(current, rows),
+                deleted: new Set(),
+                recovering: false,
+                saturated: false,
+                refreshAttempt: undefined,
+              }
             : { ...current, refreshAttempt: (current.refreshAttempt ?? 0) + 1 },
       );
     };
@@ -156,9 +184,15 @@ export function useCollectionRows<T extends Row>(
   const onEvent = useCallback(
     (row: T, action: string) => {
       if (action === 'delete') return onDelete(row.id);
-      setState((current) => collectionEvent(current, row, action, acceptsScopedRow, merge));
+      const read = currentRead?.();
+      setState((current) => {
+        const next = collectionEvent(current, row, action, acceptsScopedRow, merge);
+        if (!read || next === current || current.liveSnapshot) return next;
+        const ids = current.pending?.read === read ? current.pending.ids : [];
+        return { ...next, pending: { read, ids: new Set([...ids, row.id]) } };
+      });
     },
-    [merge, onDelete],
+    [merge, onDelete, currentRead],
   );
   const onCollectionSnapshot = useCallback((active: boolean) => {
     setState((current) =>

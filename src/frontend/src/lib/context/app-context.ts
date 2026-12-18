@@ -15,6 +15,7 @@ interface PlatformInventory {
   isLoading: boolean;
   platforms: PlatformView[] | undefined;
   platformsLive: boolean;
+  retryPlatformsJoin?: () => void;
 }
 
 interface AlertFeed {

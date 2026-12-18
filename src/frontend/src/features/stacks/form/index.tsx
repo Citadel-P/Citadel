@@ -1,19 +1,19 @@
-import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
+import {
+  WorkloadStatus,
+  WorkloadDiagnostics,
+  bindingsTab,
+  workloadConfigTab,
+} from '@/components/custom/workload-form-parts';
+import { activitiesTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
-import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
-import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/workload-health/card';
-import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
+import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
+import { DuplicateWorkloadButton } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
-import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
-import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { requestErrorMessage } from '@/lib/request-error';
-import { StateIndicator } from '@/components/custom/state-indicator';
-import { RequiredFormComponents, ResourceFormDataHookResult, RequiredFormFields } from '@/pages/types';
+import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { StackForm } from './form';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StackActions } from './actions';
-import { StateBadge } from '@/components/custom/state-badge';
 import { useStackGroup } from './hooks/useStackGroup';
 import {
   ContainerRuntimeView,
@@ -76,8 +76,6 @@ import {
   User,
   Boxes,
   History,
-  SlidersHorizontal,
-  Waypoints,
   Braces,
   ChartNoAxesCombined,
   ScrollText,
@@ -95,39 +93,25 @@ import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
 import { getStackGitUpdateState, getStackImageUpdateStates, getStackGitWarning } from '../update-status';
-import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { EmptyValue } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
 import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
 import { ServiceTerminal } from '@/features/swarm-services/form/service-terminal';
 
-export const StackFormComponents: RequiredFormComponents = {
+export const StackFormComponents: RequiredFormComponents<StackView> = {
   AddForm: {
-    Content: () => {
-      return <StackForm mode="add" />;
-    },
+    Content: () => <StackForm mode="add" />,
   },
   EditForm: {
     Header: {
-      Indicator: ({ resource }: { resource: RequiredFormFields }) => {
-        return (
-          <StateBadge
-            indicator={<StateIndicator value={(resource as StackView).status} className="mr-0" />}
-            value={(resource as StackView).status}
-            isProcessing={(resource as StackView).controlState === ResourceControlState.Processing}
-          />
-        );
-      },
+      Indicator: WorkloadStatus,
       PrimaryAction: StackActions.deployToggle,
-      ActionButtons: ({ resource }) => {
-        const groupedActions = Object.values(StackActions).filter((action) => action !== StackActions.checkUpdates);
-        return <GenericActionBarButtons resource={resource} actions={groupedActions} />;
-      },
+      ActionButtons: resourceActions(StackActions, ['checkUpdates']),
       Tags: resourceTags('Stack'),
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <DuplicateStackConfigButton stack={resource} />
+          <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
           <StackActions.checkUpdates resource={resource} />
         </div>
       ),
@@ -135,22 +119,9 @@ export const StackFormComponents: RequiredFormComponents = {
     SubHeader: ({ resource }: { resource: StackView }) => {
       return <StackSubHeader latestActivity={resource.latestActivityView ?? null} stack={resource} />;
     },
-    TabActions: ({ resource }: { resource: StackView }) => (
-      <div className="flex items-center gap-3">
-        <WorkloadNetworkAction resource={resource} kind="Stack" />
-        <WorkloadHealthCard resource={resource} kind="Stack" triggerVariant="icon" />
-        <ResourceBackupIndicator source={{ $type: 'Stack', stackId: resource.id }} coverage={resource.backupCoverage} />
-        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="Stack" resourceId={resource.id} />
-      </div>
-    ),
+    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="Stack" />,
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource, metadataChanged }: { resource: StackView; metadataChanged?: boolean }) => {
-          return <StackConfigTab stack={resource} metadataChanged={metadataChanged} />;
-        },
-      },
+      workloadConfigTab(StackForm),
       {
         label: 'Services',
         Icon: Boxes,
@@ -167,20 +138,7 @@ export const StackFormComponents: RequiredFormComponents = {
           return <StackReleasesTab stack={resource} />;
         },
       },
-      {
-        label: 'Bindings',
-        Icon: Waypoints,
-        disabled: (resource: StackView): boolean => !hasCapability(resource, 'canViewResourceBindings'),
-        Content: ({ resource }: { resource: StackView }) => {
-          return (
-            <ResourceBindingsTab
-              scope={ResourceBindingScope.Stack}
-              resourceId={resource.id}
-              disabled={!hasCapability(resource, 'canWrite')}
-            />
-          );
-        },
-      },
+      bindingsTab(ResourceBindingScope.Stack),
       activitiesTab('Stack'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
@@ -188,30 +146,6 @@ export const StackFormComponents: RequiredFormComponents = {
       return { error, refetch, isFetching, item: stack, isLoading };
     },
   },
-};
-
-const StackConfigTab = ({ stack, metadataChanged }: { stack: StackView; metadataChanged?: boolean }) => {
-  return (
-    <StackForm
-      mode="edit"
-      bindingNotice={!!stack.bindingStatus}
-      metadataChanged={metadataChanged}
-      disabled={!hasCapability(stack, 'canWrite')}
-    />
-  );
-};
-
-const DuplicateStackConfigButton = ({ stack }: { stack: StackView }) => {
-  return (
-    <DuplicateWorkload
-      kind={ResourceCopyKind.Stack}
-      sourceId={stack.id}
-      sourceName={stack.name}
-      copyEligibility={stack.copyEligibility}
-      configurationHref={`/stacks/add?duplicateFrom=${stack.id}`}
-      disabled={!hasCapability(stack, 'canRead') || !hasCapability(stack, 'canWrite')}
-    />
-  );
 };
 
 const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestActivity: LatestActivityView | null }) => {

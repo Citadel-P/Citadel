@@ -1,15 +1,19 @@
+import { resourceQueryKey } from '@/api/dispatch';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { applyPlatformStats } from '../platform-stats';
 import { useCollectionRows } from '@/hooks/useCollectionRows';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
-import { use, useCallback } from 'react';
+import { use, useCallback, useEffect } from 'react';
 import { PlatformView } from '@/api/generated/api.types';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { PlatformStatsBatchView } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
+
+const inventoryKey = hashKey(resourceQueryKey('listPlatforms'));
 
 type UsePlatformsGroupOptions = {
   useTagFilter?: boolean;
@@ -18,6 +22,10 @@ type UsePlatformsGroupOptions = {
 export const usePlatformsGroup = ({ useTagFilter = true }: UsePlatformsGroupOptions = {}) => {
   const { selectedTagNames, filterReady } = useResourceTagFilter(useTagFilter);
   const shell = useTagFilter && !selectedTagNames.length ? use(PlatformInventoryContext) : undefined;
+  const retryJoin = shell?.retryPlatformsJoin;
+  useEffect(() => {
+    if (filterReady) retryJoin?.();
+  }, [filterReady, retryJoin]);
   const collection = usePlatformCollection(selectedTagNames, filterReady, shell?.platformsLive);
   return shell ? { ...collection, platformsMessage: shell.platforms, isConnected: shell.platformsLive } : collection;
 };
@@ -31,6 +39,9 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     staleTime: shellLive ? Infinity : 0,
     structuralSharing,
   });
+  // Other screens can start or supersede the same list request between renders.
+  const client = useQueryClient();
+  const currentRead = useCallback(() => client.getQueryCache().get(inventoryKey)?.promise, [client]);
   const capabilities = data?.data.capabilities;
   const snapshot = data?.data.platforms;
   const reload = useCallback(async () => {
@@ -44,7 +55,9 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     onJoinedGroup,
     onCollectionSnapshot,
     transformRows: setPlatforms,
-  } = useCollectionRows(snapshot, groupName, reload, isSuccess ? dataUpdatedAt : undefined);
+  } = useCollectionRows(snapshot, groupName, reload, isSuccess ? dataUpdatedAt : undefined, {
+    currentRead: groupName === 'platforms' && shellLive === undefined ? currentRead : undefined,
+  });
   const handlePlatformsUpdated = useCallback(
     (rows: PlatformView[]) => {
       setPlatforms(() => rows);
@@ -95,7 +108,7 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     [handlePlatformsUpdated, handlePlatformUpdated, handlePlatformDeleted, handlePlatformStatsUpdated],
   );
 
-  const { isConnected } = useRealtimeGroup({
+  const { isConnected, retryJoin } = useRealtimeGroup({
     enabled: enabled && shellLive === undefined,
     retryJoinOnce: groupName === 'platforms',
     onJoinedGroup,
@@ -107,6 +120,7 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
 
   return {
     isConnected,
+    retryJoin,
     groupName,
     error,
     refetch,

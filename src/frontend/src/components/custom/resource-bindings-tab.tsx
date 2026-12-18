@@ -12,7 +12,7 @@ import {
 import { TableSelectionScope } from '@/components/ui/table-selection';
 import type { ResourceResponse } from '@/api/types';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
+import { editInPlaceAction, removeEachAction } from './resource-actions';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
   NewResourceBinding,
@@ -51,7 +51,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { DescribedSelect } from './described-select';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { useMutate, useRead } from '@/lib/hooks';
-import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Pencil, Plus, Trash2, Variable } from 'lucide-react';
+import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Plus, Variable } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -387,51 +387,26 @@ const createResourceBindingActions = ({
   onEdit: (entry: ResourceBindingView) => void;
 }) =>
   createActionsBuilder<ResourceBindingView>()
-    .addAction({
-      key: 'edit',
-      type: 'command',
-      icon: Pencil,
-      requiredCapabilities: ['canWrite'],
-      useHandler: ({ resources }) => {
-        const selected = Array.isArray(resources) ? resources[0] : resources;
-        const multiSelect = Array.isArray(resources) && resources.length > 1;
-
-        return {
-          canExecute: !disabled && !!selected && !multiSelect,
-          run: () => {
-            if (disabled || !selected || multiSelect) return;
-            onEdit(selected);
-          },
-        };
-      },
-    })
-    .addAction({
-      key: 'delete',
-      type: 'command',
-      icon: Trash2,
-      confirm: true,
-      destructive: true,
-      resourceType: 'Binding',
-      requiredCapabilities: ['canWrite'],
-      useHandler: ({ resources, title }) => {
-        const selected = Array.isArray(resources) ? resources : [resources];
-        const queryClient = useQueryClient();
-        const reconcile = useWorkloadReconciliation(scope, resourceId);
-        return useRemoveResourceAction(disabled ? [] : selected, {
-          type: 'Binding',
-          title,
-          mutateKey: 'deleteResourceBinding',
-          variables: (entry) => ({ scope, resourceId, id: entry.id }),
-          onRemoved: async () => {
+    .addAction(editInPlaceAction(onEdit, disabled))
+    .addAction(
+      removeEachAction({
+        type: 'Binding',
+        disabled,
+        mutateKey: 'deleteResourceBinding',
+        variables: (entry) => ({ scope, resourceId, id: entry.id }),
+        useOnRemoved: () => {
+          const queryClient = useQueryClient();
+          const reconcile = useWorkloadReconciliation(scope, resourceId);
+          return async () => {
             reconcile();
             await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
             await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
-          },
-          message: (count) => `${count} ${count === 1 ? 'binding' : 'bindings'} deleted`,
-          rejectOnFailure: true,
-        });
-      },
-    })
+          };
+        },
+        message: (count) => `${count} ${count === 1 ? 'binding' : 'bindings'} deleted`,
+        rejectOnFailure: true,
+      }),
+    )
     .build();
 
 const GlobalBindingsLink = () => (

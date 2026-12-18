@@ -217,7 +217,6 @@ it('places only severity and channel filters beside Add Rule in the shared toolb
       Filters={AlertRuleComponents.header?.Filters}
       Extra={AlertRuleComponents.header?.Extra}
       onSearch={() => {}}
-      onAdd={() => {}}
     />,
   );
   const toolbar = screen.getByRole('region', { name: 'Alert Rules filters' });
