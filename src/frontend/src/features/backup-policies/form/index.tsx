@@ -1,9 +1,8 @@
-import { Activity, History, SlidersHorizontal } from 'lucide-react';
+import { activitiesTab, configTab, resourceActions } from '@/components/custom/resource-form-parts';
+import { History } from 'lucide-react';
 import { BackupPolicyView, ResourceControlState } from '@/api/generated/api.types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { ResourceHeaderTagsEditor } from '@/features/tags/components';
-import { ActivitiesTab } from '@/features/activities';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { useBackupPolicyGroup } from '../hooks/useBackupPolicyGroup';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
@@ -37,10 +36,7 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
         );
       },
       PrimaryAction: BackupPolicyInfoActions.run,
-      ActionButtons: ({ resource }) => {
-        const { edit: _edit, ...actions } = BackupPolicyInfoActions;
-        return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
-      },
+      ActionButtons: resourceActions(BackupPolicyInfoActions, ['edit']),
       Tags: ({ resource }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ResourceHeaderTagsEditor
@@ -53,30 +49,13 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
       ),
     },
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource, metadataChanged }) => (
-          <BackupPolicyForm
-            mode="edit"
-            resource={resource as BackupPolicyView}
-            disabled={!hasCapability(resource, 'canWrite')}
-            metadataChanged={metadataChanged}
-          />
-        ),
-      },
+      configTab(BackupPolicyForm),
       {
         label: 'Runs',
         Icon: History,
         Content: ({ resource }) => <BackupPolicyRunsTab resource={resource as BackupPolicyView} />,
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }) => (
-          <ActivitiesTab resourceId={(resource as BackupPolicyView).id} resourceType="BackupPolicy" />
-        ),
-      },
+      activitiesTab('BackupPolicy'),
     ],
     useData(id: string) {
       const { data, isLoading, error, refetch, isFetching } = useBackupPolicyGroup(id);

@@ -1,3 +1,4 @@
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { EmptyValue } from '@/features/tags/components';
 import { imageReference } from '../shared';
 import { SwarmTaskView } from '@/api/generated/api.types';
@@ -5,8 +6,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
 import { getSwarmNodeIndicatorValue, StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { getTaskName } from '@/lib/utils';
 import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
@@ -60,27 +60,10 @@ export const NodesTable = ({
   const getSubRows = useCallback((row: NodeTableRow) => (isNodeRow(row) ? row.tasks : undefined), []);
   const columns = useMemo<ColumnDef<StockFeatures, NodeTableRow>[]>(
     () => [
-      {
-        id: 'select',
-        header: ({ table }) => (
-          <Checkbox
-            checked={pageSelectionState(table)}
-            disabled={!canSelectPageRows(table)}
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label="Select all Nodes"
-          />
-        ),
-        cell: ({ row }) =>
-          isNodeRow(row.original) ? (
-            <Checkbox
-              checked={row.getIsSelected()}
-              onCheckedChange={(value) => row.toggleSelected(!!value)}
-              aria-label={`Select Node ${row.original.node.name}`}
-            />
-          ) : null,
-        enableSorting: false,
-        enableHiding: false,
-      },
+      selectionColumn<NodeTableRow>(
+        (item) => (isNodeRow(item) ? `Select Node ${item.node.name}` : null),
+        'Select all Nodes',
+      ),
       {
         id: 'name',
         accessorFn: (row) => (isNodeRow(row) ? row.node.hostname : getTaskName(row.task)),

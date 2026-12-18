@@ -1,10 +1,10 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { useActionMutation } from '@/lib/hooks';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { OidcProviderView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useQueryClient } from '@tanstack/react-query';
-import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export const invalidateOidcProviderQueries = async (queryClient: ReturnType<typeof useQueryClient>) => {
@@ -13,33 +13,14 @@ export const invalidateOidcProviderQueries = async (queryClient: ReturnType<type
 };
 
 const { dropdown, group, info } = createActionsBuilder<OidcProviderView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/oidc-providers/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/oidc-providers/edit/${id}`), requiredCapabilities: ['canWrite'] })
   .addAction({
     key: 'test',
     type: 'command',
     icon: RefreshCw,
     requiredCapabilities: ['canRead'],
     useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
+      const { selected, multiSelect } = singleSelection(resources);
       const testDiscovery = useActionMutation('testOidcProviderDiscovery', { title, resources });
 
       return {

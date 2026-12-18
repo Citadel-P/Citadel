@@ -1,39 +1,17 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBuildProject, useReconcileBuildRun } from './cache';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { AuthorizedProject, QueueBuildTrigger } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
-import { Copy, Pencil, Play, Trash2 } from 'lucide-react';
+import { Copy, Play, Trash2 } from 'lucide-react';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { isBuildProjectActive } from './build-run-state';
 
-const singleSelection = (resources: AuthorizedProject | AuthorizedProject[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
-
 const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/builds/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/builds/edit/${id}`), requiredCapabilities: ['canRead'] })
   .addAction({
     key: 'duplicate',
     title: 'Duplicate',

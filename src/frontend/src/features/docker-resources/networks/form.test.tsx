@@ -21,6 +21,25 @@ describe('AddNetwork', () => {
     expect(screen.getByRole('combobox', { name: 'Driver' })).toHaveTextContent('Overlay');
   });
 
+  it('keeps both address families independent through edits and toggles', async () => {
+    const { user } = renderCitadel(
+      <AppContext.Provider value={appContext(PlatformType.Docker)}>
+        <AddNetwork mode="add" />
+      </AppContext.Provider>,
+    );
+    const ipv6 = screen.getByRole('switch', { name: 'Enable IPv6' });
+    expect(screen.queryByRole('textbox', { name: 'IPv6 Subnet' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'IPv4 Subnet' }), '10.0.0.0/24');
+    await user.click(ipv6);
+    await user.type(screen.getByRole('textbox', { name: 'IPv6 Subnet' }), 'fd00::/64');
+    await user.type(screen.getByRole('textbox', { name: 'IPv6 Gateway' }), 'fd00::1');
+    await user.click(ipv6);
+    expect(screen.getByRole('textbox', { name: 'IPv4 Subnet' })).toHaveValue('10.0.0.0/24');
+    await user.click(ipv6);
+    expect(screen.getByRole('textbox', { name: 'IPv6 Subnet' })).toHaveValue('fd00::/64');
+    expect(screen.getByRole('textbox', { name: 'IPv6 Gateway' })).toHaveValue('fd00::1');
+  });
+
   it('keeps standalone Docker networks local', () => {
     renderCitadel(
       <AppContext.Provider value={appContext(PlatformType.Docker)}>

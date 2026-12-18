@@ -12,7 +12,6 @@ import { CapabilityKey, hasCapabilities } from '@/lib/resource-capabilities';
 import type { DropdownActionComponent, ButtonGroupComponent, ButtonActionComponent } from '@/pages/types';
 import type { KnownResourceName, ResourceType, UseMutateVariables } from '@/api/types';
 
-export type ActionKind = 'command' | 'toggle';
 export type BaseResource = { name: string };
 
 export interface CommandAction<R, K extends KnownResourceName> {

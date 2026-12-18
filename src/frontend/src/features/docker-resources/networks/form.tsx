@@ -48,6 +48,54 @@ const REGEX = {
   ipv6: /^([a-fA-F0-9:]+:+)+[a-fA-F0-9]+$/,
 };
 
+function ipConfiguration(version: 'IPv4' | 'IPv6', enabled?: boolean | null) {
+  const ipv4 = version === 'IPv4';
+  const index = ipv4 ? 0 : 1;
+  const toggle = ipv4 ? 'enableIPv4' : 'enableIPv6';
+  const cidr = ipv4 ? REGEX.ipv4Cidr : REGEX.ipv6Cidr;
+  const address = ipv4 ? REGEX.ipv4 : REGEX.ipv6;
+  function addressField(key: 'subnet' | 'gateway' | 'ipRange', label: string, example: string, pattern: RegExp) {
+    return defineField<CreateNetworkFormInput, any>({
+      key: `ipam.config.${index}.${key}`,
+      label: `${version} ${label}`,
+      validate: (v) =>
+        v && !pattern.test(v.trim()) ? `Invalid ${version} ${label.toLowerCase()} (e.g. ${example})` : null,
+      render: (value, set) => (
+        <FieldInput
+          value={value}
+          placeholder={`e.g. ${example}`}
+          onChange={(v) =>
+            set((prev) => {
+              const config = [...(prev.ipam?.config ?? [])];
+              config[index] = { ...config[index], [key]: v };
+              return { ipam: { driver: prev.ipam?.driver ?? 'default', config } };
+            })
+          }
+        />
+      ),
+    });
+  }
+  return defineGroupField<CreateNetworkFormInput>({
+    id: version.toLowerCase(),
+    label: `${version} Configuration`,
+    items: [
+      defineField({
+        key: toggle,
+        label: `Enable ${version}`,
+        description: `Enable ${version} on the network.`,
+        render: (value, set) => <FieldSwitch id={toggle} checked={!!value} onChange={(v) => set({ [toggle]: v })} />,
+      }),
+      ...(enabled
+        ? [
+            addressField('subnet', 'Subnet', ipv4 ? '192.168.1.0/24' : 'fd00::/64', cidr),
+            addressField('gateway', 'Gateway', ipv4 ? '192.168.1.1' : 'fd00::1', address),
+            addressField('ipRange', 'Range', ipv4 ? '192.168.1.0/25' : 'fd00::/64', cidr),
+          ]
+        : []),
+    ],
+  });
+}
+
 export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
   const navigate = useNavigate();
   const { currentPlatform } = useAppContext();
@@ -173,177 +221,8 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
     advanced: defineSection<CreateNetworkFormInput>({
       title: 'Advanced (Optional)',
       items: [
-        defineGroupField<CreateNetworkFormInput>({
-          id: 'ipv4',
-          label: 'IPv4 Configuration',
-          items: [
-            defineField({
-              key: 'enableIPv4',
-              label: 'Enable IPv4',
-              description: 'Enable IPv4 on the network.',
-              render: (value, set) => (
-                <FieldSwitch id="enableIPv4" checked={!!value} onChange={(v) => set({ enableIPv4: v })} />
-              ),
-            }),
-
-            ...(merged.enableIPv4
-              ? [
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.0.subnet',
-                    label: 'IPv4 Subnet',
-                    validate: (v) =>
-                      v && !REGEX.ipv4Cidr.test(v.trim()) ? 'Invalid IPv4 subnet (e.g. 192.168.1.0/24)' : null,
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. 192.168.1.0/24"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                0: { ...prev.ipam?.config?.[0], subnet: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.0.gateway',
-                    label: 'IPv4 Gateway',
-                    validate: (v) =>
-                      v && !REGEX.ipv4.test(v.trim()) ? 'Invalid IPv4 gateway (e.g. 192.168.1.1)' : null,
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. 192.168.1.1"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                0: { ...prev.ipam?.config?.[0], gateway: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.0.ipRange',
-                    label: 'IPv4 Range',
-                    validate: (v) =>
-                      v && !REGEX.ipv4Cidr.test(v.trim()) ? 'Invalid IPv4 range (e.g. 192.168.1.0/25)' : null,
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. 192.168.1.0/25"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                0: { ...prev.ipam?.config?.[0], ipRange: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                ]
-              : []),
-          ],
-        }),
-
-        defineGroupField<CreateNetworkFormInput>({
-          id: 'ipv6',
-          label: 'IPv6 Configuration',
-          items: [
-            defineField({
-              key: 'enableIPv6',
-              label: 'Enable IPv6',
-              description: 'Enable IPv6 on the network.',
-              render: (value, set) => (
-                <FieldSwitch id="enableIPv6" checked={!!value} onChange={(v) => set({ enableIPv6: v })} />
-              ),
-            }),
-            ...(merged.enableIPv6
-              ? [
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.1.subnet',
-                    label: 'IPv6 Subnet',
-                    validate: (v) =>
-                      v && !REGEX.ipv6Cidr.test(v.trim()) ? 'Invalid IPv6 subnet (e.g. fd00::/64)' : null,
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. fd00::/64"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                1: { ...prev.ipam?.config?.[1], subnet: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.1.gateway',
-                    label: 'IPv6 Gateway',
-
-                    validate: (v) => (v && !REGEX.ipv6.test(v.trim()) ? 'Invalid IPv6 gateway (e.g. fd00::1)' : null),
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. fd00::1"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                1: { ...prev.ipam?.config?.[1], gateway: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                  defineField<CreateNetworkFormInput, any>({
-                    key: 'ipam.config.1.ipRange',
-                    label: 'IPv6 Range',
-                    validate: (v) =>
-                      v && !REGEX.ipv6Cidr.test(v.trim()) ? 'Invalid IPv6 range (e.g. fd00::/64)' : null,
-                    render: (value, set) => (
-                      <FieldInput
-                        value={value}
-                        placeholder="e.g. fd00::/64"
-                        onChange={(v) =>
-                          set((prev) => ({
-                            ipam: {
-                              driver: prev.ipam?.driver ?? 'default',
-                              config: Object.assign([], prev.ipam?.config, {
-                                1: { ...prev.ipam?.config?.[1], ipRange: v },
-                              }),
-                            },
-                          }))
-                        }
-                      />
-                    ),
-                  }),
-                ]
-              : []),
-          ],
-        }),
-
+        ipConfiguration('IPv4', merged.enableIPv4),
+        ipConfiguration('IPv6', merged.enableIPv6),
         defineField({
           key: 'labels',
           label: 'Labels',

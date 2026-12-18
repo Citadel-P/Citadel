@@ -9,7 +9,6 @@ import {
   ContainerStatView,
   LookupResourceType,
   PlatformStatus,
-  UpdateBehavior,
 } from '@/api/generated/api.types';
 import { PluralResourceMap } from '@/api/types';
 import { Button } from '@/components/ui/button';
@@ -33,7 +32,6 @@ import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import {
   ArrowRight,
   ArrowUpCircle,
-  Bell,
   Bot,
   Boxes,
   Cable,
@@ -52,9 +50,7 @@ import {
   Megaphone,
   Network,
   Plus,
-  RefreshCcw,
   RefreshCcwDot,
-  RefreshCwOff,
   Rocket,
   Server,
   ServerCog,
@@ -696,31 +692,6 @@ export const DockerVolumesCell = ({ volumes, platformId }: { volumes?: string[];
   );
 };
 
-export const UPDATE_BEHAVIOR_UI: Record<
-  UpdateBehavior,
-  {
-    label: string;
-    Icon: React.ComponentType<{ width?: number; height?: number; className?: string }>;
-    className: string;
-  }
-> = {
-  [UpdateBehavior.Disabled]: {
-    label: 'Manual',
-    Icon: RefreshCwOff,
-    className: 'text-foreground/80',
-  },
-  [UpdateBehavior.AutoDeploy]: {
-    label: 'Auto',
-    Icon: RefreshCcw,
-    className: 'text-status-success',
-  },
-  [UpdateBehavior.Notify]: {
-    label: 'Notify',
-    Icon: Bell,
-    className: 'text-status-warning',
-  },
-};
-
 export const UPDATE_STATUS_UI: Record<
   AutoUpdateStatus,
   {
@@ -754,12 +725,6 @@ export const UPDATE_STATUS_UI: Record<
     Icon: RefreshCcwDot,
     className: 'text-status-info',
   },
-};
-
-export const AutoUpdateIcon = ({ updateBehavior }: { updateBehavior: UpdateBehavior }) => {
-  const { Icon, className } = UPDATE_BEHAVIOR_UI[updateBehavior];
-
-  return <Icon width={14} height={14} className={className} />;
 };
 
 export const UpdateStatusIcon = ({ updateStatus }: { updateStatus: AutoUpdateStatus }) => {

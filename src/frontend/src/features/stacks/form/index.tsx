@@ -1,3 +1,4 @@
+import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
@@ -32,7 +33,6 @@ import {
   LicenseCapability,
 } from '@/api/generated/api.types';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
-import { ActivitiesTab } from '@/features/activities';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
@@ -74,7 +74,6 @@ import {
   RotateCcw,
   Settings,
   User,
-  Activity,
   Boxes,
   History,
   SlidersHorizontal,
@@ -97,7 +96,7 @@ import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
 import { getStackGitUpdateState, getStackImageUpdateStates, getStackGitWarning } from '../update-status';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
-import { EmptyValue, ResourceHeaderTagsEditor } from '@/features/tags/components';
+import { EmptyValue } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
 import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
@@ -125,14 +124,7 @@ export const StackFormComponents: RequiredFormComponents = {
         const groupedActions = Object.values(StackActions).filter((action) => action !== StackActions.checkUpdates);
         return <GenericActionBarButtons resource={resource} actions={groupedActions} />;
       },
-      Tags: ({ resource }: { resource: StackView }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Stack"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('Stack'),
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <DuplicateStackConfigButton stack={resource} />
@@ -189,13 +181,7 @@ export const StackFormComponents: RequiredFormComponents = {
           );
         },
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }: { resource: StackView }) => {
-          return <ActivitiesTab resourceId={resource.id} resourceType="Stack" />;
-        },
-      },
+      activitiesTab('Stack'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
       const { stack, isLoading, error, refetch, isFetching } = useStackGroup(id);

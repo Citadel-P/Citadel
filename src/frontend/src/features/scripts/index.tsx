@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { ScriptSummaryView } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
@@ -26,17 +27,6 @@ export const ScriptComponents: RequiredComponents<ScriptSummaryView> = {
     const { scripts, isLoading, capabilities, error, refetch, isFetching } = useScriptsGroup();
     return { error, refetch, isFetching, items: scripts ?? EMPTY_SCRIPTS, isLoading, capabilities };
   },
-  filterItems: filterScripts,
+  filterItems: (items, search) =>
+    filterByText(items, search, (item) => [item.name, item.description, item.scheduleCron]),
 };
-
-function filterScripts(items: ScriptSummaryView[], search: string) {
-  if (!search.trim()) return items;
-
-  const s = search.toLowerCase();
-  return items.filter(
-    (script) =>
-      script.name.toLowerCase().includes(s) ||
-      (script.description ?? '').toLowerCase().includes(s) ||
-      (script.scheduleCron ?? '').toLowerCase().includes(s),
-  );
-}

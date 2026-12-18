@@ -583,6 +583,35 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
       }
     }, [selectedValues, isPopoverOpen, searchValue, announce, getAllOptions]);
 
+    const renderOption = (option: MultiSelectOption) => {
+      const isSelected = selectedValues.includes(option.value);
+      return (
+        <CommandItem
+          key={option.value}
+          onSelect={() => toggleOption(option.value)}
+          role="option"
+          aria-selected={isSelected}
+          aria-disabled={option.disabled}
+          aria-label={`${option.label}${
+            isSelected ? ', selected' : ', not selected'
+          }${option.disabled ? ', disabled' : ''}${option.disabledReason ? `, ${option.disabledReason}` : ''}`}
+          className={cn('cursor-pointer', option.disabled && 'opacity-50 cursor-not-allowed')}
+          disabled={option.disabled}>
+          <div
+            className={cn(
+              'mr-2 flex h-4 w-4 items-center justify-center rounded-none border border-primary',
+              isSelected ? 'bg-primary text-primary-foreground' : 'opacity-50 [&_svg]:invisible',
+            )}
+            aria-hidden="true">
+            <CheckIcon className="h-4 w-4 stroke-background" />
+          </div>
+          {option.icon && <option.icon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+          <span className="min-w-0 flex-1 truncate">{option.label}</span>
+          {option.trailing && <span className="ml-auto shrink-0">{option.trailing}</span>}
+        </CommandItem>
+      );
+    };
+
     return (
       <>
         <div className="sr-only">
@@ -853,75 +882,11 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                 {isGroupedOptions(filteredOptions) ? (
                   filteredOptions.map((group) => (
                     <CommandGroup key={group.heading} heading={group.heading}>
-                      {group.options.map((option) => {
-                        const isSelected = selectedValues.includes(option.value);
-                        return (
-                          <CommandItem
-                            key={option.value}
-                            onSelect={() => toggleOption(option.value)}
-                            role="option"
-                            aria-selected={isSelected}
-                            aria-disabled={option.disabled}
-                            aria-label={`${option.label}${
-                              isSelected ? ', selected' : ', not selected'
-                            }${option.disabled ? ', disabled' : ''}${
-                              option.disabledReason ? `, ${option.disabledReason}` : ''
-                            }`}
-                            className={cn('cursor-pointer', option.disabled && 'opacity-50 cursor-not-allowed')}
-                            disabled={option.disabled}>
-                            <div
-                              className={cn(
-                                'mr-2 flex h-4 w-4 items-center justify-center rounded-none border border-primary',
-                                isSelected ? 'bg-primary text-primary-foreground' : 'opacity-50 [&_svg]:invisible',
-                              )}
-                              aria-hidden="true">
-                              <CheckIcon className="h-4 w-4 stroke-background" />
-                            </div>
-                            {option.icon && (
-                              <option.icon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                            )}
-                            <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                            {option.trailing && <span className="ml-auto shrink-0">{option.trailing}</span>}
-                          </CommandItem>
-                        );
-                      })}
+                      {group.options.map(renderOption)}
                     </CommandGroup>
                   ))
                 ) : (
-                  <CommandGroup>
-                    {filteredOptions.map((option) => {
-                      const isSelected = selectedValues.includes(option.value);
-                      return (
-                        <CommandItem
-                          key={option.value}
-                          onSelect={() => toggleOption(option.value)}
-                          role="option"
-                          aria-selected={isSelected}
-                          aria-disabled={option.disabled}
-                          aria-label={`${option.label}${
-                            isSelected ? ', selected' : ', not selected'
-                          }${option.disabled ? ', disabled' : ''}${
-                            option.disabledReason ? `, ${option.disabledReason}` : ''
-                          }`}
-                          className={cn('cursor-pointer', option.disabled && 'opacity-50 cursor-not-allowed')}
-                          disabled={option.disabled}>
-                          <div
-                            className={cn(
-                              'mr-2 flex h-4 w-4 items-center justify-center rounded-none border border-primary',
-                              isSelected ? 'bg-primary text-primary-foreground' : 'opacity-50 [&_svg]:invisible',
-                            )}
-                            aria-hidden="true">
-                            <CheckIcon className="h-4 w-4 stroke-background" />
-                          </div>
-                          {option.icon && (
-                            <option.icon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                          )}
-                          <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                          {option.trailing && <span className="ml-auto shrink-0">{option.trailing}</span>}
-                        </CommandItem>
-                      );
-                    })}
-                  </CommandGroup>
+                  <CommandGroup>{filteredOptions.map(renderOption)}</CommandGroup>
                 )}
                 <CommandSeparator />
                 <CommandGroup>

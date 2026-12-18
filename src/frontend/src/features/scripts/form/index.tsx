@@ -1,12 +1,9 @@
-import { Activity, History, SlidersHorizontal } from 'lucide-react';
+import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { History } from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
 import { AuthorizedScript, ResourceControlState } from '@/api/generated/api.types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { ActivitiesTab } from '@/features/activities';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { useScriptGroup } from '../hooks/useScriptGroup';
-import { hasCapability } from '@/lib/resource-capabilities';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { ScriptInfoActions } from '../actions';
 import { ScriptForm } from './form';
@@ -46,43 +43,18 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
         );
       },
       PrimaryAction: ScriptInfoActions.run,
-      ActionButtons: ({ resource }) => {
-        const { edit: _edit, duplicate: _duplicate, ...actions } = ScriptInfoActions;
-        return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
-      },
-      Tags: ({ resource }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Script"
-          resourceId={resource.id}
-          tags={(resource as AuthorizedScript).tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      ActionButtons: resourceActions(ScriptInfoActions, ['edit', 'duplicate']),
+      Tags: resourceTags('Script'),
       SecondaryActions: ({ resource }) => <ScriptInfoActions.duplicate resource={resource} />,
     },
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource, metadataChanged }) => (
-          <ScriptForm
-            mode="edit"
-            resource={resource as ScriptFormResource}
-            metadataChanged={metadataChanged}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-        ),
-      },
+      configTab(ScriptForm),
       {
         label: 'Runs',
         Icon: History,
         Content: ({ resource }) => <ScriptRunsTab resource={resource as AuthorizedScript} />,
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="Script" />,
-      },
+      activitiesTab('Script'),
     ],
     useData(id: string) {
       const { data, isLoading, error, refetch, isFetching } = useScriptGroup(id);

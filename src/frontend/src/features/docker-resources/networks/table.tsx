@@ -1,15 +1,14 @@
+import { actionsColumn, selectionColumn } from '@/components/custom/resource-columns';
 import { EmptyValue } from '@/features/tags/components';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { NetworkView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import { truncate } from '@/lib/truncate';
 import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useSelectedResources } from '@/lib/atoms';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { SystemBadge } from '@/components/custom/system-badge';
 import { useAppContext } from '@/lib/context/app-context';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
@@ -38,10 +37,7 @@ export const NetworksTable = ({
 }: {
   isLoading: boolean;
   items: NetworkView[];
-  actions: Record<
-    string,
-    React.FC<{ resource: NetworkView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<NetworkView>>;
 }) => {
   const [_, setSelectedResources] = useSelectedResources<NetworkView>('Network');
   const { currentPlatform } = useAppContext();
@@ -109,33 +105,11 @@ export const NetworksTable = ({
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: NetworkView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<NetworkView>>,
   showNode: boolean,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, NetworkView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select network"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<NetworkView>('Select network'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -200,10 +174,7 @@ const columns = (
     header: ({ column }) => <SortableCell cellName="Network ID" column={column} />,
     cell: ({ row }) => <CopyToClipboard textToCopy={row.original.id} transform={(id) => truncate(id, 12)} />,
   },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  actionsColumn(actions),
 ];
 
 const AddressValues = ({ values }: { values: string[] }) => (

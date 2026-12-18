@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { SectionHeader } from '@/components/custom/page-header';
 import { Plus, Rss, LoaderCircle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -418,14 +419,5 @@ export const AlertRuleComponents: RequiredComponents = {
     const items = data?.data.alertRules ?? EMPTY_ALERT_RULES;
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };

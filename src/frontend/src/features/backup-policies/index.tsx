@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { DatabaseBackup } from 'lucide-react';
@@ -53,22 +54,15 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyListItem> = 
     }, [policies, byId, loadingRepositories, selected]);
     return { error, refetch, isFetching, items, total: policies.length, isLoading, capabilities };
   },
-  filterItems: filterBackupPolicies,
+  filterItems: (items, search) =>
+    filterByText(items, search, (item) => [
+      item.name,
+      item.repositoryName,
+      item.description,
+      item.cron,
+      sourceText(item),
+    ]),
 };
-
-function filterBackupPolicies(items: BackupPolicyListItem[], search: string) {
-  if (!search.trim()) return items;
-
-  const value = search.toLowerCase();
-  return items.filter(
-    (policy) =>
-      policy.name.toLowerCase().includes(value) ||
-      policy.repositoryName?.toLowerCase().includes(value) ||
-      (policy.description ?? '').toLowerCase().includes(value) ||
-      (policy.cron ?? '').toLowerCase().includes(value) ||
-      sourceText(policy).toLowerCase().includes(value),
-  );
-}
 
 function sourceText(policy: BackupPolicyListItem) {
   if (policy.source.$type === 'DockerVolume') return policy.source.volumeName;

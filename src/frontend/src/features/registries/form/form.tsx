@@ -1,3 +1,4 @@
+import { resourceDetails } from '@/components/custom/resource-details';
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
 import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -12,11 +13,9 @@ import {
 import {
   FormShell,
   defineField,
-  defineGroupField,
   defineSection,
   FieldInput,
   FieldSelect,
-  FieldTextArea,
   ItemSelector,
 } from '@/components/custom/form-builder';
 import { Constants } from '@/lib/constants';
@@ -28,7 +27,6 @@ import { useParams } from 'react-router';
 import { Globe } from 'lucide-react';
 import { DockerIcon, GitHubIcon } from '@/lib/icons';
 import { useCreateRegistry, useUpdateRegistry } from '../queries';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { registrySettings, registryUpdate } from './values';
 
 const registryInfo = {
@@ -182,45 +180,15 @@ export const RegistryForm = ({
           }),
           ...(mode === 'add'
             ? [
-                defineGroupField<RegistryInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField({
-                      key: 'name',
-                      label: 'Name',
-                      description: 'Use a unique name with 3 to 64 letters, digits, hyphens or underscores.',
-                      required: true,
-                      validate: (v) =>
-                        !new RegExp(Constants.validNameIdentifier).test(v) ? 'Invalid name format' : null,
-                      render: (value, set) => (
-                        <FieldInput value={value ?? ''} onChange={(v) => set({ name: v })} placeholder="my-registry" />
-                      ),
-                    }),
-                    defineField({
-                      key: 'description',
-                      label: 'Description',
-                      required: false,
-                      description: 'Describe what this registry is used for.',
-                      render: (val, set) => (
-                        <FieldTextArea
-                          markdown
-                          value={val}
-                          placeholder="Private images for production deployments"
-                          onChange={(v) => set({ description: v })}
-                        />
-                      ),
-                    }),
-                    defineField({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      required: false,
-                      description: 'Optional tags for filtering and grouping this registry.',
-                      render: (val, set) => (
-                        <ResourceTagSelector value={val} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Use a unique name with 3 to 64 letters, digits, hyphens or underscores.',
+                  namePlaceholder: 'my-registry',
+                  descriptionHint: 'Describe what this registry is used for.',
+                  tagsHint: 'Optional tags for filtering and grouping this registry.',
+                  disabled,
+                  descriptionPlaceholder: 'Private images for production deployments',
+                  validateName: (v) =>
+                    !new RegExp(Constants.validNameIdentifier).test(v) ? 'Invalid name format' : null,
                 }),
               ]
             : []),

@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { WorkloadHealthFilter, WorkloadHealthColumns, useWorkloadHealthFilter } from '@/features/workload-health/table';
 import { BackupStatusFilter, useBackupStatusFilter } from '@/features/backup-policies/table-coverage';
 import { type ManagedSwarmServiceView } from '@/api/generated/api.types';
@@ -47,15 +48,5 @@ export const SwarmServiceComponents: RegularResourceComponents<ManagedSwarmServi
     const { items, pausedFilterParams } = useWorkloadHealthFilter(coveredItems, 'SwarmService');
     return { error, refetch, isFetching, items, pausedFilterParams, capabilities, isLoading };
   },
-  filterItems: (items, search) => {
-    const value = search.trim().toLowerCase();
-    return value
-      ? items.filter(
-          (item) =>
-            item.name.toLowerCase().includes(value) ||
-            item.dockerName.toLowerCase().includes(value) ||
-            item.id.toLowerCase().includes(value),
-        )
-      : items;
-  },
+  filterItems: (items, search) => filterByText(items, search.trim(), (item) => [item.name, item.dockerName, item.id]),
 };

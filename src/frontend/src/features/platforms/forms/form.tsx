@@ -1,3 +1,4 @@
+import { resourceDetails } from '@/components/custom/resource-details';
 import {
   AgentSetupView,
   EdgeEnrollmentView,
@@ -15,12 +16,10 @@ import {
   defineSection,
   FieldInput,
   FieldSwitch,
-  FieldTextArea,
   FormShell,
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
 import { DescribedSelect } from '@/components/custom/described-select';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useMutate, useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
@@ -148,39 +147,12 @@ export const PlatformForm = ({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<PlatformFormInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Provide a unique name for this platform.',
-                      validate: (v) => (!v ? 'Name is required' : null),
-                      render: (val, set) => (
-                        <FieldInput value={val} onChange={(v) => set({ name: v })} placeholder="e.g. platfom-01" />
-                      ),
-                    }),
-                    defineField({
-                      key: 'description',
-                      label: 'Description',
-                      required: false,
-                      description: 'Optional description.',
-                      render: (val, set) => (
-                        <FieldTextArea markdown value={val} onChange={(v) => set({ description: v })} />
-                      ),
-                    }),
-                    defineField({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      required: false,
-                      description: 'Optional tags for filtering and grouping this platform.',
-                      render: (val, set) => (
-                        <ResourceTagSelector value={val} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Provide a unique name for this platform.',
+                  namePlaceholder: 'e.g. platform-01',
+                  descriptionHint: 'Optional description.',
+                  tagsHint: 'Optional tags for filtering and grouping this platform.',
+                  disabled,
                 }),
               ]
             : []),

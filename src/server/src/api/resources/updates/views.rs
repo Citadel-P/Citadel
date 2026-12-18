@@ -115,7 +115,8 @@ impl UpdateStatusView {
             check_error: checks.error,
             available: checks.available.map(Into::into),
             installation_unavailable_reason: Some(if checks_allowed {
-                "In-app Core updates are not configured. Complete the one-time update setup on the Docker host.".into()
+                "In-app Core updates are not configured. On Docker Desktop, update Core manually."
+                    .into()
             } else {
                 "Updates are disabled by server configuration.".into()
             }),

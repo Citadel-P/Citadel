@@ -300,6 +300,38 @@ describe('SwarmServiceForm', () => {
     expect(button('Preview Changes')).toBeDisabled();
   });
 
+  it('saves durations in nanoseconds without changing neighboring policy settings', async () => {
+    const resource = createManagedSwarmService({ id: 'service-id', platformId, rowVersion: 1 });
+    resource.spec = {
+      ...resource.spec,
+      schedulingMode: SchedulingMode.Replicated,
+      replicas: 1,
+      healthCheck: { test: ['CMD', 'true'], retries: 3, intervalNanoseconds: 5_000_000_000 },
+      restartPolicy: { maximumAttempts: 4, delayNanoseconds: 2_000_000_000 },
+      updatePolicy: { parallelism: 2 },
+    };
+    const { user } = renderCitadel(
+      <Routes>
+        <Route path="/services/edit/:id" element={<SwarmServiceForm mode="edit" resource={resource} />} />
+      </Routes>,
+      { route: '/services/edit/service-id' },
+    );
+    const duration = (name: string) => screen.getByRole('spinbutton', { name });
+    expect(duration('Interval')).toHaveValue(5);
+    fireEvent.change(duration('Interval'), { target: { value: '10' } });
+    fireEvent.change(duration('Restart Delay'), { target: { value: '' } });
+    fireEvent.change(duration('Delay'), { target: { value: '3' } });
+    fireEvent.change(duration('Stop Grace Period'), { target: { value: '0' } });
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate.mock.calls[0][0].data.spec).toMatchObject({
+      healthCheck: { test: ['CMD', 'true'], retries: 3, intervalNanoseconds: 10_000_000_000 },
+      restartPolicy: { maximumAttempts: 4, delayNanoseconds: null },
+      updatePolicy: { parallelism: 2, delayNanoseconds: 3_000_000_000 },
+      stopGracePeriodNanoseconds: 0,
+    });
+  });
+
   it('saves a loaded environment with missing references without requesting binding creation', async () => {
     const resource = createManagedSwarmService({ id: 'service-id', platformId, rowVersion: 1 });
     resource.spec = { ...resource.spec, schedulingMode: SchedulingMode.Replicated, replicas: 1 };

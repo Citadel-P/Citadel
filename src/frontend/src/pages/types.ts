@@ -267,11 +267,6 @@ export type ActionData = {
   variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
 };
 
-export interface ResourceFormProps<T> {
-  mode: 'add' | 'edit';
-  resource?: T;
-}
-
 export type ButtonActionComponent<T = any> = React.FC<{ resource: T }>;
 export type ButtonGroupComponent<T = any> = React.FC<{ resources: T[] }>;
 export type DropdownActionComponent<T = any> = React.FC<{

@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { WorkloadHealthFilter, WorkloadHealthColumns, useWorkloadHealthFilter } from '@/features/workload-health/table';
 import { useMemo } from 'react';
 import { BackupStatusFilter, useBackupStatusFilter } from '@/features/backup-policies/table-coverage';
@@ -52,14 +53,5 @@ export const DeploymentComponents: RegularResourceComponents<DeploymentView> = {
     );
     return { error, refetch, isFetching, items, pausedFilterParams, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };

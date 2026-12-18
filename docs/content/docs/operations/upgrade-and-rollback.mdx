@@ -25,6 +25,9 @@ Hover over **Administration** to see which components have updates. Open
 
 ## Enable in-app updates
 
+Docker Desktop, external databases and unsupported custom layouts use
+[manual updates](#manual-updates).
+
 On eligible native Linux installations the supplied Compose file enables automatic
 registration after administrator account creation. See [manual updates](#manual-updates)
 before installing a proxy in the same project or adding certificate mounts.
@@ -50,8 +53,6 @@ as root and keep the installation files in a root-owned location such as
 For rootless Docker, run as the daemon's host user without `sudo`; the installation
 files must belong to that user, and Core must already have the supported rootless
 [socket and daemon-data mounts](/getting-started/install#rootless-docker).
-Docker Desktop, external databases and unsupported custom layouts use
-[manual updates](#manual-updates).
 
 For a supported custom installation without automatic setup, use the matching
 host utility after Core and PostgreSQL are healthy. The example uses a rootful

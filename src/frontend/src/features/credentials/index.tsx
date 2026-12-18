@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
 import { useCredentialsGroup } from './useCredentialsGroup';
 import type { AuthorizedCredentialView } from '@/api/generated/api.types';
@@ -47,13 +48,12 @@ export const CredentialComponents: RegularResourceComponents<AuthorizedCredentia
       capabilities,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const term = search.trim().toLowerCase();
-    return items.filter((item) =>
-      [item.name, item.destination, usageLabel(item.usage), methodLabels[item.method], item.id].some((value) =>
-        value.toLowerCase().includes(term),
-      ),
-    );
-  },
+  filterItems: (items, search) =>
+    filterByText(items, search.trim(), (item) => [
+      item.name,
+      item.destination,
+      usageLabel(item.usage),
+      methodLabels[item.method],
+      item.id,
+    ]),
 };

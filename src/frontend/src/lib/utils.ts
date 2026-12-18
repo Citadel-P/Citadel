@@ -37,32 +37,6 @@ export function toFixedNumber(
   return input.toFixed(digits);
 }
 
-export function getEditedFields(dirtyFields: object | boolean, allValues: object): object {
-  if (dirtyFields === true || Array.isArray(dirtyFields)) {
-    return allValues;
-  }
-
-  return Object.fromEntries(
-    Object.keys(dirtyFields).map((key) => [
-      key,
-      getEditedFields(dirtyFields[key as keyof typeof dirtyFields], allValues[key as keyof typeof allValues]),
-    ]),
-  );
-}
-
-export function formatNumber(value: number): string {
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(1)}B`;
-  }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(1)}k`;
-  }
-  return value.toString();
-}
-
 export function formatId(id?: string): string {
   if (!id) return '';
 

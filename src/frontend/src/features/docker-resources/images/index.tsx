@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { useMemo } from 'react';
 import { ImageUpdateStatus, type ImageView } from '@/api/generated/api.types';
 import { UpdatesAvailableFilter, useUpdatesAvailableFilter } from '@/components/custom/updates-available-filter';
@@ -51,14 +52,5 @@ export const ImageComponents: RegularResourceComponents<ImageView> = {
   GroupActions: ({ items }) => {
     return <ActionBar type="Image" items={items} actions={Object.values(ImageGroupActions)} />;
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (c) =>
-        c.name?.toLowerCase().includes(s) ||
-        c.dockerImageId?.toLowerCase().includes(s) ||
-        c.dockerImageId?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.dockerImageId]),
 };

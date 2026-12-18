@@ -2,7 +2,7 @@ import { ScriptRunStatus, BackupRestoreStatus, BackupRunStatus, BuildRunStatus }
 import { Button } from '@/components/ui/button';
 import { StateBadge } from './state-badge';
 
-type RunStatus = ScriptRunStatus | BackupRunStatus | BackupRestoreStatus | BuildRunStatus;
+export type RunStatus = ScriptRunStatus | BackupRunStatus | BackupRestoreStatus | BuildRunStatus;
 
 const STATUS_LABELS: Record<string, string> = {
   [BackupRunStatus.ApplyingRetention]: 'Applying retention',

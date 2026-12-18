@@ -1,10 +1,10 @@
+import { runQueuedColumn, runTriggerColumn, runStatusColumn } from '@/components/custom/run-columns';
 import { EmptyValue } from '@/features/tags/components';
 import { ActorType, AuthorizedProject, BuildLogEntry, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
 import { BuildRunRecovery } from './run-recovery';
-import { RunDetailsButton, runTableColumnClasses } from '@/components/custom/run-status-badge';
+import { runTableColumnClasses } from '@/components/custom/run-status-badge';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -283,18 +283,8 @@ const runColumns = (
   cancellingId: string | undefined,
   formatDateTime: ReturnType<typeof useProfileDateTimeFormatter>,
 ): ColumnDef<StockFeatures, BuildRunView>[] => [
-  {
-    accessorKey: 'trigger',
-    header: ({ column }) => <SortableCell cellName="Trigger" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.trigger}</span>,
-    sortFn: (rowA, rowB) => rowA.original.trigger.localeCompare(rowB.original.trigger),
-  },
-  {
-    accessorKey: 'status',
-    header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original.id)} />,
-    sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
-  },
+  runTriggerColumn(),
+  runStatusColumn((run) => onSelectLog(run.id)),
   {
     accessorKey: 'resolvedCommitSha',
     header: ({ column }) => <SortableCell cellName="Commit" column={column} />,
@@ -311,12 +301,7 @@ const runColumns = (
       </span>
     ),
   },
-  {
-    accessorKey: 'queuedAt',
-    header: ({ column }) => <SortableCell cellName="Queued" column={column} />,
-    cell: ({ row }) => <Timestamp value={row.original.queuedAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => String(rowA.original.queuedAt).localeCompare(String(rowB.original.queuedAt)),
-  },
+  runQueuedColumn(formatDateTime),
   {
     accessorKey: 'exitCode',
     header: ({ column }) => <SortableCell cellName="Exit" column={column} />,
@@ -584,8 +569,4 @@ function formatDuration(run: BuildRunView) {
 
 function shortId(value: string) {
   return value ? `${value.slice(0, 8)}...` : '-';
-}
-
-export function isTerminalBuildStatus(status: BuildRunStatus) {
-  return isTerminalBuildRunStatus(status);
 }

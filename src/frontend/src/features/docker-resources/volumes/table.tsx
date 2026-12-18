@@ -1,9 +1,9 @@
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { ByteSize } from '@/features/tags/components';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { BackupCoverageStatus, VolumeView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import { useMemo, useState } from 'react';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
@@ -11,7 +11,7 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useNavigate, useParams } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { truncate } from '@/lib/truncate';
 import { VolumeBackupCoverage } from './volume-backup-coverage';
@@ -28,10 +28,7 @@ export const VolumesTable = ({
 }: {
   items: VolumeView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: VolumeView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<VolumeView>>;
 }) => {
   const [_, setSelectedResources] = useSelectedResources<VolumeView>('Volume');
   const formatDateTime = useProfileDateTimeFormatter();
@@ -64,34 +61,12 @@ export const VolumesTable = ({
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: VolumeView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<VolumeView>>,
   onBrowse: (volume: VolumeView) => void,
   showNode: boolean,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, VolumeView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select volume"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<VolumeView>('Select volume'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,

@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { OidcProviderView, ResourceCapabilitiesView } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
@@ -37,15 +38,6 @@ export const OidcProviderComponents: RequiredComponents<OidcProviderView> = {
       capabilities: EMPTY_CAPABILITIES,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (provider) =>
-        provider.name.toLowerCase().includes(s) ||
-        provider.displayName.toLowerCase().includes(s) ||
-        provider.issuer.toLowerCase().includes(s) ||
-        provider.clientId.toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) =>
+    filterByText(items, search, (item) => [item.name, item.displayName, item.issuer, item.clientId]),
 };

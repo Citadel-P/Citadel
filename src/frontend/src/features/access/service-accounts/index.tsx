@@ -1,14 +1,13 @@
+import { actionsColumn, selectionColumn } from '@/components/custom/resource-columns';
 import { Timestamp } from '@/components/custom/timestamp';
 import { LicenseCapability, PagedResultServiceAccountView, ServiceAccountView } from '@/api/generated/api.types';
 import { PagedDataTable } from '@/components/custom/common';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Checkbox } from '@/components/ui/checkbox';
 import { useSelectedResources, useUserQuery } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { ActionData, DropdownActionComponent } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -17,7 +16,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { LicenseFeatureIndicator, LicensedFeatureDescription } from '@/components/custom/license-feature-indicator';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { Plus } from 'lucide-react';
-import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 export const ServiceAccountsTabLabel = () => {
   const { hasCapability } = useLicenseEntitlements();
@@ -96,30 +94,10 @@ export const ServiceAccounts = ({
 };
 
 const buildColumns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: ServiceAccountView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<ServiceAccountView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, ServiceAccountView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select Service Account"
-      />
-    ),
-  },
+  selectionColumn<ServiceAccountView>('Select Service Account'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -159,8 +137,5 @@ const buildColumns = (
       </span>
     ),
   },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  actionsColumn(actions),
 ];

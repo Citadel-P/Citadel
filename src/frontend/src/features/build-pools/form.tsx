@@ -1,3 +1,5 @@
+import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { resourceDetails } from '@/components/custom/resource-details';
 import {
   BuildAgentPoolInput,
   BuildAgentPoolConnectionMode,
@@ -13,12 +15,10 @@ import {
 } from '@/api/generated/api.types';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import { ResourceResponse } from '@/api/types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import {
   FieldInput,
   FieldSelect,
   FieldSwitch,
-  FieldTextArea,
   FormShell,
   defineField,
   defineGroupField,
@@ -27,18 +27,15 @@ import {
 } from '@/components/custom/form-builder';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
-import { ActivitiesTab } from '@/features/activities';
-import { ResourceHeaderTagsEditor, ResourceTagSelector } from '@/features/tags/components';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { Constants } from '@/lib/constants';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
-import { hasCapability } from '@/lib/resource-capabilities';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { RealtimeConnection } from '@/lib/realtime-connection';
-import { CheckCheck, Clipboard, KeyRound, Loader2, Activity, SlidersHorizontal } from 'lucide-react';
+import { CheckCheck, Clipboard, KeyRound, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { BuildPoolInfoActions, invalidateBuildPoolQueries } from './actions';
@@ -102,39 +99,10 @@ export const BuildPoolFormComponents: RequiredFormComponents<BuildPoolFormResour
     Header: {
       Indicator: ({ resource }) => <BuildPoolHeaderIndicator pool={resource as AuthorizedPool} />,
       PrimaryAction: BuildPoolInfoActions.test,
-      ActionButtons: ({ resource }) => {
-        const { edit: _edit, ...actions } = BuildPoolInfoActions;
-        return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
-      },
-      Tags: ({ resource }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="BuildAgentPool"
-          resourceId={(resource as AuthorizedPool).id}
-          tags={(resource as AuthorizedPool).tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      ActionButtons: resourceActions(BuildPoolInfoActions, ['edit']),
+      Tags: resourceTags('BuildAgentPool'),
     },
-    Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource }) => (
-          <BuildPoolForm
-            mode="edit"
-            resource={resource as AuthorizedPool}
-            disabled={!hasCapability(resource, 'canWrite')}
-          />
-        ),
-      },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }) => (
-          <ActivitiesTab resourceId={(resource as AuthorizedPool).id} resourceType="BuildAgentPool" />
-        ),
-      },
-    ],
+    Tabs: [configTab(BuildPoolForm), activitiesTab('BuildAgentPool')],
     useData(id: string) {
       const queryClient = useQueryClient();
       const { data, isLoading, error, refetch, isFetching } = useRead('getBuildAgentPool', { id });
@@ -298,38 +266,13 @@ function BuildPoolForm({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<BuildPoolInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Internal name used when selecting this pool from a build project.',
-                      validate: (v) =>
-                        !new RegExp(Constants.validNameIdentifier).test(v ?? '') ? 'Invalid name format' : null,
-                      render: (value, set) => (
-                        <FieldInput value={value ?? ''} onChange={(name) => set({ name })} placeholder="build-pool" />
-                      ),
-                    }),
-                    defineField({
-                      key: 'description',
-                      label: 'Description',
-                      description: 'Optional notes about where these builders run.',
-                      render: (value, set) => (
-                        <FieldTextArea markdown value={value ?? ''} onChange={(description) => set({ description })} />
-                      ),
-                    }),
-                    defineField({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      description: 'Optional tags for filtering and access policies.',
-                      render: (value, set) => (
-                        <ResourceTagSelector value={value} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Internal name used when selecting this pool from a build project.',
+                  namePlaceholder: 'build-pool',
+                  descriptionHint: 'Optional notes about where these builders run.',
+                  tagsHint: 'Optional tags for filtering and access policies.',
+                  validateName: (v) =>
+                    !new RegExp(Constants.validNameIdentifier).test(v ?? '') ? 'Invalid name format' : null,
                 }),
               ]
             : []),

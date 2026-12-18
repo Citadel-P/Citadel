@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { Activity, MoveUpRight, SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
@@ -107,16 +108,7 @@ export const ActivityComponents: RequiredComponents = {
     const { pagedActivities, isLoading, error, refetch, isFetching } = useActivitiesGroup();
     return { error, refetch, isFetching, items: pagedActivities as any, isLoading, capabilities: undefined };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };
 
 export function getActivityEventOptions(resourceType: ActivityFiltersState['resourceType']) {

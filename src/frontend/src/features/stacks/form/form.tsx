@@ -1,3 +1,20 @@
+import {
+  normalizeGitPath,
+  shortSha,
+  validateGitPath,
+  validateGitPathList,
+  validateGitPathItem,
+  validateCommitSha,
+  duplicatePathMessage,
+  validateDiscoveredPathList,
+  validateGitDiscoveredPathItem,
+  GitBranchField,
+  GitSourceStateHint,
+  GitDiscoveredPathsField,
+} from './git-source-fields';
+import { deploymentFields } from './deployment-fields';
+import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
+import { resourceDetails } from '@/components/custom/resource-details';
 import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { fileForSave } from '@/lib/file-bindings';
 import { StackFiles } from '@/components/custom/workload-files';
@@ -16,12 +33,9 @@ import {
   StackUpdateBehavior,
   StackSource,
   StackDriftMode,
-  StackDriftPolicy,
   GitRepositoryRefView,
   GitComposeProjectCandidate,
   AuthorizedProject,
-  StackBuildImageBinding,
-  BuildRunStatus,
   LicenseCapability,
   AdoptionIssueSeverity,
   ImportRequest,
@@ -40,10 +54,7 @@ import {
   defineGroupField,
   defineSection,
   FieldInput,
-  FieldTextArea,
   ItemSelector,
-  FieldSwitch,
-  FieldSelect,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
@@ -52,15 +63,10 @@ import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { FolderInput, GitBranch, KeyRound, Loader2, Plus, Search, Trash2 } from 'lucide-react';
+import { FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -100,50 +106,13 @@ const stack_source = {
 
 // FormBuilder only receives the draft-safe representation. The full files
 // stay in the editor until the private save request.
-type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
+export type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
 const EMPTY_COMPOSE_PROJECTS: GitComposeProjectCandidate[] = [];
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_BUILD_PROJECTS: AuthorizedProject[] = [];
-
-const DEFAULT_DRIFT_POLICY = getDriftModePreset(StackDriftMode.DetectOnly);
-
-const drift_modes = {
-  [StackDriftMode.Disabled]: {
-    label: 'Disabled',
-    description: 'Do not check this stack for runtime drift.',
-  },
-  [StackDriftMode.DetectOnly]: {
-    label: 'Detect only',
-    description: 'Detect drift and leave remediation manual.',
-  },
-  [StackDriftMode.AutoFix]: {
-    label: 'Auto-fix safe drift',
-    description: 'Allow safe runtime fixes for stopped or paused containers.',
-  },
-};
-
-const normalizeDriftPolicy = (policy?: Partial<StackDriftPolicy> | null): StackDriftPolicy => {
-  const next = {
-    ...DEFAULT_DRIFT_POLICY,
-    ...(policy ?? {}),
-  };
-
-  if (next.mode === StackDriftMode.Disabled) {
-    return {
-      ...next,
-      alertOnDrift: false,
-      markDegraded: false,
-      autoStartStoppedContainers: false,
-      autoResumePausedContainers: false,
-      removeExtraContainers: false,
-    };
-  }
-
-  return next;
-};
 
 const specTypeForSource = (stackSource?: StackSource): 'Git' | 'WebEditor' | undefined =>
   stackSource === StackSource.Git ? 'Git' : stackSource === StackSource.WebEditor ? 'WebEditor' : undefined;
@@ -155,104 +124,6 @@ const normalizeStackSpec = (spec: StackSpec, stackSource: StackSource): StackSpe
     ...values,
   } as StackSpec;
 };
-
-const normalizeGitPath = (value: string) => value.trim().replaceAll('\\', '/');
-
-const shortSha = (value?: string | null) => (value ? value.slice(0, 12) : '-');
-
-const validateGitPath = (value?: string | null, { requireFile = false }: { requireFile?: boolean } = {}) => {
-  const path = value?.trim();
-  if (!path) return null;
-
-  if (path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path)) return 'Use a path relative to the repository root.';
-  if (path.split(/[\\/]+/).some((segment) => segment === '..')) return 'Path cannot leave the repository root.';
-  if (path.includes('\0')) return 'Path contains an invalid character.';
-  if (requireFile && path.endsWith('/')) return 'Path must point to a file, not a directory.';
-
-  return null;
-};
-
-const validateGitPathList = (
-  value: unknown,
-  { required = false, requireFile = false }: { required?: boolean; requireFile?: boolean } = {},
-) => {
-  if (!Array.isArray(value)) return required ? 'At least one path is required.' : null;
-
-  const paths = value.map((item) => String(item ?? '').trim()).filter(Boolean);
-  if (required && paths.length === 0) return 'At least one path is required.';
-
-  const duplicates = new Set<string>();
-  for (const path of paths) {
-    const error = validateGitPath(path, { requireFile });
-    if (error) return `${path}: ${error}`;
-
-    const normalized = normalizeGitPath(path).toLowerCase();
-    if (duplicates.has(normalized)) return `${path}: duplicate path.`;
-    duplicates.add(normalized);
-  }
-
-  return null;
-};
-
-const validateGitPathItem =
-  ({ requireFile = false }: { requireFile?: boolean } = {}) =>
-  (path: string) => {
-    const error = validateGitPath(path, { requireFile });
-    return error ? `${path}: ${error}` : null;
-  };
-
-const validateCommitSha = (value?: string | null) => {
-  const commitSha = value?.trim();
-  if (!commitSha) return null;
-
-  return /^[0-9a-f]{7,40}$/i.test(commitSha) ? null : 'Use a 7 to 40 character Git commit SHA.';
-};
-
-const duplicatePathMessage = (path: string) => `${path}: duplicate path.`;
-
-const validateDiscoveredPath = (path: string, discoveredPaths: string[], discoveryReady: boolean, label: string) => {
-  if (!discoveryReady) return null;
-
-  const allowed = new Set(discoveredPaths.map(normalizeGitPath));
-  const normalized = normalizeGitPath(path);
-
-  return allowed.has(normalized) ? null : `${path}: not found in discovered ${label}.`;
-};
-
-const validateDiscoveredPathList = (
-  value: unknown,
-  discoveredPaths: string[],
-  discoveryReady: boolean,
-  label: string,
-) => {
-  if (!discoveryReady || !Array.isArray(value)) return null;
-
-  for (const path of value.map((item) => String(item ?? '').trim()).filter(Boolean)) {
-    const error = validateDiscoveredPath(path, discoveredPaths, discoveryReady, label);
-    if (error) return error;
-  }
-
-  return null;
-};
-
-const validateGitDiscoveredPathItem =
-  ({
-    requireFile = false,
-    discoveredPaths,
-    discoveryReady,
-    label,
-  }: {
-    requireFile?: boolean;
-    discoveredPaths: string[];
-    discoveryReady: boolean;
-    label: string;
-  }) =>
-  (path: string) => {
-    const syntaxError = validateGitPathItem({ requireFile })(path);
-    if (syntaxError) return syntaxError;
-
-    return validateDiscoveredPath(path, discoveredPaths, discoveryReady, label);
-  };
 
 const normalizeDisabledWebhook = <T extends Partial<StackInput> | StackConfigView>(value: T): T => {
   const spec = (value as any)?.spec;
@@ -276,423 +147,6 @@ const toPatchStackInput = (patch: Partial<StackInput>, original: StackConfigView
   if ('driftPolicy' in normalizedPatch) data.driftPolicy = normalizedPatch.driftPolicy;
 
   return data as PatchStackInput;
-};
-
-const GitBranchField = ({
-  repoId,
-  value,
-  disabled,
-  refs,
-  onChange,
-}: {
-  repoId?: string | null;
-  value?: string | null;
-  disabled?: boolean;
-  refs: Array<{ branch: string; resolvedCommitSha?: string | null; lastError?: string | null }>;
-  onChange: (branch: string) => void;
-}) => {
-  const options = useMemo(() => {
-    const known = new Map<string, string>();
-    refs.forEach((ref) => known.set(ref.branch, ref.branch));
-    if (value && !known.has(value)) known.set(value, value);
-    return [...known.values()].map((branch) => ({
-      value: branch,
-      label: (
-        <span className="flex min-w-0 items-center gap-2">
-          <GitBranch className="size-3.5 text-muted-foreground" />
-          <span className="truncate">{branch}</span>
-          {refs.find((ref) => ref.branch === branch)?.resolvedCommitSha ? (
-            <span className="font-mono text-xs text-muted-foreground">
-              {shortSha(refs.find((ref) => ref.branch === branch)?.resolvedCommitSha)}
-            </span>
-          ) : null}
-        </span>
-      ),
-    }));
-  }, [refs, value]);
-
-  if (!repoId || options.length === 0) {
-    return (
-      <div className="flex flex-col gap-2">
-        <FieldInput value={value!} onChange={onChange} disabled={disabled} placeholder="e.g. main" />
-        <p className="text-xs text-muted-foreground">
-          Select and sync a repository to populate branch refs. You can still type a branch manually.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-2">
-      <FieldSelect
-        value={value ?? undefined}
-        onChange={onChange}
-        options={options}
-        disabled={disabled}
-        placeholder="Select branch"
-      />
-      {refs.find((ref) => ref.branch === value)?.lastError ? (
-        <p className="text-xs text-destructive">{refs.find((ref) => ref.branch === value)?.lastError}</p>
-      ) : null}
-    </div>
-  );
-};
-
-const GitSourceStateHint = ({
-  currentCommitSha,
-  latestCommitSha,
-  pinnedCommitSha,
-}: {
-  currentCommitSha?: string | null;
-  latestCommitSha?: string | null;
-  pinnedCommitSha?: string | null;
-}) => (
-  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    <Badge variant="outline" className="rounded-sm font-mono">
-      current {shortSha(currentCommitSha)}
-    </Badge>
-    <Badge variant="outline" className="rounded-sm font-mono">
-      latest {shortSha(latestCommitSha)}
-    </Badge>
-    {pinnedCommitSha ? (
-      <Badge variant="secondary" className="rounded-sm font-mono">
-        pinned {shortSha(pinnedCommitSha)}
-      </Badge>
-    ) : null}
-    {currentCommitSha && latestCommitSha && currentCommitSha !== latestCommitSha ? (
-      <span>Remote branch has a newer synced commit.</span>
-    ) : null}
-  </div>
-);
-
-const StackBuildImageBindingsField = ({
-  value,
-  projects,
-  isLoading,
-  disabled,
-  redeployEnabled,
-  onChange,
-}: {
-  value?: StackBuildImageBinding[] | null;
-  projects: AuthorizedProject[];
-  isLoading?: boolean;
-  disabled?: boolean;
-  redeployEnabled: boolean;
-  onChange: (value: StackBuildImageBinding[]) => void;
-}) => {
-  const bindings = value ?? [];
-  const projectOptions = useMemo(
-    () =>
-      projects.map((project) => ({
-        value: project.id,
-        label: (
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{project.name}</span>
-            <span className="truncate text-xs text-muted-foreground">
-              {project.imageRepository}:{project.branch}
-            </span>
-          </span>
-        ),
-      })),
-    [projects],
-  );
-
-  const setBinding = (index: number, patch: Partial<StackBuildImageBinding>) => {
-    const next = bindings.map((binding, currentIndex) =>
-      currentIndex === index
-        ? {
-            ...binding,
-            ...patch,
-          }
-        : binding,
-    );
-    onChange(next);
-  };
-
-  const removeBinding = (index: number) => {
-    onChange(bindings.filter((_, currentIndex) => currentIndex !== index));
-  };
-
-  return (
-    <div className="flex flex-col gap-3">
-      {bindings.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Add a row only for Compose services whose image should come from a Citadel build.
-        </p>
-      ) : null}
-
-      {bindings.map((binding, index) => {
-        const hasProjectSelection = projectOptions.some((option) => option.value === binding.buildProjectId);
-        const selectedProject = projects.find((project) => project.id === binding.buildProjectId);
-        const latestRun = selectedProject?.latestRun;
-        const latestImageReference = latestRun?.imageReferences?.[0];
-        const hasSuccessfulImage = latestRun?.status === BuildRunStatus.Succeeded && !!latestImageReference;
-        return (
-          <div
-            key={`${binding.serviceName}:${index}`}
-            className="grid gap-3 border-b pb-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto_auto]">
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Compose Service</span>
-              <FieldInput
-                value={binding.serviceName}
-                disabled={disabled}
-                onChange={(serviceName) => setBinding(index, { serviceName })}
-                placeholder="e.g. api"
-                className="w-full max-w-full"
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Build</span>
-              <FieldSelect
-                value={hasProjectSelection ? binding.buildProjectId : undefined}
-                options={projectOptions}
-                disabled={disabled || isLoading || projectOptions.length === 0}
-                placeholder={isLoading ? 'Loading builds...' : 'Select build'}
-                onChange={(buildProjectId) => setBinding(index, { buildProjectId })}
-                className="w-full max-w-full"
-              />
-              <BuildBindingStatus
-                binding={binding}
-                buildProjectId={binding.buildProjectId}
-                isLoading={isLoading}
-                project={selectedProject}
-                hasProjects={projectOptions.length > 0}
-                hasSuccessfulImage={hasSuccessfulImage}
-                latestStatus={latestRun?.status}
-                latestImageReference={latestImageReference}
-                latestDigest={latestRun?.imageDigest}
-                latestBuildRunId={latestRun?.id}
-              />
-            </div>
-            <div className="flex min-w-32 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Redeploy</span>
-              <label className="flex h-10 items-center gap-2 text-sm" htmlFor={`stack-build-redeploy-${index}`}>
-                <FieldSwitch
-                  id={`stack-build-redeploy-${index}`}
-                  checked={binding.redeployOnBuild ?? false}
-                  disabled={disabled || (!redeployEnabled && !binding.redeployOnBuild)}
-                  onChange={(redeployOnBuild) => setBinding(index, { redeployOnBuild })}
-                />
-                <span className="text-muted-foreground">
-                  {redeployEnabled || binding.redeployOnBuild ? 'On success' : 'Team'}
-                </span>
-              </label>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="mt-5"
-              disabled={disabled}
-              onClick={() => removeBinding(index)}
-              title="Remove build image binding">
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
-        );
-      })}
-
-      <Button
-        type="button"
-        variant="outline"
-        className="w-fit"
-        disabled={disabled}
-        onClick={() =>
-          onChange([
-            ...bindings,
-            {
-              serviceName: '',
-              buildProjectId: '',
-              redeployOnBuild: false,
-            },
-          ])
-        }>
-        <Plus className="size-4" />
-        Add Service Binding
-      </Button>
-    </div>
-  );
-};
-
-const BuildBindingStatus = ({
-  binding,
-  buildProjectId,
-  isLoading,
-  project,
-  hasProjects,
-  hasSuccessfulImage,
-  latestStatus,
-  latestImageReference,
-  latestDigest,
-  latestBuildRunId,
-}: {
-  binding: StackBuildImageBinding;
-  buildProjectId?: string | null;
-  isLoading?: boolean;
-  project?: AuthorizedProject;
-  hasProjects: boolean;
-  hasSuccessfulImage: boolean;
-  latestStatus?: BuildRunStatus;
-  latestImageReference?: string;
-  latestDigest?: string | null;
-  latestBuildRunId?: string | null;
-}) => {
-  if (isLoading) return null;
-  if (!hasProjects)
-    return <p className="text-xs text-status-warning-foreground">Create a build project before mapping services.</p>;
-  if (buildProjectId && !project)
-    return <p className="text-xs text-status-warning-foreground">Selected build is no longer available.</p>;
-  if (!project)
-    return <p className="text-xs text-muted-foreground">Select the build that produces this service image.</p>;
-  if (hasSuccessfulImage) {
-    return (
-      <BuildImageProvenanceStatus
-        value={binding}
-        latestImageReference={latestImageReference}
-        latestDigest={latestDigest}
-        latestBuildRunId={latestBuildRunId}
-      />
-    );
-  }
-  if (latestStatus) {
-    return (
-      <p className="text-xs text-status-warning-foreground">
-        Latest run {latestStatus}; this service can deploy after a successful run.
-      </p>
-    );
-  }
-  return <p className="text-xs text-muted-foreground">No build image yet; run this build before applying the stack.</p>;
-};
-
-function validateStackBuildImageBindings(value?: StackBuildImageBinding[] | null): string | null {
-  const bindings = value ?? [];
-  const serviceNames = new Set<string>();
-
-  for (const binding of bindings) {
-    const serviceName = binding.serviceName?.trim();
-    if (!serviceName) return 'Service name is required for each build image binding';
-    if (!binding.buildProjectId) return `Build is required for service "${serviceName}"`;
-
-    const normalizedServiceName = serviceName.toLowerCase();
-    if (serviceNames.has(normalizedServiceName)) {
-      return `Service "${serviceName}" is mapped more than once`;
-    }
-
-    serviceNames.add(normalizedServiceName);
-  }
-
-  return null;
-}
-
-const GitDiscoveredPathsField = ({
-  canDiscover,
-  discoveredPaths,
-  discoveryReady,
-  discovering,
-  discoveryError,
-  disabled,
-  title,
-  unavailableMessage,
-  emptyMessage,
-  helperText,
-  requiredMessage,
-  completionItemDetail,
-  validateItem,
-  value,
-  onRefresh,
-  onChange,
-}: {
-  canDiscover: boolean;
-  discoveredPaths: string[];
-  discoveryReady: boolean;
-  discovering: boolean;
-  discoveryError?: Error | null;
-  disabled?: boolean;
-  title: string;
-  unavailableMessage: string;
-  emptyMessage: string;
-  helperText: string;
-  requiredMessage?: string;
-  completionItemDetail: string;
-  validateItem: (path: string) => string | null;
-  value?: string[] | null;
-  onRefresh: () => void;
-  onChange: (paths: string[] | undefined) => void;
-}) => {
-  const [open, setOpen] = useState(false);
-  const copyPath = async (path: string) => {
-    await navigator.clipboard.writeText(path);
-    toast.success(`Copied "${path}" to clipboard`);
-    setOpen(false);
-  };
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-start">
-        <Popover
-          open={open}
-          onOpenChange={(nextOpen) => {
-            setOpen(nextOpen);
-            if (nextOpen && canDiscover && !discovering) {
-              onRefresh();
-            }
-          }}>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              className="ml-2 rounded-none font-normal"
-              disabled={!canDiscover || discovering}
-              title={canDiscover ? title : unavailableMessage}>
-              {discovering ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Search className="size-3.5 text-muted-foreground" />
-              )}
-              <span className="text-xs">Discover Paths</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 p-1">
-            {!canDiscover ? <p className="px-2 py-2 text-sm text-muted-foreground">{unavailableMessage}</p> : null}
-
-            {discoveryError ? <p className="px-2 py-2 text-sm text-destructive">{discoveryError.message}</p> : null}
-
-            {discoveredPaths.length > 0 ? (
-              <div className="max-h-72 overflow-y-auto">
-                {discoveredPaths.map((path) => (
-                  <button
-                    key={path}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => copyPath(path)}
-                    className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent disabled:pointer-events-none disabled:opacity-60">
-                    <span className="truncate font-mono text-xs">{path}</span>
-                  </button>
-                ))}
-              </div>
-            ) : discoveryReady ? (
-              <p className="px-2 py-2 text-sm text-muted-foreground">{emptyMessage}</p>
-            ) : !discovering ? (
-              <p className="px-2 py-2 text-sm text-muted-foreground">Open search to scan the selected branch.</p>
-            ) : null}
-          </PopoverContent>
-        </Popover>
-      </div>
-
-      <MonacoToArrayEditor
-        value={value!}
-        helperText={helperText}
-        language="string_list"
-        unique
-        duplicateMessage={duplicatePathMessage}
-        requiredMessage={requiredMessage}
-        validateItem={validateItem}
-        completionItems={discoveredPaths}
-        completionItemDetail={completionItemDetail}
-        onChange={onChange}
-      />
-    </div>
-  );
 };
 
 export const StackForm = ({
@@ -999,10 +453,6 @@ export const StackForm = ({
     () => [...new Set(gitComposeProjects.flatMap((project) => project.envFilePaths.map(normalizeGitPath)))],
     [gitComposeProjects],
   );
-  const currentDriftPolicy = normalizeDriftPolicy({
-    ...(original.driftPolicy ?? {}),
-    ...((update as Partial<StackInput>).driftPolicy ?? {}),
-  });
   const effectiveResourceBindings = resourceBindingLookupData?.data ?? EMPTY_RESOURCE_BINDING_LOOKUP;
   const effectiveConfigurationNames = useMemo(
     () =>
@@ -1040,23 +490,6 @@ export const StackForm = ({
     }),
     [automaticUpdatesEnabled, isSwarmStack, currentStackSource],
   );
-  const licensedDriftModes = useMemo(
-    () => ({
-      ...drift_modes,
-      [StackDriftMode.DetectOnly]: {
-        ...drift_modes[StackDriftMode.DetectOnly],
-        label: 'Detect only',
-      },
-      [StackDriftMode.AutoFix]: {
-        ...drift_modes[StackDriftMode.AutoFix],
-        label: 'Auto-fix safe drift',
-        disabled: !operationalGuardrailsEnabled,
-        requiredLicense: !operationalGuardrailsEnabled ? ('Team' as const) : undefined,
-      },
-    }),
-    [operationalGuardrailsEnabled],
-  );
-
   useEffect(() => {
     if (!duplicateFrom || !duplicateDraft?.draft || duplicateDraftLoadedRef.current === duplicateFrom) return;
 
@@ -1251,17 +684,6 @@ export const StackForm = ({
     ],
   );
 
-  const patchDriftPolicy = useCallback(
-    (prev: Partial<StackInput>, patch: Partial<StackDriftPolicy>): Partial<StackInput> => ({
-      driftPolicy: normalizeDriftPolicy({
-        ...(original.driftPolicy ?? {}),
-        ...(prev.driftPolicy ?? {}),
-        ...patch,
-      }),
-    }),
-    [original.driftPolicy],
-  );
-
   const schema = useMemo(
     () => ({
       general: defineSection<StackInput>({
@@ -1269,39 +691,12 @@ export const StackForm = ({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<StackInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField<StackInput, 'name'>({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Internal identifier for this workload.',
-                      validate: (v) => (!v ? 'Name is required' : null),
-                      render: (val, set) => (
-                        <FieldInput value={val} onChange={(v) => set({ name: v })} placeholder="stack-name" />
-                      ),
-                    }),
-                    defineField<StackInput, 'description'>({
-                      key: 'description',
-                      label: 'Description',
-                      required: false,
-                      description: 'Optional description of this workload.',
-                      render: (val, set) => (
-                        <FieldTextArea markdown value={val} onChange={(v) => set({ description: v })} />
-                      ),
-                    }),
-                    defineField<StackInput, 'tagIds'>({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      required: false,
-                      description: 'Optional tags for filtering and grouping this stack.',
-                      render: (val, set) => (
-                        <ResourceTagSelector value={val} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Internal identifier for this workload.',
+                  namePlaceholder: 'stack-name',
+                  descriptionHint: 'Optional description of this workload.',
+                  tagsHint: 'Optional tags for filtering and grouping this stack.',
+                  disabled,
                 }),
               ]
             : []),
@@ -1936,256 +1331,14 @@ export const StackForm = ({
                     ]
                   : []),
                 ...(!isSwarmStack
-                  ? [
-                      defineGroupField<StackInput>({
-                        id: 'drift_policy',
-                        label: 'Drift Management',
-                        title: 'Drift Management',
-                        description: isComposeImport
-                          ? 'Disabled during import. Edit the stack after importing it to configure drift management.'
-                          : 'Detect runtime differences between the compose file and the containers currently running on the platform.',
-                        items: [
-                          defineField<StackInput, 'driftPolicy.mode'>({
-                            key: 'driftPolicy.mode',
-                            label: 'Mode',
-                            description:
-                              'Detect only reports drift for manual reconciliation. Auto-fix also applies the configured repairs automatically.',
-                            disabled: isComposeImport || !!duplicateFrom,
-                            render: (value, set) => (
-                              <ItemSelector
-                                collection={licensedDriftModes}
-                                value={value ?? currentDriftPolicy.mode}
-                                disabled={disabled || !!duplicateFrom}
-                                onChange={(mode: StackDriftMode) =>
-                                  set((prev) => patchDriftPolicy(prev, getDriftModePreset(mode)))
-                                }
-                              />
-                            ),
-                          }),
-                          ...(currentDriftPolicy.mode !== StackDriftMode.Disabled
-                            ? [
-                                defineField<StackInput, 'driftPolicy.alertOnDrift'>({
-                                  key: 'driftPolicy.alertOnDrift',
-                                  label: 'Alert On Drift',
-                                  description: 'Emit a StackDriftDetected alert when drift is detected.',
-                                  render: (value, set) => (
-                                    <FieldSwitch
-                                      id="stack-drift-alert-on-drift"
-                                      checked={value ?? currentDriftPolicy.alertOnDrift}
-                                      disabled={disabled}
-                                      onChange={(alertOnDrift) =>
-                                        set((prev) => patchDriftPolicy(prev, { alertOnDrift }))
-                                      }
-                                    />
-                                  ),
-                                }),
-                                defineField<StackInput, 'driftPolicy.markDegraded'>({
-                                  key: 'driftPolicy.markDegraded',
-                                  label: 'Mark Degraded',
-                                  description:
-                                    'Mark the stack degraded and record an activity event when drift is detected.',
-                                  render: (value, set) => (
-                                    <FieldSwitch
-                                      id="stack-drift-mark-degraded"
-                                      checked={value ?? currentDriftPolicy.markDegraded}
-                                      disabled={disabled}
-                                      onChange={(markDegraded) =>
-                                        set((prev) => patchDriftPolicy(prev, { markDegraded }))
-                                      }
-                                    />
-                                  ),
-                                }),
-                              ]
-                            : []),
-                          ...(currentDriftPolicy.mode === StackDriftMode.AutoFix
-                            ? [
-                                defineField<StackInput, 'driftPolicy.autoStartStoppedContainers'>({
-                                  key: 'driftPolicy.autoStartStoppedContainers',
-                                  label: 'Auto Start Stopped Containers',
-                                  description:
-                                    'When auto-fix is enabled, start containers that belong to this stack but are stopped.',
-                                  render: (value, set) => (
-                                    <FieldSwitch
-                                      id="stack-drift-auto-start"
-                                      checked={value ?? currentDriftPolicy.autoStartStoppedContainers}
-                                      disabled={disabled}
-                                      onChange={(autoStartStoppedContainers) =>
-                                        set((prev) => patchDriftPolicy(prev, { autoStartStoppedContainers }))
-                                      }
-                                    />
-                                  ),
-                                }),
-                                defineField<StackInput, 'driftPolicy.autoResumePausedContainers'>({
-                                  key: 'driftPolicy.autoResumePausedContainers',
-                                  label: 'Auto Resume Paused Containers',
-                                  description:
-                                    'When auto-fix is enabled, resume containers that belong to this stack but are paused.',
-                                  render: (value, set) => (
-                                    <FieldSwitch
-                                      id="stack-drift-auto-resume"
-                                      checked={value ?? currentDriftPolicy.autoResumePausedContainers}
-                                      disabled={disabled}
-                                      onChange={(autoResumePausedContainers) =>
-                                        set((prev) => patchDriftPolicy(prev, { autoResumePausedContainers }))
-                                      }
-                                    />
-                                  ),
-                                }),
-                                defineField<StackInput, 'driftPolicy.removeExtraContainers'>({
-                                  key: 'driftPolicy.removeExtraContainers',
-                                  label: 'Remove Extra Containers',
-                                  description:
-                                    'Reserved for destructive cleanup. It stays off unless explicitly enabled for auto-fix.',
-                                  render: (value, set) => (
-                                    <FieldSwitch
-                                      id="stack-drift-remove-extra"
-                                      checked={value ?? currentDriftPolicy.removeExtraContainers}
-                                      disabled={disabled}
-                                      onChange={(removeExtraContainers) =>
-                                        set((prev) => patchDriftPolicy(prev, { removeExtraContainers }))
-                                      }
-                                    />
-                                  ),
-                                }),
-                              ]
-                            : []),
-                        ],
-                      }),
-                      defineGroupField<StackInput>({
-                        id: 'spec.preDeploy',
-                        label: 'Pre Deploy',
-                        title: 'Pre Deploy',
-                        description:
-                          'Run commands on the Core or Agent before Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
-                        items: [
-                          defineField<StackInput, 'spec.preDeploy.path'>({
-                            key: 'spec.preDeploy.path',
-                            disabled: !!duplicateFrom,
-                            label: 'Path',
-                            render: (val, set) => (
-                              <FieldInput
-                                value={val}
-                                onChange={(v) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      preDeploy: {
-                                        ...(prev.spec?.preDeploy ?? {}),
-                                        path: v,
-                                        commands: prev.spec?.preDeploy?.commands ?? [],
-                                      },
-                                    },
-                                  }))
-                                }
-                                placeholder="Command working directory"
-                              />
-                            ),
-                          }),
-                          defineField<StackInput, 'spec.preDeploy.commands'>({
-                            key: 'spec.preDeploy.commands',
-                            disabled: !!duplicateFrom,
-                            label: 'Commands',
-                            required: false,
-                            render: (value, set) => (
-                              <MonacoToArrayEditor
-                                value={value}
-                                helperText="# Add multiple commands on new lines"
-                                language="string_list"
-                                onChange={(v: string[] | undefined) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      preDeploy: {
-                                        ...(prev.spec?.preDeploy ?? {}),
-                                        commands: v ?? [],
-                                      },
-                                    },
-                                  }))
-                                }
-                              />
-                            ),
-                          }),
-                        ],
-                      }),
-                      defineGroupField<StackInput>({
-                        id: 'spec.postDeploy',
-                        label: 'Post Deploy',
-                        title: 'Post Deploy',
-                        description:
-                          'Run commands on the Core or Agent after Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.',
-                        items: [
-                          defineField<StackInput, 'spec.postDeploy.path'>({
-                            key: 'spec.postDeploy.path',
-                            disabled: !!duplicateFrom,
-                            label: 'Path',
-                            render: (val, set) => (
-                              <FieldInput
-                                value={val}
-                                onChange={(v) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      postDeploy: {
-                                        ...(prev.spec?.postDeploy ?? {}),
-                                        path: v,
-                                        commands: prev.spec?.postDeploy?.commands ?? [],
-                                      },
-                                    },
-                                  }))
-                                }
-                                placeholder="Command working directory"
-                              />
-                            ),
-                          }),
-                          defineField<StackInput, 'spec.postDeploy.commands'>({
-                            key: 'spec.postDeploy.commands',
-                            disabled: !!duplicateFrom,
-                            label: 'Commands',
-                            required: false,
-                            render: (value, set) => (
-                              <MonacoToArrayEditor
-                                value={value}
-                                helperText="# Add multiple commands on new lines"
-                                language="string_list"
-                                onChange={(v: string[] | undefined) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      postDeploy: {
-                                        ...(prev.spec?.postDeploy ?? {}),
-                                        commands: v ?? [],
-                                      },
-                                    },
-                                  }))
-                                }
-                              />
-                            ),
-                          }),
-                        ],
-                      }),
-
-                      defineField<StackInput, 'spec.destroyBeforeDeploy'>({
-                        key: 'spec.destroyBeforeDeploy',
-                        label: 'Destroy',
-                        description: `Ensure 'docker compose down' is run before redeploying the Stack.`,
-                        required: false,
-                        disabled: isComposeImport,
-                        render: (value, set) => (
-                          <FieldSwitch
-                            checked={value ?? true}
-                            id="spec.destroyBeforeDeploy"
-                            onChange={(value) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...prev.spec!,
-                                  destroyBeforeDeploy: value,
-                                },
-                              }))
-                            }
-                          />
-                        ),
-                      }),
-                    ]
+                  ? deploymentFields({
+                      draftPolicy: update.driftPolicy,
+                      originalPolicy: original.driftPolicy,
+                      isComposeImport,
+                      disabled,
+                      duplicating: !!duplicateFrom,
+                      operationalGuardrailsEnabled,
+                    })
                   : []),
               ],
             }),
@@ -2204,7 +1357,8 @@ export const StackForm = ({
       currentPinnedCommit,
       currentGitRepository,
       isGitRepositoryLoading,
-      currentDriftPolicy,
+      original.driftPolicy,
+      update.driftPolicy,
       canDiscoverGitPaths,
       discoveredComposePaths,
       discoveredEnvFilePaths,
@@ -2212,14 +1366,13 @@ export const StackForm = ({
       gitComposeDiscoveryError,
       isDiscoveringGitPaths,
       refreshGitComposeDiscovery,
-      patchDriftPolicy,
       original.spec,
       gitRefs,
       buildProjects,
       buildProjectsLoading,
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
-      licensedDriftModes,
+      operationalGuardrailsEnabled,
       selectedBranchRef?.resolvedCommitSha,
       deployedCommit,
       synchronizedCommit,

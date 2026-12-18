@@ -48,8 +48,7 @@ const status = {
   lastSuccess: '2026-11-01T12:00:00Z',
   checkError: null,
   available: { version: '0.1.2', releaseUrl: 'https://github.com/Citadel-P/Citadel/releases/tag/v0.1.2' },
-  installationUnavailableReason:
-    'In-app Core updates are not configured. Complete the one-time update setup on the Docker host.',
+  installationUnavailableReason: 'In-app Core updates are not configured. On Docker Desktop, update Core manually.',
 };
 const settings = {
   updateChecksEnabled: true,
@@ -753,7 +752,7 @@ it('shows Back to top on the Updates page when the main container is scrolled', 
   expect(container.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
 });
 
-it('offers one-time update setup even when Core has no newer release', async () => {
+it('links to the update guide even when Core has no newer release', async () => {
   server.use(
     http.get('http://localhost/api/v1/updates', () =>
       HttpResponse.json({
@@ -761,7 +760,7 @@ it('offers one-time update setup even when Core has no newer release', async () 
         available: null,
         databaseInstallation: 'Bundled',
         databaseUpdateReason:
-          'In-app updates are not configured. This does not mean a PostgreSQL upgrade is available.',
+          'On Docker Desktop, update PostgreSQL manually. In-app updates require a supported Linux installation.',
       }),
     ),
   );

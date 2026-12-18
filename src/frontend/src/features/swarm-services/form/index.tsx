@@ -1,3 +1,4 @@
+import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
@@ -16,8 +17,6 @@ import {
   RefreshCw,
   Workflow,
   type LucideIcon,
-  Activity,
-  SlidersHorizontal,
   Waypoints,
   Braces,
   ChartNoAxesCombined,
@@ -33,10 +32,8 @@ import {
 import { RequiredFormComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
-import { ActivitiesTab } from '@/features/activities';
 import { RuntimePanel } from '@/components/custom/runtime-panel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { InspectionPanel } from '@/components/custom/inspection-panel';
@@ -78,14 +75,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
           isProcessing={resource.controlState === ResourceControlState.Processing}
         />
       ),
-      Tags: ({ resource }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="SwarmService"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('SwarmService'),
       SecondaryActions: ({ resource }) => <DuplicateSwarmServiceConfigButton resource={resource} />,
       PrimaryAction: SwarmServiceInfoActions.apply,
       ActionButtons: ({ resource }) => <ServiceActions resource={resource} />,
@@ -108,13 +98,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
       </div>
     ),
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource }) => (
-          <SwarmServiceForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
-        ),
-      },
+      configTab(SwarmServiceForm),
       {
         label: 'Runtime',
         Icon: Container,
@@ -133,11 +117,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
           />
         ),
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="SwarmService" />,
-      },
+      activitiesTab('SwarmService'),
     ],
     useData: (id) => {
       const { service, isLoading, error, refetch, isFetching } = useSwarmServiceGroup(id);

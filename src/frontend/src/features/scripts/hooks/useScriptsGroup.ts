@@ -1,17 +1,12 @@
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
 import { useRead } from '@/lib/hooks';
-import { useMemo } from 'react';
 import { useResourceTagFilter } from '@/features/tags/components';
 
 export const useScriptsGroup = () => {
   const { selectedTagNames, filterReady } = useResourceTagFilter();
-  const readArgs = useMemo(
-    () => (selectedTagNames.length > 0 ? { query: { tags: selectedTagNames } } : undefined),
-    [selectedTagNames],
-  );
-  const groupName = collectionGroup('scripts', selectedTagNames);
+  const { groupName, readArgs } = useCollectionScope('scripts', selectedTagNames);
   const structuralSharing = useCollectionStructuralSharing(groupName);
   const query = useRead('listScripts', readArgs, {
     enabled: filterReady,

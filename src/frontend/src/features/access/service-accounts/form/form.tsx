@@ -1,3 +1,5 @@
+import { TeamField } from '../../access-fields';
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { TableSelectionScope } from '@/components/ui/table-selection';
 import { Timestamp } from '@/components/custom/timestamp';
 import {
@@ -31,7 +33,7 @@ import {
   defineGroupField,
   defineSection,
 } from '@/components/custom/form-builder';
-import { IdSearchMultiSelectField, PagedDataTable, extractIds } from '@/components/custom/common';
+import { PagedDataTable, extractIds } from '@/components/custom/common';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { GenericActionBar } from '@/components/custom/action-bar';
 import { ActionButton, ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -42,8 +44,6 @@ import { MarkdownDescriptionEditor } from '@/components/custom/markdown-descript
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ResourceOverridesField } from '@/features/access/overrides/resource-overrides-field';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
-import { useTeamsList } from '@/features/access/teams/hooks/useTeamsList';
-import { useDebounce } from '@/hooks/useDebounce';
 import { Constants } from '@/lib/constants';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -53,7 +53,6 @@ import { AlertTriangle, KeyRound, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { getTokenExpirationPresets, isValidTokenExpiration } from './token-expiration';
-import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 type ServiceAccountInput = CreateServiceAccountRequest;
 type ServiceAccountFormResource = Partial<ServiceAccountInput> &
@@ -76,30 +75,6 @@ const normalize = (resource?: ServiceAccountFormResource): ServiceAccountInput =
           .resourceAccesses as AddServiceAccountResourceAccessRequest[],
       } as ServiceAccountInput)
     : { name: '', isEnabled: true, description: null, teamIds: [], roleIds: [], resourceAccesses: [] };
-
-const TeamField = ({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) => {
-  const [search, setSearch] = useState('');
-  const debounced = useDebounce(search, 300);
-  const { pagedUsers, isLoading } = useTeamsList(debounced || undefined, 20);
-  const options = useMemo(
-    () => (pagedUsers?.items ?? []).map((team) => ({ label: team.name, value: team.id })),
-    [pagedUsers],
-  );
-  return (
-    <IdSearchMultiSelectField
-      value={value}
-      onChange={onChange}
-      options={options}
-      isLoading={isLoading}
-      searchValue={search}
-      onSearchValueChange={setSearch}
-      selectPlaceholder="Select teams..."
-      loadingPlaceholder="Loading teams..."
-      searchingEmptyIndicator="Searching teams..."
-      emptyIndicator="No teams found."
-    />
-  );
-};
 
 export const ServiceAccountForm = ({
   mode,
@@ -554,27 +529,7 @@ const CredentialsPanel = ({
 
   const tokenColumns = useMemo<ColumnDef<StockFeatures, ServiceAccountTokenView>[]>(
     () => [
-      {
-        id: 'select',
-        header: ({ table }) => (
-          <Checkbox
-            checked={pageSelectionState(table)}
-            disabled={!canSelectPageRows(table)}
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label="Select all tokens"
-          />
-        ),
-        cell: ({ row }) => (
-          <Checkbox
-            checked={row.getIsSelected()}
-            disabled={!row.getCanSelect()}
-            onCheckedChange={(value) => row.toggleSelected(!!value)}
-            aria-label={`Select token ${row.original.name}`}
-          />
-        ),
-        enableSorting: false,
-        enableHiding: false,
-      },
+      selectionColumn<ServiceAccountTokenView>((item) => `Select token ${item.name}`, 'Select all tokens'),
       {
         accessorKey: 'name',
         header: 'Name',

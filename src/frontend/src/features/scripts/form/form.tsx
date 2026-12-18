@@ -20,7 +20,7 @@ import {
 } from '@/components/custom/form-builder';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
-import { WebhookConfigField } from '@/components/custom/webhook-config-field';
+import { normalizeRunWebhook, runWebhookGroup } from '@/components/custom/run-webhook';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ResourceTagSelector } from '@/features/tags/components';
@@ -481,28 +481,13 @@ export function ScriptForm({
               }),
             ],
           }),
-          defineGroupField<ScriptFormValue>({
-            id: 'webhook',
-            label: 'Webhook',
+          runWebhookGroup({
+            resourceType: 'script',
+            resourceId: id,
             description: 'Allow a Git webhook to queue this script through the shared listener.',
-            requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-            items: [
-              defineField<ScriptFormValue, 'webhook'>({
-                key: 'webhook',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <WebhookConfigField
-                    resourceType="script"
-                    resourceId={id}
-                    execution="run"
-                    value={value ?? { enabled: false }}
-                    disabled={disabled}
-                    enableDisabled={!!duplicateFrom || !automatedOperationsEnabled}
-                    onChange={(webhook) => set({ webhook: webhook as WebhookConfig })}
-                  />
-                ),
-              }),
-            ],
+            automatedOperationsEnabled,
+            disabled,
+            duplicating: !!duplicateFrom,
           }),
         ],
       }),
@@ -601,7 +586,7 @@ function toCreateInput(value: ScriptFormValue): ScriptInput {
     scheduleCron: value.scheduleEnabled || value.duplicateSourceId ? value.scheduleCron?.trim() || null : null,
     scheduleTimeZone:
       value.scheduleEnabled || value.duplicateSourceId ? value.scheduleTimeZone?.trim() || 'UTC' : 'UTC',
-    webhook: value.duplicateSourceId ? null : normalizeWebhook(value.webhook),
+    webhook: value.duplicateSourceId ? null : normalizeRunWebhook(value.webhook),
     timeoutSeconds: value.timeoutSeconds == null ? undefined : Number(value.timeoutSeconds),
     alertOnFailure: value.alertOnFailure,
     runAsActorId: value.runAsActorId?.trim() || null,
@@ -628,20 +613,10 @@ function toUpdateInput(value: ScriptFormValue, update: Partial<ScriptFormValue>)
   }
 
   if (update.webhook !== undefined) {
-    input.webhook = normalizeWebhook(value.webhook);
+    input.webhook = normalizeRunWebhook(value.webhook);
   }
 
   return input;
-}
-
-function normalizeWebhook(webhook: WebhookConfig | null | undefined): WebhookConfig | null {
-  if (!webhook) return null;
-
-  return {
-    ...webhook,
-    ...(webhook.secret === undefined ? {} : { secret: webhook.secret?.trim() || null }),
-    branchFilter: webhook.branchFilter?.trim() || null,
-  };
 }
 
 function validateJsonObject(value: unknown, label: string) {

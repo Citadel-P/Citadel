@@ -1,3 +1,5 @@
+import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { EmptyValue } from '@/features/tags/components';
 import { WorkloadServiceHealthCard, WorkloadTaskHealthCard } from '@/features/workload-health/service-card';
 import type { HealthResource } from '@/features/workload-health/health';
@@ -11,9 +13,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { DataTable } from '@/components/ui/data-table';
 import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
 import { useSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
@@ -96,27 +96,10 @@ export const ServicesTable = ({
   const serviceStatsById = useMemo(() => mapServiceStats(items, taskContainersById), [items, taskContainersById]);
   const columns = useMemo<ColumnDef<StockFeatures, ServiceTableRow>[]>(() => {
     const allColumns: ColumnDef<StockFeatures, ServiceTableRow>[] = [
-      {
-        id: 'select',
-        header: ({ table }) => (
-          <Checkbox
-            checked={pageSelectionState(table)}
-            disabled={!canSelectPageRows(table)}
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label="Select all Services"
-          />
-        ),
-        cell: ({ row }) =>
-          isServiceRow(row.original) ? (
-            <Checkbox
-              checked={row.getIsSelected()}
-              onCheckedChange={(value) => row.toggleSelected(!!value)}
-              aria-label={`Select Service ${row.original.service.name}`}
-            />
-          ) : null,
-        enableSorting: false,
-        enableHiding: false,
-      },
+      selectionColumn<ServiceTableRow>(
+        (item) => (isServiceRow(item) ? `Select Service ${item.service.name}` : null),
+        'Select all Services',
+      ),
       {
         id: 'name',
         accessorFn: (row) => (isServiceRow(row) ? row.service.name : getTaskName(row.task)),

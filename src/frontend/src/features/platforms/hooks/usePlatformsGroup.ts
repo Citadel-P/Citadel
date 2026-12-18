@@ -1,4 +1,4 @@
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { mergePlatformIoSample } from '../platform-io';
 import { useCollectionRows } from '@/hooks/useCollectionRows';
 import { useMemo, useCallback } from 'react';
@@ -33,14 +33,10 @@ export const usePlatformsGroup = ({ useTagFilter = true }: UsePlatformsGroupOpti
 };
 
 export const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, live = true) => {
-  const readArgs = useMemo(() => {
-    if (selectedTagNames.length === 0) return undefined;
-    return { query: { tags: selectedTagNames } };
-  }, [selectedTagNames]);
+  const { groupName, readArgs } = useCollectionScope('platforms', selectedTagNames);
   const { data, isSuccess, dataUpdatedAt, isLoading, error, refetch, isFetching } = useRead('listPlatforms', readArgs, {
     enabled,
   });
-  const groupName = collectionGroup('platforms', selectedTagNames);
   const capabilities = data?.data.capabilities;
   const snapshot = useMemo(() => data?.data.platforms?.map(normalizePlatform), [data?.data.platforms]);
   const reload = useCallback(async () => {

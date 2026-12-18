@@ -1,5 +1,5 @@
 import { ByteSize, ByteUsage, EmptyValue } from '@/features/tags/components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useHoverPopover } from './use-hover-popover';
 import { ContainerStateStatus, type ContainerStatView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
@@ -18,35 +18,7 @@ export function MemoryUsageCell({
   hostMemory?: number;
   className?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const pinned = useRef(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const skipFocusOpen = useRef(false);
-  const cardId = useId();
-  const titleId = useId();
-  const cancelClose = () => clearTimeout(closeTimer.current);
-  useEffect(() => () => clearTimeout(closeTimer.current), []);
-
-  const closeAfterLeave = () => {
-    cancelClose();
-    closeTimer.current = setTimeout(() => {
-      if (
-        !pinned.current &&
-        !trigger.current?.matches(':focus') &&
-        !content.current?.contains(document.activeElement)
-      ) {
-        setOpen(false);
-      }
-    }, 200);
-  };
-
-  const changeOpen = (value: boolean) => {
-    cancelClose();
-    pinned.current = false;
-    setOpen(value);
-  };
+  const { open, changeOpen, triggerProps, contentProps, titleId } = useHoverPopover();
 
   if (state !== ContainerStateStatus.Running) {
     return <EmptyValue className={className} />;
@@ -67,40 +39,14 @@ export function MemoryUsageCell({
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverAnchor asChild>
         <Button
-          ref={trigger}
+          {...triggerProps}
           type="button"
           variant="ghost"
           className={cn(
             'h-auto rounded-sm p-0 text-left text-sm font-normal hover:bg-transparent dark:hover:bg-transparent',
             className,
           )}
-          aria-label={`Memory breakdown: ${usage}`}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? cardId : undefined}
-          onPointerEnter={(event) => {
-            if (event.pointerType === 'touch') return;
-            cancelClose();
-            setOpen(true);
-          }}
-          onPointerLeave={closeAfterLeave}
-          onFocus={() => {
-            if (!skipFocusOpen.current) setOpen(true);
-            skipFocusOpen.current = false;
-          }}
-          onBlur={closeAfterLeave}
-          onClick={() => {
-            cancelClose();
-            const next = !pinned.current;
-            pinned.current = next;
-            setOpen(next);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey && open)) {
-              event.preventDefault();
-              content.current?.focus();
-            }
-          }}>
+          aria-label={`Memory breakdown: ${usage}`}>
           {unlimited ? (
             <ByteSize value={stats?.memoryActive} />
           ) : (
@@ -109,29 +55,8 @@ export function MemoryUsageCell({
         </Button>
       </PopoverAnchor>
       <PopoverContent
-        ref={content}
-        id={cardId}
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        align="end"
-        sideOffset={8}
-        collisionPadding={12}
-        className="max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(26rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-xl p-0 shadow-lg"
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        onCloseAutoFocus={(event) => event.preventDefault()}
-        onPointerEnter={cancelClose}
-        onPointerLeave={closeAfterLeave}
-        onFocus={cancelClose}
-        onBlur={closeAfterLeave}
-        onEscapeKeyDown={() => {
-          if (document.activeElement !== trigger.current) {
-            skipFocusOpen.current = true;
-            trigger.current?.focus();
-          }
-        }}
-        onInteractOutside={(event) => {
-          if (event.target instanceof Node && trigger.current?.contains(event.target)) event.preventDefault();
-        }}>
+        {...contentProps}
+        className="max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(26rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-xl p-0 shadow-lg">
         <div className="border-b bg-muted/20 px-4 py-3">
           <h2 id={titleId} className="text-sm font-semibold">
             Memory breakdown

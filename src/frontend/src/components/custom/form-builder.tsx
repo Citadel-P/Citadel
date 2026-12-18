@@ -540,46 +540,6 @@ export function PortMappingField({
   );
 }
 
-export function InputGroupField({
-  value,
-  onChange,
-  prefixPlaceholder,
-  suffixPlaceholder,
-  type,
-  disabled,
-  className,
-}: {
-  value?: string;
-  onChange: (v: string) => void;
-  prefixPlaceholder?: string;
-  suffixPlaceholder?: string;
-  type?: string;
-  disabled?: boolean;
-  className?: string;
-}) {
-  return (
-    <div className="col-span-2 ">
-      <div className="space-y-2 flex flex-col gap-2">
-        <div className={cn('flex flex-col sm:flex-row gap-2 items-start sm:items-center max-w-lg max-h-9', className)}>
-          <div className="flex flex-1 w-full">
-            <span className="flex z-10 items-center justify-center w-20 shadow-xs shrink-0 bg-accent/60 border-l rounded-l-sm border-y border-border text-xs">
-              {prefixPlaceholder}
-            </span>
-            <Input
-              placeholder={suffixPlaceholder}
-              className="rounded-l-none! focus-visible:ring-transparent"
-              type={type}
-              value={value}
-              disabled={disabled}
-              onChange={(e) => onChange(e.target.value)}
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 type ItemInfo =
   | string
   | {
@@ -1339,6 +1299,39 @@ export function FormShell<T>({
   const groupedSections = mode === 'edit';
   const sectionItemClass = cn(formSectionItemClass, groupedSections && 'sm:px-6 sm:py-5');
 
+  const isDisabled = (field: FieldConfig<T>) => !!field.disabled || (!!disabled && !field.ignoreFormDisabled);
+
+  function renderField(field: FieldConfig<T>, className: string, { standalone = false, hideLabel = false } = {}) {
+    const key = field.key as string;
+    const identity = fieldIdentity(field);
+    const fieldDisabled = isDisabled(field);
+    return (
+      <fieldset
+        id={standalone ? identity : undefined}
+        key={identity}
+        disabled={fieldDisabled}
+        className={cn(className, fieldDisabled && 'pointer-events-none')}>
+        <SmartField
+          render={field.render}
+          value={getValue(merged, key)}
+          onChange={getFieldHandler(key)}
+          label={field.label}
+          labelSuffix={field.labelSuffix}
+          hideLabel={hideLabel}
+          card={standalone && !groupedSections}
+          sectionHeading={standalone && groupedSections}
+          required={field.required && !fieldDisabled}
+          description={field.description}
+          requiredLicense={field.requiredLicense}
+          edited={mode === 'edit' && !!dirty[identity]}
+          error={errors[identity]}
+          hideValidationMessage={field.hideValidationMessage}
+          touched={!!touched[identity] || !!touched[key]}
+        />
+      </fieldset>
+    );
+  }
+
   return (
     <div
       ref={formRef}
@@ -1494,78 +1487,14 @@ export function FormShell<T>({
 
                 {section.items.map((item) => {
                   if (item.kind === 'field') {
-                    const f = item.field;
-                    const key = f.key as string;
-                    const identity = fieldIdentity(f);
-                    const value = getValue(merged, key);
-                    const error = errors[identity];
-                    const edited = mode === 'edit' && dirty[identity];
-                    const fieldDisabled = f.ignoreFormDisabled ? !!f.disabled : !!disabled || !!f.disabled;
-
-                    return (
-                      <fieldset
-                        id={identity}
-                        key={identity}
-                        disabled={fieldDisabled}
-                        className={cn(sectionItemClass, fieldDisabled && 'pointer-events-none')}>
-                        <SmartField
-                          render={f.render}
-                          value={value}
-                          onChange={getFieldHandler(key)}
-                          label={f.label}
-                          labelSuffix={f.labelSuffix}
-                          card={!groupedSections}
-                          sectionHeading={groupedSections}
-                          required={f.required && !fieldDisabled}
-                          description={f.description}
-                          requiredLicense={f.requiredLicense}
-                          edited={!!edited}
-                          error={error}
-                          hideValidationMessage={f.hideValidationMessage}
-                          touched={!!touched[identity] || !!touched[key]}
-                        />
-                      </fieldset>
-                    );
+                    return renderField(item.field, sectionItemClass, { standalone: true });
                   }
 
                   if (item.kind === 'row') {
-                    // Row at section level
                     return (
                       <section id={item.id} key={item.id} className={sectionItemClass}>
                         <div className={cn('flex flex-row w-full', item.gap ?? 'gap-4', item.className)}>
-                          {item.fields.map((f) => {
-                            const key = f.key as string;
-                            const identity = fieldIdentity(f);
-                            const value = getValue(merged, key);
-                            const error = errors[identity];
-                            const edited = mode === 'edit' && dirty[identity];
-                            const fieldDisabled = f.ignoreFormDisabled ? !!f.disabled : !!disabled || !!f.disabled;
-
-                            return (
-                              <fieldset
-                                key={identity}
-                                disabled={fieldDisabled}
-                                className={cn(
-                                  'relative pb-0 last:pb-0 flex-1',
-                                  fieldDisabled && 'pointer-events-none',
-                                )}>
-                                <SmartField
-                                  render={f.render}
-                                  value={value}
-                                  onChange={getFieldHandler(key)}
-                                  label={f.label}
-                                  labelSuffix={f.labelSuffix}
-                                  required={f.required && !fieldDisabled}
-                                  description={f.description}
-                                  requiredLicense={f.requiredLicense}
-                                  edited={!!edited}
-                                  error={error}
-                                  hideValidationMessage={f.hideValidationMessage}
-                                  touched={!!touched[identity] || !!touched[key]}
-                                />
-                              </fieldset>
-                            );
-                          })}
+                          {item.fields.map((field) => renderField(field, 'relative pb-0 last:pb-0 flex-1'))}
                         </div>
                       </section>
                     );
@@ -1574,7 +1503,7 @@ export function FormShell<T>({
                   // Group
                   const group = item;
                   const sole = soleField(group);
-                  const soleDisabled = sole && (sole.ignoreFormDisabled ? sole.disabled : disabled || sole.disabled);
+                  const soleDisabled = sole && isDisabled(sole);
                   return (
                     <section
                       id={group.id}
@@ -1617,41 +1546,15 @@ export function FormShell<T>({
                         )}
                         {group.items.map((sub) => {
                           if (sub.kind === 'field') {
-                            const f = sub.field;
-                            const key = f.key as string;
-                            const identity = fieldIdentity(f);
-                            const value = getValue(merged, key);
-                            const error = errors[identity];
-                            const edited = mode === 'edit' && dirty[identity];
-                            const fieldDisabled = f.ignoreFormDisabled ? !!f.disabled : !!disabled || !!f.disabled;
-
-                            return (
-                              <fieldset
-                                key={identity}
-                                disabled={fieldDisabled}
-                                className={cn(
-                                  'relative min-w-0',
-                                  group.direction === 'horizontal' ? 'flex-1' : 'block',
-                                  !groupedSections && 'pb-5 last:pb-0',
-                                  !groupedSections && group.direction !== 'horizontal' && 'border-b last:border-b-0',
-                                  fieldDisabled && 'pointer-events-none',
-                                )}>
-                                <SmartField
-                                  render={f.render}
-                                  value={value}
-                                  onChange={getFieldHandler(key)}
-                                  label={f.label}
-                                  labelSuffix={f.labelSuffix}
-                                  hideLabel={f === sole}
-                                  required={f.required && !fieldDisabled}
-                                  description={f.description}
-                                  requiredLicense={f.requiredLicense}
-                                  edited={!!edited}
-                                  error={error}
-                                  hideValidationMessage={f.hideValidationMessage}
-                                  touched={!!touched[identity] || !!touched[key]}
-                                />
-                              </fieldset>
+                            return renderField(
+                              sub.field,
+                              cn(
+                                'relative min-w-0',
+                                group.direction === 'horizontal' ? 'flex-1' : 'block',
+                                !groupedSections && 'pb-5 last:pb-0',
+                                !groupedSections && group.direction !== 'horizontal' && 'border-b last:border-b-0',
+                              ),
+                              { hideLabel: sub.field === sole },
                             );
                           }
 
@@ -1663,40 +1566,9 @@ export function FormShell<T>({
                               className={`w-full ${group.direction === 'horizontal' ? 'flex-1' : ''} rounded-md scroll-mt-22 xl:scroll-mt-20`}>
                               <div
                                 className={cn('flex flex-col sm:flex-row w-full', row.gap ?? 'gap-4', row.className)}>
-                                {row.fields.map((f) => {
-                                  const key = f.key as string;
-                                  const identity = fieldIdentity(f);
-                                  const value = getValue(merged, key);
-                                  const error = errors[identity];
-                                  const edited = mode === 'edit' && dirty[identity];
-                                  const fieldDisabled = f.ignoreFormDisabled
-                                    ? !!f.disabled
-                                    : !!disabled || !!f.disabled;
-                                  return (
-                                    <fieldset
-                                      key={identity}
-                                      disabled={fieldDisabled}
-                                      className={cn(
-                                        'pb-1 last:pb-1 last:flex-1 scroll-mt-22 xl:scroll-mt-20',
-                                        fieldDisabled && 'pointer-events-none',
-                                      )}>
-                                      <SmartField
-                                        render={f.render}
-                                        value={value}
-                                        onChange={getFieldHandler(key)}
-                                        label={f.label}
-                                        labelSuffix={f.labelSuffix}
-                                        required={f.required && !fieldDisabled}
-                                        description={f.description}
-                                        requiredLicense={f.requiredLicense}
-                                        edited={!!edited}
-                                        error={error}
-                                        hideValidationMessage={f.hideValidationMessage}
-                                        touched={!!touched[identity] || !!touched[key]}
-                                      />
-                                    </fieldset>
-                                  );
-                                })}
+                                {row.fields.map((field) =>
+                                  renderField(field, 'pb-1 last:pb-1 last:flex-1 scroll-mt-22 xl:scroll-mt-20'),
+                                )}
                               </div>
                             </div>
                           );

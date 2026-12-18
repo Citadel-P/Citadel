@@ -1,3 +1,4 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBackupPolicy } from './cache';
 import { invalidatePolicyCoverage } from './coverage';
 import { useQueryClient } from '@tanstack/react-query';
@@ -5,34 +6,10 @@ import { useRemoveResourceAction } from '@/components/custom/useSettledResourceA
 import { BackupPolicyView, BackupQueueTrigger, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { Pencil, Play, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router';
-
-const singleSelection = (resources: BackupPolicyView | BackupPolicyView[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
+import { Play, Trash2 } from 'lucide-react';
 
 const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/backup-policies/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/backup-policies/edit/${id}`), requiredCapabilities: ['canRead'] })
   .addAction({
     key: 'run',
     type: 'command',

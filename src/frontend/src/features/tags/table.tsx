@@ -1,13 +1,12 @@
+import { actionsColumn, selectionColumn } from '@/components/custom/resource-columns';
 import { TagView } from '@/api/generated/api.types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState } from 'react';
 import { subscribeTagPageActions, TagPageAction } from './actions';
@@ -22,10 +21,7 @@ export function TagsTable({
 }: {
   items: TagView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: TagView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<TagView>>;
 }) {
   const [_, setSelectedResources] = useSelectedResources<TagView>('Tag');
   const formatDateTime = useProfileDateTimeFormatter();
@@ -52,32 +48,10 @@ export function TagsTable({
 }
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: TagView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<TagView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, TagView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select tag"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<TagView>('Select tag'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -102,10 +76,7 @@ const columns = (
     cell: ({ row }) => <Timestamp value={row.original.updatedAt} formatDateTime={formatDateTime} />,
     sortFn: (rowA, rowB) => String(rowA.original.updatedAt).localeCompare(String(rowB.original.updatedAt)),
   },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  actionsColumn(actions),
 ];
 
 function TagName({ tag }: { tag: TagView }) {

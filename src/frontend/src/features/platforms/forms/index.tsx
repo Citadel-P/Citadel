@@ -1,3 +1,4 @@
+import { resourceTags } from '@/components/custom/resource-form-parts';
 import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
 import { Activity, Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -5,7 +6,6 @@ import { PlatformType, PlatformView } from '@/api/generated/api.types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateBadge } from '@/components/custom/state-badge';
 import { ActivitiesTab } from '@/features/activities';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { hasCapability } from '@/lib/resource-capabilities';
 import {
   RequiredFormComponents,
@@ -100,14 +100,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
       ActionButtons: ({ resource }) => (
         <GenericActionBarButtons resource={resource} actions={[PlatformInfoActions.delete]} />
       ),
-      Tags: ({ resource }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Platform"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('Platform'),
       Footer: ({ resource }) => <PlatformHostSummary platform={resource} />,
     },
     Tabs: [

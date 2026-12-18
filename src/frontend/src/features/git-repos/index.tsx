@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { GitReposTable } from './table';
 import { AuthorizedGitRepositoryView } from '@/api/generated/api.types';
@@ -29,15 +30,5 @@ export const GitRepoComponents: RequiredComponents = {
     const { gitRepos, capabilities, isLoading, error, refetch, isFetching } = useGitReposGroup();
     return { error, refetch, isFetching, items: gitRepos ?? EMPTY_GIT_REPOS, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.url?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.url, item.id]),
 };

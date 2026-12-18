@@ -1,46 +1,23 @@
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
+import { DataTable } from '@/components/ui/data-table';
 import { AuthorizedGitRepositoryView, GitRepositoryStatus, ResourceControlState } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Link } from 'react-router';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { useSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { EmptyValue, TagChips } from '@/features/tags/components';
+import { EmptyValue } from '@/features/tags/components';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedGitRepositoryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<AuthorizedGitRepositoryView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, AuthorizedGitRepositoryView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select repository"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AuthorizedGitRepositoryView>('Select repository'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -66,19 +43,8 @@ const columns = (
     cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
     sortFn: (rowA, rowB) => String(rowA.original.createdAt).localeCompare(String(rowB.original.createdAt)),
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original as any} actions={actions as any} />,
-  },
+  tagsColumn<AuthorizedGitRepositoryView>(),
+  actionsColumn(actions),
 ];
 
 export const GitReposTable = ({
@@ -88,10 +54,7 @@ export const GitReposTable = ({
 }: {
   items: AuthorizedGitRepositoryView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedGitRepositoryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<AuthorizedGitRepositoryView>>;
 }) => {
   const [_, setSelectedResources] = useSelectedResources<AuthorizedGitRepositoryView>('GitRepository');
   const formatDateTime = useProfileDateTimeFormatter();

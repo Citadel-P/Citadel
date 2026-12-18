@@ -1,39 +1,17 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileScript } from './cache';
 import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { ScriptSummaryView, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
-import { Copy, Pencil, Play, Trash2 } from 'lucide-react';
+import { Copy, Play, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
-
-const singleSelection = (resources: ScriptSummaryView | ScriptSummaryView[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
 
 const useScriptRunTaskSheet = () => useTaskSheet('Script');
 
 const { dropdown, group, info } = createActionsBuilder<ScriptSummaryView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/scripts/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/scripts/edit/${id}`), requiredCapabilities: ['canWrite'] })
   .addAction({
     key: 'duplicate',
     title: 'Duplicate',

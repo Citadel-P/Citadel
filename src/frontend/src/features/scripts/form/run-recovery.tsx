@@ -1,35 +1,23 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
+import { RunRecoveryConfirmation, type RecoveryConfirmation } from '@/components/custom/run-recovery-confirmation';
 import { toast } from 'sonner';
 import type { ScriptRunView } from '@/api/generated/api.types';
 import { useMutate, useRead } from '@/lib/hooks';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export function ScriptRunRecovery({ run }: { run: ScriptRunView }) {
   const profile = useRead('getCurrentProfile');
   const resolve = useMutate('resolveScriptRunCleanup');
-  const id = useId();
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
-  const [acknowledged, setAcknowledged] = useState(false);
-  async function submit() {
-    if (!run.attemptId) return;
+  async function submit(confirmation: RecoveryConfirmation) {
+    if (!administrator || !run.attemptId) return;
     try {
       await resolve.mutateAsync({
         id: run.scriptId,
         runId: run.id,
-        data: { attemptId: run.attemptId, reason: reason.trim(), acknowledged },
+        data: { ...confirmation, attemptId: run.attemptId },
       });
       setOpen(false);
       toast.success('Retained capacity released. The run result is unchanged.');
@@ -50,8 +38,6 @@ export function ScriptRunRecovery({ run }: { run: ScriptRunView }) {
               size="sm"
               variant="outline"
               onClick={() => {
-                setReason('');
-                setAcknowledged(false);
                 resolve.reset();
                 setOpen(true);
               }}>
@@ -62,7 +48,7 @@ export function ScriptRunRecovery({ run }: { run: ScriptRunView }) {
         This attempt still holds execution capacity while Citadel verifies that the script stopped.
       </AlertMessage>
       <Dialog
-        open={open}
+        open={administrator && open}
         onOpenChange={(value) => {
           if (!resolve.isPending) setOpen(value);
         }}>
@@ -76,44 +62,21 @@ export function ScriptRunRecovery({ run }: { run: ScriptRunView }) {
             </DialogDescription>
           </DialogHeader>
           <p className="break-all font-mono text-xs">Attempt: {run.attemptId}</p>
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-reason`}>Resolution notes</Label>
-            <Textarea
-              id={`${id}-reason`}
-              value={reason}
-              maxLength={1000}
-              disabled={resolve.isPending}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="What did you verify or stop on the host?"
-            />
-          </div>
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id={`${id}-confirm`}
-              checked={acknowledged}
-              disabled={resolve.isPending}
-              onCheckedChange={(checked) => setAcknowledged(checked === true)}
-            />
-            <Label htmlFor={`${id}-confirm`} className="text-sm leading-relaxed">
-              I verified that this attempt’s script has stopped and restarted the original Agent.
-            </Label>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Releases this reservation and records your acknowledgment in Activities. The run result is unchanged.
-          </p>
-          {resolve.isError && (
-            <AlertMessage type="error">
-              {resolve.validationErrors ?? 'Could not resolve cleanup. Refresh the run and try again.'}
-            </AlertMessage>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={resolve.isPending} onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button disabled={!acknowledged || !reason.trim() || resolve.isPending} onClick={() => void submit()}>
-              Release capacity
-            </Button>
-          </DialogFooter>
+          <RunRecoveryConfirmation
+            key={run.attemptId}
+            pending={resolve.isPending}
+            acknowledgment="I verified that this attempt’s script has stopped and restarted the original Agent."
+            onCancel={() => setOpen(false)}
+            onConfirm={submit}>
+            <p className="text-sm text-muted-foreground">
+              Releases this reservation and records your acknowledgment in Activities. The run result is unchanged.
+            </p>
+            {resolve.isError && (
+              <AlertMessage type="error">
+                {resolve.validationErrors ?? 'Could not resolve cleanup. Refresh the run and try again.'}
+              </AlertMessage>
+            )}
+          </RunRecoveryConfirmation>
         </DialogContent>
       </Dialog>
     </>

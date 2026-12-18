@@ -146,3 +146,17 @@ it.each([
     else expect(input).toHaveAttribute('aria-invalid', 'true');
   }
 });
+
+it('switches the workload selector and preview together', async () => {
+  const { user } = renderCitadel(<BackupPolicyForm mode="add" />, { groups: { realtimeTransport: 'None' } });
+  for (const [source, label, hint] of [
+    ['Stack storage', 'Stack', 'Select a stack to preview resolved storage.'],
+    ['Deployment storage', 'Deployment', 'Select a deployment to preview resolved storage.'],
+    ['Swarm service storage', 'Swarm Service', 'Select a Swarm Service to preview its task storage.'],
+  ]) {
+    await user.click(screen.getByRole('combobox', { name: 'Back up' }));
+    await user.click(screen.getByRole('option', { name: source }));
+    expect(screen.getByText('Select ' + label)).toBeVisible();
+    expect(screen.getByText(hint)).toBeVisible();
+  }
+});

@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { RegularResourceComponents } from '@/pages/types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { FileCode2 } from 'lucide-react';
@@ -18,14 +19,6 @@ export const ConfigComponents: RegularResourceComponents = {
   Content: ({ items, actions, isLoading }) => <ConfigsTable items={items} actions={actions} isLoading={isLoading} />,
   DropdownActions: ConfigDropdownActions,
   GroupActions: ({ items }) => <ActionBar type="Config" items={items} actions={Object.values(ConfigGroupActions)} />,
-  useData: (platformId) => {
-    const { items, capabilities, isLoading, error, refetch, isFetching } = useConfigsGroup(platformId);
-    return { error, refetch, isFetching, items, isLoading, capabilities };
-  },
-  filterItems: (items, search) => {
-    const value = search.trim().toLowerCase();
-    return value
-      ? items.filter((item) => item.name?.toLowerCase().includes(value) || item.id?.toLowerCase().includes(value))
-      : items;
-  },
+  useData: useConfigsGroup,
+  filterItems: (items, search) => filterByNameAndId(items, search.trim()),
 };

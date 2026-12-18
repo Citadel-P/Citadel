@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { useRegistriesGroup } from './useRegistriesGroup';
 import type { AuthorizedRegistryView } from '@/api/generated/api.types';
@@ -41,14 +42,5 @@ export const RegistryComponents: RequiredComponents = {
       capabilities,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };

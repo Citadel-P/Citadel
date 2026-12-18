@@ -25,9 +25,16 @@ reset_volume() {
   docker volume create --label "com.docker.compose.project=$project" \
     --label com.docker.compose.volume=postgres_data "$volume" >/dev/null
 }
-sql() { "${compose[@]}" exec -T pg_db psql -XAt -U citadel -v ON_ERROR_STOP=1 -c "$1"; }
+sql() { "${compose[@]}" exec -T pg_db psql -XAt -h 127.0.0.1 -U citadel -v ON_ERROR_STOP=1 -c "$1"; }
 for layout in '' 19 19/docker; do
-  if [[ -n "$layout" ]]; then
+  if [[ -z "$layout" ]]; then
+    # Keep the socket-only bootstrap server alive across two health probes.
+    # The first TCP query below must succeed as soon as Compose returns.
+    "${compose[@]}" create pg_db
+    echo 'SELECT pg_sleep(13);' > "$root/delay.sql"
+    chmod 644 "$root/delay.sql"
+    docker cp "$root/delay.sql" "$("${compose[@]}" ps --all --quiet pg_db):/docker-entrypoint-initdb.d/delay.sql"
+  else
     reset_volume
     "${inspect[@]}" 'mkdir -p "/var/lib/postgresql/$1"' sh "$layout"
     "${compose[@]}" run --rm --no-deps pg_db postgres --version

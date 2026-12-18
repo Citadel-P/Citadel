@@ -1,35 +1,12 @@
+import { inspectAction } from '../inspect-action';
 import { canDeleteNetwork } from './network-presentation';
 import { NetworkView } from '@/api/generated/api.types';
 import { useAppContext } from '@/lib/context/app-context';
-import { SearchCode, Trash } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { Trash } from 'lucide-react';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 
 export const { dropdown: NetworkDropdownActions, group: NetworkGroupActions } = createActionsBuilder<NetworkView>()
-  .addAction({
-    key: 'inspect',
-    type: 'command',
-    icon: SearchCode,
-    requiredCapabilities: ['canInspect'],
-    useHandler: ({ resources }) => {
-      const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      let canExecute = !!selected;
-      if (Array.isArray(resources)) {
-        canExecute &&= resources.length === 1;
-      }
-      return {
-        canExecute,
-        isPending: false,
-        run: () => {
-          if (!canExecute || !selected) return;
-          const nodeQuery = selected.dockerNodeId ? `?dockerNodeId=${encodeURIComponent(selected.dockerNodeId)}` : '';
-          navigate(`/platforms/${currentPlatform?.id}/networks/${selected.id}/${nodeQuery}`);
-        },
-      };
-    },
-  })
+  .addAction(inspectAction<NetworkView>('networks', (item) => item.id))
   .addAction({
     key: 'delete',
     type: 'command',

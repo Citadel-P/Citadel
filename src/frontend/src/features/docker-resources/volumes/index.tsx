@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { useMemo } from 'react';
 import { sortByName } from '@/lib/utils';
 import { CitadelIcons } from '@/lib/icons';
@@ -33,16 +34,7 @@ export const VolumeComponents: RegularResourceComponents = {
     const items = useBackupStatusFilter(sorted);
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };
 
 export const VolumeFormComponents: RequiredFormComponents = {

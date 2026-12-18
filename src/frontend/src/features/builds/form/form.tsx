@@ -1,41 +1,33 @@
+import { buildOptionsSection } from './build-options';
+import { resourceDetails } from '@/components/custom/resource-details';
 import { useReconcileBuildProject } from '../cache';
 import {
-  BuildArgSpec,
-  WebhookConfig,
   GitRepositoryBranchResponse,
   GitRepositoryRefView,
   BuildProjectInput,
   AuthorizedProject,
   AuthorizedPool,
   BuildProjectBuilderKind,
-  BuildSecretSpec,
   LookupResourceType,
   LicenseCapability,
   PlatformConnectorType,
   ResourceType,
-  SecretDefinitionView,
   UpdateBuildProjectInput,
 } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { WebhookConfigField } from '@/components/custom/webhook-config-field';
+import { normalizeRunWebhook, runWebhookGroup } from '@/components/custom/run-webhook';
 import {
   FieldInput,
   FieldSelect,
   FieldSwitch,
-  FieldTextArea,
   FormShell,
   defineField,
   defineGroupField,
-  defineRowField,
   defineSection,
 } from '@/components/custom/form-builder';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { Constants } from '@/lib/constants';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
-import { MonacoEditor, type MonacoDiagnostic } from '@/lib/monaco';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { GitBranch, Plus, Trash2 } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
@@ -43,7 +35,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { useBuildRunQuery } from '../hooks/useBuildRunQuery';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 
-type BuildInput = BuildProjectInput | UpdateBuildProjectInput;
+export type BuildInput = BuildProjectInput | UpdateBuildProjectInput;
 
 const defaultBuild: BuildProjectInput = {
   name: '',
@@ -71,8 +63,6 @@ const defaultBuild: BuildProjectInput = {
 
 const shortSha = (value?: string | null) => (value ? value.slice(0, 12) : '-');
 const agentContextLimitLabel = '16 MB';
-const buildKitSecretIdPattern = /^[A-Za-z0-9._-]+$/;
-
 type GitBranchOption = {
   branch: string;
   commitSha?: string | null;
@@ -253,174 +243,6 @@ function isAgentConnector(connectorType?: PlatformConnectorType) {
   return connectorType === PlatformConnectorType.Agent || connectorType === PlatformConnectorType.EdgeAgent;
 }
 
-const JsonArrayEditor = <T,>({
-  value,
-  filename,
-  helperText,
-  onChange,
-}: {
-  value: T[];
-  filename: string;
-  helperText: string;
-  onChange: (value: T[]) => void;
-}) => {
-  const [raw, setRaw] = useState(() => formatJson(value));
-  const [diagnostics, setDiagnostics] = useState<MonacoDiagnostic[]>([]);
-
-  return (
-    <div className="flex flex-col gap-2">
-      <MonacoEditor
-        language="json"
-        filename={filename}
-        value={raw}
-        minHeight={180}
-        diagnostics={diagnostics}
-        onValueChange={(next) => {
-          setRaw(next);
-          const result = parseJsonArrayWithDiagnostics<T>(next);
-          setDiagnostics(result.diagnostics);
-          if (result.value) onChange(result.value);
-        }}
-      />
-      <p className="text-xs text-muted-foreground">{helperText}</p>
-    </div>
-  );
-};
-
-const BuildSecretsField = ({
-  value,
-  secrets,
-  isLoading,
-  disabled,
-  onChange,
-}: {
-  value?: BuildSecretSpec[] | null;
-  secrets: SecretDefinitionView[];
-  isLoading?: boolean;
-  disabled?: boolean;
-  onChange: (value: BuildSecretSpec[]) => void;
-}) => {
-  const buildSecrets = value ?? [];
-  const secretOptions = useMemo(
-    () =>
-      secrets.map((secret) => ({
-        value: secret.id,
-        label: (
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{secret.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{secret.providerType}</span>
-          </span>
-        ),
-      })),
-    [secrets],
-  );
-
-  const setSecret = (index: number, patch: Partial<BuildSecretSpec>) => {
-    onChange(
-      buildSecrets.map((secret, currentIndex) =>
-        currentIndex === index
-          ? {
-              ...secret,
-              ...patch,
-            }
-          : secret,
-      ),
-    );
-  };
-
-  const removeSecret = (index: number) => {
-    onChange(buildSecrets.filter((_, currentIndex) => currentIndex !== index));
-  };
-
-  return (
-    <div className="flex flex-col gap-3">
-      {buildSecrets.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Add secrets only when your Dockerfile uses BuildKit secret mounts such as{' '}
-          <span className="font-mono">RUN --mount=type=secret,id=npmrc</span>.
-        </p>
-      ) : null}
-
-      {buildSecrets.map((secret, index) => {
-        const hasSecretSelection = secretOptions.some((option) => option.value === secret.secretId);
-        return (
-          <div
-            key={`build-secret-${index}`}
-            className="grid gap-3 border-b pb-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">BuildKit ID</span>
-              <FieldInput
-                value={secret.id}
-                disabled={disabled}
-                onChange={(id) => setSecret(index, { id })}
-                placeholder="e.g. npmrc"
-                className="w-full max-w-full"
-              />
-              {secret.id && !buildKitSecretIdPattern.test(secret.id) ? (
-                <p className="text-xs text-destructive">Use letters, numbers, dot, underscore, or dash.</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">This must match the id used in the Dockerfile.</p>
-              )}
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Citadel Secret</span>
-              {disabled ? (
-                <Input value={secret.secretId} disabled className="w-full max-w-full" />
-              ) : (
-                <FieldSelect
-                  value={hasSecretSelection ? secret.secretId : undefined}
-                  options={secretOptions}
-                  disabled={disabled || isLoading || secretOptions.length === 0}
-                  placeholder={isLoading ? 'Loading secrets...' : 'Select secret'}
-                  onChange={(secretId) => setSecret(index, { secretId })}
-                  className="w-full max-w-full"
-                />
-              )}
-              {!disabled && !isLoading && secretOptions.length === 0 ? (
-                <p className="text-xs text-status-warning-foreground">
-                  Create a Citadel secret before adding build secrets.
-                </p>
-              ) : !disabled && secret.secretId && !hasSecretSelection ? (
-                <p className="text-xs text-status-warning-foreground">Selected secret is no longer available.</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">Secret value is resolved only when the run starts.</p>
-              )}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="mt-5"
-              disabled={disabled}
-              onClick={() => removeSecret(index)}
-              title="Remove build secret">
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
-        );
-      })}
-
-      <Button
-        type="button"
-        variant="outline"
-        className="w-fit"
-        disabled={disabled}
-        onClick={() =>
-          onChange([
-            ...buildSecrets,
-            {
-              id: '',
-              secretId: '',
-            },
-          ])
-        }>
-        <Plus className="size-4" />
-        Add Build Secret
-      </Button>
-    </div>
-  );
-};
-
 export const BuildForm = ({
   mode,
   resource,
@@ -590,38 +412,13 @@ export const BuildForm = ({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<BuildInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField({
-                      key: 'name',
-                      label: 'Name',
-                      description: 'Internal identifier for this workload.',
-                      required: true,
-                      validate: (v) =>
-                        !new RegExp(Constants.validNameIdentifier).test(v ?? '') ? 'Invalid name format' : null,
-                      render: (value, set) => (
-                        <FieldInput value={value ?? ''} onChange={(v) => set({ name: v })} placeholder="api-image" />
-                      ),
-                    }),
-                    defineField({
-                      key: 'description',
-                      label: 'Description',
-                      description: 'Optional description of this workload.',
-                      render: (value, set) => (
-                        <FieldTextArea markdown value={value ?? ''} onChange={(v) => set({ description: v })} />
-                      ),
-                    }),
-                    defineField({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      description: 'Optional tags for filtering and grouping build projects.',
-                      render: (value, set) => (
-                        <ResourceTagSelector value={value} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Internal identifier for this workload.',
+                  namePlaceholder: 'api-image',
+                  descriptionHint: 'Optional description of this workload.',
+                  tagsHint: 'Optional tags for filtering and grouping build projects.',
+                  validateName: (v) =>
+                    !new RegExp(Constants.validNameIdentifier).test(v ?? '') ? 'Invalid name format' : null,
                 }),
               ]
             : []),
@@ -860,109 +657,18 @@ export const BuildForm = ({
               }),
             ],
           }),
-          defineGroupField<BuildInput>({
-            id: 'webhook',
-            label: 'Webhook',
+          runWebhookGroup({
+            resourceType: 'build',
+            resourceId: id,
             description: 'Allow a Git provider webhook to queue this build when matching source files change.',
-            requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-            items: [
-              defineField<BuildInput, 'webhook'>({
-                key: 'webhook',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <WebhookConfigField
-                    resourceType="build"
-                    resourceId={id}
-                    execution="run"
-                    value={value ?? { enabled: false }}
-                    defaultBranch={(update.branch ?? original.branch) as string | null | undefined}
-                    disabled={disabled}
-                    enableDisabled={!!duplicateFrom || !automatedOperationsEnabled}
-                    onChange={(webhook) => set({ webhook: webhook as WebhookConfig })}
-                  />
-                ),
-              }),
-            ],
+            automatedOperationsEnabled,
+            disabled,
+            duplicating: !!duplicateFrom,
+            defaultBranch: update.branch ?? original.branch,
           }),
         ],
       }),
-      Build: defineSection<BuildInput>({
-        title: 'Build',
-        items: [
-          defineGroupField<BuildInput>({
-            id: 'options',
-            label: 'Options',
-            items: [
-              defineField({
-                key: 'enabled',
-                label: 'Enabled',
-                description: 'Disabled builds cannot be queued manually or by future webhook automation.',
-                render: (value, set) => (
-                  <FieldSwitch
-                    disabled={!!duplicateFrom}
-                    id="build-enabled"
-                    checked={value !== false}
-                    onChange={(enabled) => set({ enabled })}
-                  />
-                ),
-              }),
-              defineRowField<BuildInput>({
-                id: 'limits',
-                fields: [
-                  defineField({
-                    key: 'timeoutSeconds',
-                    label: 'Timeout seconds',
-                    description: 'Maximum time Docker may spend building and pushing before the run is timed out.',
-                    required: true,
-                    render: (value, set) => (
-                      <FieldInput type="number" value={value ?? 1800} onChange={(v) => set({ timeoutSeconds: v })} />
-                    ),
-                  }),
-                  defineField({
-                    key: 'retentionRunCount',
-                    label: 'Run retention',
-                    description: 'Number of recent run records to keep for this build project.',
-                    required: true,
-                    render: (value, set) => (
-                      <FieldInput type="number" value={value ?? 20} onChange={(v) => set({ retentionRunCount: v })} />
-                    ),
-                  }),
-                ],
-              }),
-              defineField({
-                key: 'buildArgs',
-                label: 'Build arguments',
-                description: 'JSON array of build args, for example [{"name":"NODE_ENV","value":"production"}].',
-                validate: validateJsonArray,
-                render: (value, set) => (
-                  <JsonArrayEditor<BuildArgSpec>
-                    value={value ?? []}
-                    filename="build-arguments.json"
-                    helperText="Each item becomes a Docker build arg. Do not put secrets here; Docker can expose build args in image metadata."
-                    onChange={(buildArgs) => set({ buildArgs })}
-                  />
-                ),
-              }),
-              defineField({
-                key: 'buildSecrets',
-                label: 'Build secrets',
-                description:
-                  'Map BuildKit secret ids to existing Citadel secrets. Do not put raw secret values in build arguments.',
-                validate: (value) => (disabled ? null : validateBuildSecrets(value, secrets, isLoadingSecrets)),
-                render: (value, set) => (
-                  <BuildSecretsField
-                    value={value ?? []}
-                    secrets={secrets}
-                    isLoading={isLoadingSecrets}
-                    disabled={disabled}
-                    onChange={(buildSecrets) => set({ buildSecrets })}
-                  />
-                ),
-              }),
-            ],
-          }),
-        ],
-      }),
+      Build: buildOptionsSection({ disabled, duplicateFrom, secrets, isLoadingSecrets }),
     }),
     [
       currentGitRepositoryId,
@@ -1048,7 +754,12 @@ function normalizePayload(payload: BuildInput, mode: 'add' | 'edit') {
         }))
         .filter((secret) => secret.id || secret.secretId) ?? [],
     tagTemplates: payload.tagTemplates?.filter(Boolean) ?? ['{branch}-{shortSha}'],
-    webhook: 'duplicateSourceId' in payload && payload.duplicateSourceId ? null : normalizeWebhook(payload.webhook),
+    webhook:
+      'duplicateSourceId' in payload && payload.duplicateSourceId
+        ? null
+        : payload.webhook?.enabled === true
+          ? normalizeRunWebhook(payload.webhook)
+          : { enabled: false },
     timeoutSeconds: Number(payload.timeoutSeconds ?? 1800),
     retentionRunCount: Number(payload.retentionRunCount ?? 20),
   };
@@ -1059,16 +770,6 @@ function normalizePayload(payload: BuildInput, mode: 'add' | 'edit') {
   }
 
   return normalized;
-}
-
-function normalizeWebhook(webhook: WebhookConfig | undefined | null): WebhookConfig {
-  if (!webhook || webhook.enabled !== true) return { enabled: false };
-
-  return {
-    ...webhook,
-    ...(webhook.secret === undefined ? {} : { secret: webhook.secret?.trim() || null }),
-    branchFilter: webhook.branchFilter?.trim() || null,
-  };
 }
 
 function mapBranchOptions(
@@ -1087,68 +788,6 @@ function mapBranchOptions(
     commitSha: ref.resolvedCommitSha,
     lastError: ref.lastError,
   }));
-}
-
-function formatJson(value: unknown) {
-  try {
-    return JSON.stringify(value ?? [], null, 2);
-  } catch {
-    return '[]';
-  }
-}
-
-function parseJsonArrayWithDiagnostics<T>(value: string): { value?: T[]; diagnostics: MonacoDiagnostic[] } {
-  try {
-    const parsed = JSON.parse(value || '[]');
-    if (!Array.isArray(parsed)) {
-      return {
-        diagnostics: [
-          {
-            lineNumber: 1,
-            startColumn: 1,
-            message: 'Value must be a JSON array.',
-          },
-        ],
-      };
-    }
-
-    return { value: parsed as T[], diagnostics: [] };
-  } catch (error) {
-    return {
-      diagnostics: [
-        {
-          lineNumber: 1,
-          startColumn: 1,
-          message: error instanceof Error ? error.message : 'Invalid JSON.',
-        },
-      ],
-    };
-  }
-}
-
-function validateJsonArray(value: unknown) {
-  return Array.isArray(value) ? null : 'Must be a JSON array';
-}
-
-function validateBuildSecrets(value: unknown, secrets: SecretDefinitionView[], isLoadingSecrets: boolean) {
-  if (!Array.isArray(value)) return 'Build secrets must be a list.';
-
-  const usedIds = new Set<string>();
-  for (const entry of value as BuildSecretSpec[]) {
-    const id = entry.id?.trim();
-    if (!id) return 'BuildKit secret id is required.';
-    if (!buildKitSecretIdPattern.test(id)) return `BuildKit secret id "${id}" is invalid.`;
-    const normalizedId = id.toLowerCase();
-    if (usedIds.has(normalizedId)) return `BuildKit secret id "${id}" is mapped more than once.`;
-    usedIds.add(normalizedId);
-
-    if (!entry.secretId) return `Select a Citadel secret for "${id}".`;
-    if (!isLoadingSecrets && !secrets.some((secret) => secret.id === entry.secretId)) {
-      return `Citadel secret for "${id}" is no longer available.`;
-    }
-  }
-
-  return null;
 }
 
 function validateRepoRelativePath(value: unknown) {

@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { RegularResourceComponents } from '@/pages/types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { Boxes } from 'lucide-react';
@@ -31,15 +32,5 @@ export const ServiceComponents: RegularResourceComponents<SwarmServiceListView> 
     const { items, capabilities, isLoading, error, refetch, isFetching } = useServicesGroup(platformId);
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    const value = search.trim().toLowerCase();
-    return value
-      ? items.filter(
-          (item) =>
-            item.name?.toLowerCase().includes(value) ||
-            item.image?.toLowerCase().includes(value) ||
-            item.id?.toLowerCase().includes(value),
-        )
-      : items;
-  },
+  filterItems: (items, search) => filterByText(items, search.trim(), (item) => [item.name, item.image, item.id]),
 };

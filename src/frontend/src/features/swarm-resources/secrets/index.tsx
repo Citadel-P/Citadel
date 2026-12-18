@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { RegularResourceComponents } from '@/pages/types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { KeyRound } from 'lucide-react';
@@ -18,14 +19,6 @@ export const SecretComponents: RegularResourceComponents = {
   Content: ({ items, actions, isLoading }) => <SecretsTable items={items} actions={actions} isLoading={isLoading} />,
   DropdownActions: SecretDropdownActions,
   GroupActions: ({ items }) => <ActionBar type="Secret" items={items} actions={Object.values(SecretGroupActions)} />,
-  useData: (platformId) => {
-    const { items, capabilities, isLoading, error, refetch, isFetching } = useSecretsGroup(platformId);
-    return { error, refetch, isFetching, items, isLoading, capabilities };
-  },
-  filterItems: (items, search) => {
-    const value = search.trim().toLowerCase();
-    return value
-      ? items.filter((item) => item.name?.toLowerCase().includes(value) || item.id?.toLowerCase().includes(value))
-      : items;
-  },
+  useData: useSecretsGroup,
+  filterItems: (items, search) => filterByNameAndId(items, search.trim()),
 };

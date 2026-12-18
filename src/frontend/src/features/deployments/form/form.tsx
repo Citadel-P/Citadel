@@ -1,21 +1,19 @@
+import { advancedSection } from './advanced';
+import { resourceDetails } from '@/components/custom/resource-details';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
 import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
-import { ResourceLimitWarning, useWorkloadProtections } from '@/features/platforms/forms/platform-security';
+import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
   CreateDeploymentInput,
   PlatformView,
-  PlatformPolicyMode,
-  PlatformProtection,
   ImageView,
   NetworkView,
-  ContainerRestartPolicy,
-  StopSignal,
   UpdateBehavior,
   DeploymentConfigView,
   PatchDeploymentInput,
@@ -32,7 +30,6 @@ import {
   defineGroupField,
   defineSection,
   FieldInput,
-  FieldTextArea,
   defineRowField,
   PortMappingField,
   ItemSelector,
@@ -44,9 +41,8 @@ import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { MultiResourceSelectorField, ResourceSelectorField } from '@/components/custom/common';
-import { MonacoToArrayEditor, MonacoToDictionaryEditor } from '@/lib/monaco';
+import { MonacoToArrayEditor } from '@/lib/monaco';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -54,11 +50,6 @@ import { KeyRound, PackagePlus } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { getDeploymentConfigurationNames } from './adoption-configuration-names';
 import { portsAfterImageSourceChange, shouldApplyLocalImagePortDefaults } from './image-port-defaults';
-import {
-  findResourceProfile,
-  ResourceProfileSelector,
-  resourceProfiles,
-} from '@/components/custom/resource-profile-selector';
 
 const enum ImageSource {
   local = 'Local',
@@ -96,42 +87,7 @@ const image_source = {
   },
 };
 
-const restart_policies = {
-  No: { label: 'No', description: 'Do not automatically restart' },
-  Always: {
-    label: 'Always',
-    description: 'Automatically restarts the container whenever it stops.',
-  },
-  UnlessStopped: {
-    label: 'Unless Stopped',
-    description: 'Restart always except when the user has manually stopped the container',
-  },
-  OnFailure: {
-    label: 'On Failure',
-    description: 'Restart only when the container exit code is non-zero',
-  },
-};
-
-const stop_signals = {
-  [StopSignal.SIGTERM]: {
-    label: StopSignal.SIGTERM,
-    description: 'Request a graceful shutdown. Default and recommended.',
-  },
-  [StopSignal.SIGINT]: {
-    label: StopSignal.SIGINT,
-    description: 'Gracefully interrupt the process (similar to Ctrl+C).',
-  },
-  [StopSignal.SIGKILL]: {
-    label: StopSignal.SIGKILL,
-    description: 'Forcefully stop the process immediately.',
-  },
-  [StopSignal.SIGQUIT]: {
-    label: StopSignal.SIGQUIT,
-    description: 'Request a graceful shutdown when supported by the application.',
-  },
-};
-
-type DeploymentInput = CreateDeploymentInput | PatchDeploymentInput;
+export type DeploymentInput = CreateDeploymentInput | PatchDeploymentInput;
 
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_ADOPTION_ISSUES: AdoptionIssue[] = [];
@@ -277,10 +233,6 @@ export const DeploymentForm = ({
   const currentPlatformId = update.platformId ?? original.platformId;
   const protectionResourceId = mode === 'edit' && currentPlatformId === original.platformId ? id : undefined;
   const { policy } = useWorkloadProtections(currentPlatformId, 'Deployment', protectionResourceId);
-  const cgroupRequired =
-    policy?.mode === PlatformPolicyMode.Enforced && policy.protections.includes(PlatformProtection.HostNamespaces);
-  const noNewPrivilegesRequired =
-    policy?.mode === PlatformPolicyMode.Enforced && policy.protections.includes(PlatformProtection.NoNewPrivileges);
   const currentSpec = { ...original.spec, ...update.spec };
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
@@ -423,43 +375,12 @@ export const DeploymentForm = ({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<DeploymentInput>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Internal identifier for this workload.',
-                      validate: (v) => (!v ? 'Name is required' : null),
-                      render: (val, set) => (
-                        <FieldInput
-                          value={val}
-                          onChange={(v) => set({ name: v })}
-                          placeholder="e.g. production-web-server"
-                        />
-                      ),
-                    }),
-                    defineField({
-                      key: 'description',
-                      label: 'Description',
-                      required: false,
-                      description: 'Optional description of this workload.',
-                      render: (val, set) => (
-                        <FieldTextArea markdown value={val} onChange={(v) => set({ description: v })} />
-                      ),
-                    }),
-                    defineField({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      required: false,
-                      description: 'Optional tags for filtering and grouping this deployment.',
-                      render: (val, set) => (
-                        <ResourceTagSelector value={val} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Internal identifier for this workload.',
+                  namePlaceholder: 'e.g. production-web-server',
+                  descriptionHint: 'Optional description of this workload.',
+                  tagsHint: 'Optional tags for filtering and grouping this deployment.',
+                  disabled,
                 }),
               ]
             : []),
@@ -893,264 +814,7 @@ export const DeploymentForm = ({
           }),
         ],
       }),
-      Advanced: defineSection<DeploymentInput>({
-        title: 'Advanced',
-        items: [
-          defineField({
-            key: 'spec.resourceSpec',
-            label: 'Resources',
-            description: 'Choose how much CPU and memory to allocate to this deployment.',
-            render: (value, set) => {
-              const profile = findResourceProfile(
-                value?.nanoCpus == null ? null : Number(value.nanoCpus),
-                value?.memoryLimit == null ? null : Number(value.memoryLimit),
-              );
-              const setLimits = (limits: { cpuCores: number | null; memoryMiB: number | null }) =>
-                set((prev) => ({
-                  spec: {
-                    ...(prev.spec as DeploymentInput['spec']),
-                    resourceSpec:
-                      limits.cpuCores == null && limits.memoryMiB == null
-                        ? null
-                        : { nanoCpus: limits.cpuCores, memoryLimit: limits.memoryMiB },
-                  },
-                }));
-              return (
-                <div className="space-y-3">
-                  <ResourceLimitWarning
-                    policy={policy}
-                    limits={{ cpuCores: Number(value?.nanoCpus || 0), memoryMiB: Number(value?.memoryLimit || 0) }}
-                  />
-                  <ResourceProfileSelector
-                    value={profile}
-                    disabled={disabled}
-                    limits={{ cpuCores: value?.nanoCpus ?? null, memoryMiB: value?.memoryLimit ?? null }}
-                    onLimitsChange={setLimits}
-                    onChange={(next) => setLimits(resourceProfiles[next])}
-                  />
-                </div>
-              );
-            },
-          }),
-          defineGroupField({
-            id: 'lifecycle',
-            label: 'Lifecycle',
-            title: 'Lifecycle',
-            description: 'Manage container reliability and shutdown behavior.',
-            items: [
-              defineField({
-                key: 'spec.lifeCycleSpec.restartPolicy',
-                label: 'Restart Policy',
-                description: 'The behavior to apply when the container exits.',
-                render: (value, set) => (
-                  <ItemSelector
-                    collection={restart_policies}
-                    value={value}
-                    onChange={(policy: ContainerRestartPolicy) =>
-                      set((prev) => ({
-                        spec: {
-                          ...(prev.spec as DeploymentInput['spec']),
-                          lifeCycleSpec: {
-                            ...(prev.spec?.lifeCycleSpec as any),
-                            restartPolicy: policy,
-                          },
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField({
-                key: 'spec.lifeCycleSpec.runAsUid',
-                label: 'Runtime user ID',
-                description:
-                  'Leave empty to use the image user. A positive UID explicitly runs the container as non-root.',
-                render: (value, set) => (
-                  <FieldInput
-                    type="number"
-                    value={value ?? ''}
-                    onChange={(v) =>
-                      set((prev) => ({
-                        spec: {
-                          ...prev.spec!,
-                          lifeCycleSpec: {
-                            ...prev.spec?.lifeCycleSpec,
-                            runAsUid: v === '' || v == null ? null : Number(v),
-                          },
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField({
-                key: 'spec.lifeCycleSpec.readOnlyRoot',
-                label: 'Read-only root filesystem',
-                description: 'Allow writes only to writable mounts.',
-                render: (value, set) => (
-                  <FieldSwitch
-                    id="deployment-read-only-root"
-                    checked={!!value}
-                    onChange={(readOnlyRoot) =>
-                      set((prev) => ({
-                        spec: { ...prev.spec!, lifeCycleSpec: { ...prev.spec?.lifeCycleSpec, readOnlyRoot } },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField({
-                key: 'spec.lifeCycleSpec.stopSignal',
-                label: 'Stop Signal',
-                description: 'Signal sent to the container to initiate shutdown.',
-                render: (value, set) => (
-                  <ItemSelector
-                    collection={stop_signals}
-                    value={value}
-                    onChange={(sig: ContainerRestartPolicy) =>
-                      set((prev) => ({
-                        spec: {
-                          ...(prev.spec as DeploymentInput['spec']),
-                          lifeCycleSpec: {
-                            ...(prev.spec?.lifeCycleSpec as any),
-                            stopSignal: sig,
-                          },
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-
-              defineField({
-                key: 'spec.lifeCycleSpec.stopTimeout',
-                label: 'Stop Timeout',
-                description:
-                  'Maximum time to wait (in seconds) for the container to stop before it is forcefully terminated.',
-                render: (val, set) => (
-                  <FieldInput
-                    type="number"
-                    value={val}
-                    onChange={(v) =>
-                      set((prev) => ({
-                        spec: {
-                          ...(prev.spec as DeploymentInput['spec']),
-                          lifeCycleSpec: {
-                            ...(prev.spec?.lifeCycleSpec as any),
-                            stopTimeout: v,
-                          },
-                        },
-                      }))
-                    }
-                    placeholder="e.g. 10"
-                  />
-                ),
-              }),
-            ],
-          }),
-          defineGroupField({
-            id: 'security',
-            label: 'Security',
-            title: 'Security',
-            items: [
-              defineField({
-                key: 'spec.securitySpec.privateCgroupNamespace',
-                label: 'Cgroup namespace',
-                description: 'A private namespace limits which Linux control groups the container can see.',
-                labelSuffix: cgroupRequired ? (
-                  <span className="text-xs text-muted-foreground">Required by platform</span>
-                ) : undefined,
-                render: (value, set) => (
-                  <FieldSelect
-                    value={cgroupRequired || value ? 'private' : 'default'}
-                    disabled={disabled || cgroupRequired}
-                    options={[
-                      { value: 'default', label: 'Docker default' },
-                      { value: 'private', label: 'Private' },
-                    ]}
-                    onChange={(choice) =>
-                      set((prev) => ({
-                        spec: {
-                          ...prev.spec!,
-                          securitySpec: { ...prev.spec?.securitySpec, privateCgroupNamespace: choice === 'private' },
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField({
-                key: 'spec.securitySpec.noNewPrivileges',
-                label: 'Prevent privilege escalation',
-                description: 'Prevents a process from gaining privileges by executing another program.',
-                labelSuffix: noNewPrivilegesRequired ? (
-                  <span className="text-xs text-muted-foreground">Required by platform</span>
-                ) : undefined,
-                render: (value, set) => (
-                  <FieldSelect
-                    value={noNewPrivilegesRequired || value ? 'enabled' : 'default'}
-                    disabled={disabled || noNewPrivilegesRequired}
-                    options={[
-                      { value: 'default', label: 'Docker default' },
-                      { value: 'enabled', label: 'Enabled' },
-                    ]}
-                    onChange={(choice) =>
-                      set((prev) => ({
-                        spec: {
-                          ...prev.spec!,
-                          securitySpec: { ...prev.spec?.securitySpec, noNewPrivileges: choice === 'enabled' },
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-            ],
-          }),
-          defineField({
-            label: 'Command',
-            key: 'spec.command',
-            description: 'Overrides the image default command.',
-            required: false,
-            render: (value, set) => (
-              <MonacoToArrayEditor
-                value={value}
-                helperText="# --housekeeping_interval=5s"
-                language="key_value"
-                onChange={(cmd: string[] | undefined) =>
-                  set((prev) => ({
-                    spec: {
-                      ...prev.spec!,
-                      command: cmd ?? [],
-                    },
-                  }))
-                }
-              />
-            ),
-          }),
-
-          defineField({
-            key: 'spec.labels',
-            label: 'Labels',
-            description: 'User-defined key/value metadata.',
-            render: (value, set) => (
-              <MonacoToDictionaryEditor
-                value={value}
-                helperText="# KEY=value"
-                language="key_value"
-                onChange={(e: Record<string, string> | undefined) =>
-                  set((prev) => ({
-                    spec: {
-                      ...prev.spec!,
-                      labels: e ?? {},
-                    },
-                  }))
-                }
-              />
-            ),
-          }),
-        ],
-      }),
+      Advanced: advancedSection({ disabled, policy }),
     }),
     [
       provider,
@@ -1158,8 +822,6 @@ export const DeploymentForm = ({
       licensedUpdateBehaviors,
       currentPlatformId,
       policy,
-      cgroupRequired,
-      noNewPrivilegesRequired,
       currentImage,
       currentSpec.image,
       availableImageSources,

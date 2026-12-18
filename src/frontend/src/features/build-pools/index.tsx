@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { AuthorizedPool } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
@@ -26,17 +27,5 @@ export const BuildPoolComponents: RequiredComponents<AuthorizedPool> = {
     const { pools, isLoading, capabilities, error, refetch, isFetching } = useBuildPoolsGroup();
     return { error, refetch, isFetching, items: pools, isLoading, capabilities };
   },
-  filterItems: filterBuildPools,
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.description, item.provider]),
 };
-
-function filterBuildPools(items: AuthorizedPool[], search: string) {
-  if (!search.trim()) return items;
-
-  const value = search.toLowerCase();
-  return items.filter(
-    (pool) =>
-      pool.name.toLowerCase().includes(value) ||
-      (pool.description ?? '').toLowerCase().includes(value) ||
-      pool.provider.toLowerCase().includes(value),
-  );
-}

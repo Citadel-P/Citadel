@@ -64,3 +64,17 @@ it('shows pending cleanup but no recovery script to non-administrators', async (
   expect(screen.getByText('Cleanup pending')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Resolve cleanup' })).not.toBeInTheDocument();
 });
+
+it('requires fresh confirmation when the selected attempt changes', async () => {
+  setup(true);
+  const { user, rerender } = renderCitadel(<ScriptRunRecovery run={run} />);
+  await user.click(await screen.findByRole('button', { name: 'Resolve cleanup' }));
+  await user.type(screen.getByLabelText('Resolution notes'), 'Stopped');
+  await user.click(screen.getByRole('checkbox'));
+  expect(screen.getByRole('button', { name: 'Release capacity' })).toBeEnabled();
+
+  rerender(<ScriptRunRecovery run={{ ...run, attemptId: 'attempt-2' }} />);
+  expect(screen.getByLabelText('Resolution notes')).toHaveValue('');
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Release capacity' })).toBeDisabled();
+});

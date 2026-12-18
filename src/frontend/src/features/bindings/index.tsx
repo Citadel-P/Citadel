@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { SectionHeader } from '@/components/custom/page-header';
 import {
   ResourceBindingView,
@@ -338,14 +339,5 @@ export const BindingComponents: RequiredComponents<ResourceBindingView> = {
     );
     return { error, refetch, isFetching, items: entries, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (entry) =>
-        entry.name?.toLowerCase().includes(s) ||
-        entry.kind?.toLowerCase().includes(s) ||
-        entry.value?.toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.kind, item.value]),
 };

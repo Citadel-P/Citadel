@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { TagView } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
@@ -34,14 +35,5 @@ export const TagComponents: RequiredComponents<TagView> = {
       capabilities: data?.data.capabilities,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (tag) =>
-        tag.name.toLowerCase().includes(s) ||
-        tag.normalizedName.toLowerCase().includes(s) ||
-        tag.id.toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.normalizedName, item.id]),
 };

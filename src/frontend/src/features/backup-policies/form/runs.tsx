@@ -1,3 +1,4 @@
+import { runQueuedColumn, runTriggerColumn, runStatusColumn } from '@/components/custom/run-columns';
 import { ByteSize, EmptyValue } from '@/features/tags/components';
 import { formatActivityEvent } from '@/lib/utils';
 import { useSearchParams } from 'react-router';
@@ -17,7 +18,7 @@ import {
 } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { RunDetailsButton, runTableColumnClasses } from '@/components/custom/run-status-badge';
+import { runTableColumnClasses } from '@/components/custom/run-status-badge';
 import SortableCell from '@/components/custom/sortable-cell';
 import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
@@ -235,30 +236,15 @@ const runColumns = (
   cancelPending: boolean,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, BackupRunView>[] => [
-  {
-    accessorKey: 'trigger',
-    header: ({ column }) => <SortableCell cellName="Trigger" column={column} />,
-    cell: ({ row }) => <span className="text-sm">{row.original.trigger}</span>,
-    sortFn: (rowA, rowB) => rowA.original.trigger.localeCompare(rowB.original.trigger),
-  },
-  {
-    accessorKey: 'status',
-    header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original)} />,
-    sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
-  },
+  runTriggerColumn(),
+  runStatusColumn(onSelectLog),
   {
     accessorKey: 'items',
     header: ({ column }) => <SortableCell cellName="Sources" column={column} />,
     cell: ({ row }) => <BackupRunItemsSummary items={row.original.items} />,
     sortFn: (rowA, rowB) => Number(rowA.original.items?.length ?? 0) - Number(rowB.original.items?.length ?? 0),
   },
-  {
-    accessorKey: 'queuedAt',
-    header: ({ column }) => <SortableCell cellName="Queued" column={column} />,
-    cell: ({ row }) => <Timestamp value={row.original.queuedAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => String(rowA.original.queuedAt).localeCompare(String(rowB.original.queuedAt)),
-  },
+  runQueuedColumn(formatDateTime),
   {
     accessorKey: 'bytesAdded',
     header: ({ column }) => <SortableCell cellName="Added" column={column} />,
@@ -328,12 +314,7 @@ const restoreRunColumns = (
         rowB.original.targetHostPath ?? rowB.original.targetVolumeName,
       ),
   },
-  {
-    accessorKey: 'status',
-    header: ({ column }) => <SortableCell cellName="Status" column={column} />,
-    cell: ({ row }) => <RunDetailsButton status={row.original.status} onClick={() => onSelectLog(row.original)} />,
-    sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
-  },
+  runStatusColumn(onSelectLog),
   {
     accessorKey: 'overwriteExisting',
     header: ({ column }) => <SortableCell cellName="Mode" column={column} />,
@@ -348,12 +329,7 @@ const restoreRunColumns = (
     ),
     sortFn: (rowA, rowB) => Number(rowA.original.overwriteExisting) - Number(rowB.original.overwriteExisting),
   },
-  {
-    accessorKey: 'queuedAt',
-    header: ({ column }) => <SortableCell cellName="Queued" column={column} />,
-    cell: ({ row }) => <Timestamp value={row.original.queuedAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => String(rowA.original.queuedAt).localeCompare(String(rowB.original.queuedAt)),
-  },
+  runQueuedColumn(formatDateTime),
   {
     accessorKey: 'completedAt',
     header: ({ column }) => <SortableCell cellName="Completed" column={column} />,

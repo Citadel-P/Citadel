@@ -8,7 +8,7 @@ dir=/opt/citadel
 source_url=https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml
 operations_url=https://github.com/Citadel-P/Citadel/blob/main/docs/content/docs/operations
 # Update alongside deploy/install/docker-compose.yml. Never run an unverified download.
-compose_sha256=12c79ebad80983727cafe8e9708d83d215da93fecf8b161241e8d442bd0c41c7
+compose_sha256=eb7fb4bd394c34040b11f0d13e30070eaff697aa1042beff67745b02ee2dac9f
 
 fail() {
     printf 'Citadel: %s\n' "$1" >&2

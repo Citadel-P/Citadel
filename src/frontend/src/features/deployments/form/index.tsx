@@ -1,3 +1,4 @@
+import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { cn } from '@/lib/utils';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
@@ -10,16 +11,7 @@ import { ResourceBackupIndicator } from '@/features/backup-policies/resource-bac
 import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
-import {
-  Activity,
-  Box,
-  Braces,
-  ChartNoAxesCombined,
-  ScrollText,
-  SlidersHorizontal,
-  Terminal,
-  Waypoints,
-} from 'lucide-react';
+import { Box, Braces, ChartNoAxesCombined, ScrollText, SlidersHorizontal, Terminal, Waypoints } from 'lucide-react';
 import { DeploymentForm } from './form';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { DeploymentActions, hasUnlinkedApplyFailure } from './actions';
@@ -48,7 +40,6 @@ import { DeploymentContainerInfoTable } from '@/features/docker-resources/contai
 import { useContainerInfoGroup } from '@/features/docker-resources/containers/hooks/useContainerInfoGroup';
 import { DeploymentExec } from '@/features/docker-resources/containers/container-info/container-exec';
 import { DeploymentStats } from '@/features/docker-resources/containers/container-info/container-stats';
-import { ActivitiesTab } from '@/features/activities';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { DeploymentLogs } from '@/features/docker-resources/containers/container-info/container-logs';
@@ -59,7 +50,6 @@ import { useState } from 'react';
 import { useRead } from '@/lib/hooks';
 import { canShowCachedResource, requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 import Loader from '@/components/ui/loader';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 
 const groupedDeploymentActions = [DeploymentActions.start, DeploymentActions.stop, DeploymentActions.pauseToggle];
 
@@ -90,14 +80,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           <DeploymentActions.delete resource={resource} />
         </div>
       ),
-      Tags: ({ resource }: { resource: DeploymentView }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Deployment"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('Deployment'),
       SecondaryActions: ({ resource }: { resource: DeploymentView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <DuplicateDeploymentConfigButton deployment={resource} />
@@ -160,13 +143,7 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           );
         },
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }: { resource: DeploymentView }) => {
-          return <ActivitiesTab resourceId={resource.id} resourceType="Deployment" />;
-        },
-      },
+      activitiesTab('Deployment'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
       const { deployment, isLoading, error, refetch, isFetching } = useDeploymentGroup(id);

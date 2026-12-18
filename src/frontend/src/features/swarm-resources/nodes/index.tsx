@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { RegularResourceComponents } from '@/pages/types';
 import { CitadelIcons } from '@/lib/icons';
 import { SwarmNodeListView, useNodesGroup } from './hooks/useNodesGroup';
@@ -23,15 +24,5 @@ export const NodeComponents: RegularResourceComponents<SwarmNodeListView> = {
     const { items, isLoading, error, refetch, isFetching } = useNodesGroup(platformId);
     return { error, refetch, isFetching, items, isLoading, capabilities: undefined };
   },
-  filterItems: (items, search) => {
-    const value = search.trim().toLowerCase();
-    return value
-      ? items.filter(
-          (item) =>
-            item.hostname?.toLowerCase().includes(value) ||
-            item.id?.toLowerCase().includes(value) ||
-            item.address?.toLowerCase().includes(value),
-        )
-      : items;
-  },
+  filterItems: (items, search) => filterByText(items, search.trim(), (item) => [item.hostname, item.id, item.address]),
 };
