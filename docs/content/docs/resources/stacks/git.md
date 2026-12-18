@@ -8,7 +8,7 @@ projects on Standalone Platforms or native Stacks on Swarm Platforms. They
 support repositories with one application and monorepos containing several
 independent applications.
 
-Configure the Git repository and any required Git account before creating a Git stack. See [Git repositories and accounts](/resources/git-repositories).
+Configure the Git repository and any required Git credential before creating a Git stack. See [Git repositories](/resources/git-repositories).
 
 Use deployments instead when the workload is a single Docker container and does not need Compose. See [Deployments](/resources/deployments).
 
@@ -21,10 +21,10 @@ as its authoritative source, see
 ## Deploy from a repository
 
 You need a connected Platform and a repository that has synced successfully in
-**Repositories**. Ask the application's maintainer for its Compose file path.
+**Git Repositories**. Ask the application's maintainer for its Compose file path.
 
-1. In **Repositories**, [connect the repository](/resources/git-repositories#connect-a-repository)
-   and confirm its initial sync succeeds. For private source, configure its Git Account first.
+1. In **Git Repositories**, [connect the repository](/resources/git-repositories#connect-a-repository)
+   and confirm its initial sync succeeds. For private source, configure its Git credential first.
 2. Open **Stacks**, select **Add Stack**, enter a name, and choose **Git** as the source.
 3. Select the Platform, repository, and branch. Leave **Pin Commit SHA** empty to track
    that branch, or enter a commit SHA for a fixed revision.
@@ -56,7 +56,7 @@ on Core; generated working-tree files are not included in Stack inputs.
 It can trigger other Stacks whose automatic deployment policies are enabled.
 
 1. Commit and push the application change to the selected branch.
-2. Synchronize the repository in **Repositories** to refresh its cached source.
+2. Synchronize the repository in **Git Repositories** to refresh its cached source.
    On the Stack, select **Check for updates** to record relevant changes for that
    Stack. The check itself does not deploy or run repository hooks.
 3. In **Config → Source files**, compare the deployed and latest synchronized
@@ -152,7 +152,7 @@ or env-file changes. Save the Stack before browsing the updated configuration.
 
 Browsing and comparison use the local Git object database. They do not
 synchronize the repository, run hooks, deploy the Stack, or change update
-state. See [Git repositories and accounts](/resources/git-repositories) for content and cache limitations.
+state. See [Git repositories](/resources/git-repositories) for content and cache limitations.
 
 ## Git source requirements
 
@@ -264,8 +264,8 @@ image attestations. Git synchronization remains controlled by the repository's
 sync policy, including Manual mode.
 
 A Registry is optional for Git-only updates. If a Stack is pinned to a commit
-and has no Registry, **Check for updates** opens a Registry selection dialog.
-**Save Registry and check** saves the selection and checks its service images.
+and has no Registry, **Check for updates** opens the **Container Registry** selector.
+**Save registry and check** saves the selection and checks its service images.
 
 Pinned stacks set `Commit` to a SHA. They do not track branch updates and webhook
 deploys are ignored, but their tagged images can still receive updates.

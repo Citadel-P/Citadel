@@ -13,7 +13,7 @@ vi.mock('@/components/custom/common', () => ({
       value={selected?.id ?? ''}
       disabled={disabled}
       onChange={(event) => onSelect(event.target.value ? { id: event.target.value, name: 'Docker Hub' } : undefined)}>
-      <option value="">Select a Registry</option>
+      <option value="">Select a container registry</option>
       <option value="registry-1">Docker Hub</option>
     </select>
   ),
@@ -49,8 +49,8 @@ beforeEach(() => {
 async function selectRegistry(user: ReturnType<typeof renderCitadel>['user']) {
   await user.click(screen.getByRole('button', { name: 'Check for updates' }));
   const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByRole('button', { name: 'Save Registry and check' })).toBeDisabled();
-  await user.selectOptions(dialog.getByLabelText('Registry'), 'registry-1');
+  expect(dialog.getByRole('button', { name: 'Save registry and check' })).toBeDisabled();
+  await user.selectOptions(dialog.getByLabelText('Container Registry'), 'registry-1');
   return dialog;
 }
 
@@ -60,8 +60,8 @@ it('prompts before checking and saves only the Registry with the observed versio
   const dialog = await selectRegistry(user);
   expect(checked).not.toHaveBeenCalled();
   expect(saved).not.toHaveBeenCalled();
-  expect(dialog.getByText(/saves the Registry in the stack configuration/)).toBeVisible();
-  await user.click(dialog.getByRole('button', { name: 'Save Registry and check' }));
+  expect(dialog.getByText(/saves the container registry in the stack configuration/)).toBeVisible();
+  await user.click(dialog.getByRole('button', { name: 'Save registry and check' }));
   await waitFor(() => expect(checked).toHaveBeenCalledOnce());
   expect(saved).toHaveBeenCalledExactlyOnceWith({ rowVersion: 7, spec: { registryId: 'registry-1' } });
   expect(saved.mock.invocationCallOrder[0]).toBeLessThan(checked.mock.invocationCallOrder[0]);
@@ -86,7 +86,7 @@ it('does not check after a configuration conflict', async () => {
   );
   const { user } = renderCitadel(<StackUpdateCheckButton resource={stack} />);
   const dialog = await selectRegistry(user);
-  await user.click(dialog.getByRole('button', { name: 'Save Registry and check' }));
+  await user.click(dialog.getByRole('button', { name: 'Save registry and check' }));
   expect(await dialog.findByRole('alert')).toHaveTextContent('The Stack changed');
   expect(checked).not.toHaveBeenCalled();
 });
@@ -104,9 +104,9 @@ it('retries a failed check without saving the Registry twice', async () => {
   );
   const { user } = renderCitadel(<StackUpdateCheckButton resource={stack} />);
   const dialog = await selectRegistry(user);
-  await user.click(dialog.getByRole('button', { name: 'Save Registry and check' }));
+  await user.click(dialog.getByRole('button', { name: 'Save registry and check' }));
   expect(await dialog.findByRole('alert')).toHaveTextContent('Registry unavailable');
-  expect(dialog.getByLabelText('Registry')).toBeDisabled();
+  expect(dialog.getByLabelText('Container Registry')).toBeDisabled();
   await user.click(dialog.getByRole('button', { name: 'Retry check' }));
   await waitFor(() => expect(checked).toHaveBeenCalledTimes(2));
   expect(saved).toHaveBeenCalledOnce();

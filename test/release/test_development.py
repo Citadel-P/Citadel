@@ -4,6 +4,8 @@ import importlib.util
 import io
 import json
 import re
+import os
+import uuid
 from pathlib import Path
 import subprocess
 import sys
@@ -98,6 +100,8 @@ class DevelopmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "completed"):
             demo.deployment_payload(value["metadata"], backend, "dev")
         value["status"] = "complete"
+        value["evidence"] = {arch: {"upgradeDescriptor": release.expected_upgrade_descriptor(value["metadata"])}
+                             for arch in release.POLICY["architectures"]}
         backend.save(value)
         with patch.object(backend, "release", return_value={"draft": False, "prerelease": True}):
             payload = demo.deployment_payload(value["metadata"], backend, "dev")
@@ -113,6 +117,8 @@ class DeploymentPayloadTests(unittest.TestCase):
         backend = FakeBackend()
         value = dev_record() if channel == "dev" else record()
         value["status"] = "complete"
+        value["evidence"] = {arch: {"upgradeDescriptor": release.expected_upgrade_descriptor(value["metadata"])}
+                             for arch in release.POLICY["architectures"]}
         for component, repositories in release.repositories(value["metadata"]).items():
             repo = repositories[0]
             value["steps"]["signed:" + repo + ":" + value["metadata"]["displayVersion"]] = value["indexes"][component]
@@ -201,10 +207,77 @@ class DeploymentPayloadTests(unittest.TestCase):
                     with patch.object(backend, "existing", side_effect=RuntimeError("denied")), self.assertRaises(RuntimeError):
                         demo.deployment_payload(value["metadata"], backend, channel)
 
+    def test_published_catalog_must_match_release_checkout(self):
+        for channel in ("dev", "latest"):
+            backend, value, published = self.published(channel)
+            for evidence in value["evidence"].values():
+                evidence["upgradeDescriptor"]["targetCatalogSha256"] = "0"*64
+            backend.save(value)
+            with patch.object(backend, "release", return_value=published), self.assertRaises(ValueError):
+                demo.deployment_payload(value["metadata"], backend, channel)
+
     def test_channel_must_match_release_type(self):
         for channel, value in (("dev", record()), ("latest", dev_record()), ("other", dev_record())):
             with self.subTest(channel=channel), self.assertRaises(ValueError):
                 demo.deployment_payload(value["metadata"], FakeBackend(), channel)
+
+
+@unittest.skipUnless(os.environ.get("CITADEL_PREFLIGHT_PG19_CONTAINER"), "requires disposable PG19")
+class JournalTests(unittest.TestCase):
+    def test_read_only_pg19_inspection(self):
+        container = os.environ["CITADEL_PREFLIGHT_PG19_CONTAINER"]
+        user = os.environ.get("CITADEL_PREFLIGHT_PG19_USER", "postgres")
+        name = "citadel_preflight_" + uuid.uuid4().hex
+        docker = ["docker", "exec", "-i", container]
+        subprocess.run([*docker, "createdb", "-U", user, name], check=True)
+        self.addCleanup(subprocess.run, [*docker, "dropdb", "-U", user, name], check=True)
+        descriptor = release.expected_upgrade_descriptor({"displayVersion": "1.2.3"})
+        descriptor.update(core="fixture", agent="fixture")
+        checksum = remote.target_entries(descriptor)[0][1]
+
+        def query(sql):
+            return subprocess.run([*docker, "psql", "-XAtqw", "-v", "ON_ERROR_STOP=1",
+                                   "-U", user, "-d", name], input=sql, text=True,
+                                  check=True, capture_output=True).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "docker-compose.yml").touch()
+
+            def inspect(expected, previous=False, registered=False):
+                result = query(remote.JOURNAL_QUERY)
+                with patch.object(remote.subprocess, "check_output", side_effect=[
+                        "db", "postgres (PostgreSQL) 19.0", "citadel_postgres_data", result]):
+                    _, refusal = remote.database_preflight(path, [], [], {}, {}, descriptor, previous, registered)
+                self.assertEqual(refusal, expected)
+                self.assertEqual(query(remote.JOURNAL_QUERY), result)
+
+            blocked = {"status": "skipped-incompatible-catalog"}
+            unavailable = {"status": "skipped-database-inspection-unavailable"}
+            inspect(None)
+            inspect(unavailable, previous=True)
+            inspect(unavailable, registered=True)
+            query("CREATE TABLE unrelated (id int)")
+            inspect(blocked)
+            query("""CREATE TABLE citadel_schema_migrations (
+                  id text PRIMARY KEY, checksum text, completed_at timestamptz, failure text)""")
+            inspect(blocked)
+            query("DROP TABLE unrelated")
+            inspect(None)
+            query(f"INSERT INTO citadel_schema_migrations VALUES ('0001','{checksum}',NULL,NULL)")
+            inspect(blocked)
+            query("UPDATE citadel_schema_migrations SET completed_at=now()")
+            inspect(unavailable)
+            query("CREATE TABLE instanceupdates (ownsinstallation boolean NOT NULL)")
+            inspect(None, previous=True)
+            query("INSERT INTO instanceupdates VALUES (true)")
+            inspect({"status": "skipped-update-owned"})
+            query("UPDATE instanceupdates SET ownsinstallation=false")
+            inspect(None, previous=True)
+            query("UPDATE citadel_schema_migrations SET checksum=repeat('0',64)")
+            inspect(blocked)
+            query("INSERT INTO citadel_schema_migrations SELECT lpad(i::text,4,'0'),repeat('f',64),now(),NULL FROM generate_series(2,15) i")
+            inspect(blocked)
 
 
 class DemoTests(unittest.TestCase):
@@ -226,6 +299,79 @@ class DemoTests(unittest.TestCase):
         self.payload = dict(channel="dev", version="1.2.3-dev.10", core="ghcr.io/citadel-p/citadel@sha256:" + "a" * 64,
                             agent="ghcr.io/citadel-p/citadel.agent@sha256:" + "b" * 64, compose="services: {}\n")
 
+        descriptor = release.expected_upgrade_descriptor({"displayVersion": self.payload["version"]})
+        for key in ("migrationCatalog", "targetCatalogSha256"):
+            self.payload[key] = descriptor[key]
+
+    def test_journal_guard_precedes_all_replacement_and_registration_writes(self):
+        expected = remote.target_entries(self.payload)
+        incompatible = "skipped-incompatible-catalog"
+        unavailable = "skipped-database-inspection-unavailable"
+        cases = [
+            ([[expected[0][0], "0" * 64, True]], "available", incompatible),
+            (expected + [["0002", "b"*64, True]], "available", incompatible),
+            ([[expected[0][0], expected[0][1], False]], "available", incompatible),
+            ([[f"{i:04d}", "f"*64, True] for i in range(1,16)], "available", incompatible),
+            (None, None, unavailable),
+            (expected, "missing", unavailable),
+            (expected, "owned", "skipped-update-owned"),
+            ([], "missing", unavailable),
+        ]
+        for channel, version in (("dev", self.payload["version"]), ("latest", "1.2.3")):
+            for entries, update_state, status in cases:
+                with self.subTest(channel=channel, entries=entries, update_state=update_state):
+                    payload = dict(self.payload, channel=channel, version=version)
+                    target = dict(user="citadel-preview", uid=1101) if channel == "dev" else None
+                    with tempfile.TemporaryDirectory() as temp:
+                        directory = Path(temp)
+                        (directory / ".env").write_text("PG_PASSWORD=private\n")
+                        (directory / ".env").chmod(0o600)
+                        for filename in ("deployment-attempt.json", "deployment.json"):
+                            (directory / filename).write_text(json.dumps({k: payload[k] for k in remote.IDENTITY}))
+                        (directory / "docker-compose.yml").write_text("existing")
+                        before = {p.name:p.read_bytes() for p in directory.iterdir()}
+                        result = (json.dumps(dict(major=19, entries=entries, empty=not entries,
+                                                  updateState=update_state)) if entries is not None
+                                  else subprocess.CalledProcessError(1, "private"))
+                        with patch.object(remote, "rootless_target", return_value=target), \
+                             patch.object(remote.subprocess, "check_output", side_effect=[
+                                "database", "postgres (PostgreSQL) 19.0", "citadel_postgres_data", result]), \
+                             patch.object(remote.subprocess, "run") as run, \
+                             patch.object(self.setup, "prepare_state_directory") as prepare:
+                            outcome = remote.deploy(directory, payload)
+                        self.assertEqual(outcome["status"], status)
+                        self.assertNotIn("private", json.dumps(outcome))
+                        self.assertEqual({p.name:p.read_bytes() for p in directory.iterdir()
+                                          if not p.name.endswith(".lock")}, before)
+                        prepare.assert_not_called()
+                        self.setup.enable.assert_not_called()
+                        run.assert_not_called()
+
+    def test_missing_database_with_existing_volume_blocks_provisioning(self):
+        with patch.object(remote.subprocess, "check_output", return_value="citadel_postgres_data"), \
+             patch.object(remote.subprocess, "run") as run:
+            self.assertEqual(remote.deploy(self.directory,self.payload)["status"],
+                             "skipped-database-inspection-unavailable")
+            run.assert_not_called()
+            self.setup.enable.assert_not_called()
+            self.assertFalse((self.directory / "docker-compose.yml").exists())
+
+    def test_catalog_integrity_and_additive_prefix(self):
+        import hashlib
+        catalog = json.loads(self.payload["migrationCatalog"])
+        catalog["migrations"].append(dict(id="0002",sha256="b"*64))
+        raw = json.dumps(catalog)
+        payload = dict(self.payload, migrationCatalog=raw)
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            remote.target_entries(payload)
+        payload["targetCatalogSha256"] = hashlib.sha256(raw.encode()).hexdigest()
+        (self.directory / "docker-compose.yml").write_text("existing")
+        with patch.object(remote.subprocess, "check_output", side_effect=[
+                "database", "postgres (PostgreSQL) 19.0", "citadel_postgres_data",
+                json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload)))]):
+            self.assertEqual(remote.database_preflight(self.directory, [], [], {}, {}, payload, True, True),
+                             ("database", None))
+
     def test_rootless_deployment_pins_engine_and_account(self):
         target = dict(user="citadel-preview", uid=1101, dockerId="preview-engine")
         (self.directory / ".rootless-deployment.json").write_text(json.dumps(target))
@@ -235,7 +381,7 @@ class DemoTests(unittest.TestCase):
              patch.object(remote.pwd, "getpwuid") as account, \
              patch.object(self.setup, "private_path", side_effect=lambda path, **kwargs: path), \
              patch.object(self.setup, "prepare_state_directory") as prepare, \
-             patch.object(remote.subprocess, "check_output", return_value=json.dumps(info)) as inspect, \
+             patch.object(remote.subprocess, "check_output", side_effect=[json.dumps(info), "", "", ""]) as inspect, \
              patch.object(remote.subprocess, "run") as run:
             account.return_value.pw_name = "citadel-preview"
             remote.deploy(self.directory, self.payload)
@@ -248,6 +394,7 @@ class DemoTests(unittest.TestCase):
             self.assertIn("PG_PASSWORD=private\n", (self.directory / ".env").read_text())
             for changes in [dict(ID="different-engine"), dict(SecurityOptions=[]), dict(DockerRootDir="/var/lib/docker")]:
                 run.reset_mock()
+                inspect.side_effect = None
                 inspect.return_value = json.dumps(dict(info, **changes))
                 with self.assertRaisesRegex(ValueError, "pinned rootless target"):
                     remote.deploy(self.directory, self.payload)
@@ -339,7 +486,11 @@ class DemoTests(unittest.TestCase):
         with (self.directory / '.env').open('a') as output:
             output.write(f'CITADEL_UPDATE_STATE_DIRECTORY={state}\n')
         self.setup.enable.side_effect = lambda args, replace: replace()
-        with patch.object(remote.subprocess, 'run'), \
+        (self.directory / 'docker-compose.yml').write_text('existing')
+        with patch.object(remote.subprocess, 'check_output', side_effect=[
+                'existing', 'postgres (PostgreSQL) 19.0', 'citadel_postgres_data',
+                json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload))), 'postgres@sha256:' + 'f'*64]), \
+             patch.object(remote.subprocess, 'run'), \
              patch.object(remote, 'rootless_target', return_value={'user': 'citadel-demo', 'uid': 1004}):
             remote.deploy(self.directory, self.payload)
         self.assertIsNotNone(self.setup.enable.call_args.kwargs['replace'])
@@ -363,7 +514,8 @@ class DemoTests(unittest.TestCase):
         (self.directory / 'docker-compose.yml').write_text('existing')
         digest = 'postgres@sha256:' + 'c' * 64
         with patch.object(remote.subprocess, 'check_output',
-                          side_effect=['db-existing', 'postgres (PostgreSQL) 19.0', digest]), \
+                          side_effect=['db-existing', 'postgres (PostgreSQL) 19.0', 'citadel_postgres_data',
+                                       json.dumps(dict(major=19, updateState="available", entries=remote.target_entries(self.payload))), digest]), \
              patch.object(remote.subprocess, 'run') as run:
             remote.deploy(self.directory, self.payload)
         command = run.call_args.args[0]
@@ -551,6 +703,13 @@ class DemoTests(unittest.TestCase):
                 demo.main()
             self.assertIn("failed-remote-deployment", summary.read_text())
             run.side_effect = None
+            for status in ("skipped-incompatible-catalog", "skipped-database-inspection-unavailable", "skipped-update-owned"):
+                run.return_value = subprocess.CompletedProcess([], 0, json.dumps({
+                    "status": status, **{k: self.payload[k] for k in remote.IDENTITY}}))
+                with patch.object(demo, "verify_health") as health, patch("builtins.print"), self.assertRaisesRegex(ValueError, "blocked"):
+                    demo.main()
+                health.assert_not_called()
+                self.assertIn(status, summary.read_text())
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"status": "deployed", **{k: self.payload[k] for k in remote.IDENTITY}}))
             with patch.object(demo, "verify_health", side_effect=ValueError("health check failed")), self.assertRaises(ValueError):
                 demo.main()

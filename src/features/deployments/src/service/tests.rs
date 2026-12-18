@@ -530,13 +530,13 @@ impl DeploymentRepository for TimeoutStore {
         actor: ActorId,
         administrator: bool,
         id: Uuid,
-        expected_version: Option<i64>,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
         if let Some(version) = expected_version
             && self
                 .apply_claim
                 .as_ref()
-                .is_none_or(|claim| claim.row_version != version + 1)
+                .is_none_or(|claim| claim.row_version != version.row_version + 1)
         {
             return Box::pin(async { Err(DeploymentError::Conflict("Stale deployment".into())) });
         }
@@ -704,6 +704,7 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async {
@@ -768,6 +769,7 @@ impl DeploymentRuntime for PendingApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async {
@@ -1363,6 +1365,7 @@ fn apply_store(
         },
         releases: Arc::new(AtomicUsize::new(0)),
         apply_claim: Some(ApplyClaim {
+            registry_association: None,
             previous_container_removed: false,
             stop_requested_at: None,
             admission_messages: Vec::new(),

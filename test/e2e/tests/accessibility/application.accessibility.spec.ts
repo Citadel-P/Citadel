@@ -55,6 +55,22 @@ test.describe('authenticated application', () => {
     await expectNoAccessibilityViolations(page, 'Stack FormBuilder validation');
   });
 
+  test('credential creation and inline Git dialog have accessible fields', async ({ page }) => {
+    await page.goto('/credentials/add');
+    await expect(page.getByRole('textbox', { name: 'Destination' })).toBeVisible();
+    await expectNoAccessibilityViolations(page, 'Credential form');
+
+    await page.goto('/git-repos/add');
+    const trigger = page.getByRole('button', { name: 'Create credential' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Create credential' });
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
+    await expectNoAccessibilityViolations(page, 'Inline credential dialog');
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+  });
+
   test('resource dialog has no accessibility violations', async ({ page }) => {
     await page.goto('/tags');
     await page.getByRole('button', { name: 'Add Tag' }).click();

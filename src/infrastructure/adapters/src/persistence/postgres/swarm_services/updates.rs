@@ -35,6 +35,7 @@ impl PostgresSwarmServiceRepository {
         tx.commit().await.map_err(storage)?;
         Ok(ServiceUpdateCheck {
             lease_id,
+            observation: None,
             service: expected.clone(),
         })
     }
@@ -43,17 +44,37 @@ impl PostgresSwarmServiceRepository {
         &self,
         claim: &ServiceUpdateCheck,
         update: Option<&AutoUpdateState>,
-    ) -> Result<(), SwarmServiceError> {
-        let changed = sqlx::query("UPDATE swarmservices SET updatecheckid=NULL,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,autoupdatestate_lastcheckedat=COALESCE($3,autoupdatestate_lastcheckedat),autoupdatestate_status=COALESCE($4,autoupdatestate_status),autoupdatestate_currentdigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_currentdigest ELSE $5 END,autoupdatestate_remotedigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_remotedigest ELSE $6 END,autoupdatestate_lasterror=CASE WHEN $4::text IS NULL THEN autoupdatestate_lasterror ELSE $7 END WHERE id=$1 AND updatecheckid=$2 AND controlstate='Processing'")
+    ) -> Result<i64, SwarmServiceError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let stale = if let (Some(_), Some(observed)) = (update, &claim.observation) {
+            use super::super::registries::pull_configuration::lock_observation;
+            let registry = checkable_image(&claim.service)?.0;
+            claim.service.auto_update_state.last_checked_at > observed.checked_at
+                || lock_observation(&mut tx, Some(registry), observed)
+                    .await
+                    .map_err(storage)?
+                    .is_none()
+        } else {
+            false
+        };
+        // A stale check still owns the lease. Release it without changing evidence.
+        let update = update.filter(|_| !stale);
+        let version = sqlx::query_scalar::<_, i64>("UPDATE swarmservices SET updatecheckid=NULL,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,autoupdatestate_lastcheckedat=COALESCE($3,autoupdatestate_lastcheckedat),autoupdatestate_status=COALESCE($4,autoupdatestate_status),autoupdatestate_currentdigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_currentdigest ELSE $5 END,autoupdatestate_remotedigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_remotedigest ELSE $6 END,autoupdatestate_lasterror=CASE WHEN $4::text IS NULL THEN autoupdatestate_lasterror ELSE $7 END WHERE id=$1 AND updatecheckid=$2 AND controlstate='Processing' RETURNING rowversion")
             .bind(claim.service.id).bind(claim.lease_id).bind(update.map(|v|v.last_checked_at)).bind(update.map(|v|v.status.as_str()))
             .bind(update.and_then(|v|v.current_digest.as_deref())).bind(update.and_then(|v|v.remote_digest.as_deref())).bind(update.and_then(|v|v.last_error.as_deref()))
-            .execute(&self.pool).await.map_err(storage)?.rows_affected();
-        if changed != 1 {
+            .fetch_optional(&mut *tx).await.map_err(storage)?;
+        let Some(version) = version else {
             return Err(SwarmServiceError::Conflict(
                 "The update check lease has changed.".into(),
             ));
+        };
+        tx.commit().await.map_err(storage)?;
+        if stale {
+            return Err(SwarmServiceError::Conflict(
+                "The registry observation is stale. Check again.".into(),
+            ));
         }
-        Ok(())
+        Ok(version)
     }
 
     pub(super) async fn recover_image_checks(

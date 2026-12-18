@@ -22,6 +22,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Stack Apply event 6 distinguishes preflight rejection from a failed rollout.
     // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
     // Deployment Apply field 7 preserves an explicit stop without issuing Docker Start.
+    // Stack Apply field 29 carries the optional Registry namespace for rendered image checks.
     let sources = [
         (
             "script_service.proto",
@@ -56,7 +57,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "e1307a192ed261072f1230e7d7b1ed3cf2a2d1deebc54543f908c8fca2f9c1c3",
+            "6719defeb2a74519fe17272a757d7c55f059c4f5debeea6f4219cdf240d3e1b6",
         ),
         (
             "image_service.proto",
@@ -91,6 +92,19 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         );
     }
     assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+}
+
+#[test]
+fn stack_apply_registry_namespace_has_a_distinct_optional_wire_field() {
+    use citadel_contracts::citadel::stacks::v1::StackApplyRequest;
+    use prost::Message;
+    let mut apply = StackApplyRequest::default();
+    assert!(apply.encode_to_vec().is_empty());
+    assert_eq!(apply.registry_namespace, None);
+    apply.registry_namespace = Some("org".into());
+    let bytes = apply.encode_to_vec();
+    assert_eq!(bytes, [0xea, 0x01, 3, b'o', b'r', b'g']);
+    assert_eq!(StackApplyRequest::decode(bytes.as_slice()).unwrap(), apply);
 }
 
 #[test]

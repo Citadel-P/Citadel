@@ -1,18 +1,12 @@
-import type { RegistryConfigurationView, RegistryConfigurationPatch, RegistryPatch } from '@/api/generated/api.types';
-
-/** Presence flags are display metadata, never part of a configuration update. */
-export function registrySettings(configuration: RegistryConfigurationView): RegistryConfigurationPatch {
-  return Object.fromEntries(
-    Object.entries(configuration).filter(([key]) => !['hasPat', 'hasPassword', 'hasSecretAccessKey'].includes(key)),
-  );
+import { RegistryKind, RegistryOwnerKind, RegistryPatch, RegistrySpec } from '@/api/generated/api.types';
+export function registrySettings(kind: RegistryKind): RegistrySpec {
+  return kind === RegistryKind.GitHub
+    ? { $type: kind, nameSpace: '', ownerKind: RegistryOwnerKind.Organization }
+    : { $type: kind };
 }
-
-/** Empty replacement fields keep the stored credential. API null remains an explicit clear. */
-export function registryUpdate(value: RegistryPatch): RegistryPatch {
-  if (!value.configuration) return value;
-  const configuration = { ...value.configuration };
-  for (const key of ['pat', 'password', 'secretAccessKey'] as const) {
-    if (configuration[key] === '') delete configuration[key];
-  }
-  return { ...value, configuration };
+export function registryUpdate(value: RegistryPatch, rowVersion: number): RegistryPatch {
+  const config = value.configuration;
+  if (config?.$type === 'Custom' && !config.nameSpace)
+    return { ...value, rowVersion, configuration: { $type: 'Custom' } };
+  return { ...value, rowVersion };
 }

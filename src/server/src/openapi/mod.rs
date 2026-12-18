@@ -221,7 +221,7 @@ mod tests {
                 .filter(|op| op["operationId"].is_string())
                 .count()
         };
-        assert_eq!(operations(&full), 468);
+        assert_eq!(operations(&full), 473);
         assert!(
             public["paths"]
                 .get("/api/v1/installation/settings")
@@ -284,7 +284,21 @@ mod tests {
             assert_eq!(operation["security"], json!([{"Bearer": []}]));
             assert_eq!(operation["x-citadel-principal"], principal);
         }
-        assert_eq!(operations(&public), 328);
+        assert_eq!(operations(&public), 339);
+        for doc in [&full, &public] {
+            let credential_operations = doc["paths"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(path, _)| path.starts_with("/api/v1/credentials"))
+                .flat_map(|(_, methods)| methods.as_object().unwrap().values())
+                .collect::<Vec<_>>();
+            assert_eq!(credential_operations.len(), 11);
+            for operation in credential_operations {
+                assert_eq!(operation["security"], json!([{"Bearer": []}]));
+                assert_eq!(operation["x-citadel-principal"], "actor");
+            }
+        }
         for (path, method, operation_id) in [
             ("/api/v1/updates", "get", "getInstanceUpdates"),
             ("/api/v1/updates/agents", "get", "getAgentUpdates"),
@@ -662,7 +676,10 @@ mod metadata_tests {
                     .unwrap();
                 for media in content.values() {
                     let examples = media["examples"].as_object().unwrap();
-                    assert_eq!(examples.len(), 6);
+                    assert_eq!(examples.len(), 3);
+                    for provider in ["DockerHub", "GitHub", "Custom"] {
+                        assert!(examples.contains_key(provider));
+                    }
                     for (name, example) in examples {
                         let value: Value = example["value"].clone();
                         let create: crate::api::resources::registries::requests::NewRegistry =

@@ -1,5 +1,6 @@
 use super::*;
 use citadel_licensing::LicenseCapability;
+use citadel_primitives::auto_update::ImageDigestObservation;
 use citadel_swarm_services::{
     ServiceAutomationEntitlements, ServiceImageDigestPort, UpdateBehavior, UpdateSwarmService,
 };
@@ -34,7 +35,7 @@ impl ServiceImageDigestPort for Digests {
     fn content_changed<'a>(
         &'a self,
         _: &'a citadel_swarm_services::SwarmService,
-        _: &'a str,
+        _: &'a ImageDigestObservation,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
         Box::pin(async { Ok(!self.same_content.load(Ordering::Relaxed)) })
@@ -46,13 +47,18 @@ impl ServiceImageDigestPort for Digests {
         _: Uuid,
         _: &'a str,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, SwarmServiceError>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            Ok(if self.changed.load(Ordering::Relaxed) {
+            let digest = if self.changed.load(Ordering::Relaxed) {
                 format!("sha256:{}", "a".repeat(64))
             } else {
                 "sha256:fixture".into()
+            };
+            Ok(ImageDigestObservation {
+                digest,
+                revision: "1:0".into(),
+                checked_at: chrono::Utc::now(),
             })
         })
     }
@@ -259,7 +265,10 @@ pub(super) async fn verify(
                     id,
                     kind: citadel_swarm_services::ServiceOperationKind::Apply,
                     replicas: None,
-                    expected_version: Some(old.row_version),
+                    expected_version: Some(citadel_primitives::auto_update::ApplyVersion {
+                        row_version: old.row_version,
+                        observation: None
+                    }),
                 }
             )
             .await,
@@ -404,10 +413,7 @@ fn router(
 ) -> Router {
     use citadel_adapters::{
         persistence::postgres::{
-            git::{
-                accounts::PostgresGitAccountRepository,
-                repositories::PostgresGitRepositoryExecutionPersistence,
-            },
+            git::repositories::PostgresGitRepositoryExecutionPersistence,
             scripts::PostgresScriptRepository,
         },
         security::identity::{
@@ -416,8 +422,8 @@ fn router(
     };
     let git = Arc::new(citadel_git::GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(citadel_git::GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(pool.clone())),
             Arc::new(AesGcmSecretProtector::new(&[59; 32]).unwrap()),
         )),
         Arc::new(citadel_git::GitCli::new(

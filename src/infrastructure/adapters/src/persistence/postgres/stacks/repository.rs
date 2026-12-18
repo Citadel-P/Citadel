@@ -86,10 +86,10 @@ impl StackRepository for PostgresStackRepository {
         actor: ActorId,
         administrator: bool,
         expected: &'a citadel_stacks::Stack,
-        state: &'a StackUpdateState,
+        check: &'a citadel_stacks::StackUpdateCheck,
         git_inputs: Option<GitCheckInputs>,
     ) -> BoxFuture<'a, Result<(), StackError>> {
-        self.save_update_check_impl(actor, administrator, expected, state, git_inputs)
+        self.save_update_check_impl(actor, administrator, expected, check, git_inputs)
     }
 
     fn enqueue_webhook<'a>(

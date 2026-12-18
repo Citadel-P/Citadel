@@ -11,8 +11,7 @@ pub struct GitRepositoryActivitySnapshot {
     pub url: String,
     #[serde(rename = "DefaultBranch")]
     pub default_branch: String,
-    #[serde(rename = "GitAccountId")]
-    pub git_account_id: Option<Uuid>,
+
     #[serde(rename = "SyncMode")]
     pub sync_mode: String,
     #[serde(rename = "SyncIntervalMinutes")]

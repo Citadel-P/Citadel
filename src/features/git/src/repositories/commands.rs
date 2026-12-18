@@ -6,7 +6,7 @@ pub struct CreateGitRepository {
     pub description: Option<String>,
     pub url: String,
     pub default_branch: String,
-    pub git_account_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
     #[serde(default)]
     pub sync_mode: GitRepositorySyncMode,
     #[serde(default = "default_sync_interval")]
@@ -75,13 +75,14 @@ pub fn validate_name_identifier(name: &str, resource: &str) -> Result<(), GitRep
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitRepositoryPatch {
+    pub row_version: Option<i64>,
     pub name: Option<String>,
     #[serde(default)]
     pub description: PatchField<String>,
     pub url: Option<String>,
     pub default_branch: Option<String>,
     #[serde(default)]
-    pub git_account_id: PatchField<Uuid>,
+    pub credential_id: PatchField<Uuid>,
     pub sync_mode: Option<GitRepositorySyncMode>,
     #[serde(default)]
     pub sync_interval_minutes: PatchField<i32>,

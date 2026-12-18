@@ -267,7 +267,7 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
         title="Git update available:"
         actionLabel="Redeploy"
         targetLabel="stack"
-        sourceLabel={`${stack.source?.gitRepositoryName ?? 'Repository'}${stack.source?.branch ? `/${stack.source.branch}` : ''}`}
+        sourceLabel={`${stack.source?.gitRepositoryName ?? 'Git Repository'}${stack.source?.branch ? `/${stack.source.branch}` : ''}`}
         sourceTitle={stack.source?.gitRepositoryName ?? undefined}
         currentLabel={formatId(deployedCommit)}
         nextLabel={formatId(gitState.remoteCommitSha)}

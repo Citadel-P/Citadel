@@ -1,6 +1,42 @@
 //! Shared image-update state and digest comparison for managed workloads.
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// A successful remote check, including the registry association and credential
+/// material revision used for the inspection. Never serialized as workload state.
+#[derive(Clone, Debug)]
+pub struct ImageDigestObservation {
+    pub revision: String,
+    pub digest: String,
+    pub checked_at: DateTime<Utc>,
+}
+
+impl ImageDigestObservation {
+    pub const TTL: chrono::Duration = chrono::Duration::days(1);
+
+    pub fn is_fresh(&self, now: DateTime<Utc>) -> bool {
+        now - self.checked_at <= Self::TTL
+    }
+}
+
+/// Automatic Apply must still match both the workload and the image check.
+/// Build-triggered Apply only carries the workload version.
+#[derive(Clone, Debug)]
+pub struct ApplyVersion {
+    pub row_version: i64,
+    pub observation: Option<ImageDigestObservation>,
+}
+
+#[derive(Clone)]
+pub struct ImageUpdateRegistry {
+    pub namespace: Option<String>,
+    pub id: Uuid,
+    pub host: String,
+    pub revision: String,
+}
+/// Public registry scopes reused only within a bounded scheduler page.
+pub type ImageUpdateScopes = std::collections::BTreeMap<Uuid, ImageUpdateRegistry>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpdateBehavior {

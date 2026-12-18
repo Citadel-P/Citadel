@@ -189,6 +189,7 @@ pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
     mode: StackOrchestrationMode,
     ownership: Option<&serde_json::Value>,
+    registry: Option<(&str, Option<&str>)>,
     args: Vec<String>,
     directory: &Path,
     private_root: Option<&Path>,
@@ -221,6 +222,28 @@ pub(super) async fn check_rendered(
         }
     };
     for (name, service) in document["services"].as_object().into_iter().flatten() {
+        if let Some((host, namespace)) = registry {
+            use citadel_platforms::image_reference::{
+                matches_registry, reference_host, registry_host,
+            };
+            // Docker's CLI config covers the entire host. A build may fetch arbitrary
+            // bases, so it cannot enforce a namespace restriction.
+            if !service["build"].is_null() && namespace.is_some() {
+                return Err(StackError::Validation(
+                    "Use prebuilt images with a namespace-restricted Registry.".into(),
+                ));
+            }
+            if let Some(image) = service["image"].as_str()
+                && reference_host(image) == registry_host(host)
+                && (!matches_registry(image, host, namespace)
+                    || image.contains(['$', '%', '\\'])
+                    || image.split('/').any(|p| matches!(p, "" | "." | "..")))
+            {
+                return Err(StackError::Validation(
+                    "Rendered image exceeds the selected Registry namespace.".into(),
+                ));
+            }
+        }
         let steps = &service["pre_start"];
         if !steps.is_null() && !steps.as_array().is_some_and(Vec::is_empty) {
             return Err(super::source_access::unsupported_init(name));

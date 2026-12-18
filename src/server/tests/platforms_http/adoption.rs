@@ -55,11 +55,16 @@ async fn exercise_adoption(external: bool) {
             let line = request.lines().next().unwrap().to_owned();
             recorded.lock().await.push(line.clone());
             assert!(
-                line.starts_with("GET "),
+                line.starts_with("GET ")
+                    || line.starts_with("POST ") && line.contains("/images/create?"),
                 "Adoption must never mutate Docker: {line}"
             );
             let body = if line.contains("/version ") {
                 json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})
+            } else if line.contains("/images/create?") {
+                json!({"status":"Downloaded"})
+            } else if line.contains("/images/json") {
+                json!([{"Id":docker_image,"RepoTags":["docker.io/acme/redis:8"],"RepoDigests":[]}])
             } else if line.contains("/containers/") {
                 current.read().await.clone()
             } else {
@@ -225,6 +230,41 @@ async fn exercise_adoption(external: bool) {
         .status(),
         StatusCode::BAD_REQUEST
     );
+    if external {
+        let registry = Uuid::from_u128(0x100);
+        sqlx::query("UPDATE registries SET configuration=configuration::jsonb || jsonb_build_object('nameSpace','acme') WHERE id=$1")
+            .bind(registry).execute(&f.pool).await.unwrap();
+
+        for (original, valid) in [
+            ("docker.io/library/redis:7", false),
+            ("docker.io/acme/redis:7", true),
+        ] {
+            input["spec"]["image"]["imageTag"] = json!(if valid { "redis:8" } else { "redis:7" });
+            document.write().await["Config"]["Image"] = json!(original);
+            sqlx::query("UPDATE images SET tags=jsonb_build_array($2::text) WHERE id=$1")
+                .bind(image_id)
+                .bind(original)
+                .execute(&f.pool)
+                .await
+                .unwrap();
+            let fresh = json_body(send(&f, &draft_url, Some(f.administrator.clone())).await).await;
+            input["previewFingerprint"] = fresh["previewFingerprint"].clone();
+            if !valid {
+                assert_eq!(
+                    send_json(
+                        &f,
+                        Method::POST,
+                        &adopt_url,
+                        f.administrator.clone(),
+                        input.clone()
+                    )
+                    .await
+                    .status(),
+                    StatusCode::BAD_REQUEST
+                );
+            }
+        }
+    }
     let mut invalid = input.clone();
     invalid["tagIds"] = json!([Uuid::now_v7()]);
     assert_eq!(
@@ -389,6 +429,57 @@ async fn exercise_adoption(external: bool) {
         StatusCode::CONFLICT
     );
     assert!(requests.lock().await.iter().all(|r| r.starts_with("GET ")));
+    if external {
+        use citadel_deployments::{DeploymentImageInfo, DeploymentRuntime};
+        let registry = Uuid::from_u128(0x100);
+        let version: i64 =
+            sqlx::query_scalar("SELECT associationversion FROM registries WHERE id=$1")
+                .bind(registry)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        let runtime = DeploymentRuntimeRouter::new(
+            f.pool.clone(),
+            DockerClient::new(&socket, StdDuration::from_secs(2)).unwrap(),
+            None,
+        );
+        let saved = adopted["spec"]["image"]["imageTag"].as_str().unwrap();
+        assert_eq!(saved, "redis:8");
+        for name in ["other/redis:8", "ghcr.io/acme/redis:8", saved] {
+            let selected = DeploymentImageInfo::External {
+                registry_id: registry,
+                image_tag: name.into(),
+                resolved_digest: None,
+            };
+            let prepared = runtime
+                .prepare_image(
+                    f.platform_id,
+                    &selected,
+                    Some((registry, version)),
+                    &CancellationToken::new(),
+                )
+                .await;
+            if name == "redis:8" {
+                assert_eq!(prepared.unwrap().docker_image_id, image);
+            } else {
+                assert!(matches!(
+                    prepared,
+                    Err(citadel_deployments::DeploymentError::Validation(_))
+                ));
+            }
+        }
+        let requests = requests.lock().await;
+        let pulls: Vec<_> = requests.iter().filter(|r| r.starts_with("POST ")).collect();
+        assert_eq!(pulls.len(), 1);
+        assert!(
+            pulls[0]
+                .replace("%2F", "/")
+                .replace("%3A", ":")
+                .contains("fromImage=docker.io/acme/redis:8"),
+            "{}",
+            pulls[0]
+        );
+    }
     server.abort();
     f.docker_server.abort();
     std::fs::remove_file(socket).unwrap();

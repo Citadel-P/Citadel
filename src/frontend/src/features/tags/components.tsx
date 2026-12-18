@@ -310,6 +310,7 @@ type EditableResourceType =
   | 'Stack'
   | 'GitRepository'
   | 'Platform'
+  | 'Credential'
   | 'Registry'
   | 'Script'
   | 'Build'
@@ -322,6 +323,7 @@ const replaceTagEndpoint = {
   Stack: 'replaceStackTags',
   GitRepository: 'replaceGitRepositoryTags',
   Platform: 'replacePlatformTags',
+  Credential: 'replaceCredentialTags',
   Registry: 'replaceRegistryTags',
   Script: 'replaceScriptTags',
   Build: 'replaceBuildTags',
@@ -336,6 +338,7 @@ const tagResourceReads = {
   Stack: ['listStacks', 'getStack', 'getStackConfig', 'getStackTags'],
   GitRepository: ['listGitRepositories', 'getGitRepository', 'getGitRepositoryConfig', 'getGitRepositoryTags'],
   Platform: ['listPlatforms', 'getPlatfom', 'getPlatformTags'],
+  Credential: ['listCredentials', 'getCredentialConfig', 'getCredentialTags'],
   Registry: ['listRegistries', 'getRegistryConfig', 'getRegistryTags'],
   Script: ['listScripts', 'getScript', 'getScriptTags'],
   Build: ['listBuildProjects', 'getBuildProject', 'getBuildTags'],
@@ -503,6 +506,7 @@ const buildReplaceVariables = (resourceType: EditableResourceType, resourceId: s
       return { stackId: resourceId, data };
     case 'GitRepository':
     case 'Platform':
+    case 'Credential':
     case 'Registry':
     case 'Script':
     case 'Build':

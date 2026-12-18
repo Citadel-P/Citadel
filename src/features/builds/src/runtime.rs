@@ -40,7 +40,7 @@ pub struct BuildRegistryCredentials {
 pub trait BuildRegistryCredentialResolver: Send + Sync {
     fn resolve(
         &self,
-        registry_id: Uuid,
+        run_id: Uuid,
     ) -> BoxFuture<'_, Result<Option<BuildRegistryCredentials>, BuildError>>;
 }
 

@@ -13,6 +13,33 @@ use crate::StackUpdateState;
 use crate::parse_compose;
 use crate::validation;
 
+/// Transient evidence for a Stack image check. A single selected Registry
+/// determines which references use its credentials and which are anonymous.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRegistryObservation {
+    pub registry_id: Uuid,
+    pub revision: String,
+    pub oldest_checked_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StackUpdateCheck {
+    /// Manual checks synchronize first and have no scheduled revision pair.
+    pub git_association: Option<(Uuid, i64)>,
+    pub state: StackUpdateState,
+    pub registry: Option<StackRegistryObservation>,
+}
+
+impl From<StackUpdateState> for StackUpdateCheck {
+    fn from(state: StackUpdateState) -> Self {
+        Self {
+            state,
+            git_association: None,
+            registry: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StackImageKey {
     pub registry_id: Uuid,
@@ -240,6 +267,53 @@ pub fn evaluate_manual_stack_updates(
 
 pub fn state_key(service: &str, image: &str) -> String {
     format!("{service}\n{image}")
+}
+
+impl ManualStackImageCheck {
+    /// Compose owns the image path. A Registry only supplies authorization.
+    /// Keep image_name unchanged for matching the deployed service and its history.
+    pub fn resolve_registry(
+        &mut self,
+        selected: &citadel_platforms::image_updates::ImageUpdateRegistry,
+    ) -> Result<(), StackError> {
+        use citadel_platforms::image_reference::{
+            canonical_reference, matches_registry, reference_host, registry_host,
+        };
+        let image = &self.image_name;
+        let reference = canonical_reference(image);
+        let host = reference_host(image);
+        if image.len() > 2048
+            || image.contains(['\\', '?', '#', '%'])
+            || image.chars().any(|c| c.is_control() || c.is_whitespace())
+            || image.split('/').any(|p| matches!(p, "" | "." | ".."))
+            || reference_host(&reference) != host
+        {
+            return Err(validation("Invalid Compose image reference."));
+        }
+        let registry_id = if host != registry_host(&selected.host) {
+            Uuid::nil()
+        } else if selected.id == self.key.registry_id
+            && matches_registry(&reference, &selected.host, selected.namespace.as_deref())
+        {
+            selected.id
+        } else {
+            return Err(validation(
+                "The Compose image is outside the configured Registry namespace.",
+            ));
+        };
+        let (repository, tag) = split_tagged_image(&reference)
+            .ok_or_else(|| validation("Invalid Compose image reference."))?;
+        self.key = StackImageKey {
+            registry_id,
+            repository,
+            tag,
+        };
+        Ok(())
+    }
+
+    pub fn lookup_reference(&self) -> String {
+        format!("{}:{}", self.key.repository, self.key.tag)
+    }
 }
 
 fn split_tagged_image(image: &str) -> Option<(String, String)> {
@@ -472,6 +546,19 @@ mod tests {
         ]).unwrap();
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].image_name, "nginx:alpine");
+        let mut checks = checks;
+        let scope = citadel_platforms::image_updates::ImageUpdateRegistry {
+            id: checks[0].key.registry_id,
+            host: "ghcr.io".into(),
+            namespace: Some("example-org".into()),
+            revision: "1:1".into(),
+        };
+        checks[0].resolve_registry(&scope).unwrap();
+        assert!(checks[0].key.registry_id.is_nil());
+        assert_eq!(
+            checks[0].lookup_reference(),
+            "docker.io/library/nginx:alpine"
+        );
         let remote = BTreeMap::from([(checks[0].key.clone(), ("sha256:new".into(), Utc::now()))]);
         let deployed = BTreeMap::from([(state_key("web", "nginx:alpine"), "sha256:old".into())]);
         let result =
@@ -524,6 +611,44 @@ mod tests {
         assert!(commit.remote_commit_sha.is_none());
         assert!(commit.change.is_none());
         assert_eq!(commit.last_checked_at, observed);
+    }
+
+    #[test]
+    fn compose_names_are_absolute_before_registry_selection() {
+        let stack = stack(
+            StackUpdateBehavior::Notify,
+            "services:\n  api:\n    image: ghcr.io/example-org/api:Latest\n  cache:\n    image: redis:7\n  db:\n    image: docker.io/library/postgres:19\n  extra:\n    image: ghcr.io:5000/example-org/test:RC\n",
+            false,
+        );
+        let scope = citadel_platforms::image_updates::ImageUpdateRegistry {
+            id: stack.spec.as_ref().unwrap().common().registry_id.unwrap(),
+            host: "ghcr.io".into(),
+            namespace: Some("example-org".into()),
+            revision: "1:1".into(),
+        };
+        let mut checks = build_manual_stack_checks(&stack, false).unwrap();
+        assert_eq!(checks.len(), 4);
+        for check in &mut checks {
+            check.resolve_registry(&scope).unwrap();
+            let (registry, reference) = match check.service_name.as_str() {
+                "api" => (scope.id, "ghcr.io/example-org/api:Latest"),
+                "cache" => (Uuid::nil(), "docker.io/library/redis:7"),
+                "db" => (Uuid::nil(), "docker.io/library/postgres:19"),
+                "extra" => (Uuid::nil(), "ghcr.io:5000/example-org/test:RC"),
+                _ => unreachable!(),
+            };
+            assert_eq!(check.key.registry_id, registry);
+            assert_eq!(check.lookup_reference(), reference);
+        }
+        let mut rejected = build_manual_stack_checks(&stack, false).unwrap().remove(0);
+        for image in [
+            "ghcr.io/example-org2/api",
+            "ghcr.io/example-org/../other",
+            "ghcr.io/other/api",
+        ] {
+            rejected.image_name = image.into();
+            assert!(rejected.resolve_registry(&scope).is_err());
+        }
     }
 
     fn stack(update_behavior: StackUpdateBehavior, compose: &str, build_api: bool) -> crate::Stack {

@@ -144,7 +144,7 @@ const columns = (
   {
     id: 'registry',
     accessorKey: 'registry',
-    header: ({ column }) => <SortableCell cellName="Registry" column={column} />,
+    header: ({ column }) => <SortableCell cellName="Container Registry" column={column} />,
     cell: ({ row }) => <RegistryDisplay registry={row.original.registry ?? undefined} />,
     sortFn: (rowA: any, rowB: any): number => rowA.original.registry?.name?.localeCompare(rowB.original.registry?.name),
   },

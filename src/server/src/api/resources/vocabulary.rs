@@ -58,7 +58,7 @@ pub enum LookupResourceTypeSchema {
     Volume,
     Registry,
     GitRepository,
-    GitAccount,
+    Credential,
     OidcProvider,
     Script,
     Alert,

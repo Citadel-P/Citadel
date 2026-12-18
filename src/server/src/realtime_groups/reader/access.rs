@@ -75,7 +75,7 @@ impl ApplicationGroupReader {
                 self.activity_kind(p, g, Some(lease)).await?;
                 return Ok(());
             }
-            AlertEvents | Registries | ManagedSwarmServices => return Ok(()), // The snapshot's SQL filters by this authenticated actor.
+            AlertEvents | Credentials | Registries | ManagedSwarmServices => return Ok(()), // The snapshot's SQL filters by this authenticated actor.
             ResourceCopy(id) => {
                 self.copy_eligibility
                     .as_ref()

@@ -53,6 +53,7 @@ def deployment_payload(metadata, backend, channel):
         stale |= actual != expected
     if stale:
         return {"status": "skipped-stale-alias", **payload}
+    payload.update(release.deployment_catalog(record))
     payload["compose"] = (release.ROOT / "deploy/install/docker-compose.yml").read_text()
     payload["update_setup"] = (release.ROOT / "deploy/install/enable-updates.py").read_text()
     return payload
@@ -138,7 +139,7 @@ def main():
         if not args.apply:
             status = "dry-run"
             print(json.dumps({"dryRun": True, "host": host, "directory": directory,
-                              **{k: v for k, v in payload.items() if k not in ("compose", "update_setup")}}, indent=2))
+                              **{k: v for k, v in payload.items() if k not in ("compose", "update_setup", "migrationCatalog")}}, indent=2))
             return
         status = "failed-remote-deployment"
         remote = Path(__file__).with_name("demo_remote.py").read_text()
@@ -151,14 +152,22 @@ def main():
         ], input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True, timeout=1800)
         outcome = json.loads(result.stdout)
         identity = {key: payload[key] for key in ("channel", "version", "core", "agent")}
-        if (outcome.get("status") not in ("deployed", "skipped-older-release", "skipped-incompatible-database")
+        if (outcome.get("status") not in ("deployed", "skipped-older-release", "skipped-incompatible-database",
+                                           "skipped-incompatible-catalog", "skipped-database-inspection-unavailable",
+                                           "skipped-update-owned")
                 or any(outcome.get(key) != value for key, value in identity.items())):
             raise ValueError("Unexpected remote deployment result")
         if outcome["status"] == "deployed":
             status = "failed-public-health"
             verify_health(url)
         status = outcome["status"]
-        print(json.dumps(outcome, indent=2))
+        print(json.dumps({**identity, "status": status}, indent=2))
+        if status == "skipped-incompatible-catalog":
+            raise ValueError("Deployment blocked because the database journal does not match the published catalog")
+        if status == "skipped-database-inspection-unavailable":
+            raise ValueError("Deployment blocked because database ownership or journal inspection could not be verified")
+        if status == "skipped-update-owned":
+            raise ValueError("Deployment blocked because an instance update retains installation ownership")
     finally:
         write_summary(payload, status, url)
 

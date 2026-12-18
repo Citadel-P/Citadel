@@ -61,12 +61,12 @@ it.each(['access-denied', 'ambiguous'])(
     );
     const { user } = renderCitadel(<TaskSheet type="Image" />);
     expect(await screen.findByRole('button', { name: 'Retry pull' })).toBeDisabled();
-    expect(screen.getByRole('heading', { name: 'Retry with Registry credentials' })).toBeVisible();
-    expect(screen.getByText('Only images published to a Registry can be pulled.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Retry with container registry credentials' })).toBeVisible();
+    expect(screen.getByText('Only images published to a container registry can be pulled.')).toBeVisible();
     expect(requests).toEqual([mocks.payload]);
     expect(screen.queryByRole('link', { name: 'Review workload usage' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Manage Registries' })).toHaveAttribute('href', '/registries');
-    await user.click(screen.getByRole('combobox', { name: 'Registry' }));
+    expect(screen.getByRole('link', { name: 'Manage Container Registries' })).toHaveAttribute('href', '/registries');
+    await user.click(screen.getByRole('combobox', { name: 'Container Registry' }));
     expect(requests).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Retry pull' }));
     await waitFor(() =>

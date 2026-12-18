@@ -12,13 +12,14 @@ import {
 import { useAppContext } from '@/lib/context/app-context';
 import { useDocumentTitle } from '@/lib/hooks';
 import { useSegmentTitle } from '@/lib/atoms';
-import { capitalize, cn } from '@/lib/utils';
+import { capitalize, cn, humanizeResourceLabel } from '@/lib/utils';
 import { ReversePluralResourceMap } from '@/api/types';
 
 const segmentTitles: Record<string, string> = {
   'backup-policies': 'Backups',
   builds: 'Build Projects',
-  'git-repos': 'Repositories',
+  'git-repos': 'Git Repositories',
+  registries: 'Container Registries',
 };
 
 const titleizeSegment = (segment: string) =>
@@ -91,11 +92,10 @@ export function useBreadcrumbItems() {
           .map((s) => capitalize(s))
           .join('');
         const resourceKey = formattedType as keyof typeof ReversePluralResourceMap;
-        let mapped = ReversePluralResourceMap[resourceKey] ?? formattedType;
-        mapped = mapped.replace(/([A-Z])/g, ' $1').trim() as any;
-        if (previousSegment && previousSegment !== type) {
-          mapped = singularizeSegment(previousSegment) as any;
-        }
+        const mapped =
+          previousSegment && (previousSegment !== type || previousSegment === 'git-repos')
+            ? singularizeSegment(previousSegment)
+            : humanizeResourceLabel(ReversePluralResourceMap[resourceKey] ?? formattedType);
         result.push({ title: `${capitalize(segment)} ${mapped}`, link: pathAcc });
         continue;
       }

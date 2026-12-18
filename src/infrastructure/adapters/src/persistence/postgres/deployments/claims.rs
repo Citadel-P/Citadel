@@ -227,7 +227,7 @@ impl PostgresDeploymentRepository {
         actor_id: ActorId,
         administrator: bool,
         id: Uuid,
-        expected_version: Option<i64>,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -257,9 +257,9 @@ impl PostgresDeploymentRepository {
             .await
             .map_err(storage)?
             .ok_or(DeploymentError::NotFound)?;
-            if expected_version
-                .is_some_and(|version| row.try_get::<i64, _>("rowversion").ok() != Some(version))
-            {
+            if expected_version.as_ref().is_some_and(|version| {
+                row.try_get::<i64, _>("rowversion").ok() != Some(version.row_version)
+            }) {
                 return Err(DeploymentError::Conflict(
                     "The Deployment changed before automatic Apply.".into(),
                 ));
@@ -328,7 +328,39 @@ impl PostgresDeploymentRepository {
                 .claim(&mut tx, &mut spec.config_files)
                 .await
                 .map_err(DeploymentError::Storage)?;
+            let (registry, build) = match &spec.image {
+                citadel_deployments::DeploymentImageInfo::External { registry_id, .. } => {
+                    (Some(*registry_id), None)
+                }
+                citadel_deployments::DeploymentImageInfo::Build {
+                    build_project_id,
+                    resolved_build_run_id,
+                    ..
+                } => (None, Some((*build_project_id, *resolved_build_run_id))),
+                citadel_deployments::DeploymentImageInfo::Local { .. } => (None, None),
+            };
+            use crate::persistence::postgres::registries::pull_configuration;
+            let registry_association = if let Some(observed) = expected_version
+                .as_ref()
+                .and_then(|v| v.observation.as_ref())
+            {
+                Some(
+                    pull_configuration::lock_observation(&mut tx, registry, observed)
+                        .await
+                        .map_err(storage)?
+                        .ok_or_else(|| {
+                            DeploymentError::Conflict(
+                                "Registry observation changed before automatic Apply.".into(),
+                            )
+                        })?,
+                )
+            } else {
+                pull_configuration::claim_association(&mut tx, registry, build)
+                    .await
+                    .map_err(storage)?
+            };
             let claim = ApplyClaim {
+                registry_association,
                 previous_container_removed: false,
                 stop_requested_at,
                 admission_messages: Vec::new(),
@@ -618,6 +650,7 @@ impl PostgresDeploymentRepository {
                     Ok((
                         actor_id,
                         ApplyClaim {
+                            registry_association: None,
                             previous_container_removed: false,
                             stop_requested_at: row
                                 .try_get("applystoprequestedat")

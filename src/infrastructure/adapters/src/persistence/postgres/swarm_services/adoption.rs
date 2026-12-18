@@ -266,18 +266,16 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
                     "Docker Service configuration changed. Reload the adoption draft and review it again.",
                 ));
             }
-            let SwarmServiceImageInfo::External { image_tag, .. } = &input.spec.image else {
+            let SwarmServiceImageInfo::External {
+                registry_id,
+                image_tag,
+                ..
+            } = &input.spec.image
+            else {
                 return Err(validation(
                     "Select an external image from the Docker Service's current image repository.",
                 ));
             };
-            if repository(&service.image).is_none()
-                || repository(&service.image) != repository(image_tag)
-            {
-                return Err(validation(
-                    "Select an external image from the Docker Service's current image repository.",
-                ));
-            }
             if input
                 .spec
                 .environment
@@ -309,6 +307,24 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             )
             .await?;
             validate_references(&mut tx, actor, admin, &create).await?;
+            let (host, namespace) =
+                super::super::registries::pull_configuration::adoption_scope(&mut tx, *registry_id)
+                    .await
+                    .map_err(storage)?
+                    .ok_or(SwarmServiceError::NotFound)?;
+            let reference = citadel_platforms::image_reference::qualify_reference(
+                &host,
+                namespace.as_deref(),
+                image_tag,
+            )
+            .map_err(validation)?;
+            if repository(&service.image).is_none()
+                || repository(&service.image) != repository(&reference)
+            {
+                return Err(validation(
+                    "Select an external image from the Docker Service's current image repository.",
+                ));
+            }
             validate_tags(&mut tx, &input.tag_ids).await?;
             let new_id = Uuid::now_v7();
             let health = if service.desired_task_count == 0 {

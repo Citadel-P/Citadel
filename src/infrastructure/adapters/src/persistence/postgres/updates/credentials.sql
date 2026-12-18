@@ -5,7 +5,7 @@ WITH envelopes AS (
     UNION ALL
     SELECT 2, id, COALESCE(configuration::jsonb->>'ProtectedToken', configuration::jsonb->>'protectedToken') FROM public.secretproviders
     UNION ALL
-    SELECT 3, id, configuration->>'$protected' FROM public.gitaccounts
+    SELECT 3, id, protectedconfiguration FROM public.credentials
     UNION ALL
     SELECT 4, id, clientsecretciphertext FROM public.oidcproviders WHERE clientsecretciphertext IS NOT NULL
     UNION ALL
@@ -13,6 +13,6 @@ WITH envelopes AS (
     UNION ALL
     SELECT 6, userid, protectedtotpsecret FROM public.usermfasettings
 )
-SELECT kind, id, envelope FROM envelopes
+SELECT kind, id, envelope, (SELECT jsonb_build_array(method,destination,materialrevision) FROM public.credentials c WHERE kind=3 AND c.id=envelopes.id) FROM envelopes
 WHERE (kind, id) > ($1, $2)
 ORDER BY kind, id LIMIT $3;

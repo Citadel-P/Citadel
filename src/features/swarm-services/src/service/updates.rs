@@ -1,6 +1,7 @@
 //! Bounded image checks. The persistent lease is separate from the last Docker
 //! operation, so cancellation/restart cannot turn a check into a deletion claim.
 use citadel_primitives::AuthorizedResource;
+use citadel_primitives::auto_update::{ApplyVersion, ImageDigestObservation, ImageUpdateScopes};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ pub enum ServiceUpdateOutcome {
 
 pub struct ServiceUpdateCheck {
     pub lease_id: Uuid,
+    pub observation: Option<ImageDigestObservation>,
     pub service: crate::SwarmService,
 }
 
@@ -36,7 +38,7 @@ pub trait ServiceImageDigestPort: Send + Sync {
     fn content_changed<'a>(
         &'a self,
         service: &'a crate::SwarmService,
-        remote: &'a str,
+        remote: &'a ImageDigestObservation,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
         let _ = (service, remote, cancellation);
@@ -48,11 +50,13 @@ pub trait ServiceImageDigestPort: Send + Sync {
     }
     fn cached_digest<'a>(
         &'a self,
+        scopes: &'a mut ImageUpdateScopes,
         platform: Uuid,
         registry: Uuid,
         reference: &'a str,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>, SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<Option<ImageDigestObservation>, SwarmServiceError>> {
+        let _ = scopes;
         Box::pin(async move {
             self.digest(platform, registry, reference, cancellation)
                 .await
@@ -65,7 +69,7 @@ pub trait ServiceImageDigestPort: Send + Sync {
         registry: Uuid,
         reference: &'a str,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, SwarmServiceError>>;
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, SwarmServiceError>>;
 }
 
 /// Only the configured external tag may be checked. A saved desired image is
@@ -119,13 +123,13 @@ impl SwarmServiceService {
         snapshot: AuthorizedResource<crate::SwarmService>,
         cancellation: &CancellationToken,
     ) -> Result<ServiceUpdateOutcome, SwarmServiceError> {
-        self.check_automated_updates_mode(snapshot, false, cancellation)
+        self.check_automated_updates_mode(snapshot, None, cancellation)
             .await
     }
     pub(crate) async fn check_automated_updates_mode(
         &self,
         snapshot: AuthorizedResource<crate::SwarmService>,
-        scheduled: bool,
+        scopes: Option<&mut ImageUpdateScopes>,
         cancellation: &CancellationToken,
     ) -> Result<ServiceUpdateOutcome, SwarmServiceError> {
         use crate::{ServiceOperationKind, ServiceOperationRequest, UpdateBehavior};
@@ -137,7 +141,7 @@ impl SwarmServiceService {
         }
         // Webhook-triggered checks require automation entitlement before registry
         // I/O. Scheduled Notify checks consume the shared cache in Community too.
-        if !scheduled {
+        if scopes.is_none() {
             let Some(entitlements) = &self.entitlements else {
                 return Ok(ServiceUpdateOutcome::Noop(
                     "Automated operations require an active license entitlement.",
@@ -153,13 +157,19 @@ impl SwarmServiceService {
             }
         }
         let actor = ActorId::new(Uuid::from_u128(1));
-        let cached = if scheduled {
+        let cached = if let Some(scopes) = scopes {
             let (registry, reference) = checkable_image(&snapshot)?;
             let Some(digests) = &self.image_digests else {
                 return Ok(ServiceUpdateOutcome::Noop("Image scanner is unavailable."));
             };
             let Some(digest) = digests
-                .cached_digest(snapshot.platform_id, registry, reference, cancellation)
+                .cached_digest(
+                    scopes,
+                    snapshot.platform_id,
+                    registry,
+                    reference,
+                    cancellation,
+                )
                 .await?
             else {
                 return Ok(ServiceUpdateOutcome::Noop(
@@ -170,7 +180,7 @@ impl SwarmServiceService {
         } else {
             None
         };
-        let checked = self
+        let (checked, observation) = self
             .check_updates_snapshot(actor, true, snapshot.clone(), cached, cancellation)
             .await?;
         if checked.spec != snapshot.spec
@@ -219,7 +229,10 @@ impl SwarmServiceService {
                 id: checked.id,
                 kind: ServiceOperationKind::Apply,
                 replicas: None,
-                expected_version: Some(checked.row_version),
+                expected_version: Some(ApplyVersion {
+                    row_version: checked.row_version,
+                    observation: Some(observation),
+                }),
             },
         );
         // Prepared is emitted only after the operation is durably claimed. The
@@ -247,6 +260,7 @@ impl SwarmServiceService {
         let snapshot = self.store.get_authorized(actor, administrator, id).await?;
         self.check_updates_snapshot(actor, administrator, snapshot, None, cancellation)
             .await
+            .map(|(resource, _)| resource)
     }
 
     async fn check_updates_snapshot(
@@ -254,9 +268,15 @@ impl SwarmServiceService {
         actor: ActorId,
         administrator: bool,
         snapshot: AuthorizedResource<crate::SwarmService>,
-        cached_digest: Option<String>,
+        cached_digest: Option<ImageDigestObservation>,
         cancellation: &CancellationToken,
-    ) -> Result<AuthorizedResource<crate::SwarmService>, SwarmServiceError> {
+    ) -> Result<
+        (
+            AuthorizedResource<crate::SwarmService>,
+            ImageDigestObservation,
+        ),
+        SwarmServiceError,
+    > {
         let id = snapshot.id;
         let digests = self.image_digests.as_ref().ok_or_else(|| {
             SwarmServiceError::Runtime("Image update checking is unavailable.".into())
@@ -273,7 +293,7 @@ impl SwarmServiceService {
         let digests = Arc::clone(digests);
         let task = self.spawn_result("swarm_service.update_check", async move {
             let _permit = permit;
-            let claim = service
+            let mut claim = service
                 .store
                 .begin_update_check(actor, administrator, &snapshot)
                 .await?;
@@ -283,18 +303,20 @@ impl SwarmServiceService {
                 () = cancel.cancelled() => Err(SwarmServiceError::Cancelled),
                 () = service.shutdown.cancelled() => Err(SwarmServiceError::Cancelled),
                 result = tokio::time::timeout(Duration::from_secs(45), async {
-                    let remote = match cached_digest {
+                    let observation = match cached_digest {
                         Some(digest) => digest,
                         None => digests.digest(snapshot.platform_id, registry, &reference, &cancel).await?,
                     };
                     let current = snapshot.applied_image_digest.as_deref().unwrap();
-                    let changed = !citadel_primitives::image_digests_equal(current, &remote)
-                        && digests.content_changed(&snapshot, &remote, &cancel).await?;
-                    Ok((remote, changed))
+                    let remote = &observation.digest;
+                    claim.observation = Some(observation.clone());
+                    let changed = !citadel_primitives::image_digests_equal(current, remote)
+                        && digests.content_changed(&snapshot, &observation, &cancel).await?;
+                    Ok((observation, changed))
                 }) => result.unwrap_or_else(|_| Err(SwarmServiceError::Runtime("Registry update check timed out.".into()))),
             };
             let update = match &scan {
-                Ok((remote, changed)) => Some(AutoUpdateState::compared_content(snapshot.applied_image_digest.as_deref().unwrap(), remote, *changed, Utc::now())),
+                Ok((observation, changed)) => Some(AutoUpdateState::compared_content(snapshot.applied_image_digest.as_deref().unwrap(), &observation.digest, *changed, observation.checked_at)),
                 Err(SwarmServiceError::Runtime(_)) => Some(AutoUpdateState {
                     last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed, current_digest: snapshot.applied_image_digest.clone(),
                     remote_digest: snapshot.auto_update_state.remote_digest.clone(),
@@ -302,7 +324,7 @@ impl SwarmServiceService {
                 }),
                 Err(_) => None,
             };
-            tokio::time::timeout(
+            let completed = tokio::time::timeout(
                 Duration::from_secs(5),
                 service.store.complete_update_check(&claim, update.as_ref()),
             )
@@ -311,16 +333,21 @@ impl SwarmServiceService {
                 SwarmServiceError::Storage(
                     "Update check cleanup timed out; recovery will release the lease.".into(),
                 )
-            })??;
+            })?;
             service.notifier.changed(id, "update");
-            scan.map_err(|error| match error {
+            let version = completed?;
+            let (observation, _) = scan.map_err(|error| match error {
                 SwarmServiceError::Runtime(_) => SwarmServiceError::Runtime(
                     "Registry update check failed. Verify registry connectivity and credentials."
                         .into(),
                 ),
                 other => other,
             })?;
-            service.store.get_authorized(actor, administrator, id).await
+            let checked = service.store.get_authorized(actor, administrator, id).await?;
+            if checked.row_version != version {
+                return Err(SwarmServiceError::Conflict("The Service changed after the update check.".into()));
+            }
+            Ok((checked, observation))
         }).ok_or(SwarmServiceError::Cancelled)?;
         task.await
             .map_err(|_| SwarmServiceError::Runtime("Image update check was interrupted.".into()))?

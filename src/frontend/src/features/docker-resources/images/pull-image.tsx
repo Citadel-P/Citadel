@@ -86,13 +86,13 @@ export default function PullImageForm({
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-baseline">
-                <div className="flex-none w-full sm:w-36 text-sm font-medium">Registry</div>
+                <div className="flex-none w-full sm:w-36 text-sm font-medium">Container Registry</div>
                 <ResourceSelectorField
                   sourceType={LookupResourceType.Image}
                   targetType={LookupResourceType.Registry}
                   selected={registry}
                   onSelect={handleRegistrySelect}
-                  placeholder="Select Registry"
+                  placeholder="Select Container Registry"
                   className="text-sm"
                 />
               </div>

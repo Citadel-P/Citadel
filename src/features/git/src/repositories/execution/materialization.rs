@@ -1,9 +1,10 @@
 use super::*;
 impl GitRepositoryExecutionService {
-    /// Initializes pinned submodules with the source repository's Git account.
+    /// Initializes pinned submodules with the source repository's Git credential.
     pub async fn initialize_submodules(
         &self,
         id: Uuid,
+        association_version: i64,
         workspace: &Path,
         cancellation: &CancellationToken,
     ) -> Result<(), GitRepositoryExecutionError> {
@@ -16,6 +17,9 @@ impl GitRepositoryExecutionService {
             return Ok(());
         }
         let source = self.store.get_source(id).await?;
+        if source.association_version != association_version {
+            return Err(GitRepositoryExecutionError::Credential);
+        }
         let remote = self.prepare_remote(&source).await?;
         self.cli
             .initialize_submodules(workspace, &remote.url, &remote.environment, cancellation)

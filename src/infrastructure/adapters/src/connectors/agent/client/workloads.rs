@@ -35,6 +35,7 @@ pub(crate) fn stack_request(
         environment_file_path: claim.spec.common().env_file_path.clone(),
         registry_auth: registry.map(|value| value.auth.to_string()),
         registry_name: registry.map(|value| value.name.clone()),
+        registry_namespace: registry.and_then(|v| v.namespace.clone()),
         registry_host: registry.map(|value| value.host.clone()),
         destroy_before_deploy: claim.spec.common().destroy_before_deploy
             && claim.service_names.is_empty(),

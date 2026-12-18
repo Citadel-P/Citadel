@@ -30,9 +30,9 @@ export function GitRepositoryCompareAction(props: ComparisonProps) {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex h-[90dvh] w-[calc(100vw-1rem)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]">
           <DialogHeader className="border-b px-4 py-3 pr-12">
-            <DialogTitle>Repository changes</DialogTitle>
+            <DialogTitle>Git repository changes</DialogTitle>
             <DialogDescription>
-              {props.repositoryName ?? 'Repository'} · Deployed {props.baseCommitSha.slice(0, 12)} → Available{' '}
+              {props.repositoryName ?? 'Git Repository'} · Deployed {props.baseCommitSha.slice(0, 12)} → Available{' '}
               {props.headCommitSha.slice(0, 12)}
             </DialogDescription>
             {!!props.watchPaths?.length && (

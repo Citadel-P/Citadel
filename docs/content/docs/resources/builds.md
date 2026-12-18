@@ -18,11 +18,11 @@ an online builder Platform, and a [registry](/resources/registries) that can
 accept image pushes. Ask the application's maintainer for the build paths.
 
 1. Open **Build Projects**, select **Add Build**, and enter a name.
-2. Choose the repository and branch. For a repository with a Dockerfile at its
+2. Choose the **Git Repository** and branch. For a repository with a Dockerfile at its
    root, set **Context** to `.` and **Dockerfile** to `Dockerfile`.
 3. Under **Builder**, select **Docker platform** and an online Platform. Check
    [context limits](#build-context-size) before choosing a remote builder.
-4. Enable **Push to registry**, select the Registry, and enter an **Image repository**
+4. Enable **Push to registry**, select the **Container Registry**, and enter an **Image repository**
    such as `team/api`. Use `{branch}-{shortSha}` as the tag template to identify
    the source revision. The Registry supplies the hostname.
 5. Save, select **Build**, and open **Runs**. Wait for **Succeeded**, then check

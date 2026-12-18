@@ -83,7 +83,7 @@ export const getSwarmResourcesForProfile = (profile: ResourceProfile): SwarmServ
 };
 
 const imageSources = {
-  External: { label: 'External', description: 'Pull a tagged image from a Registry.' },
+  External: { label: 'External', description: 'Pull a tagged image from a container registry.' },
   Build: { label: 'Build', description: 'Use the latest successful output from a Build Project.' },
 };
 
@@ -315,7 +315,7 @@ export const SwarmServiceForm = ({
     (currentSpec.image as SwarmServiceImageInfoSwarmExternalImage).imageTag?.includes('@') === true;
   const updateBehaviorWarning =
     imageType === 'Build'
-      ? 'Build images do not support Registry update checks.'
+      ? 'Build images do not support registry update checks.'
       : 'Auto update is unavailable for an image pinned by digest.';
 
   const { save, isPending } = useSaveResource<FormValue, any>({
@@ -503,11 +503,13 @@ export const SwarmServiceForm = ({
                       fields: [
                         defineField<FormValue, 'spec.image.registryId'>({
                           key: 'spec.image.registryId',
-                          label: 'Registry',
+                          label: 'Container Registry',
                           required: true,
-                          description: 'Select the Registry used to pull this image.',
+                          description: 'Select the registry used to pull this image.',
                           validate: (value) =>
-                            registries.some((registry) => registry.id === value) ? null : 'Registry is required.',
+                            registries.some((registry) => registry.id === value)
+                              ? null
+                              : 'Container registry is required.',
                           render: (value, set) => (
                             <ResourceSelectorField
                               sourceType={LookupResourceType.SwarmService}
@@ -527,7 +529,7 @@ export const SwarmServiceForm = ({
                                   },
                                 }))
                               }
-                              placeholder="Select Registry"
+                              placeholder="Select Container Registry"
                               allowClear={false}
                             />
                           ),
@@ -1378,7 +1380,7 @@ export const SwarmServiceForm = ({
       ))}
       {adoptFrom && (
         <AlertMessage type="info" title={isAdoptionDraftLoading ? 'Inspecting Service' : 'Adopt Service'}>
-          Citadel will not change Docker now. Review the imported configuration and select the Registry used by the
+          Citadel will not change Docker now. Review the imported configuration and select the registry used by the
           current image.
         </AlertMessage>
       )}

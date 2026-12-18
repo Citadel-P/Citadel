@@ -293,7 +293,7 @@ pub struct GitRepositoryView {
     pub url: String,
     pub default_branch: String,
     #[schema(required = true)]
-    pub git_account_id: Option<Uuid>,
+    pub authenticated: bool,
     pub sync_mode: GitRepositorySyncMode,
     #[schema(required = true)]
     pub sync_interval_minutes: Option<i32>,
@@ -327,7 +327,7 @@ impl TryFrom<citadel_git::GitRepository> for GitRepositoryView {
             description: value.description,
             url: value.url,
             default_branch: value.default_branch,
-            git_account_id: value.git_account_id,
+            authenticated: value.credential_id.is_some(),
             sync_mode: value.sync_mode.into(),
             sync_interval_minutes: value.sync_interval_minutes,
             webhook: value.webhook.map(Into::into),
@@ -400,7 +400,9 @@ pub(crate) struct GitRepositoryConfigResponse {
     pub(crate) url: String,
     pub(crate) default_branch: String,
     #[schema(required = true)]
-    pub(crate) git_account_id: Option<Uuid>,
+    pub(crate) credential_id: Option<Uuid>,
+    pub(crate) authenticated: bool,
+    pub(crate) row_version: i64,
     pub(crate) sync_mode: GitRepositorySyncMode,
     #[schema(required = true)]
     pub(crate) sync_interval_minutes: Option<i32>,

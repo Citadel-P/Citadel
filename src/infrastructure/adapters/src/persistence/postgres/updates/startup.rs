@@ -1,8 +1,7 @@
 use super::*;
 
-/// Pre-migration, read-only admission check. Older/fresh databases may not have
-/// update tables yet, but a missing table after migration 0002 is not a clean
-/// installation. Do not deserialize operation JSON: even corrupt or future
+/// A fresh installation has no update tables until the baseline commits.
+/// Never deserialize operation JSON here. Even corrupt or future
 /// operation formats must retain installation ownership.
 pub async fn check_startup_updates(
     pool: &PgPool,
@@ -40,7 +39,7 @@ pub async fn check_startup_updates(
 }
 
 /// Recovery is only applicable to an existing claim. In particular, never
-/// issue the ordinary operation query on a database awaiting migration 0002.
+/// issue the ordinary operation query on a database awaiting the initial migration.
 pub async fn startup_update_owned(pool: &PgPool) -> Result<bool, UpdateError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     let owned = has_update_owner(&mut tx).await?;
@@ -71,7 +70,7 @@ async fn has_update_owner(tx: &mut Transaction<'_, Postgres>) -> Result<bool, Up
     if history_exists {
         let applied: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM public.citadel_schema_migrations
-             WHERE id='0002' AND completed_at IS NOT NULL)",
+             WHERE id='0001' AND completed_at IS NOT NULL)",
         )
         .fetch_one(&mut **tx)
         .await
@@ -105,19 +104,7 @@ pub async fn can_initialize_registration(pool: &PgPool) -> Result<bool, UpdateEr
     .map_err(storage)?;
     let (candidate, deferred_column): (bool, bool) = match (setup, identity, updates) {
         (false, false, false) => (true, false),
-        (true, true, false) if history => sqlx::query_as(
-            "SELECT initializedat IS NULL AND initialadministratoractorid IS NULL
-                    AND NOT EXISTS(SELECT 1 FROM public.citadelinstanceidentity),
-                    to_jsonb(s) ? 'updateregistrationdeferred'
-             FROM public.instancesetupstates s WHERE id=1",
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(storage)?
-        .unwrap_or_default(),
         (true, true, true) if history => {
-            // Before migration 0015 there is no deferred flag. Never infer one
-            // from missing registration files or a lack of update activity.
             sqlx::query_as(
                 "SELECT ((initializedat IS NULL AND initialadministratoractorid IS NULL)
                          OR (to_jsonb(s)->'updateregistrationdeferred') IS NOT DISTINCT FROM 'true'::jsonb)
@@ -171,15 +158,8 @@ async fn registration_schema_matches(
             return Ok(false);
         }
     }
-    let applied = |id: &str| {
-        rows.iter()
-            .any(|(key, _, completed, _)| key == id && *completed)
-    };
-    Ok(
-        setup == applied("0001")
-            && updates == applied("0002")
-            && deferred_column == applied("0015"),
-    )
+    let baseline = rows.first().is_some_and(|(_, _, completed, _)| *completed);
+    Ok(setup == baseline && updates == baseline && deferred_column == baseline)
 }
 
 /// Called under the Core lease after migrations, before setup or any update

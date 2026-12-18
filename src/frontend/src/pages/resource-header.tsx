@@ -2,11 +2,11 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { PageHeader } from '@/components/custom/page-header';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { SearchField } from '@/components/custom/search-field';
-import { humanizeResourceLabel, inSentence } from './resource-empty-state';
+import { inSentence } from './resource-empty-state';
 import { Button } from '@/components/ui/button';
 import { ResourceTagFilter } from '@/features/tags/components';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
-import { cn } from '@/lib/utils';
+import { cn, humanizeResourceLabel } from '@/lib/utils';
 import { ListFilter, Plus } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 

@@ -2,12 +2,13 @@ use super::*;
 
 pub(super) fn map_git_repository(row: PgRow) -> Result<GitRepository, GitRepositoryError> {
     Ok(GitRepository {
+        row_version: row.try_get("rowversion").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
         description: row.try_get("description").map_err(storage)?,
         url: row.try_get("url").map_err(storage)?,
         default_branch: row.try_get("defaultbranch").map_err(storage)?,
-        git_account_id: row.try_get("gitaccountid").map_err(storage)?,
+        credential_id: row.try_get("credentialid").map_err(storage)?,
         sync_mode: parse_git_sync_mode(&row.try_get::<String, _>("syncmode").map_err(storage)?)?,
         sync_interval_minutes: row.try_get("syncintervalminutes").map_err(storage)?,
         webhook: row
@@ -117,7 +118,7 @@ pub(super) fn git_snapshot(
         description: value.description.clone(),
         url: value.url.clone(),
         default_branch: value.default_branch.clone(),
-        git_account_id: value.git_account_id,
+
         sync_mode: value.sync_mode.as_database_str().to_owned(),
         sync_interval_minutes: value.sync_interval_minutes,
         webhook: value

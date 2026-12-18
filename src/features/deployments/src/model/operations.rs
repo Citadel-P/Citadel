@@ -80,6 +80,8 @@ pub const APPLY_VERSION_LABEL: &str = "com.citadel.apply-version";
 
 #[derive(Debug, Clone)]
 pub struct ApplyClaim {
+    /// Registry ID and association version captured for this dispatch only.
+    pub registry_association: Option<(Uuid, i64)>,
     pub stop_requested_at: Option<i64>,
     pub admission_messages: Vec<DeploymentAdmissionMessage>,
     pub id: Uuid,

@@ -20,6 +20,7 @@ fn features_use_resource_roles_without_domain_application_layers() {
         "stacks",
         "swarm-services",
         "git",
+        "credentials",
         "builds",
         "backups",
         "scripts",
@@ -48,7 +49,6 @@ fn features_use_resource_roles_without_domain_application_layers() {
         "identity/authentication",
         "identity/mfa",
         "identity/oidc",
-        "git/accounts",
         "git/repositories",
     ] {
         let (feature, resource) = resource.split_once('/').unwrap();
@@ -65,7 +65,7 @@ fn features_use_resource_roles_without_domain_application_layers() {
             );
         }
     }
-    for feature in ["deployments", "stacks", "swarm-services"] {
+    for feature in ["deployments", "stacks", "swarm-services", "credentials"] {
         let source = crates.join("features").join(feature).join("src");
         assert!(source.is_dir(), "{feature}");
         for role in ["model", "commands", "read_models", "repository", "service"] {

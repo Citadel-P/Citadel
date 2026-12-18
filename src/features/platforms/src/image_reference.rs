@@ -5,9 +5,14 @@ pub fn registry_host(host: &str) -> String {
         _ => host,
     }
 }
-fn explicit_host(reference: &str) -> Option<(&str, &str)> {
+/// Docker interprets an uppercase first component as a registry domain,
+/// even without a dot or port. Never offer Hub credentials to that host.
+pub fn explicit_host(reference: &str) -> Option<(&str, &str)> {
     let (host, path) = reference.split_once('/')?;
-    (host.contains(['.', ':']) || host.eq_ignore_ascii_case("localhost")).then_some((host, path))
+    (host.contains(['.', ':'])
+        || host.eq_ignore_ascii_case("localhost")
+        || host.bytes().any(|b| b.is_ascii_uppercase()))
+    .then_some((host, path))
 }
 
 pub fn reference_host(reference: &str) -> String {
@@ -43,23 +48,52 @@ pub fn with_default_tag(mut reference: String) -> String {
     reference
 }
 
-pub fn qualify_image_reference(host: &str, image: &str) -> Result<String, &'static str> {
-    let image = image.trim();
-    if image.is_empty() || image.len() > 2048 {
-        return Err("The external image reference is invalid.");
+/// Only for explicitly registry-relative workload inputs. Compose names
+/// retain Docker's absolute meaning even when using a registry login.
+pub fn qualify_reference(
+    host: &str,
+    namespace: Option<&str>,
+    reference: &str,
+) -> Result<String, &'static str> {
+    const INVALID: &str = "The external image reference is invalid for this Registry.";
+    let image = reference.trim();
+    let host = registry_host(host);
+    if !host.contains(['.', ':']) && host != "localhost" {
+        return Err(INVALID);
     }
-    let docker_hub = registry_host(host) == "docker.io";
-    let already_qualified = explicit_host(image).is_some();
-    let qualified = if docker_hub || already_qualified {
-        image.to_owned()
+    let explicit = explicit_host(image).is_some();
+    if image.is_empty()
+        || image.len() > 2048
+        || image.contains(['\\', '?', '#', '%'])
+        || image.chars().any(|c| c.is_control() || c.is_whitespace())
+        || image
+            .rsplit_once('/')
+            .is_some_and(|(path, _)| path.contains('@'))
+        || image.split('/').any(|p| matches!(p, "" | "." | ".."))
+        || explicit && reference_host(image) != host
+    {
+        return Err(INVALID);
+    }
+    let path = if explicit {
+        image.split_once('/').ok_or(INVALID)?.1
     } else {
-        format!(
-            "{}/{}",
-            host.trim_end_matches('/'),
-            image.trim_start_matches('/')
-        )
+        image
     };
-    Ok(with_default_tag(qualified))
+    let ns = namespace.unwrap_or_default();
+    if !ns.is_empty() && !path.starts_with(&format!("{ns}/")) {
+        if explicit || path.contains('/') {
+            return Err(INVALID);
+        }
+        return Ok(with_default_tag(format!("{host}/{ns}/{path}")));
+    }
+    if explicit {
+        return Ok(with_default_tag(format!("{host}/{path}")));
+    }
+    if host == "docker.io" {
+        Ok(with_default_tag(image.into()))
+    } else {
+        Ok(with_default_tag(format!("{host}/{image}")))
+    }
 }
 
 pub fn pin_to_digest(reference: &str, digest: Option<&str>) -> String {
@@ -98,9 +132,66 @@ pub fn repository(reference: &str) -> Option<String> {
     Some(canonical_path(path))
 }
 
+/// Automatic selection must never rewrite the image to fit a login.
+pub fn matches_registry(reference: &str, host: &str, namespace: Option<&str>) -> bool {
+    if reference
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+        || reference
+            .rsplit_once('/')
+            .is_some_and(|(path, _)| path.contains('@'))
+        || reference_host(reference) != registry_host(host)
+    {
+        return false;
+    }
+    namespace.is_none_or(|ns| {
+        ns.is_empty()
+            || canonical_reference(reference)
+                .split_once('/')
+                .is_some_and(|(_, path)| {
+                    path.strip_prefix(ns)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registry_relative_names_have_one_scope_and_keep_versions() {
+        let hub = |image| qualify_reference("hub.docker.com", Some("acme"), image);
+        assert_eq!(hub("redis:8").unwrap(), "docker.io/acme/redis:8");
+        assert_eq!(
+            hub("index.docker.io/acme/redis").unwrap(),
+            "docker.io/acme/redis:latest"
+        );
+        assert_eq!(
+            canonical_reference(&hub("acme/redis:8").unwrap()),
+            "docker.io/acme/redis:8"
+        );
+        for bad in [
+            "docker.io/redis",
+            "ghcr.io/acme/redis",
+            "other/redis",
+            "acme2/redis",
+        ] {
+            assert!(hub(bad).is_err());
+        }
+        assert_eq!(canonical_reference("redis:7"), "docker.io/library/redis:7");
+        assert!(!matches_registry("redis:7", "docker.io", Some("acme")));
+        for image in [
+            "api@sha256:abcd",
+            "org/team/api@sha256:abcd",
+            "registry.test:5000/org/team/api@sha256:abcd",
+        ] {
+            assert_eq!(
+                qualify_reference("registry.test:5000", Some("org/team"), image).unwrap(),
+                "registry.test:5000/org/team/api@sha256:abcd"
+            );
+        }
+    }
+
     #[test]
     fn adoption_matches_repositories_independently_of_tags_and_digests() {
         for value in [
@@ -125,5 +216,20 @@ mod tests {
         for value in ["", "sha256:a", "<none>:<none>", "${IMAGE}"] {
             assert_eq!(repository(value), None);
         }
+    }
+
+    #[test]
+    fn automatic_selection_requires_the_same_host_port_and_namespace_segment() {
+        let matches = |s| matches_registry(s, "registry.test:5000", Some("team"));
+        assert!(matches("registry.test:5000/team/image:latest"));
+        assert!(matches("registry.test:5000/team/sub/image"));
+        assert!(!matches("registry.test:5000/teams/image"));
+        assert!(!matches("registry.test:5001/team/image"));
+        assert!(!matches("other.test:5000/team/image"));
+        assert!(!matches("team/image"));
+        assert!(matches_registry("nginx", "docker.io", Some("library")));
+        assert!(matches_registry("team/app:Release", "docker.io", None));
+        assert!(!matches_registry("Private/app", "docker.io", None));
+        assert!(!matches_registry("user@host/app", "docker.io", None));
     }
 }

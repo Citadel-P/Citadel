@@ -97,7 +97,7 @@ rendered page to visitors. Use only public values here.
 
 Return to `compose.yml`. Under **Variable references**, check that `DEMO_STAGE`
 comes from `.env`. If you see **Checked on deploy**, open `.env` and return to
-`compose.yml`. Select **Docker Hub** under **Registry**, then **Save**.
+`compose.yml`. Select **Docker Hub** under **Container Registry**, then **Save**.
 Wait to deploy until you've linked the files.
 
 ![Compose editor with all four files and .env as the source for DEMO_STAGE](../../../public/screenshots/stack-tutorial-compose.png)

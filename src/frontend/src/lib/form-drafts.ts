@@ -59,8 +59,10 @@ function isSafeCredentialValue(key: string, value: unknown): boolean {
 export function containsCredential(value: string, path = ''): boolean {
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return true;
   if (/[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)) return true;
-  // Endpoint fields can also receive a bare host with userinfo or a signed URL.
-  if (/(?:^|\.)endpoint$/i.test(path) && /^(?:https?:\/\/)?[^/?#]*@/i.test(value.trim())) return true;
+  // HTTP userinfo can consist of just a token. SSH logins and image digests use
+  // an @ too, so restrict the bare-authority check to endpoint and host fields.
+  if (/https?:\/\/[^\s/?#]*@/i.test(value)) return true;
+  if (/(?:^|\.)(?:endpoint|registryHost)$/i.test(path) && /^[^/?#]*@/.test(value.trim())) return true;
   if (/[?&]X-Amz-Signature=/i.test(value)) return true;
   // Scan required references as plain references so spaces and colons in their
   // error messages are not mistaken for credential assignments. This does not

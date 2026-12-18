@@ -120,6 +120,21 @@ pub(super) struct Digests {
     started: tokio::sync::Notify,
 }
 impl Digests {
+    pub(super) fn revision(&self) -> &'static str {
+        if self.mode.load(Ordering::Relaxed) == 4 {
+            "1:1"
+        } else {
+            "1:0"
+        }
+    }
+    pub(super) fn checked_at(&self) -> chrono::DateTime<chrono::Utc> {
+        if self.mode.load(Ordering::Relaxed) == 5 {
+            chrono::Utc::now() - chrono::Duration::minutes(10)
+        } else {
+            chrono::Utc::now()
+        }
+    }
+
     pub(super) fn read<'a>(
         &'a self,
         cancel: &'a CancellationToken,
@@ -127,7 +142,7 @@ impl Digests {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::Relaxed);
             match self.mode.load(Ordering::Relaxed) {
-                0 => Ok(format!("sha256:{}", "a".repeat(64))),
+                0 | 4 | 5 => Ok(format!("sha256:{}", "a".repeat(64))),
                 1 => Ok(format!("sha256:{}", "b".repeat(64))),
                 2 => Err(DeploymentError::Runtime(
                     "upstream-secret-must-not-leak".into(),
@@ -203,6 +218,42 @@ pub(super) async fn verify(
         Some(format!("sha256:{}", "a".repeat(64)).as_str())
     );
     assert_ne!(state.current_digest, state.remote_digest);
+    // Matching digests skip the metadata comparison. The write must still
+    // reject a different credential revision and an older cached observation.
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    for mode in [4, 5] {
+        digests.mode.store(mode, Ordering::Relaxed);
+        assert!(matches!(
+            service
+                .check_updates(admin.actor_id, true, id, &CancellationToken::new())
+                .await,
+            Err(DeploymentError::Conflict(_))
+        ));
+        let after = store
+            .get_authorized(admin.actor_id, true, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            after.control_state,
+            citadel_primitives::ResourceControlState::Idle
+        );
+        assert_eq!(after.auto_update_state, checked.auto_update_state);
+    }
+    let current = store
+        .get_authorized(admin.actor_id, true, id)
+        .await
+        .unwrap();
+    let version = citadel_primitives::auto_update::ApplyVersion {
+        row_version: current.row_version,
+        observation: Some(ImageDigestObservation {
+            digest: state.remote_digest.clone().unwrap(),
+            revision: "1:1".into(),
+            checked_at: state.last_checked_at,
+        }),
+    };
+    assert!(
+        matches!(store.claim_apply_versioned(admin.actor_id, true, id, Some(version)).await, Err(DeploymentError::Conflict(reason)) if reason.contains("Registry observation"))
+    );
     digests.same_content.store(false, Ordering::Relaxed);
     for (mode, expected) in [(0, "UpToDate"), (1, "UpdateAvailable"), (2, "Failed")] {
         digests.mode.store(mode, Ordering::Relaxed);
@@ -288,7 +339,15 @@ pub(super) async fn verify(
     );
     assert!(
         store
-            .claim_apply_versioned(admin.actor_id, true, id, Some(snapshot.row_version))
+            .claim_apply_versioned(
+                admin.actor_id,
+                true,
+                id,
+                Some(citadel_primitives::auto_update::ApplyVersion {
+                    row_version: snapshot.row_version,
+                    observation: None
+                })
+            )
             .await
             .is_err(),
         "automatic Apply fences its checked configuration"

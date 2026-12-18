@@ -85,14 +85,7 @@ impl ImageUsageStore for PostgresImageMutationStore {
                             .map(|m| m.services.into_iter().filter_map(|s| s.image).collect())
                             .unwrap_or_default()
                     } else {
-                        let host: Option<String> = row.get("registryhost");
-                        host.zip(reference)
-                            .and_then(|(host, reference)| {
-                                citadel_platforms::image_reference::qualify_image_reference(
-                                    &host, &reference,
-                                )
-                                .ok()
-                            })
+                        workload_reference(&row, reference.as_deref())
                             .into_iter()
                             .collect()
                     };
@@ -202,17 +195,7 @@ impl ImageUsageStore for PostgresImageMutationStore {
                 let relationship: String = row.get("relationship");
                 let mut reference: Option<String> = row.get("reference");
                 if relationship == "Reference" {
-                    let host: Option<String> = row.get("registryhost");
-                    let Some(qualified) =
-                        host.as_ref()
-                            .zip(reference.as_ref())
-                            .and_then(|(host, reference)| {
-                                citadel_platforms::image_reference::qualify_image_reference(
-                                    host, reference,
-                                )
-                                .ok()
-                            })
-                    else {
+                    let Some(qualified) = workload_reference(&row, reference.as_deref()) else {
                         continue;
                     };
                     if !aliases.contains(&canonical_reference(&qualified)) {
@@ -233,15 +216,7 @@ impl ImageUsageStore for PostgresImageMutationStore {
                         .services
                         .into_iter()
                         .filter_map(|service| service.image)
-                        .find(|candidate| {
-                            citadel_platforms::image_reference::qualify_image_reference(
-                                "docker.io",
-                                candidate,
-                            )
-                            .is_ok_and(|qualified| {
-                                aliases.contains(&canonical_reference(&qualified))
-                            })
-                        });
+                        .find(|candidate| aliases.contains(&canonical_reference(candidate)));
                     if reference.is_none() {
                         continue;
                     }
@@ -279,6 +254,16 @@ impl ImageUsageStore for PostgresImageMutationStore {
                 limitations: vec!["Current inventory and saved references only. Digest matching requires repository digests in inventory. Git, variable-dependent Compose, build references and historical releases may be incomplete. No known references is not a guarantee that an image is safe to delete.".into()] })
         })
     }
+}
+
+fn workload_reference(row: &sqlx::postgres::PgRow, reference: Option<&str>) -> Option<String> {
+    let host = row.get::<Option<&str>, _>("registryhost")?;
+    citadel_platforms::image_reference::qualify_reference(
+        host,
+        row.get("registrynamespace"),
+        reference?,
+    )
+    .ok()
 }
 
 fn storage(error: impl std::fmt::Display) -> RuntimeCapabilityError {

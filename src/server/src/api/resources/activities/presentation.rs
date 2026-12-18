@@ -16,11 +16,19 @@ pub fn public_activity_info(value: serde_json::Value) -> serde_json::Value {
         Some("RegistryCreated" | "RegistryUpdated" | "RegistryDeleted")
     ) {
         for key in ["registry", "oldRegistry", "newRegistry"] {
-            if let Some(configuration) = public
+            if let Some(object) = public
                 .get_mut(key)
                 .and_then(|snapshot| snapshot.get_mut("configuration"))
+                .and_then(serde_json::Value::as_object_mut)
             {
-                citadel_registries::mask_registry_credentials(configuration);
+                for (field, value) in object {
+                    if ["pat", "password", "secretAccessKey", "accessKey", "secret"]
+                        .iter()
+                        .any(|key| field.eq_ignore_ascii_case(key))
+                    {
+                        *value = serde_json::Value::String("******".into())
+                    }
+                }
             }
         }
     }

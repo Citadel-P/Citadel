@@ -140,7 +140,7 @@ pub(super) fn build(
     let platform_state = platforms_http::PlatformsHttpState {
         image_updates: Arc::new(citadel_platforms::image_updates::ImageUpdateService::new(
             Arc::new(container_runtime.runtime_router()),
-            Arc::new(citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter { pool: pool.clone(), runtime: container_runtime.runtime_router(), cache: runtime.image_cache.clone() }),
+            Arc::new(citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {credentials:Some(runtime.credentials.clone()), pool: pool.clone(), runtime: container_runtime.runtime_router(), cache: runtime.image_cache.clone() }),
          Arc::new(citadel_adapters::persistence::postgres::platforms::image_updates::PostgresImageUpdateStore(pool.clone())), ).with_change_handler(Arc::new(move |platform, image| {
             if let Some(hub) = &image_update_hub { hub.publish_runtime_change(platform, "image", "update", image); }
         }))),
@@ -156,7 +156,7 @@ pub(super) fn build(
             Arc::new(citadel_adapters::persistence::postgres::platforms::management::PostgresPlatformManagementRepository(pool.clone())),
             Arc::new(citadel_adapters::connectors::routing::platforms::management::PlatformManagementRuntimeAdapter {local:docker.clone(),agent:agent.clone(),edge:edge_registry.clone()}),
         )),
-    image_store: Arc::new(citadel_adapters::persistence::postgres::platforms::images::PostgresImageMutationStore(pool.clone())),
+    image_store: Arc::new(citadel_adapters::persistence::postgres::platforms::images::PostgresImageMutationStore(pool.clone(),Some(runtime.credentials.clone()))),
     projections: Arc::new(citadel_adapters::persistence::postgres::platforms::inventory::store::PostgresInventoryProjectionStore::new(pool.clone()).with_node_policy(config.node_agent_policy.clone())),
         statistics: Arc::new(citadel_adapters::persistence::postgres::platforms::statistics::reader::PostgresStatisticsReader::with_admission(pool.clone(), history)),
         services: Arc::new(citadel_adapters::persistence::postgres::swarm_services::PostgresSwarmServiceRepository::new(pool.clone())),
@@ -164,7 +164,7 @@ pub(super) fn build(
         tasks: runtime.dynamic_tasks.clone(),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
     volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(pool.clone())),
-    registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::DefaultRegistryBrowser::default()),
+    registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::new().expect("Registry HTTP client").with_credentials(runtime.credentials.clone())),
     volume_content: volume_content.clone(),
         containers: container_mutations.clone(),
         identity: Arc::clone(identity),

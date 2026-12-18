@@ -18,7 +18,7 @@ type GitRepositoryBrowseActionProps = {
 
 export const GitRepositoryBrowseAction = ({
   resource,
-  title = 'Browse Repo',
+  title = 'Browse files',
   branch,
   commitSha,
   loading,
@@ -63,7 +63,7 @@ export const GitRepositoryBrowseAction = ({
           className="flex h-[90dvh] max-h-[900px] w-[calc(100vw-1rem)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]"
           overlayClassName="backdrop-blur-[2px]">
           <DialogHeader className="border-b px-4 py-3 pr-12">
-            <DialogTitle>Browse repository</DialogTitle>
+            <DialogTitle>Browse Git repository</DialogTitle>
             <DialogDescription>{resource?.name}</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 p-2 sm:p-4">

@@ -1,0 +1,468 @@
+import { useMemo, useRef, useState } from 'react';
+import { ChevronDown, LoaderCircle, RefreshCw } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { AuthorizedCredentialView, CredentialMethod as Method, CredentialView } from '@/api/generated/api.types';
+import { AlertMessage } from '@/components/custom/alert-message';
+import { DescribedSelect } from '@/components/custom/described-select';
+import {
+  defineField,
+  defineGroupField,
+  defineRowField,
+  defineSection,
+  FieldInput,
+  FieldTextArea,
+  FormShell,
+  type SectionItemConfig,
+} from '@/components/custom/form-builder';
+import { MarkdownDescriptionEditor } from '@/components/custom/markdown-description';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { CitadelIcons } from '@/lib/icons';
+import { Label } from '@/components/ui/label';
+import { ResourceTagSelector } from '@/features/tags/components';
+import { useMutate } from '@/lib/hooks';
+import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { fixedHost, methodIcons, methodLabels, methods, usageLabel, usageOptions, type Usage } from '../methods';
+import { invalidateCredentials } from '../queries';
+import { Authentication, LinkedResources } from './details';
+import { HttpConfirmation, LoginFields } from './login';
+
+type Props = {
+  disabled?: boolean;
+  usage?: Usage;
+  method?: Method;
+  destination?: string;
+  onCreated?: (value: CredentialView) => void;
+  onClose?: () => void;
+} & (
+  | { mode: 'add'; inline?: boolean; resource?: never }
+  | { mode: 'edit' | 'replace'; inline?: never; resource: AuthorizedCredentialView }
+);
+
+type Fields = {
+  name: string;
+  description: string;
+  tagIds: string[];
+  usage: Usage;
+  method: Method;
+  destination: string;
+  confirmed: boolean;
+  loginReady: boolean;
+};
+
+type FormValues = Partial<Fields & Pick<AuthorizedCredentialView, 'visibleUses'>>;
+
+const nameHint = 'Use 3 to 64 letters, digits, hyphens or underscores.';
+const validName = (value: string) => /^[a-zA-Z0-9_-]{3,64}$/.test(value);
+export const validateCredentialName = (value: string) => (validName(value) ? null : nameHint);
+export const validateCredentialDescription = (value: string) =>
+  [...value].length > 600 ? 'Use up to 600 characters.' : null;
+
+function ReplaceCredential({ resource }: { resource: AuthorizedCredentialView }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" size="sm" variant="outline">
+          <RefreshCw aria-hidden />
+          Replace credential material
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Replace credential material</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {resource.name} · {methodLabels[resource.method]} · {resource.destination}
+          </DialogDescription>
+        </DialogHeader>
+        <CredentialForm mode="replace" resource={resource} onClose={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function CredentialForm(props: Props) {
+  const { mode, resource, disabled, onClose, onCreated } = props;
+  const [update, setUpdate] = useState<Partial<Fields>>({});
+  const { original: base, stale } = useWorkloadDraft(
+    resource?.id,
+    { rowVersion: resource?.rowVersion, resource },
+    mode === 'replace',
+  );
+  const original = useMemo<Fields>(() => {
+    const usage = props.usage ?? (base.resource?.usage === 'Registry' ? 'Registry' : 'Git');
+    const method = base.resource?.method ?? props.method ?? methods[usage][0];
+    return {
+      usage,
+      method,
+      name: base.resource?.name ?? '',
+      description: base.resource?.description ?? '',
+      destination: base.resource?.destination ?? fixedHost(method) ?? props.destination ?? '',
+      tagIds: [],
+      confirmed: false,
+      loginReady: false,
+    };
+  }, [base.resource, props.usage, props.method, props.destination]);
+  const current = { ...original, ...update };
+  const { usage, method, destination } = current;
+  const http = destination.trim().startsWith('http:');
+  const choices = methods[usage].filter((item) => !props.destination?.startsWith('http') || item !== Method.SshKey);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const secretRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const [pending, setPending] = useState(false);
+  const { savePrivate: create } = useMutate('createCredential');
+  const { savePrivate: replace } = useMutate('replaceCredentialMaterial');
+  const client = useQueryClient();
+  const navigate = useNavigate();
+
+  async function save({ name, description, tagIds, method, destination }: Fields) {
+    const field = secretRef.current;
+    const login = usernameRef.current;
+    setPending(true);
+    try {
+      const material = { username: login?.value, secret: field?.value ?? '' };
+      const result =
+        mode === 'replace'
+          ? await replace({ id: resource.id, data: { rowVersion: resource.rowVersion, material } })
+          : await create({ data: { name, description, method, destination, tagIds, material } });
+      if (field) field.value = '';
+      if (login) login.value = '';
+      await invalidateCredentials(client, [result.data.id]);
+      toast.success(mode === 'replace' ? 'Credential material replaced' : 'Credential saved');
+      if (mode === 'add' && !field?.isConnected) return;
+      if (onCreated) onCreated(result.data);
+      else if (onClose) onClose();
+      else if (!resource) navigate('/credentials/edit/' + result.data.id);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const blocked = disabled || pending || stale;
+  const methodSelect = (set: (patch: Partial<Fields>) => void) => (
+    <DescribedSelect<Method>
+      aria-label="Method"
+      id={props.inline ? 'inline-credential-method' : undefined}
+      className="w-full"
+      value={method}
+      disabled={blocked}
+      options={choices.map((value) => ({ value, label: methodLabels[value], icon: methodIcons[value] }))}
+      onValueChange={(next) => {
+        if (next === method) return;
+        const keepOrigin = usage === 'Git' && next !== Method.SshKey && method !== Method.SshKey;
+        set({
+          method: next,
+          destination: fixedHost(next) ?? (keepOrigin ? destination : ''),
+          confirmed: false,
+          loginReady: false,
+        });
+      }}
+    />
+  );
+  const destinationInput = (set: (patch: Partial<Fields>) => void) => (
+    <div className="grid gap-3">
+      <FieldInput
+        id={props.inline ? 'inline-credential-destination' : undefined}
+        value={destination}
+        readOnly={!!fixedHost(method)}
+        onChange={(v) => set({ destination: v, confirmed: false })}
+        placeholder={
+          method === Method.SshKey
+            ? 'ssh://git.example.com:2222'
+            : usage === 'Git'
+              ? 'https://git.example.com'
+              : 'registry.example.com:5000'
+        }
+      />
+      {http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />}
+    </div>
+  );
+  const loginFields = (set: (patch: Partial<Fields>) => void) => (
+    <LoginFields
+      key={method}
+      method={method}
+      usernameRef={usernameRef}
+      secretRef={secretRef}
+      onReady={(loginReady) => {
+        if (loginReady !== current.loginReady) set({ loginReady });
+      }}
+    />
+  );
+  const canSubmit = mode === 'edit' || (current.loginReady && (mode === 'replace' || !http || current.confirmed));
+
+  if (mode === 'replace' || props.inline) {
+    const Icon = usage === 'Git' ? CitadelIcons.GitRepository : CitadelIcons.Registry;
+    const set = (patch: Partial<Fields>) => setUpdate((prev) => ({ ...prev, ...patch }));
+    return (
+      <form
+        className={props.inline ? 'flex min-h-0 flex-col' : 'grid gap-4'}
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!blocked && canSubmit)
+            void save(current).catch(() => {
+              /* The request handler reports failures. */
+            });
+        }}>
+        <div className={props.inline ? 'min-h-0 overflow-y-auto overscroll-contain p-(--surface-padding)' : undefined}>
+          {stale && !pending && (
+            <AlertMessage defaultExpanded type="warning" title="Credential changed">
+              <span className="text-foreground">Close and reopen the dialog to replace the current material.</span>
+            </AlertMessage>
+          )}
+          <fieldset disabled={blocked} className="grid min-w-0 gap-4 text-sm">
+            {mode === 'replace' ? (
+              <AlertMessage defaultExpanded type="warning">
+                <span className="text-foreground">
+                  Replacing this login affects every linked resource, including those you can’t see. You can see{' '}
+                  {resource?.visibleUses} linked {resource?.visibleUses === 1 ? 'resource' : 'resources'}.
+                </span>
+              </AlertMessage>
+            ) : (
+              <>
+                {(props.destination || props.method) && (
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-muted/30 px-3 py-2.5">
+                    <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="font-medium">{props.method ? methodLabels[method] : usageLabel(usage)}</span>
+                    {props.destination && (
+                      <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {destination}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="grid gap-2">
+                  <Label htmlFor="inline-credential-name">Name</Label>
+                  <FieldInput
+                    id="inline-credential-name"
+                    className="max-w-full"
+                    value={current.name}
+                    onChange={(name) => set({ name })}
+                    placeholder={usage === 'Git' ? 'git-reader' : 'image-pull'}
+                  />
+                  <p className="text-xs text-muted-foreground">{nameHint}</p>
+                </div>
+                {!props.method && (
+                  <div className="grid gap-2">
+                    <Label htmlFor="inline-credential-method">Method</Label>
+                    {methodSelect(set)}
+                  </div>
+                )}
+                {!props.destination ? (
+                  <div className="grid gap-2">
+                    <Label htmlFor="inline-credential-destination">Destination</Label>
+                    {destinationInput(set)}
+                  </div>
+                ) : (
+                  http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />
+                )}
+              </>
+            )}
+            {!disabled && loginFields(set)}
+            {props.inline && (
+              <details className="group rounded-md border">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-medium [&::-webkit-details-marker]:hidden">
+                  Description and tags
+                  <ChevronDown
+                    aria-hidden
+                    className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                  />
+                </summary>
+                <div className="grid gap-4 border-t p-3">
+                  <div className="grid gap-2">
+                    <Label htmlFor="inline-credential-description">Description</Label>
+                    <MarkdownDescriptionEditor
+                      id="inline-credential-description"
+                      value={current.description}
+                      placeholder="What is this credential used for?"
+                      onChange={(event) => set({ description: event.target.value })}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <span className="font-medium">Tags</span>
+                    <ResourceTagSelector
+                      value={current.tagIds}
+                      disabled={blocked}
+                      onChange={(tagIds) => set({ tagIds })}
+                    />
+                  </div>
+                </div>
+              </details>
+            )}
+          </fieldset>
+        </div>
+        <DialogFooter className={props.inline ? 'bg-muted/20 px-(--surface-padding) py-3' : undefined}>
+          {onClose && (
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+          )}
+          {!disabled && (
+            <Button type="submit" disabled={blocked || !canSubmit || !validName(current.name) || !destination.trim()}>
+              {pending && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
+              {mode === 'replace' ? 'Replace credential material' : 'Create credential'}
+            </Button>
+          )}
+        </DialogFooter>
+      </form>
+    );
+  }
+
+  const items: SectionItemConfig<FormValues>[] = [];
+  if (mode === 'add') {
+    items.push(
+      defineGroupField<FormValues>({
+        id: 'details',
+        label: 'Credential details',
+        items: [
+          defineField({
+            key: 'name',
+            label: 'Name',
+            required: true,
+            description: nameHint,
+            validate: (value) => (validName(value) ? null : 'Enter a valid credential name.'),
+            render: (value, set) => (
+              <FieldInput value={value} placeholder="release-bot" onChange={(name) => set({ name })} />
+            ),
+          }),
+          defineField({
+            key: 'description',
+            label: 'Description',
+            validate: validateCredentialDescription,
+            render: (value, set) => (
+              <FieldTextArea
+                markdown
+                value={value}
+                placeholder="What is this credential used for?"
+                onChange={(description) => set({ description })}
+              />
+            ),
+          }),
+          defineField({
+            key: 'tagIds',
+            label: 'Tags',
+            render: (value, set) => <ResourceTagSelector value={value} onChange={(tagIds) => set({ tagIds })} />,
+          }),
+        ],
+      }),
+      defineGroupField<FormValues>({
+        id: 'access',
+        label: 'Destination and access',
+        items: [
+          defineRowField({
+            id: 'scope',
+            className: 'max-w-lg sm:grid sm:grid-cols-2',
+            fields: [
+              defineField({
+                key: 'usage',
+                label: 'Resource type',
+                required: true,
+                render: (value, set) => (
+                  <DescribedSelect<Usage>
+                    aria-label="Resource type"
+                    className="w-full"
+                    value={value}
+                    options={usageOptions}
+                    onValueChange={(next) => {
+                      if (next === usage) return;
+                      const method = methods[next][0];
+                      set({
+                        usage: next,
+                        method,
+                        destination: fixedHost(method) ?? '',
+                        confirmed: false,
+                        loginReady: false,
+                      });
+                    }}
+                  />
+                ),
+              }),
+              defineField({
+                key: 'method',
+                label: 'Method',
+                required: true,
+                render: (_, set) => methodSelect(set),
+              }),
+            ],
+          }),
+          defineField({
+            key: 'destination',
+            label: 'Destination',
+            required: true,
+            description: fixedHost(method)
+              ? 'This registry has a fixed host.'
+              : usage === 'Registry'
+                ? 'Enter the registry host and optional port. Set the image namespace on the registry.'
+                : 'Include the scheme, host and optional port. Leave out the repository path.',
+            validate: (value) => (value.trim() ? null : 'Enter a destination.'),
+            render: (_, set) => destinationInput(set),
+          }),
+        ],
+      }),
+      defineField({
+        key: 'loginReady',
+        id: 'login',
+        label: 'Login',
+        required: true,
+        persistDraft: false,
+        description: 'Citadel encrypts the login. You can replace it later, but you can’t view it again.',
+        render: (_, set) => (disabled ? null : loginFields(set)),
+      }),
+    );
+  } else {
+    const UsageIcon = usageOptions.find(({ value }) => value === resource.usage)?.icon;
+    items.push(
+      defineField({
+        id: 'authentication',
+        key: 'method',
+        label: 'Authentication',
+        labelSuffix: (
+          <Badge variant="secondary">
+            {UsageIcon && <UsageIcon aria-hidden />}
+            {usageLabel(resource.usage)}
+          </Badge>
+        ),
+        render: () => (
+          <Authentication
+            resource={resource}
+            actions={resource.canReplace && !disabled && <ReplaceCredential resource={resource} />}
+          />
+        ),
+      }),
+      defineField({
+        id: 'linked-resources',
+        key: 'visibleUses',
+        label: 'Linked resources',
+        labelSuffix: <Badge variant="secondary">{resource.visibleUses} visible</Badge>,
+        ignoreFormDisabled: true,
+        render: () => <LinkedResources resource={resource} />,
+      }),
+    );
+  }
+  const schema = { '': defineSection<FormValues>({ title: '', items }) };
+  return (
+    <FormShell<FormValues>
+      mode={mode}
+      schema={schema}
+      original={original}
+      update={update}
+      setUpdate={setUpdate}
+      onSave={mode === 'add' ? () => save(current) : null}
+      disabled={disabled || stale}
+      pending={pending}
+      saveDisabled={!canSubmit}
+    />
+  );
+}

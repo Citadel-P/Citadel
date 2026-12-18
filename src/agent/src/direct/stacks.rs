@@ -79,7 +79,7 @@ impl StackService for Runtime {
         Ok(Response::new(Box::pin(async_stream::try_stream! {
             let _guard=guard;
             let outcome={
-                let operation=runtime.apply_directory(&prepared.root,&prepared.source,&prepared.environment,r.registry_auth.as_deref().map(|auth|(r.registry_host.as_deref().filter(|v|!v.is_empty()).unwrap_or("https://index.docker.io/v1/"),auth)),r.convert_compose_project_to_swarm,&cancel,Some(&progress));
+                let operation=runtime.apply_directory(&prepared.root,&prepared.source,&prepared.environment,r.registry_auth.as_deref().map(|auth|(r.registry_host.as_deref().filter(|v|!v.is_empty()).unwrap_or("docker.io"),auth,r.registry_namespace.as_deref())),r.convert_compose_project_to_swarm,&cancel,Some(&progress));
                 tokio::pin!(operation);
                 let result=loop{tokio::select!{result=&mut operation=>break result,Some(item)=rx.recv()=>yield event(item)}};
                 while let Ok(item)=rx.try_recv(){yield event(item);}

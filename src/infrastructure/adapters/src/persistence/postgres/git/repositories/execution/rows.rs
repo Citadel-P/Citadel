@@ -6,7 +6,7 @@ pub(super) async fn get_source(
     id: Uuid,
 ) -> Result<GitRepositorySource, GitRepositoryExecutionError> {
     sqlx::query(
-        "SELECT id,name,url,defaultbranch,gitaccountid,syncmode,syncintervalminutes,onclone,onpull FROM gitrepositories WHERE id=$1",
+        "SELECT id,name,url,defaultbranch,associationversion,credentialid,syncmode,syncintervalminutes,onclone,onpull FROM gitrepositories WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -21,11 +21,12 @@ pub(super) fn map_source(
 ) -> Result<GitRepositorySource, GitRepositoryExecutionError> {
     let sync_mode: String = row.try_get("syncmode").map_err(storage)?;
     Ok(GitRepositorySource {
+        association_version: row.try_get("associationversion").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
         url: row.try_get("url").map_err(storage)?,
         default_branch: row.try_get("defaultbranch").map_err(storage)?,
-        git_account_id: row.try_get("gitaccountid").map_err(storage)?,
+        credential_id: row.try_get("credentialid").map_err(storage)?,
         sync_mode: match sync_mode.as_str() {
             "Manual" => GitRepositorySyncMode::Manual,
             "PullInterval" => GitRepositorySyncMode::PullInterval,
@@ -72,19 +73,24 @@ pub(super) async fn upsert_pending_ref(
     repository_id: Uuid,
     branch: &str,
     trigger: &str,
+    build_version: Option<i64>,
 ) -> Result<(), GitRepositoryExecutionError> {
     sqlx::query(
         r#"
-INSERT INTO gitrepositoryrefs(id,gitrepositoryid,branch,resolvedcommitsha,status,lasterror,lastsyncedat,synctrigger)
-VALUES($1,$2,$3,NULL,'Pending',NULL,CURRENT_TIMESTAMP,$4)
+INSERT INTO gitrepositoryrefs(id,gitrepositoryid,branch,resolvedcommitsha,status,lasterror,lastsyncedat,synctrigger,buildassociationversion)
+VALUES($1,$2,$3,NULL,'Pending',NULL,CURRENT_TIMESTAMP,$4,$5)
 ON CONFLICT(gitrepositoryid,branch) DO UPDATE
-SET status='Pending', synctrigger=EXCLUDED.synctrigger
+SET status='Pending', synctrigger=EXCLUDED.synctrigger, buildassociationversion=EXCLUDED.buildassociationversion
+-- A Build joining an independent request must not make it contingent on that Build.
+WHERE NOT (gitrepositoryrefs.status='Pending' AND gitrepositoryrefs.buildassociationversion IS NULL
+           AND EXCLUDED.buildassociationversion IS NOT NULL)
 "#,
     )
     .bind(Uuid::now_v7())
     .bind(repository_id)
     .bind(branch)
     .bind(trigger)
+    .bind(build_version)
     .execute(&mut **transaction)
     .await
     .map_err(storage)?;
@@ -114,14 +120,16 @@ pub(super) async fn finish_sync(
     } else {
         (GitRepositoryRefStatus::Degraded, None)
     };
+    // Keep Build provenance through crash recovery and a queued rerun.
     let affected = sqlx::query(
-        "UPDATE gitrepositoryrefs SET status=$2,resolvedcommitsha=COALESCE($3,resolvedcommitsha),lasterror=$4,lastsyncedat=CURRENT_TIMESTAMP WHERE id=$1 AND status='Syncing' AND lastsyncedat=$5",
+        "UPDATE gitrepositoryrefs SET status=$2,buildassociationversion=CASE WHEN $6 THEN buildassociationversion END,resolvedcommitsha=COALESCE($3,resolvedcommitsha),lasterror=$4,lastsyncedat=CURRENT_TIMESTAMP WHERE id=$1 AND status='Syncing' AND lastsyncedat=$5",
     )
     .bind(claim.reference_id)
     .bind(status.as_str())
     .bind(commit)
     .bind(error)
     .bind(claim.started_at)
+    .bind(rerun_requested)
     .execute(&mut *transaction)
     .await
     .map_err(storage)?

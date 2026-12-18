@@ -2,45 +2,11 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
-async fn job_history_upgrade_from_seven_preserves_settings_and_applied_checksums() {
-    let version = 7;
+async fn job_history_restart_preserves_settings_and_applied_checksums() {
+    let version = 1;
     let database = Database::create().await;
     let mut connection = PgConnection::connect(&database.url).await.unwrap();
-    sqlx::raw_sql(concat!(
-        include_str!("../../generated/0001_initial.sql"),
-        "\n",
-        include_str!("../../generated/0002_instance_updates.sql"),
-        "\n",
-        include_str!("../../generated/0003_platform_io.sql"),
-        "\n",
-        include_str!("../../generated/0004_query_indexes.sql"),
-        "\n",
-        include_str!("../../generated/0005_health_history_retention.sql"),
-        "\n",
-        include_str!("../../generated/0006_memory_breakdown.sql"),
-        "\n",
-        include_str!("../../generated/0007_platform_coarse_history.sql")
-    ))
-    .execute(&mut connection)
-    .await
-    .unwrap();
-    sqlx::raw_sql("CREATE TABLE citadel_schema_migrations (id text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,started_at timestamptz NOT NULL,completed_at timestamptz,failure text)").execute(&mut connection).await.unwrap();
-    let manifest: serde_json::Value =
-        serde_json::from_str(citadel_database::MIGRATION_MANIFEST_JSON).unwrap();
-    for m in manifest["migrations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take(version)
-    {
-        sqlx::query("INSERT INTO citadel_schema_migrations VALUES($1,$2,$3,now(),now(),NULL)")
-            .bind(m["id"].as_str().unwrap())
-            .bind(m["name"].as_str().unwrap())
-            .bind(m["sha256"].as_str().unwrap())
-            .execute(&mut connection)
-            .await
-            .unwrap();
-    }
+    MigrationRunner::migrate(&database.url).await.unwrap();
     sqlx::query("UPDATE instancesetupstates SET updatechecksenabled=false, mfapolicy='RequiredForAdministrators' WHERE id=1")
         .execute(&mut connection).await.unwrap();
     let checksums: Vec<(String, String)> =

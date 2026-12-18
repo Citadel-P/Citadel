@@ -1,27 +1,70 @@
+use crate::persistence::postgres::registries::pull_configuration::PullConfiguration;
 use base64::Engine;
-use citadel_registries::RegistryConfiguration;
+use citadel_credentials::{CredentialService, Material};
+use citadel_platforms::image_reference::qualify_reference;
 use serde::Serialize;
-use serde_json::Value;
-use uuid::Uuid;
 use zeroize::Zeroizing;
+const INVALID: &str = "Registry credentials unavailable or incompatible with this destination.";
 
-pub(crate) fn pull_credentials(
-    id: Uuid,
-    configuration: &Value,
-) -> Result<Option<(&str, &str)>, &'static str> {
-    let config = RegistryConfiguration(configuration);
-    match config.kind() {
-        "Custom" | "GitHub" | "DockerHub" => Ok(config.user_password()),
-        "" if id == citadel_registries::DEFAULT_DOCKER_HUB_ID => Ok(None),
-        _ => Err("This Registry type does not support image pull credentials."),
+pub(crate) async fn login(
+    registry: &PullConfiguration,
+    credentials: Option<&CredentialService>,
+) -> Result<Option<Material>, &'static str> {
+    if registry.status == "Disabled" {
+        return Err(INVALID);
     }
+    let Some(id) = registry.credential_id else {
+        return Ok(None);
+    };
+    let kind = registry.configuration["$type"].as_str().ok_or(INVALID)?;
+    let (version, m) = credentials
+        .ok_or(INVALID)?
+        .resolve_registry(id, kind, &registry.host)
+        .await
+        .map_err(|_| INVALID)?;
+    if version != registry.material_revision {
+        return Err(INVALID);
+    }
+    Ok(Some(m))
 }
-pub(crate) fn registry_auth(
-    id: Uuid,
-    host: &str,
-    configuration: &Value,
+pub(crate) fn qualify(
+    registry: &PullConfiguration,
+    reference: &str,
+) -> Result<String, &'static str> {
+    qualify_reference(
+        &registry.host,
+        registry.configuration["nameSpace"].as_str(),
+        reference,
+    )
+}
+
+/// Deployment and Service inputs can be Registry-relative. Resolve their scope
+/// before sharing a cache key with a fully qualified Compose image.
+pub(crate) fn scan_reference(
+    scope: &citadel_platforms::image_updates::ImageUpdateRegistry,
+    reference: &str,
+) -> Result<String, &'static str> {
+    let image = qualify_reference(&scope.host, scope.namespace.as_deref(), reference)?;
+    Ok(citadel_platforms::image_reference::canonical_reference(
+        &image,
+    ))
+}
+
+pub(crate) async fn registry_auth(
+    registry: &PullConfiguration,
+    credentials: Option<&CredentialService>,
+    reference: &str,
 ) -> Result<Option<Zeroizing<String>>, &'static str> {
-    let Some((username, password)) = pull_credentials(id, configuration)? else {
+    // The caller must dispatch the resolved image, never the unqualified input.
+    if !citadel_platforms::image_reference::matches_registry(
+        reference,
+        &registry.host,
+        registry.configuration["nameSpace"].as_str(),
+    ) {
+        return Err(INVALID);
+    }
+    qualify(registry, reference)?;
+    let Some(material) = login(registry, credentials).await? else {
         return Ok(None);
     };
     #[derive(Serialize)]
@@ -32,38 +75,52 @@ pub(crate) fn registry_auth(
     }
     let bytes = Zeroizing::new(
         serde_json::to_vec(&Auth {
-            username,
-            password,
-            serveraddress: host,
+            username: material.username.as_deref().ok_or(INVALID)?,
+            password: &material.secret,
+            serveraddress: &registry.host,
         })
-        .map_err(|_| "Invalid Registry credentials.")?,
+        .map_err(|_| INVALID)?,
     );
     Ok(Some(Zeroizing::new(
         base64::engine::general_purpose::STANDARD.encode(&*bytes),
     )))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
     #[test]
-    fn pulls_allow_the_anonymous_default_and_only_supported_providers() {
-        let id = Uuid::now_v7();
-        let empty = json!({});
-        assert!(
-            registry_auth(
-                citadel_registries::DEFAULT_DOCKER_HUB_ID,
-                "docker.io",
-                &empty
-            )
-            .unwrap()
-            .is_none()
+    fn qualification_preserves_explicit_ports_and_canonicalizes_hub_aliases() {
+        assert!(qualify_reference("private", None, "app").is_err());
+        assert!(qualify_reference("docker.io", None, "Private/app").is_err());
+        assert!(qualify_reference("docker.io", None, "user@host/app").is_err());
+        assert_eq!(
+            qualify_reference("private:443", None, "app:Release").unwrap(),
+            "private:443/app:Release"
         );
-        assert!(pull_credentials(id, &empty).is_err());
-        let azure = json!({"$type":"Azure","userName":"some-user","password":"test-only"});
-        assert!(RegistryConfiguration(&azure).user_password().is_some());
-        assert!(pull_credentials(id, &azure).is_err());
+        assert_eq!(
+            qualify_reference("docker.io", None, "index.docker.io/org/app").unwrap(),
+            "docker.io/org/app:latest"
+        );
+        assert!(qualify_reference("private:443", None, "private:5000/org/app").is_err());
+    }
+    #[test]
+    fn qualification_checks_owner_and_host() {
+        let r = PullConfiguration {
+            name: "test".into(),
+            host: "ghcr.io".into(),
+            status: "Active".into(),
+            credential_id: None,
+            configuration: serde_json::json!({"$type":"GitHub","nameSpace":"example"}),
+            association_version: 1,
+            material_revision: 0,
+        };
+        assert_eq!(qualify(&r, "app:V1").unwrap(), "ghcr.io/example/app:V1");
+        for bad in [
+            "ghcr.io/examples/app",
+            "other.test/example/app",
+            "ghcr.io/example/../other/app",
+        ] {
+            assert!(qualify(&r, bad).is_err())
+        }
     }
 }

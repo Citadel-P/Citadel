@@ -20,6 +20,40 @@ vi.mock('@/lib/monaco', () => ({
   MonacoDiff: () => null,
 }));
 
+it('blocks pasted Git URL tokens and requires a credential when moving anonymous HTTPS to SSH', async () => {
+  const resource = {
+    id: 'repo-1',
+    name: 'source',
+    url: 'https://example.test/app.git',
+    defaultBranch: 'main',
+    authenticated: false,
+    rowVersion: 1,
+    syncMode: GitRepositorySyncMode.Manual,
+  };
+  server.use(
+    http.get('*/api/v1/gitRepositories/repo-1/_cfg', () => HttpResponse.json(resource)),
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: { canWrite: true } })),
+  );
+  const { user } = renderCitadel(
+    <Routes>
+      <Route path="/git-repos/edit/:id" element={<GitRepoForm mode="edit" />} />
+    </Routes>,
+    { groups: { realtimeTransport: 'Disabled' }, route: '/git-repos/edit/repo-1' },
+  );
+  const field = await screen.findByDisplayValue(resource.url);
+  const save = screen.getAllByRole('button', { name: 'Save' })[0];
+  await user.clear(field);
+  await user.paste('https://token-sentinel@example.test/app.git');
+  expect(screen.getByText(/Remove the embedded login/)).toBeVisible();
+  expect(save).toBeDisabled();
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('token-sentinel');
+  await user.clear(field);
+  await user.paste('git@example.test:team/app.git');
+  expect(screen.getByText('Choose authentication')).toBeVisible();
+  expect(screen.queryByText('Anonymous')).toBeNull();
+  expect(save).toBeDisabled();
+});
+
 it.each([false, true])('honors write permission for hook controls (disabled=%s)', async (disabled) => {
   const resource: GitRepositoryConfigResponse = {
     id: 'repo-1',
@@ -27,7 +61,9 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
     description: null,
     url: 'https://example.test/app.git',
     defaultBranch: 'main',
-    gitAccountId: null,
+    credentialId: null,
+    authenticated: true,
+    rowVersion: 1,
     tags: [],
     webhook: null,
     syncMode: GitRepositorySyncMode.Manual,
@@ -38,7 +74,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
   let payload: any;
   server.use(
     http.get('http://localhost/api/v1/gitRepositories/repo-1/_cfg', () => HttpResponse.json(resource)),
-    http.get('http://localhost/api/v1/gitAccounts', () => HttpResponse.json({ gitAccounts: [], capabilities: {} })),
+    http.get('http://localhost/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: {} })),
     http.patch('http://localhost/api/v1/gitRepositories/repo-1', async ({ request }) => {
       payload = await request.json();
       return HttpResponse.json({});
@@ -48,7 +84,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
     <Routes>
       <Route path="/git-repos/edit/:id" element={<GitRepoForm mode="edit" disabled={disabled} />} />
     </Routes>,
-    { route: '/git-repos/edit/repo-1' },
+    { groups: { realtimeTransport: 'Disabled' }, route: '/git-repos/edit/repo-1' },
   );
   await screen.findByDisplayValue('setup');
   if (disabled) {
@@ -68,9 +104,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
   await waitFor(() => expect(save).toBeEnabled());
   await user.click(save);
   await waitFor(() => expect(payload?.defaultBranch).toBe('release'));
-  // Patch omission preserves the original values; a full submission must preserve them exactly.
-  if ('onClone' in payload) expect(payload.onClone).toEqual(resource.onClone);
-  if ('onPull' in payload) expect(payload.onPull).toEqual(resource.onPull);
+  expect(payload).toEqual({ defaultBranch: 'release', rowVersion: 1 });
   const cloneCommands = screen.getByDisplayValue('echo clone');
   await user.clear(cloneCommands);
   await user.type(cloneCommands, 'echo updated');

@@ -16,7 +16,7 @@ You need an online Platform, permission to pull images, and access to the
 selected Registry.
 
 1. Select **Pull Image**.
-2. Choose the **Registry** and enter the **Image**, for example `nginx:alpine`
+2. Choose the **Container Registry** and enter the **Image**, for example `nginx:alpine`
    with **Docker Hub**.
 3. Select **Pull image** and follow the operation's progress.
 4. When it finishes, find the image in the Platform's image list.
@@ -178,5 +178,5 @@ inventory while preserving the old local image and its saved dependencies.
 
 If a pull fails, read the operation error and check the image name, tag, Registry
 credentials, and network access from the target Docker host. See
-[Registries](/resources/registries) for authentication
+[Container Registries](/resources/registries) for authentication
 and private Registry setup.

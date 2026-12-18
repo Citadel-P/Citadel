@@ -22,12 +22,6 @@ pub(super) fn registry_snapshot(
         description: value.description.clone().unwrap_or_default(),
         registry_host: value.registry_host.clone(),
         status: value.status.as_str().to_owned(),
-        configuration: masked_registry_configuration(&value.configuration)?,
+        configuration: value.configuration.clone(),
     })
-}
-
-pub(super) fn masked_registry_configuration(value: &Value) -> Result<Value, RegistryError> {
-    let mut masked = value.clone();
-    citadel_registries::mask_registry_credentials(&mut masked);
-    Ok(masked)
 }

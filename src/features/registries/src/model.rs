@@ -9,6 +9,13 @@ citadel_primitives::status_enum! {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryDetails {
+    #[serde(skip)]
+    pub credential_id: Option<Uuid>,
+    pub row_version: i64,
+    #[serde(skip)]
+    pub association_version: i64,
+    #[serde(skip)]
+    pub material_revision: i64,
     pub id: Uuid,
     #[serde(flatten)]
     pub audit: citadel_primitives::AuditMetadata,

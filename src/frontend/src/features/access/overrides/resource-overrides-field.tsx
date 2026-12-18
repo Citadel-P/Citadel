@@ -45,6 +45,7 @@ export type OverrideResourceType =
   | ResourceType.Deployment
   | ResourceType.SwarmService
   | ResourceType.Stack
+  | ResourceType.Credential
   | ResourceType.Registry
   | ResourceType.GitRepository
   | ResourceType.Alert
@@ -85,6 +86,7 @@ export const OVERRIDE_RESOURCE_TYPES: OverrideResourceType[] = [
   ResourceType.Deployment,
   ResourceType.SwarmService,
   ResourceType.Stack,
+  ResourceType.Credential,
   ResourceType.Registry,
   ResourceType.GitRepository,
   ResourceType.Alert,
@@ -138,6 +140,12 @@ export const OVERRIDE_RESOURCE_CONFIG = {
     listQuery: 'listStacks',
     readItems: readItemsFrom('stacks'),
     getEditPath: (resourceId) => `/stacks/edit/${resourceId}`,
+  },
+  [ResourceType.Credential]: {
+    icon: CitadelIcons.Credential,
+    listQuery: 'listCredentials',
+    readItems: readItemsFrom('credentials'),
+    getEditPath: (resourceId) => `/credentials/edit/${resourceId}`,
   },
   [ResourceType.Registry]: {
     icon: CitadelIcons.Registry,

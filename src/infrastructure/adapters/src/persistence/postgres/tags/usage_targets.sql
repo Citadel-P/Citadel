@@ -7,6 +7,8 @@
     JOIN stackreleases r ON r.id=s.currentstackreleaseid
     JOIN platforms p ON p.id=r.platformid
     UNION ALL
+    SELECT 'Credential', 5, id FROM credentials
+    UNION ALL
     SELECT 'Registry', 3, id FROM registries
     UNION ALL
     SELECT 'GitRepository', 4, id FROM gitrepositories

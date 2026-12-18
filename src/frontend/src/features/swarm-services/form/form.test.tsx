@@ -385,7 +385,7 @@ describe('SwarmServiceForm', () => {
       { route: `/platforms/${platformId}/services/edit/${resource.id}` },
     );
 
-    expect(screen.getByRole('combobox', { name: 'Registry' })).toHaveTextContent('Docker Hub');
+    expect(screen.getByRole('combobox', { name: 'Container Registry' })).toHaveTextContent('Docker Hub');
     expect(screen.getByRole('textbox', { name: 'Image Reference' })).toHaveValue('redis');
   });
 
@@ -443,7 +443,7 @@ describe('SwarmServiceForm', () => {
 
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('redis-service-copy');
     expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Copied service');
-    expect(screen.getByRole('combobox', { name: 'Registry' })).toHaveTextContent('Docker Hub');
+    expect(screen.getByRole('combobox', { name: 'Container Registry' })).toHaveTextContent('Docker Hub');
     expect(screen.getByRole('textbox', { name: 'Image Reference' })).toHaveValue('redis');
     expect(screen.getByText(/No Service has been created yet/)).toBeVisible();
     expect(screen.getByText('Published ports were removed from the duplicate.')).toBeVisible();
@@ -482,7 +482,7 @@ describe('SwarmServiceForm', () => {
     await user.click(screen.getByText('Notify only'));
     expect(autoUpdate).toHaveTextContent('Notify only');
 
-    await user.click(screen.getByRole('combobox', { name: 'Registry' }));
+    await user.click(screen.getByRole('combobox', { name: 'Container Registry' }));
     await user.click(screen.getByText('Docker Hub'));
 
     expect(

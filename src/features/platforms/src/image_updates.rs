@@ -42,12 +42,7 @@ pub struct ImagePlatform {
     pub architecture: String,
     pub variant: String,
 }
-#[derive(Clone)]
-pub struct ImageUpdateRegistry {
-    pub id: Uuid,
-    pub host: String,
-    pub revision: String,
-}
+pub use citadel_primitives::auto_update::ImageUpdateRegistry;
 #[derive(Debug, Clone)]
 pub struct RegistryImageObservation {
     pub config_digest: String,
@@ -382,6 +377,7 @@ impl ImageUpdateService {
                     )
                 })?,
             None => ImageUpdateRegistry {
+                namespace: None,
                 id: Uuid::nil(),
                 host: reference_host(reference),
                 revision: "anonymous".into(),
@@ -438,7 +434,11 @@ impl ImageUpdateService {
                 "Image checks are busy. Try again shortly.",
             )
         })?;
-        if reference_host(reference) != registry_host(&registry.host) {
+        if !crate::image_reference::matches_registry(
+            reference,
+            &registry.host,
+            registry.namespace.as_deref(),
+        ) {
             return Err(failure(
                 RuntimeErrorKind::InvalidRequest,
                 "Choose a Registry matching the image reference.",
@@ -653,10 +653,12 @@ fn scheduled_registry(
     let host = reference_host(reference);
     let matching: Vec<_> = registries
         .iter()
-        .filter(|r| registry_host(&r.host) == host)
+        .filter(|r| {
+            crate::image_reference::matches_registry(reference, &r.host, r.namespace.as_deref())
+        })
         .collect();
-    if let Some(registry) = matching.iter().find(|r| Some(r.id) == preferred) {
-        return Some((*registry).clone());
+    if let Some(id) = preferred.filter(|id| !id.is_nil()) {
+        return matching.iter().find(|r| r.id == id).map(|r| (*r).clone());
     }
     if let Some(observed) = previous
         .iter()
@@ -675,6 +677,7 @@ fn scheduled_registry(
     }
     match matching.as_slice() {
         [] => Some(ImageUpdateRegistry {
+            namespace: None,
             id: Uuid::nil(),
             host,
             revision: "anonymous".into(),
@@ -762,11 +765,13 @@ mod tests {
     #[test]
     fn scheduled_registry_selection_does_not_guess_credentials() {
         let a = ImageUpdateRegistry {
+            namespace: None,
             id: Uuid::now_v7(),
             host: "docker.io".into(),
             revision: "a".into(),
         };
         let b = ImageUpdateRegistry {
+            namespace: None,
             id: Uuid::now_v7(),
             host: "index.docker.io".into(),
             revision: "b".into(),

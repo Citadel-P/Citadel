@@ -67,7 +67,7 @@ impl SwarmServiceRepository for PostgresSwarmServiceRepository {
         &'a self,
         claim: &'a citadel_swarm_services::ServiceUpdateCheck,
         state: Option<&'a AutoUpdateState>,
-    ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<i64, SwarmServiceError>> {
         self.complete_update_check_impl(claim, state)
     }
 

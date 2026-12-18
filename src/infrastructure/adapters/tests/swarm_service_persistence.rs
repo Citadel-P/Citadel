@@ -113,7 +113,10 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         replicas: None,
         expected_version: None,
     };
-    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    let claim = store
+        .claim_operation(actor, true, request.clone())
+        .await
+        .unwrap();
     assert!(matches!(
         store.claim_operation(actor, true, request).await,
         Err(citadel_swarm_services::SwarmServiceError::Conflict(_))
@@ -524,7 +527,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     let cluster = format!("cluster-{platform}");
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount,clusterid) VALUES($1,'unix:///fixture','Local',1,0,1024,$2,0,$3,'Online',0,$4)")
         .bind(platform).bind(format!("platform-{platform}")).bind(serde_json::json!({"$type":"DockerSwarm","clusterId":cluster,"controlAvailable":true})).bind(&cluster).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$3,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$3,'docker.io','Enabled')")
         .bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
     let mut desired = spec(registry, 1);
     desired.environment.push("APP_NAME".into());
@@ -983,7 +986,10 @@ async fn check_failed_first_rollout(
         replicas: None,
         expected_version: None,
     };
-    let claim = store.claim_operation(actor, true, request).await.unwrap();
+    let claim = store
+        .claim_operation(actor, true, request.clone())
+        .await
+        .unwrap();
     store.mark_attempted(&claim).await.unwrap();
     sqlx::query("UPDATE swarmservices SET targetruntimehash='target',preparedat=now()-interval '5 seconds' WHERE id=$1")
         .bind(created.id).execute(pool).await.unwrap();
@@ -1276,9 +1282,18 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
             &'a self,
             task: &'a ImageScanTask,
             _: &'a CancellationToken,
-        ) -> futures_util::future::BoxFuture<'a, Result<String, String>> {
+        ) -> futures_util::future::BoxFuture<
+            'a,
+            Result<citadel_primitives::auto_update::ImageDigestObservation, String>,
+        > {
             self.0.lock().unwrap().push(task.reference.clone());
-            Box::pin(async { Ok(image_peer::remote_digest()) })
+            Box::pin(async {
+                Ok(citadel_primitives::auto_update::ImageDigestObservation {
+                    digest: image_peer::remote_digest(),
+                    revision: "1:0".into(),
+                    checked_at: chrono::Utc::now(),
+                })
+            })
         }
     }
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
@@ -1292,7 +1307,7 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
     let registry = Uuid::now_v7();
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///'||$2,'Local',1,0,1024,$2,0,'{\"$type\":\"Docker\"}','Online',0)").bind(platform).bind(format!("scanner-{platform}")).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','DockerHub'),$2,$3,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$3,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
     let input = citadel_deployments::CreateDeployment {
         name: format!("deployment-{platform}"),
         platform_id: platform,
@@ -1331,9 +1346,15 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         scanner.run_cycle(&CancellationToken::new()).await.unwrap(),
         1
     );
-    assert_eq!(*inspector.0.lock().unwrap(), vec!["nginx:latest"]);
     assert_eq!(
-        cache.get(registry, "nginx").unwrap().digest,
+        *inspector.0.lock().unwrap(),
+        vec!["docker.io/library/nginx:latest"]
+    );
+    assert_eq!(
+        cache
+            .get(platform, registry, "docker.io/library/nginx")
+            .unwrap()
+            .digest,
         image_peer::remote_digest()
     );
     sqlx::query("UPDATE platforms SET platformdescriptor='{\"$type\":\"DockerSwarm\",\"clusterId\":\"scanner\",\"controlAvailable\":true}' WHERE id=$1").bind(platform).execute(&pool).await.unwrap();
@@ -1343,7 +1364,10 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         1,
         "Swarm Stack image checks remain scheduled; standalone Deployment checks are excluded"
     );
-    assert_eq!(*inspector.0.lock().unwrap(), vec!["nginx:latest"]);
+    assert_eq!(
+        *inspector.0.lock().unwrap(),
+        vec!["docker.io/library/nginx:latest"]
+    );
     inspector.0.lock().unwrap().clear();
     let stack_store =
         citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(pool.clone());
@@ -1386,7 +1410,10 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
     );
     assert_eq!(
         *inspector.0.lock().unwrap(),
-        vec!["nginx:latest", "redis:7-alpine"]
+        vec![
+            "docker.io/library/nginx:latest",
+            "docker.io/library/redis:7-alpine"
+        ]
     );
     sqlx::query("UPDATE swarmservices SET dockerserviceid='service-1',appliedimagedigest=$2,health='Healthy',lastapplieddesiredspechash=desiredspechash WHERE id=$1").bind(service.id).bind(image_peer::deployed_digest()).execute(&pool).await.unwrap();
     let edge = citadel_adapters::connectors::edge::EdgeRegistry::default();
@@ -1490,7 +1517,7 @@ async fn service_health_joins_exact_node_and_excludes_superseded_tasks() {
     let platform = workload_health_fixture::platform(&pool, true).await;
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let registry = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$1::text,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$1::text,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
     let store = PostgresSwarmServiceRepository::new(pool.clone());
     let service = store
         .create(

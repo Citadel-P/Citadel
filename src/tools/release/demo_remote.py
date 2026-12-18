@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """VPS-side deployment, sent over SSH by demo.py. Requires Python 3.10+."""
 import fcntl
+import hashlib
 import argparse
 import contextlib
 import types
@@ -56,7 +57,7 @@ def acquire_lock(lock, timeout=120):
             time.sleep(1)
 
 
-def deployment_state(directory, channel):
+def deployment_state(directory, channel, *, persist=True):
     """Validate all history before pinning or normalizing legacy dev records."""
     guard = directory / ".deployment-channel"
     pinned = guard.read_text().removesuffix("\n") if guard.exists() else None
@@ -85,6 +86,8 @@ def deployment_state(directory, channel):
             raise ValueError("Completed deployment has no matching or newer attempt history")
         if completed["version"] == attempted["version"] and completed != attempted:
             raise ValueError("Deployment history has different image digests for the same version")
+    if not persist:
+        return attempted
     # All records are valid. Preserve legacy high-water marks while adding channel.
     if not guard.exists():
         atomic(guard, pinned + "\n")
@@ -183,6 +186,126 @@ def load_update_setup(source):
     return setup
 
 
+# Only the managed Compose database is supported. Never probe a URL from .env.
+JOURNAL_QUERY = r"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SET LOCAL search_path = pg_catalog;
+SELECT NOT EXISTS (
+    SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+      AND c.relkind NOT IN ('i','I')
+      AND c.oid IS DISTINCT FROM to_regclass('public.citadel_schema_migrations')
+) AS empty_database \gset
+SELECT to_regclass('public.citadel_schema_migrations') IS NOT NULL AS journal \gset
+\if :journal
+\set update_state missing
+SELECT to_regclass('public.instanceupdates') IS NOT NULL AS updates \gset
+\if :updates
+SELECT CASE WHEN EXISTS (SELECT FROM public.instanceupdates WHERE ownsinstallation)
+            THEN 'owned' ELSE 'available' END AS update_state \gset
+\endif
+SELECT json_build_object('major', current_setting('server_version_num')::int / 10000,
+    'empty', :'empty_database'::boolean,
+    'updateState', :'update_state',
+    'entries', coalesce(json_agg(json_build_array(id, checksum,
+        completed_at IS NOT NULL AND failure IS NULL) ORDER BY id), '[]'::json))
+FROM public.citadel_schema_migrations;
+\else
+SELECT json_build_object('major', current_setting('server_version_num')::int / 10000,
+    'empty', :'empty_database'::boolean);
+\endif
+COMMIT;
+"""
+
+
+def target_entries(payload):
+    raw = payload.get("migrationCatalog")
+    if not isinstance(raw, str) or hashlib.sha256(raw.encode()).hexdigest() != payload.get("targetCatalogSha256"):
+        raise ValueError("Deployment catalog integrity check failed")
+    catalog = json.loads(raw)
+    entries = catalog["migrations"]
+    if (catalog.get("schemaVersion") != 1 or not entries
+            or any(item["id"] != f"{index:04d}" or not re.fullmatch("[a-f0-9]{64}", item["sha256"])
+                   for index, item in enumerate(entries, 1))):
+        raise ValueError("Invalid deployment migration catalog")
+    return [[item["id"], item["sha256"], True] for item in entries]
+
+
+def database_preflight(directory, docker, compose, env, settings, payload, previous, registered):
+    expected = target_entries(payload)
+    project = settings.get("COMPOSE_PROJECT_NAME") or "citadel"
+    user = settings.get("PG_USER") or "citadel"
+    name = settings.get("PG_DATABASE") or "citadel"
+    unavailable = "skipped-database-inspection-unavailable"
+    if ("CITADEL_DATABASE_URL" in settings or (settings.get("PG_HOST") or "pg_db") != "pg_db"
+            or (settings.get("PG_DATA") or "/var/lib/postgresql/19/docker") != "/var/lib/postgresql/19/docker"
+            or (settings.get("PG_PORT") or "5432") != "5432"
+            or not re.fullmatch("[a-z0-9][a-z0-9_-]*", project)
+            or not all(re.fullmatch("[A-Za-z0-9_.-]+", value) for value in (user, name))):
+        return "", {"status": unavailable}
+
+    def read(command, **options):
+        return subprocess.check_output(command, cwd=directory, text=True, timeout=30,
+                                       stderr=subprocess.DEVNULL, **options).strip()
+
+    try:
+        database = ""
+        if (directory / "docker-compose.yml").exists():
+            database = read([*compose, "ps", "--all", "--quiet", "pg_db"],
+                            env=dict(env, CITADEL_IMAGE=payload["core"], CITADEL_EDGE_AGENT_IMAGE=payload["agent"]))
+        volume = project + "_postgres_data"
+        if not database:
+            # Missing containers do not imply absent storage. Require an unused
+            # project and no registration or prior successful deployment.
+            existing = directory / "docker-compose.yml"
+            if existing.exists() and existing.read_text() != deployment_compose(payload["compose"]):
+                return "", {"status": unavailable}
+            volumes = read([*docker, "volume", "ls", "--format", "{{.Name}}"], env=env).splitlines()
+            owned = ["--filter", "label=com.docker.compose.project=" + project, "--quiet"]
+            if (registered or previous or volume in volumes or project + "_citadel_data" in volumes
+                    or read([*docker, "volume", "ls", *owned], env=env)
+                    or read([*docker, "ps", "--all", *owned], env=env)):
+                return "", {"status": unavailable}
+            return "", None
+        output = read([*docker, "exec", database, "postgres", "--version"], env=env)
+        version = re.fullmatch(r"postgres \(PostgreSQL\) ([0-9]+)\.[0-9]+(?: \([^\r\n]*\))?", output)
+        if not version:
+            return "", {"status": unavailable}
+        major = int(version[1])
+        if major != POSTGRES_MAJOR:
+            return "", {"status": "skipped-incompatible-database",
+                        "postgresMajor": major, "requiredPostgresMajor": POSTGRES_MAJOR}
+        mounted = read([*docker, "inspect", "--format",
+                        '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}',
+                        database], env=env)
+        if mounted != volume:
+            return "", {"status": unavailable}
+        result = json.loads(read([*docker, "exec", "-i", database, "psql", "-XAtqw",
+                                  "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql",
+                                  "-p", "5432", "-U", user, "-d", name], env=env, input=JOURNAL_QUERY))
+        if not isinstance(result, dict) or result.get("major") != POSTGRES_MAJOR:
+            return "", {"status": unavailable}
+        entries = result.get("entries")
+        if result.get("empty") is True and entries in (None, []):
+            if previous or registered:
+                return "", {"status": unavailable}
+            return database, None
+        if isinstance(entries, list) and entries and entries == expected[:len(entries)]:
+            # Mirror Core's pre-migration ownership check. An otherwise matching
+            # journal cannot make a missing or actively owned update table safe.
+            if result.get("updateState") == "owned":
+                return "", {"status": "skipped-update-owned"}
+            if result.get("updateState") != "available":
+                return "", {"status": unavailable}
+            return database, None
+        if entries is None and "empty" not in result:
+            return "", {"status": unavailable}
+        return "", {"status": "skipped-incompatible-catalog"}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "", {"status": unavailable}
+
+
 def deploy(directory, payload):
     validate(payload)
     if not isinstance(payload.get("compose"), str) or not payload["compose"].strip():
@@ -193,11 +316,12 @@ def deploy(directory, payload):
     with (directory / ".deployment.lock").open("a") as lock:
         acquire_lock(lock)
         rootless = rootless_target(directory, payload["channel"])
-        previous = deployment_state(directory, payload["channel"])
+        previous = deployment_state(directory, payload["channel"], persist=False)
         attempted = directory / "deployment-attempt.json"
         identity = {key: payload[key] for key in IDENTITY}
         if previous:
             if order(previous["version"], payload["channel"]) > order(payload["version"], payload["channel"]):
+                deployment_state(directory, payload["channel"])
                 return {"status": "skipped-older-release", **identity}
             if previous["version"] == payload["version"] and previous != identity:
                 raise ValueError("Existing version has different image digests")
@@ -205,7 +329,7 @@ def deploy(directory, payload):
         setup = load_update_setup(payload.get("update_setup"))
         # Same trusted checkout as the remote deploy program; never fetch a script
         # from a moving branch on the VPS. Its output must not corrupt our JSON.
-        _, settings = setup.read_environment(directory / ".env")
+        original_env, settings = setup.read_environment(directory / ".env")
         args = argparse.Namespace(directory=str(directory), project=settings.get("COMPOSE_PROJECT_NAME"),
                                   compose_file=[str(directory / "docker-compose.yml"), str(directory / "demo.override.yml")],
                                   state_directory=None, start=False)
@@ -223,27 +347,11 @@ def deploy(directory, payload):
             subprocess.run([*compose, *args], cwd=directory, env=env, check=True,
                            stdout=sys.stderr, timeout=timeout)
         database = ""
-        if (directory / "docker-compose.yml").exists():
-            database = subprocess.check_output(
-                [*compose, "ps", "--all", "--quiet", "pg_db"], cwd=directory,
-                env=dict(env, CITADEL_IMAGE=payload["core"], CITADEL_EDGE_AGENT_IMAGE=payload["agent"]),
-                text=True, timeout=30,
-            ).strip()
-        if database:
-            output = subprocess.check_output(
-                [*docker, "exec", database, "postgres", "--version"],
-                env=env, text=True, timeout=30,
-            ).strip()
-            version = re.fullmatch(r"postgres \(PostgreSQL\) ([0-9]+)\.[0-9]+(?: \([^\r\n]*\))?", output)
-            if not version:
-                raise ValueError("Cannot verify the installed PostgreSQL major version before deployment")
-            major = int(version[1])
-            if major != POSTGRES_MAJOR:
-                return {"status": "skipped-incompatible-database", **identity,
-                        "postgresMajor": major, "requiredPostgresMajor": POSTGRES_MAJOR}
 
         def replace():
             original, _ = setup.read_environment(directory / ".env")
+            if original != original_env:
+                raise ValueError("Installation environment changed after inspection")
             pins = {"CITADEL_IMAGE": payload["core"], "CITADEL_EDGE_AGENT_IMAGE": payload["agent"]}
             if database:
                 # Keep the currently deployed database image when the shipped
@@ -271,6 +379,14 @@ def deploy(directory, payload):
             else:
                 run("up", "--detach", "--wait", "--wait-timeout", "180", timeout=240)
         with contextlib.redirect_stdout(sys.stderr), setup.locked_installation(directory):
+            if setup.read_environment(directory / ".env")[0] != original_env:
+                raise ValueError("Installation environment changed before inspection")
+            database, refusal = database_preflight(
+                directory, docker, compose, env, settings, payload,
+                (directory / "deployment.json").exists(), setup.SETTING in settings)
+            if refusal:
+                return {**identity, **refusal}
+            deployment_state(directory, payload["channel"])
             # Pin the same daemon for setup, independent of the caller's context.
             old_context, old_host = os.environ.pop("DOCKER_CONTEXT", None), os.environ.get("DOCKER_HOST")
             if rootless is not None:

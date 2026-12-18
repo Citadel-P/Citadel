@@ -1,11 +1,10 @@
 use self::webhooks::{WebhookError, repository_matches, webhook_branch};
-use crate::GitAccountService;
-use crate::GitAuthConfiguration;
+
 use crate::GitChangedPath;
 use crate::GitCli;
 use crate::GitEntryType;
 use crate::GitError;
-use crate::GitTransport;
+
 use crate::GitTreeEntry;
 use crate::RemoteBranch;
 use crate::SyncResult;

@@ -1,5 +1,5 @@
 ---
-title: "Registries"
+title: "Container Registries"
 description: "Configure image registries used by Deployments, Stacks, Services, and Builds."
 ---
 
@@ -18,42 +18,19 @@ Use registries when:
 For a public Docker Hub image, select the built-in **Docker Hub** registry in
 the application form. You do not need to add credentials.
 
-For a private image:
+For a private image, open **Providers → Container Registries** and select **Add Container Registry**. Enter the provider, name, optional description, tags and status. Configure the destination. Under **Authentication**, select a compatible [credential](/resources/credentials) or choose **Create credential**. Save the Registry and select it in the application or Build Project.
 
-1. Open **Registries** and select **Add Registry**.
-2. Choose **DockerHub**, **GitHub**, or **Custom**, then enter the required provider settings.
-3. Select **Save**. Citadel checks supported credentials before saving.
-4. Choose this Registry in your Deployment, Stack, or Build Project.
+For GitHub and Custom registries that allow public access, choose **Use anonymous access** in the selector. To review a linked login, choose **View credential**. It opens in a new tab if you have read access. Credentials created here remain saved even if you cancel the registry form.
 
-Enable authentication for GitHub or Custom registries when Citadel should use their stored credentials. With authentication disabled, Citadel accesses these registries anonymously.
+## Supported providers
 
-Use a provider token with the access needed for your task. Pulling and pushing
-images may require different permissions.
+| Provider | Destination | Authentication |
+| --- | --- | --- |
+| Docker Hub | `docker.io` and an image namespace | A separate private entry requires a Docker Hub login. Use the built-in entry for public images. |
+| GitHub | `ghcr.io`, a namespace and its owner type | Choose User or Organization for the package owner. The login may belong to a separate bot. Public access can be anonymous. |
+| Custom | Host with optional port, plus an optional repository prefix | Choose anonymous access or a username and password or compatible token. |
 
-## Supported Providers
-
-The registry form supports:
-
-- `DockerHub`
-- `GitHub`
-- `Custom`
-
-DockerHub uses `docker.io` as the registry host. GitHub uses `ghcr.io` and displays the selected namespace as part of the host. Custom registries require you to enter the registry host.
-
-Builds currently use DockerHub, GitHub Container Registry, and Custom registries for pushes.
-
-## Basic Setup
-
-Create a registry and choose:
-
-- Provider: DockerHub, GitHub, or Custom
-- Name: a unique name used inside Citadel
-- Description: optional notes
-- Tags: optional filters for organizing registries
-- Status: whether the registry is active, deprecated, or disabled
-- Provider settings: credentials and provider-specific fields
-
-Citadel validates supported registry credentials when the registry is created or updated.
+Citadel checks authenticated Docker Hub and GitHub connections on attachment. A Custom login is checked when used. Test a pull on the intended Platform and a push from the intended builder before relying on those permissions.
 
 ## Registry Status
 
@@ -71,80 +48,15 @@ Citadel includes a default registry entry. The default registry cannot be edited
 
 Use the default registry for public images that do not require credentials. Create a separate registry when you need private credentials, provider-specific package discovery, or clearer ownership in deployment and stack configuration.
 
-## DockerHub
+## Image destinations
 
-Use DockerHub for images hosted on Docker Hub.
+Enter a Custom address such as `registry.example.com:5000` without a scheme, path or login. For a single host name such as `registry`, include its port, for example `registry:443`. Docker can interpret a bare name as a Docker Hub namespace. The name `localhost` works without a port. Use the same host and port on the credential and the Registry.
 
-Required fields:
+Put a path like `team/platform` in the namespace field. Image paths must match whole namespace segments. For example, `team/platform/api` is inside that prefix and `team/platform-tools/api` is outside it.
 
-- Username
-- Personal access token
+Changing the host, namespace or package owner of an authenticated Registry requires selecting authentication again. A disabled or reassigned destination can interrupt pending work.
 
-The DockerHub registry host is set to `docker.io` automatically.
-
-Use a DockerHub personal access token instead of an account password. The token is used when Citadel pulls images, checks tags, and lists DockerHub repositories or tags where supported.
-
-Example image references:
-
-```text
-nginx:1.27
-library/postgres:16
-my-org/my-app:1.4.2
-```
-
-## GitHub Container Registry
-
-Use GitHub for images hosted in GitHub Container Registry.
-
-Required fields:
-
-- Namespace: the GitHub user or organization that owns the packages
-- Authentication: optional for public packages, required for private packages
-- PAT: required when authentication is enabled
-
-The GitHub registry host is set to `ghcr.io` automatically. In the registry list, Citadel displays the host with the namespace, for example:
-
-```text
-ghcr.io/my-org
-```
-
-For private packages, enable authentication and provide a GitHub personal access token with package read access.
-
-Example image references:
-
-```text
-ghcr.io/my-org/api:1.4.2
-ghcr.io/my-user/worker:latest
-```
-
-For public packages, authentication is optional, but it can help avoid GitHub rate limits.
-
-## Custom Registry
-
-Use Custom for an OCI-compatible registry that is not DockerHub or GitHub Container Registry.
-
-Required fields:
-
-- Registry Host: host or `host:port`, without `http://` or `https://`
-- Authentication: enable only when credentials are required
-- Username and password: required when authentication is enabled
-
-Examples:
-
-```text
-registry.example.com
-registry.example.com:5000
-10.0.10.15:5000
-```
-
-Example image references:
-
-```text
-registry.example.com/team/api:1.4.2
-registry.example.com:5000/internal/job:2026.07
-```
-
-Citadel assumes custom registry connectivity is valid when saving the registry. If credentials, TLS, or network access are wrong, image pull or update checks can fail later during deployment.
+For a Stack, Citadel checks rendered service images on the executing host after pre-deploy commands and interpolation. A namespace-restricted Registry requires prebuilt images. Docker CLI credentials apply to a host. Limit the upstream account to the intended repositories and actions.
 
 ## Using Registries In Deployments
 
@@ -163,7 +75,7 @@ For deployment setup, see [Deployments](/resources/deployments).
 
 ## Using Registries In Web Editor Stacks
 
-Select a Registry when creating a Web Editor Stack. Citadel uses its credentials
+Select a **Container Registry** when creating a Web Editor Stack. Citadel uses its credentials
 for deployment and service-image update checks on Docker Standalone and Swarm.
 The selected Platform determines whether deployment uses Docker Compose or a
 native Swarm Stack. The Compose definition or Build Images bindings determine
@@ -184,8 +96,8 @@ In a build project, select:
 Example with GitHub Container Registry:
 
 ```text
-Registry: ghcr.io/acme
-Image repository: platform/api
+Registry: ghcr.io
+Image repository: acme/platform/api
 Tags: {branch}-{shortSha}, latest
 ```
 
@@ -215,16 +127,15 @@ Citadel uses the registry credentials to pull the image onto the selected Docker
 
 ## Credentials And Secrets
 
-Registry credentials are stored in the registry configuration. Sensitive values are masked in snapshots and activity details.
+The Registry stores a reference to a [credential](/resources/credentials). Its provider settings contain no login material.
 
-Use least-privilege tokens:
+Grant each login only the access it needs.
 
-- DockerHub: token that can read or write the required repositories, depending on use
-- GitHub Container Registry: token with package read or write access, depending on use
-- Custom registry: read-only credentials for pull-only use, or write credentials for builds
+- For Docker Hub, use a personal access token (PAT) with read or write access to the required repositories.
+- For GitHub Container Registry, use a personal access token (classic) with `read:packages` for pulls or `write:packages` for pushes.
+- For a custom registry, use read-only credentials for pulls and grant write access to builds that push images.
 
-To rotate a token, issue a replacement at the provider, update the Registry in
-Citadel, and save. Verify a pull on an intended Platform, or a Build push if the
+To rotate a token, issue a replacement at the provider, choose **Replace credential material** on the credential, and save. Verify a pull on an intended Platform, or a Build push if the
 Registry is a build destination, before revoking the old token. Updating
 credentials does not recreate running containers.
 

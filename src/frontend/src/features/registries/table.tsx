@@ -58,7 +58,7 @@ const columns = (
         <Checkbox
           checked={row.getIsSelected()}
           onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label="Select Registry"
+          aria-label="Select Container Registry"
         />
       );
     },

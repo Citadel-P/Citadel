@@ -1008,7 +1008,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   RegistryRenamed: (info) => (
     <span className="text-sm text-muted-foreground">
-      Registry renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
+      Container Registry renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
     </span>
   ),
 
@@ -1026,7 +1026,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   GitRepoRenamed: (info) => (
     <span className="text-sm text-muted-foreground">
-      Repository renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
+      Git Repository renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
     </span>
   ),
 
@@ -1564,19 +1564,19 @@ function PullImageAttempt({
       {state.error && payload.sourceImageId && (
         <div className="px-4 pb-4">
           <DetailSection
-            title="Retry with Registry credentials"
-            description="Choose a Registry that matches this image’s host and has access to the repository."
+            title="Retry with container registry credentials"
+            description="Choose a container registry that matches this image’s host and has access to the repository."
             icon={KeyRound}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1 space-y-2">
-                <Label htmlFor={registryInputId}>Registry</Label>
+                <Label htmlFor={registryInputId}>Container Registry</Label>
                 <ResourceSelectorField
                   id={registryInputId}
                   sourceType={LookupResourceType.Image}
                   targetType={LookupResourceType.Registry}
                   selected={registry}
                   onSelect={setRegistry}
-                  placeholder="Select a Registry"
+                  placeholder="Select a container registry"
                   className="max-w-none"
                 />
               </div>
@@ -1597,11 +1597,11 @@ function PullImageAttempt({
             </div>
             <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Only images published to a Registry can be pulled.
+                Only images published to a container registry can be pulled.
               </p>
               <Button variant="link" size="sm" className="h-auto shrink-0 self-start p-0 text-xs" asChild>
                 <Link to="/registries" onClick={close}>
-                  Manage Registries
+                  Manage Container Registries
                   <ArrowRight className="size-3.5" aria-hidden="true" />
                 </Link>
               </Button>

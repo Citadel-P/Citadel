@@ -64,10 +64,17 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
     });
     let admin = actor(&db, true).await;
     let denied = actor(&db, false).await;
-    let response = request(&app, Method::POST, "/api/v1/registries", Some(admin.clone()), Some(json!({
-        "name":"native-custom", "registryHost":"registry.example.test", "status":"Active",
-        "configuration":{"$type":"Custom","authEnabled":true,"userName":"operator","password":"original-secret"}
-    }))).await;
+    let response = request(
+        &app,
+        Method::POST,
+        "/api/v1/registries",
+        Some(admin.clone()),
+        Some(json!({
+            "name":"native-custom", "registryHost":"registry.example.test", "status":"Active",
+            "configuration":{"$type":"Custom"},"authentication":{"kind":"Anonymous"}
+        })),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let registry = response_json(response).await;
     assert_eq!(registry["type"], "Custom");
@@ -91,7 +98,7 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
                 Method::PATCH,
                 &path,
                 principal,
-                Some(json!({"configuration":{"password":"blocked-secret"}}))
+                Some(json!({"description":"blocked"}))
             )
             .await
             .status(),
@@ -112,14 +119,14 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
         json!({"canRead":true,"canWrite":false,"canExecute":false})
     );
     assert!(public["configuration"].get("password").is_none());
-    assert_eq!(public["configuration"]["hasPassword"], true);
+    assert_eq!(public["authenticated"], false);
     assert_eq!(
         request(
             &app,
             Method::PATCH,
             &path,
             Some(reader),
-            Some(json!({"configuration":{"password":"blocked-secret"}}))
+            Some(json!({"description":"blocked"}))
         )
         .await
         .status(),
@@ -132,55 +139,11 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
         json!({"canRead":true,"canWrite":true,"canExecute":true})
     );
     assert!(cfg["configuration"].get("password").is_none());
-    assert_eq!(cfg["configuration"]["hasPassword"], true);
-    // Editing public settings must preserve the server-side credential.
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &path,
-            Some(admin.clone()),
-            Some(json!({"configuration":{"userName":"operator"}}))
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let stored: Value = sqlx::query_scalar("SELECT configuration FROM registries WHERE id=$1")
-        .bind(Uuid::parse_str(id).unwrap())
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert_eq!(stored["password"], "original-secret");
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &path,
-            Some(admin.clone()),
-            Some(json!({"configuration":{"password":"rotated-secret"}}))
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let cfg =
-        response_json(request(&app, Method::GET, &cfg_path, Some(admin.clone()), None).await).await;
-    assert_eq!(
-        cfg["configuration"],
-        json!({"$type":"Custom","authEnabled":true,"userName":"operator","hasPassword":true})
-    );
-    let stored: Value = sqlx::query_scalar("SELECT configuration FROM registries WHERE id=$1")
-        .bind(Uuid::parse_str(id).unwrap())
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert_eq!(stored["password"], "rotated-secret");
+    assert_eq!(cfg["authenticated"], false);
     for invalid in [
-        json!({"configuration":{"authEnabled":"yes"}}),
-        json!({"configuration":{"$type":"Unknown"}}),
-        json!({"configuration":null}),
-        json!({"configuration":{"password":null}}),
+        json!({"configuration":{"$type":"Custom","password":"blocked-secret"}}),
+        json!({"configuration":{"$type":"Custom","authEnabled":true}}),
+        json!({"authentication":null}),
     ] {
         assert_eq!(
             request(
@@ -195,19 +158,12 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
             StatusCode::BAD_REQUEST
         );
     }
-    // Explicit null removes optional credentials once authentication is disabled.
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &path,
-            Some(admin.clone()),
-            Some(json!({"configuration":{"authEnabled":false,"password":null}}))
-        )
+    let stored: Value = sqlx::query_scalar("SELECT configuration FROM registries WHERE id=$1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .fetch_one(&db)
         .await
-        .status(),
-        StatusCode::OK
-    );
+        .unwrap();
+    assert_eq!(stored, json!({"$type":"Custom"}));
     assert_eq!(
         request(
             &app,
@@ -223,9 +179,7 @@ async fn native_registry_contracts_preserve_credentials_permissions_and_default_
     let cfg =
         response_json(request(&app, Method::GET, &cfg_path, Some(admin.clone()), None).await).await;
     assert_eq!(cfg["status"], "Deprecated");
-    assert_eq!(cfg["configuration"]["hasPassword"], false);
-    assert_eq!(cfg["configuration"]["userName"], "operator");
-    assert!(cfg["configuration"].get("password").is_none());
+    assert_eq!(cfg["configuration"], stored);
     let list = response_json(
         request(
             &app,

@@ -597,6 +597,7 @@ pub(super) fn drift_source_claim(
     };
     *commit_sha = Some(source.clone());
     Ok(StackOperationClaim {
+        registry_association: None,
         stack_id: stack.id,
         release_id: stack.current_stack_release_id,
         platform_id: stack.platform_id.ok_or(StackError::NotFound)?,

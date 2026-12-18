@@ -36,7 +36,7 @@ export function GitRepositorySyncStatus({ repository }: { repository: Authorized
           type="button"
           variant="ghost"
           size="xs"
-          aria-label="Repository check details"
+          aria-label="Git repository check details"
           className="text-muted-foreground">
           <Clock aria-hidden="true" />
           Checks
@@ -56,7 +56,7 @@ export function GitRepositorySyncStatus({ repository }: { repository: Authorized
         aria-labelledby={titleId}>
         <div className="border-b px-4 py-3">
           <h3 id={titleId} className="text-sm font-medium">
-            Repository checks
+            Git repository checks
           </h3>
         </div>
         <dl className="space-y-3 p-4 text-sm">

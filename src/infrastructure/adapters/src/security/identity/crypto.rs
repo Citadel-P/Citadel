@@ -357,16 +357,17 @@ impl citadel_bindings::SecretProtector for AesGcmSecretProtector {
     }
 }
 
-impl citadel_git::GitCredentialProtector for AesGcmSecretProtector {
-    fn protect(&self, plaintext: &[u8]) -> Result<String, citadel_git::GitAccountError> {
-        Self::protect(self, plaintext).map_err(|_| citadel_git::GitAccountError::Credential)
+impl citadel_credentials::CredentialProtector for AesGcmSecretProtector {
+    fn protect(&self, plaintext: &[u8]) -> Result<String, citadel_credentials::CredentialError> {
+        Self::protect(self, plaintext).map_err(|_| citadel_credentials::CredentialError::Credential)
     }
 
     fn unprotect(
         &self,
         envelope: &str,
-    ) -> Result<Zeroizing<Vec<u8>>, citadel_git::GitAccountError> {
-        Self::unprotect(self, envelope).map_err(|_| citadel_git::GitAccountError::Credential)
+    ) -> Result<Zeroizing<Vec<u8>>, citadel_credentials::CredentialError> {
+        Self::unprotect(self, envelope)
+            .map_err(|_| citadel_credentials::CredentialError::Credential)
     }
 }
 

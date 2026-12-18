@@ -4,7 +4,10 @@ use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 pub trait RegistryConnectionChecker: Send + Sync {
-    fn check<'a>(&'a self, configuration: &'a Value) -> BoxFuture<'a, Result<(), RegistryError>>;
+    fn check<'a>(
+        &'a self,
+        registry: &'a NewRegistry,
+    ) -> BoxFuture<'a, Result<Option<i64>, RegistryError>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

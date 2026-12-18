@@ -34,8 +34,15 @@ pub fn select_pull_registry<'a>(
         })
         .map(|(id, _)| id)
         .collect();
-    if let Some(id) = preferred.filter(|id| matching.contains(id)) {
-        return Ok(Some(id));
+    if let Some(id) = preferred {
+        if matching.contains(&id) {
+            return Ok(Some(id));
+        }
+        return Err(RuntimeCapabilityError::new(
+            RuntimeErrorKind::Conflict,
+            "The saved Registry is unavailable for this image. Select a Registry explicitly.",
+            false,
+        ));
     }
     match matching.as_slice() {
         [] => Ok(None),
@@ -181,17 +188,13 @@ mod tests {
             select_pull_registry("nginx:ReleaseA", None, candidates).unwrap(),
             Some(hub)
         );
+        for reference in ["registry.example:5000/app:Tag", "ghcr.io/team/app:Tag"] {
+            assert!(select_pull_registry(reference, Some(hub), candidates).is_err());
+        }
+        assert!(select_pull_registry("nginx:17", Some(hub), []).is_err());
         assert_eq!(
-            select_pull_registry("registry.example:5000/app:Tag", Some(hub), candidates).unwrap(),
+            select_pull_registry("registry.example:5000/app:Tag", None, candidates).unwrap(),
             Some(private)
-        );
-        assert_eq!(
-            select_pull_registry("ghcr.io/team/app:Tag", Some(private), candidates).unwrap(),
-            None
-        );
-        assert_eq!(
-            select_pull_registry("nginx:17", Some(hub), []).unwrap(),
-            None
         );
         let ambiguous = [(hub, "docker.io"), (other, "registry-1.docker.io")];
         assert_eq!(

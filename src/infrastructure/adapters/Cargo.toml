@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+citadel-credentials = { path = "../../features/credentials" }
 citadel-database = { path = "../database" }
 citadel-updates = { path = "../../features/updates" }
 citadel-scripts-runtime = { path = "../scripts" }

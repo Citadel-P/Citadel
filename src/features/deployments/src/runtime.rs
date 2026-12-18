@@ -1,6 +1,7 @@
 //! Consumer-owned runtime, binding, and entitlement capabilities.
 use crate::*;
 use citadel_licensing::LicenseCapability;
+use citadel_primitives::auto_update::{ImageDigestObservation, ImageUpdateScopes};
 use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -15,7 +16,7 @@ pub trait DeploymentRuntime: Send + Sync {
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a Deployment,
-        remote: &'a str,
+        remote: &'a ImageDigestObservation,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
         let _ = (deployment, remote, cancellation);
@@ -27,11 +28,13 @@ pub trait DeploymentRuntime: Send + Sync {
     }
     fn cached_image_digest<'a>(
         &'a self,
+        scopes: &'a mut ImageUpdateScopes,
         platform: Uuid,
         registry: Uuid,
         reference: &'a str,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<Option<ImageDigestObservation>, DeploymentError>> {
+        let _ = scopes;
         Box::pin(async move {
             self.remote_image_digest(platform, registry, reference, cancellation)
                 .await
@@ -44,7 +47,7 @@ pub trait DeploymentRuntime: Send + Sync {
         registry: Uuid,
         reference: &'a str,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, DeploymentError>> {
         let _ = (platform, registry, reference, cancellation);
         Box::pin(async {
             Err(DeploymentError::Runtime(
@@ -66,6 +69,7 @@ pub trait DeploymentRuntime: Send + Sync {
         &'a self,
         platform_id: Uuid,
         image: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         let _ = (platform_id, image, cancellation);

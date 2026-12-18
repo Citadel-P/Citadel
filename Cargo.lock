@@ -505,6 +505,7 @@ dependencies = [
  "citadel-bindings",
  "citadel-builds",
  "citadel-contracts",
+ "citadel-credentials",
  "citadel-dashboards",
  "citadel-database",
  "citadel-deployments",
@@ -700,6 +701,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "citadel-credentials"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "citadel-primitives",
+ "citadel-tags",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "citadel-dashboards"
 version = "0.0.0"
 dependencies = [
@@ -837,6 +856,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "citadel-activities",
+ "citadel-credentials",
  "citadel-execution",
  "citadel-primitives",
  "citadel-tags",
@@ -955,6 +975,7 @@ dependencies = [
 name = "citadel-registries"
 version = "0.0.0"
 dependencies = [
+ "citadel-credentials",
  "citadel-primitives",
  "citadel-tags",
  "futures-util",
@@ -1052,6 +1073,7 @@ dependencies = [
  "citadel-bindings",
  "citadel-builds",
  "citadel-contracts",
+ "citadel-credentials",
  "citadel-dashboards",
  "citadel-database",
  "citadel-deployments",

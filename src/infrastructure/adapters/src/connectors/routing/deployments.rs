@@ -2,6 +2,7 @@ use citadel_docker::client::deployments::observed_container_state;
 #[cfg(test)]
 use citadel_docker::client::deployments::{parse_mount, parse_port};
 use citadel_docker::diagnostics::explain_failure;
+use citadel_primitives::auto_update::{ImageDigestObservation, ImageUpdateScopes};
 use std::collections::BTreeMap;
 
 use crate::connectors::registries::credentials::registry_auth;
@@ -10,7 +11,7 @@ use citadel_deployments::{
     PreparedDeploymentImage, RuntimeContainerState, RuntimeDeploymentCommand,
     RuntimeDeploymentResult, StopSignal,
 };
-use citadel_platforms::image_reference::qualify_image_reference;
+
 use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture};
 use serde_json::Value;
@@ -33,6 +34,7 @@ pub struct DeploymentRuntimeRouter {
     pool: PgPool,
     docker: DockerClient,
     runtime: super::platforms::runtime::PlatformRuntimeRouter,
+    credentials: Option<std::sync::Arc<citadel_credentials::CredentialService>>,
     image_cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
 }
 
@@ -48,6 +50,7 @@ impl DeploymentRuntimeRouter {
             ),
             pool,
             docker,
+            credentials: None,
             image_cache: Default::default(),
         }
     }
@@ -60,6 +63,13 @@ impl DeploymentRuntimeRouter {
         self
     }
 
+    pub fn with_credentials(
+        mut self,
+        credentials: std::sync::Arc<citadel_credentials::CredentialService>,
+    ) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
     pub fn with_image_cache(
         mut self,
         cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
@@ -129,6 +139,7 @@ impl DeploymentRuntimeRouter {
 
     async fn prepare_build_image(
         &self,
+        registry_association: Option<(Uuid, i64)>,
         platform_id: Uuid,
         build_project_id: Uuid,
         resolved_build_run_id: Option<Uuid>,
@@ -143,6 +154,7 @@ impl DeploymentRuntimeRouter {
             .await?;
         let mut prepared = self
             .prepare_external_image(
+                registry_association,
                 platform_id,
                 registry_id,
                 &build.image_reference,
@@ -155,6 +167,7 @@ impl DeploymentRuntimeRouter {
 
     async fn registry(
         &self,
+        registry_association: Option<(Uuid, i64)>,
         registry_id: Uuid,
         image_tag: &str,
     ) -> Result<RegistryPull, DeploymentError> {
@@ -167,29 +180,36 @@ impl DeploymentRuntimeRouter {
         .ok_or_else(|| {
             DeploymentError::Validation("The selected Registry was not found.".to_owned())
         })?;
+        if registry_association != Some((registry_id, registry.association_version)) {
+            return Err(DeploymentError::Validation(
+                "Registry changed. Start a new apply.".into(),
+            ));
+        }
         if registry.status.eq_ignore_ascii_case("Disabled") {
             return Err(DeploymentError::Validation(
                 "The selected Registry is disabled.".to_owned(),
             ));
         }
-        let host = registry.host;
-        let configuration = registry.configuration;
-        let image = qualify_image_reference(&host, image_tag)
+        let image = crate::connectors::registries::credentials::qualify(&registry, image_tag)
             .map_err(|e| DeploymentError::Validation(e.into()))?;
-        let auth = registry_auth(registry_id, &host, &configuration)
+        let auth = registry_auth(&registry, self.credentials.as_deref(), &image)
+            .await
             .map_err(|e| DeploymentError::Validation(e.into()))?;
         Ok(RegistryPull { image, auth })
     }
 
     async fn prepare_external_image(
         &self,
+        registry_association: Option<(Uuid, i64)>,
         platform_id: Uuid,
         registry_id: Uuid,
         image_tag: &str,
         cancellation: &CancellationToken,
     ) -> Result<PreparedDeploymentImage, DeploymentError> {
         let target = self.platform(platform_id).await?;
-        let pull = self.registry(registry_id, image_tag).await?;
+        let pull = self
+            .registry(registry_association, registry_id, image_tag)
+            .await?;
         if target.connector == citadel_platforms::ConnectorKind::Local {
             let mut stream = tokio::select! {
                 biased;
@@ -532,13 +552,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a citadel_deployments::Deployment,
-        remote: &'a str,
+        remote: &'a ImageDigestObservation,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
         Box::pin(async move {
             let (registry, reference, current) =
                 citadel_deployments::checkable_deployment_image(deployment)?;
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
+                credentials: self.credentials.clone(),
                 pool: self.pool.clone(),
                 runtime: self.runtime.clone(),
                 cache: self.image_cache.clone(),
@@ -548,7 +569,8 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 registry,
                 reference,
                 current,
-                remote,
+                remote: &remote.digest,
+                revision: &remote.revision,
             };
             let target = adapter
                 .deployed_image_target(&check, deployment.docker_image_id.as_deref(), cancel)
@@ -562,19 +584,20 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
     }
     fn cached_image_digest<'a>(
         &'a self,
-        _platform: Uuid,
+        scopes: &'a mut ImageUpdateScopes,
+        platform: Uuid,
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<Option<ImageDigestObservation>, DeploymentError>> {
         Box::pin(async move {
             if !self.image_cache.wait_ready(cancel).await {
                 return Err(DeploymentError::Cancelled);
             }
             Ok(self
                 .image_cache
-                .get(registry, reference)
-                .map(|entry| entry.digest))
+                .current(&self.pool, scopes, platform, registry, reference)
+                .await)
         })
     }
     fn remote_image_digest<'a>(
@@ -583,7 +606,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, DeploymentError>> {
         Box::pin(async move {
             let target = self.platform(platform).await?;
             let agent = if target.connector == citadel_platforms::ConnectorKind::Local {
@@ -593,6 +616,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             };
             crate::connectors::registries::digest::inspect(
                 &self.pool,
+                self.credentials.as_deref(),
                 &self.docker,
                 agent,
                 registry,
@@ -607,6 +631,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         &'a self,
         platform_id: Uuid,
         image: &'a DeploymentImageInfo,
+        registry_association: Option<(Uuid, i64)>,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async move {
@@ -619,8 +644,14 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     image_tag,
                     ..
                 } => {
-                    self.prepare_external_image(platform_id, *registry_id, image_tag, cancellation)
-                        .await
+                    self.prepare_external_image(
+                        registry_association,
+                        platform_id,
+                        *registry_id,
+                        image_tag,
+                        cancellation,
+                    )
+                    .await
                 }
                 DeploymentImageInfo::Build {
                     build_project_id,
@@ -628,6 +659,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                     ..
                 } => {
                     self.prepare_build_image(
+                        registry_association,
                         platform_id,
                         *build_project_id,
                         *resolved_build_run_id,
@@ -1243,11 +1275,17 @@ mod tests {
     #[test]
     fn image_reference_qualification_preserves_ports_and_adds_default_tag() {
         assert_eq!(
-            qualify_image_reference("hub.docker.com", "nginx").unwrap(),
+            citadel_platforms::image_reference::qualify_reference("hub.docker.com", None, "nginx")
+                .unwrap(),
             "nginx:latest"
         );
         assert_eq!(
-            qualify_image_reference("registry.example:5000", "team/web").unwrap(),
+            citadel_platforms::image_reference::qualify_reference(
+                "registry.example:5000",
+                None,
+                "team/web"
+            )
+            .unwrap(),
             "registry.example:5000/team/web:latest"
         );
         assert_eq!(

@@ -47,8 +47,8 @@ async fn hooks_execute_in_durable_sync_and_failed_or_interrupted_runs_require_ma
     let store = Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone()));
     let service = GitRepositoryExecutionService::new(
         store.clone(),
-        Arc::new(GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(PostgresCredentialRepository::new(pool.clone())),
             Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap()),
         )),
         Arc::new(GitCli::new(

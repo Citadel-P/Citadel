@@ -16,17 +16,14 @@ impl ScriptEntitlements for Entitlement {
 
 pub fn router(pool: PgPool, scripts: Arc<ScriptService>) -> Router {
     use citadel_adapters::{
-        persistence::postgres::git::{
-            accounts::PostgresGitAccountRepository,
-            repositories::PostgresGitRepositoryExecutionPersistence,
-        },
+        persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence,
         security::identity::crypto::AesGcmSecretProtector,
     };
-    use citadel_git::{GitAccountService, GitCli, GitRepositoryExecutionService};
+    use citadel_git::{GitCli, GitRepositoryExecutionService};
     let git = Arc::new(GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(pool.clone())),
             Arc::new(AesGcmSecretProtector::new(&[33; 32]).unwrap()),
         )),
         Arc::new(GitCli::new(

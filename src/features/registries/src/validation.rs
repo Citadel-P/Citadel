@@ -6,15 +6,53 @@ impl NewRegistry {
         self.name = self.name.trim().to_owned();
         validate_description(self.description.as_deref())?;
         let kind = registry_type(&self.configuration)?;
-        validate_registry_configuration(&self.configuration, &kind)?;
-        if kind == "DockerHub" {
-            self.registry_host = "docker.io".to_owned();
-        } else if kind == "GitHub" {
-            self.registry_host = "ghcr.io".to_owned();
-        } else {
-            self.registry_host = self.registry_host.trim().trim_end_matches('/').to_owned();
+        let fields = self.configuration.as_object().ok_or_else(invalid)?;
+        if fields
+            .keys()
+            .any(|k| !matches!(k.as_str(), "$type" | "nameSpace" | "ownerKind"))
+        {
+            return Err(invalid());
         }
-        validate_registry_host(&self.registry_host)?;
+        match kind.as_str() {
+            "DockerHub" => {
+                if self.credential_id.is_none() {
+                    return Err(invalid());
+                }
+                self.registry_host = "docker.io".into();
+            }
+            "GitHub" => {
+                if !matches!(
+                    self.configuration["ownerKind"].as_str(),
+                    Some("User" | "Organization")
+                ) {
+                    return Err(invalid());
+                }
+                self.registry_host = "ghcr.io".into();
+            }
+            _ => {
+                self.registry_host =
+                    citadel_credentials::registry_authority(self.registry_host.trim())
+                        .map_err(|_| invalid())?
+            }
+        }
+        if kind != "Custom" || fields.contains_key("nameSpace") {
+            let ns = self.configuration["nameSpace"]
+                .as_str()
+                .ok_or_else(invalid)?;
+            if ns.len() > 255
+                || ns.split('/').any(|p| {
+                    p.is_empty()
+                        || p == "."
+                        || p == ".."
+                        || !p
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                })
+                || kind != "Custom" && ns.contains('/')
+            {
+                return Err(invalid());
+            }
+        }
         Ok(())
     }
 }
@@ -33,97 +71,15 @@ pub fn validate_name_identifier(name: &str, resource: &str) -> Result<(), Regist
     Ok(())
 }
 
-fn validate_registry_host(host: &str) -> Result<(), RegistryError> {
-    let (authority, path) = host
-        .split_once('/')
-        .map_or((host, None), |(host, path)| (host, Some(path)));
-    let (hostname, port) = authority
-        .rsplit_once(':')
-        .filter(|(_, port)| port.bytes().all(|character| character.is_ascii_digit()))
-        .map_or((authority, None), |(hostname, port)| (hostname, Some(port)));
-    let valid_hostname = !hostname.is_empty()
-        && hostname.len() <= 253
-        && hostname.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && label
-                    .bytes()
-                    .all(|character| character.is_ascii_alphanumeric() || character == b'-')
-                && label
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-                && label
-                    .as_bytes()
-                    .last()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-        });
-    let valid_port = port.is_none_or(|port| !port.is_empty() && port.len() <= 5);
-    let valid_path = path.is_none_or(|path| {
-        !path.is_empty()
-            && path
-                .bytes()
-                .all(|character| character.is_ascii_alphanumeric() || b"._-/".contains(&character))
-    });
-    if !valid_hostname || !valid_port || !valid_path {
-        return Err(RegistryError::Validation(
-            "Registry host must be a valid host name such as ghcr.io.".to_owned(),
-        ));
-    }
-    Ok(())
+fn invalid() -> RegistryError {
+    RegistryError::Validation("Invalid Registry provider, destination or authentication.".into())
 }
-
-fn validate_registry_configuration(configuration: &Value, kind: &str) -> Result<(), RegistryError> {
-    let config = RegistryConfiguration(configuration);
-    let string_length = |name: &str, minimum: usize| {
-        config
-            .string(name)
-            .is_some_and(|value| value.len() >= minimum)
-    };
-    let valid = match kind {
-        "DockerHub" => string_length("userName", 4) && string_length("pat", 10),
-        "Azure" => string_length("userName", 3) && string_length("password", 6),
-        "AWS" => {
-            string_length("accessKey", 10)
-                && string_length("secretAccessKey", 10)
-                && string_length("region", 4)
-        }
-        "Gitlab" => {
-            string_length("instanceUrl", 10)
-                && string_length("userName", 10)
-                && string_length("pat", 10)
-        }
-        "GitHub" => {
-            !config.auth_enabled() || (string_length("pat", 10) && string_length("nameSpace", 5))
-        }
-        "Custom" => {
-            !config.auth_enabled() || (string_length("userName", 3) && string_length("password", 6))
-        }
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(RegistryError::Validation(format!(
-            "{kind} Registry credentials do not meet the required fields and minimum lengths."
-        )))
-    }
-}
-
 pub fn registry_type(configuration: &Value) -> Result<String, RegistryError> {
-    Some(RegistryConfiguration(configuration).kind())
-        .filter(|kind| {
-            matches!(
-                *kind,
-                "Custom" | "DockerHub" | "Azure" | "AWS" | "Gitlab" | "GitHub"
-            )
-        })
+    configuration["$type"]
+        .as_str()
+        .filter(|s| matches!(*s, "Custom" | "DockerHub" | "GitHub"))
         .map(str::to_owned)
-        .ok_or_else(|| {
-            RegistryError::Validation(
-                "Registry configuration must include a supported type discriminator.".to_owned(),
-            )
-        })
+        .ok_or_else(invalid)
 }
 
 pub fn validate_description(description: Option<&str>) -> Result<(), RegistryError> {
@@ -142,13 +98,14 @@ mod tests {
     #[test]
     fn registry_validation_normalizes_known_hosts_and_rejects_untyped_credentials() {
         let mut docker_hub = NewRegistry {
+            credential_id: Some(Uuid::now_v7()),
+            checked_revision: None,
             name: " Docker-Hub ".into(),
             registry_host: "ignored.example".into(),
             status: RegistryStatus::Active,
             configuration: serde_json::json!({
                 "$type":"DockerHub",
-                "userName":"user",
-                "pat":"0123456789"
+                "nameSpace":"user"
             }),
             description: None,
             tag_ids: Vec::new(),

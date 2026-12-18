@@ -15,22 +15,38 @@ pub(crate) struct WorkloadImageCheck<'a> {
     pub reference: &'a str,
     pub current: &'a str,
     pub remote: &'a str,
+    pub revision: &'a str,
 }
 
 impl ImageUpdateAdapter {
+    async fn workload_registry(
+        &self,
+        check: &WorkloadImageCheck<'_>,
+    ) -> Result<ImageUpdateRegistry, RuntimeCapabilityError> {
+        if check.registry.is_nil() {
+            return Ok(ImageUpdateRegistry {
+                id: Uuid::nil(),
+                host: citadel_platforms::image_reference::reference_host(check.reference),
+                namespace: None,
+                revision: "anonymous".into(),
+            });
+        }
+        let registry = self.load_registry(check.registry).await?;
+        if registry.revision != check.revision {
+            return Err(unavailable("Registry changed before image comparison."));
+        }
+        Ok(registry)
+    }
+
     pub(crate) async fn workload_content_changed(
         &self,
         check: &WorkloadImageCheck<'_>,
         targets: &[ImagePlatform],
         cancel: &CancellationToken,
     ) -> Result<bool, RuntimeCapabilityError> {
-        let registry = self.load_registry(check.registry).await?;
+        let registry = self.workload_registry(check).await?;
         let changed = compare_content(self, &registry, check, targets, cancel).await?;
-        if self.load_registry(check.registry).await?.revision != registry.revision {
-            return Err(unavailable(
-                "Registry configuration changed during the check.",
-            ));
-        }
+        self.check_revision(&registry).await?;
         Ok(changed)
     }
 
@@ -40,8 +56,13 @@ impl ImageUpdateAdapter {
         image_id: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<ImagePlatform, RuntimeCapabilityError> {
-        let registry = self.load_registry(check.registry).await?;
-        let reference = pinned_reference(&registry.host, check.reference, check.current)?;
+        let registry = self.workload_registry(check).await?;
+        let reference = pinned_reference(
+            &registry.host,
+            registry.namespace.as_deref(),
+            check.reference,
+            check.current,
+        )?;
         let image = self
             .runtime
             .images(check.platform, None, cancel)
@@ -60,11 +81,7 @@ impl ImageUpdateAdapter {
         {
             return Err(unavailable("The deployed image's platform is unavailable."));
         }
-        if self.load_registry(check.registry).await?.revision != registry.revision {
-            return Err(unavailable(
-                "Registry configuration changed during the check.",
-            ));
-        }
+        self.check_revision(&registry).await?;
         Ok(ImagePlatform {
             os: image.os,
             architecture: image.architecture,
@@ -85,8 +102,18 @@ async fn compare_content(
             "The workload's image platforms are unavailable or exceed the check limit.",
         ));
     }
-    let current = pinned_reference(&registry.host, check.reference, check.current)?;
-    let remote = pinned_reference(&registry.host, check.reference, check.remote)?;
+    let current = pinned_reference(
+        &registry.host,
+        registry.namespace.as_deref(),
+        check.reference,
+        check.current,
+    )?;
+    let remote = pinned_reference(
+        &registry.host,
+        registry.namespace.as_deref(),
+        check.reference,
+        check.remote,
+    )?;
     let mut changed = false;
     // Complete every comparison: incomplete coverage must never trigger Apply.
     for target in targets.iter().collect::<BTreeSet<_>>() {
@@ -120,11 +147,13 @@ fn digest(value: &str) -> Result<&str, RuntimeCapabilityError> {
 }
 fn pinned_reference(
     host: &str,
+    namespace: Option<&str>,
     reference: &str,
     value: &str,
 ) -> Result<String, RuntimeCapabilityError> {
-    let reference = citadel_platforms::image_reference::qualify_image_reference(host, reference)
-        .map_err(|_| unavailable("The image reference is unavailable."))?;
+    let reference =
+        citadel_platforms::image_reference::qualify_reference(host, namespace, reference)
+            .map_err(|_| unavailable("The image reference is unavailable."))?;
     Ok(citadel_platforms::image_reference::pin_to_digest(
         &reference,
         Some(digest(value)?),
@@ -250,6 +279,7 @@ mod tests {
     async fn workload_content_ignores_unrelated_platforms_but_requires_complete_verified_coverage()
     {
         let registry = ImageUpdateRegistry {
+            namespace: None,
             id: Uuid::now_v7(),
             host: "docker.io".into(),
             revision: "revision".into(),
@@ -262,6 +292,7 @@ mod tests {
             reference: "library/app:ReleaseA",
             current: &current,
             remote: &remote,
+            revision: &registry.revision,
         };
         let mut resolver = Resolver {
             host_changed: false,
@@ -373,9 +404,20 @@ mod tests {
     #[test]
     fn pinned_baselines_preserve_registry_ports_and_cannot_follow_the_downloaded_tag() {
         assert_eq!(
-            pinned_reference("registry.example:5000", "team/app:ReleaseA", &hash('a')).unwrap(),
+            pinned_reference(
+                "registry.example:5000",
+                None,
+                "team/app:ReleaseA",
+                &hash('a')
+            )
+            .unwrap(),
             format!("registry.example:5000/team/app@{}", hash('a'))
         );
-        assert!(pinned_reference("docker.io", "app:latest", "not-a-digest").is_err());
+        assert_eq!(
+            pinned_reference("ghcr.io", Some("team"), "app:ReleaseA", &hash('a')).unwrap(),
+            format!("ghcr.io/team/app@{}", hash('a'))
+        );
+        assert!(pinned_reference("ghcr.io", Some("team"), "other/app:latest", &hash('a')).is_err());
+        assert!(pinned_reference("docker.io", None, "app:latest", "not-a-digest").is_err());
     }
 }

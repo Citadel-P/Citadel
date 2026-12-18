@@ -118,6 +118,7 @@ pub struct StackDraft {
 /// Data needed to act on a known update. The candidate query reads this snapshot
 /// only when the current release and healthy ref still match the checked inputs.
 pub struct StackUpdateAction {
+    pub image_observation: Option<StackRegistryObservation>,
     pub id: Uuid,
     pub name: String,
     pub current_stack_release_id: Uuid,
@@ -162,6 +163,7 @@ impl TryFrom<Stack> for StackUpdateAction {
             row_version: stack.row_version,
             behavior,
             service_only_supported,
+            image_observation: None,
             pending_sync_at: None,
             branch,
             repository_name,

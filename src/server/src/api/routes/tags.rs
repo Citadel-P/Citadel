@@ -80,6 +80,8 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<TagsHttp
         .normalized_routes(utoipa_axum::routes!(get_policy_tags))
         .normalized_routes(utoipa_axum::routes!(replace_policy_tags))
         .normalized_routes(utoipa_axum::routes!(replace_platform_tags))
+        .normalized_routes(utoipa_axum::routes!(get_credential_tags))
+        .normalized_routes(utoipa_axum::routes!(replace_credential_tags))
         .normalized_routes(utoipa_axum::routes!(get_registry_tags))
         .normalized_routes(utoipa_axum::routes!(replace_registry_tags))
         .normalized_routes(utoipa_axum::routes!(get_git_repository_tags))
@@ -406,6 +408,41 @@ resource_tag_handlers!(
 )]
     replace_platform_tags,
     TaggableResourceType::Platform
+);
+
+resource_tag_handlers!(
+    #[utoipa::path(
+    get,
+    path = "/api/v1/credentials/{id}/tags",
+    operation_id = "getCredentialTags",
+    tag = "Credentials",
+    summary = "Get Credential tags",
+    responses(
+        (status = 200, description = "Success", body = ResourceTagsResponse, content_type = "application/json"),
+        crate::openapi::errors::ResourceErrors
+    ),
+    params(("id" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+    get_credential_tags,
+    #[utoipa::path(
+    put,
+    path = "/api/v1/credentials/{id}/tags",
+    operation_id = "replaceCredentialTags",
+    tag = "Credentials",
+    summary = "Replace Credential tags",
+    request_body = crate::api::resources::tags::requests::ReplaceResourceTagsInput,
+    responses(
+        (status = 200, description = "Success", body = ResourceTagsResponse, content_type = "application/json"),
+        crate::openapi::errors::ResourceErrors
+    ),
+    params(("id" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+    replace_credential_tags,
+    TaggableResourceType::Credential
 );
 
 resource_tag_handlers!(

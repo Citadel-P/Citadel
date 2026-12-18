@@ -2,6 +2,7 @@
 pub mod backup;
 pub mod bind_mount;
 pub mod builds;
+mod cli_auth;
 pub mod client;
 pub mod container_health_wire;
 pub mod containers;

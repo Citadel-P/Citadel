@@ -5,6 +5,22 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { ResourceSelectorField } from './common';
 
+it.each([
+  [LookupResourceType.GitRepository, 'Search Git Repositories'],
+  [LookupResourceType.Registry, 'Search Container Registries'],
+] as const)('names the %s target when selecting a provider for a stack', async (targetType, placeholder) => {
+  const { user } = renderCitadel(
+    <ResourceSelectorField
+      sourceType={LookupResourceType.Stack}
+      targetType={targetType}
+      items={[]}
+      onSelect={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole('combobox'));
+  expect(screen.getByPlaceholderText(placeholder)).toBeVisible();
+});
+
 it('searches supplied nodes without a lookup and preserves an unavailable saved selection', async () => {
   const lookup = vi.fn(() => HttpResponse.json([]));
   server.use(http.get('http://localhost/api/v1/lookup', lookup));

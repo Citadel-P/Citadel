@@ -149,6 +149,7 @@ const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 #[doc(hidden)]
 pub struct AgentStackRegistry {
+    pub(crate) namespace: Option<String>,
     pub(crate) name: String,
     pub(crate) host: String,
     pub(crate) auth: Zeroizing<String>,

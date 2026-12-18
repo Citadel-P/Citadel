@@ -118,7 +118,7 @@ be inspected and corrected.
 For Web Editor and Git stacks, **Check for updates** compares each supported image tag with
 the image digest recorded in its Swarm Service on the manager. Tasks do not need
 to run on the manager, and node-agent coverage is not required for this check.
-Select a Registry with access to the images. If a deployed Service has no resolved
+Select a **Container Registry** with access to the images. If a deployed Service has no resolved
 digest, deploy the stack with registry access before checking again. Images pinned
 to a digest and services linked to Citadel Builds are excluded from tag checks.
 

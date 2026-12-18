@@ -152,7 +152,16 @@ pub(super) async fn pull(
         input.registry_id = match citadel_platforms::image_pull::select_pull_registry(
             &input.image_tag,
             preferred,
-            registries.iter().map(|r| (r.id, r.registry_host.as_str())),
+            registries
+                .iter()
+                .filter(|r| {
+                    citadel_platforms::image_reference::matches_registry(
+                        &input.image_tag,
+                        &r.registry_host,
+                        r.configuration["nameSpace"].as_str(),
+                    )
+                })
+                .map(|r| (r.id, r.registry_host.as_str())),
         ) {
             Ok(registry) => registry,
             Err(error) => return Ok(runtime_error_response(error, &headers)),
@@ -849,7 +858,7 @@ pub(super) async fn browse(
             headers,
         );
     }
-    let configuration = registry.configuration;
+
     let browser = browser
         .map(|Extension(browser)| browser)
         .unwrap_or_else(|| state.registry_browser.clone());
@@ -862,7 +871,7 @@ pub(super) async fn browse(
     let result = api_result(
         tokio::time::timeout(
             std::time::Duration::from_secs(35),
-            browser.browse(&configuration, kind, name),
+            browser.browse(&registry, kind, name),
         )
         .await
         .map_err(|_| ApiError::Validation("Registry request timed out.".into()))

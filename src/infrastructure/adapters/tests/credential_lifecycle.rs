@@ -1,0 +1,784 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use citadel_adapters::{
+    persistence::postgres::credentials::PostgresCredentialRepository,
+    security::identity::crypto::AesGcmSecretProtector,
+};
+use citadel_credentials::{
+    CreateCredential, CredentialError, CredentialProtector, CredentialService, Material, Method,
+    Scope,
+};
+use citadel_database::MigrationRunner;
+use citadel_primitives::ActorId;
+use sqlx::PgPool;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+struct CountingProtector {
+    inner: AesGcmSecretProtector,
+    reads: AtomicUsize,
+}
+
+impl CredentialProtector for CountingProtector {
+    fn protect(&self, value: &[u8]) -> Result<String, CredentialError> {
+        CredentialProtector::protect(&self.inner, value)
+    }
+    fn unprotect(&self, value: &str) -> Result<Zeroizing<Vec<u8>>, CredentialError> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        CredentialProtector::unprotect(&self.inner, value)
+    }
+}
+
+async fn actor(pool: &PgPool, role: &str) -> ActorId {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name=$2")
+        .bind(id)
+        .bind(role)
+        .execute(pool)
+        .await
+        .unwrap();
+    ActorId::new(id)
+}
+
+fn token(secret: &str) -> Material {
+    Material {
+        username: None,
+        secret: secret.to_owned(),
+    }
+}
+
+// Use real Git against a private, loopback-only dumb HTTP remote. The first
+// provider request revokes the initiating actor while ls-remote is in flight.
+struct PrivateRemote {
+    origin: String,
+    expected: Arc<std::sync::Mutex<String>>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for PrivateRemote {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl PrivateRemote {
+    async fn start(pool: PgPool, actor: ActorId) -> Self {
+        use axum::{
+            Router,
+            http::{HeaderMap, StatusCode},
+            routing::get,
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let expected = Arc::new(std::sync::Mutex::new(String::from("first-sentinel")));
+        let secret = expected.clone();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route(
+                "/team/{project}/info/refs",
+                get(move |headers: HeaderMap| {
+                    let auth = format!(
+                        "Basic {}",
+                        STANDARD.encode(format!("git:{}", secret.lock().unwrap()))
+                    );
+                    let pool = pool.clone();
+                    let requests = requests.clone();
+                    async move {
+                        if headers.get("authorization").and_then(|v| v.to_str().ok())
+                            != Some(auth.as_str())
+                        {
+                            return (StatusCode::UNAUTHORIZED, "");
+                        }
+                        if requests.fetch_add(1, Ordering::Relaxed) == 0 {
+                            sqlx::query("DELETE FROM actorroles WHERE actorid=$1")
+                                .bind(actor.value())
+                                .execute(&pool)
+                                .await
+                                .unwrap();
+                        }
+                        (
+                            StatusCode::OK,
+                            "0123456789abcdef0123456789abcdef01234567\trefs/heads/main\n",
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/team/{project}/HEAD",
+                get(|| async { "ref: refs/heads/main\n" }),
+            );
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            origin,
+            expected,
+            task,
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn shared_login_rotation_respects_grants_and_visible_usage() {
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let operator = actor(&pool, "Operator").await;
+    let viewer = actor(&pool, "Viewer").await;
+    let restricted = actor(&pool, "").await;
+    let remote = PrivateRemote::start(pool.clone(), operator).await;
+    let protector = Arc::new(CountingProtector {
+        inner: AesGcmSecretProtector::new(&[8; 32]).unwrap(),
+        reads: AtomicUsize::new(0),
+    });
+    let service = Arc::new(CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        protector.clone(),
+    ));
+    use citadel_adapters::{
+        filesystem::git_workspace::LocalGitWorkspace,
+        persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence,
+    };
+    use citadel_git::{GitCli, GitRepositoryExecutionService};
+    use std::time::Duration;
+    let cache = tempfile::tempdir().unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let execution = GitRepositoryExecutionService::new(
+        Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
+        service.clone(),
+        Arc::new(GitCli::new(
+            Arc::new(citadel_processes::SystemProcess),
+            Arc::new(LocalGitWorkspace::new(citadel_runtime::DynamicTasks::new(
+                cancel.clone(),
+            ))),
+            Duration::from_secs(10),
+        )),
+        cache.path().to_owned(),
+        Duration::from_secs(60),
+    );
+    let credential = service
+        .create(
+            operator,
+            false,
+            CreateCredential {
+                name: "shared-login".into(),
+                description: None,
+                tag_ids: vec![],
+                scope: Scope {
+                    method: Method::Token,
+                    destination: remote.origin.clone(),
+                },
+                material: token("first-sentinel"),
+            },
+        )
+        .await
+        .unwrap();
+    let id = credential.id;
+    let repos = [Uuid::now_v7(), Uuid::now_v7()];
+    for repo in repos {
+        sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,credentialid) VALUES($1,$2,'main',$1::uuid::text,'Unknown','Manual',$3,$4)")
+            .bind(repo).bind(operator.value()).bind(format!("team/{repo}")).bind(id).execute(&pool).await.unwrap();
+    }
+    assert!(service.list(restricted, false).await.unwrap().is_empty());
+    assert_eq!(
+        service.get(viewer, false, id).await.unwrap().visible_uses,
+        2
+    );
+    for (resource, kind, level) in [(id, 5, 4), (repos[0], 4, 1)] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,$4,0)")
+            .bind(restricted.value()).bind(resource).bind(kind).bind(level).execute(&pool).await.unwrap();
+    }
+    let visible = service.usage(restricted, false, id).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, repos[0]);
+    assert!(!visible[0].can_write);
+    assert!(visible[0].supports_read_check);
+    assert_eq!(
+        service
+            .get(restricted, false, id)
+            .await
+            .unwrap()
+            .visible_uses,
+        1
+    );
+    assert!(matches!(
+        service.delete(restricted, &[id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    for caller in [operator, viewer, restricted] {
+        assert!(matches!(
+            service
+                .replace(caller, false, id, 1, token("rejected-sentinel"))
+                .await,
+            Err(CredentialError::Denied)
+        ));
+    }
+    assert!(
+        service
+            .resolve_git(id, "https://other.example.test/a")
+            .await
+            .is_err()
+    );
+    assert_eq!(protector.reads.load(Ordering::Relaxed), 0);
+    for repo in repos {
+        let (_, _, login) = service
+            .resolve_git(id, &format!("team/{repo}"))
+            .await
+            .unwrap();
+        assert!(login.secret == "first-sentinel");
+    }
+    let test = service
+        .begin_test(admin, &credential, repos[0])
+        .await
+        .unwrap();
+    service.record_test(test, true).await.unwrap();
+    let pending = service
+        .begin_test(operator, &credential, repos[0])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE gitrepositories SET credentialid=NULL WHERE id=$1")
+        .bind(repos[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE gitrepositories SET credentialid=$2 WHERE id=$1")
+        .bind(repos[0])
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.record_test(pending, true).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    let pending = service
+        .begin_test(operator, &credential, repos[0])
+        .await
+        .unwrap();
+    execution
+        .check_credential(repos[0], id, &cancel)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.record_test(pending, true).await,
+        Err(CredentialError::Denied)
+    ));
+    let rotated = service
+        .begin_test(admin, &credential, repos[1])
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        service.replace(admin, false, id, 1, token("second-sentinel")),
+        service.replace(admin, false, id, 1, token("third-sentinel"))
+    );
+    assert!(matches!(
+        service.record_test(rotated, true).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND info::text LIKE '%Read succeeded%'")
+        .bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        recorded, 1,
+        "stale checks must not leave a successful audit event"
+    );
+    let winner = match (a, b) {
+        (Ok(_), Err(CredentialError::Conflict(_))) => "second-sentinel",
+        (Err(CredentialError::Conflict(_)), Ok(_)) => "third-sentinel",
+        _ => panic!("expected exactly one rotation to commit"),
+    };
+    assert_eq!(
+        service
+            .get(admin, false, id)
+            .await
+            .unwrap()
+            .material_revision,
+        2
+    );
+    for repo in repos {
+        let (_, _, login) = service
+            .resolve_git(id, &format!("team/{repo}"))
+            .await
+            .unwrap();
+        assert!(login.secret == winner);
+        *remote.expected.lock().unwrap() = winner.into();
+        execution.check_credential(repo, id, &cancel).await.unwrap();
+    }
+    let leaked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM credentials c WHERE c::text LIKE '%sentinel%') OR EXISTS(SELECT FROM activityevents a WHERE a::text LIKE '%sentinel%') OR EXISTS(SELECT FROM gitrepositories r WHERE r::text LIKE '%sentinel%')").fetch_one(&pool).await.unwrap();
+    assert!(!leaked);
+    sqlx::query("UPDATE gitrepositories SET credentialid=NULL WHERE credentialid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    service.delete(admin, &[id]).await.unwrap();
+    assert!(matches!(
+        service.get(admin, false, id).await,
+        Err(CredentialError::NotFound)
+    ));
+    cancel.cancel();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn disabled_and_hidden_registries_still_protect_their_shared_login() {
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let restricted = actor(&pool, "").await;
+    let service = CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        Arc::new(AesGcmSecretProtector::new(&[8; 32]).unwrap()),
+    );
+    let login = service
+        .create(
+            admin,
+            false,
+            CreateCredential {
+                name: "shared-publisher".into(),
+                description: None,
+                tag_ids: vec![],
+                scope: Scope {
+                    method: Method::GitHub,
+                    destination: "ghcr.io".into(),
+                },
+                material: Material {
+                    username: Some("release-bot".into()),
+                    secret: "fixture-material".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let active = Uuid::now_v7();
+    let disabled = Uuid::now_v7();
+    for (id, status) in [(active, "Active"), (disabled, "Disabled")] {
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid)
+            VALUES($1,json_build_object('$type','GitHub','nameSpace','example-org','ownerKind','Organization'),$2,$1::uuid::text,'ghcr.io',$3,$4)")
+            .bind(id).bind(admin.value()).bind(status).bind(login.id).execute(&pool).await.unwrap();
+    }
+    let uses = service.usage(admin, false, login.id).await.unwrap();
+    assert_eq!(uses.len(), 2);
+    for usage in uses {
+        assert!(usage.can_write);
+        assert_eq!(usage.supports_read_check, usage.id == active);
+    }
+    assert!(service.begin_test(admin, &login, disabled).await.is_err());
+    check_credential_tag_edit(&pool, &service, login.id, admin, restricted).await;
+    for (resource, kind) in [(login.id, 5), (active, 3)] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,4,0)")
+            .bind(restricted.value()).bind(resource).bind(kind).execute(&pool).await.unwrap();
+    }
+    let visible = service.usage(restricted, false, login.id).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, active);
+    sqlx::query("UPDATE registries SET credentialid=NULL WHERE id=$1")
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .get(restricted, false, login.id)
+            .await
+            .unwrap()
+            .visible_uses,
+        0
+    );
+    assert!(matches!(
+        service.delete(restricted, &[login.id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    check_delete_after_attachment(&pool, admin, active, login.id).await;
+}
+
+async fn check_credential_tag_edit(
+    pool: &PgPool,
+    service: &CredentialService,
+    login: Uuid,
+    admin: ActorId,
+    restricted: ActorId,
+) {
+    use citadel_adapters::persistence::postgres::tags::PostgresTagRepository;
+    use citadel_tags::{NewTag, TagError, TagRepository, TaggableResourceType};
+
+    let tags = PostgresTagRepository::new(pool.clone());
+    let tag = tags
+        .create_tag(
+            admin,
+            &NewTag {
+                name: "shared-login-label".into(),
+                color: "#112233".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let kind = TaggableResourceType::Credential;
+    assert!(matches!(
+        tags.replace_resource_tags(restricted, kind, login, &[tag.id])
+            .await,
+        Err(TagError::NotFound)
+    ));
+    assert!(matches!(
+        tags.replace_resource_tags(admin, kind, login, &[Uuid::now_v7()])
+            .await,
+        Err(TagError::Validation(_))
+    ));
+    tags.replace_resource_tags(admin, kind, login, &[tag.id])
+        .await
+        .unwrap();
+    let updated = service.get(admin, false, login).await.unwrap();
+    assert_eq!(updated.tags[0].id, tag.id);
+    assert_eq!((updated.row_version, updated.material_revision), (2, 1));
+    let edits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND info::text LIKE '%Updated%'",
+    )
+    .bind(login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(edits, 1);
+}
+
+// Hold an attachment uncommitted until deletion reaches the same Registry.
+// The deletion activity must describe the association it actually removes.
+async fn check_delete_after_attachment(pool: &PgPool, actor: ActorId, registry: Uuid, login: Uuid) {
+    use citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository;
+    use citadel_registries::RegistryRepository;
+    use std::time::Duration;
+
+    let repository = PostgresRegistryRepository::new(pool.clone());
+    let mut tx = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar(
+        "UPDATE registries SET credentialid=$2 WHERE id=$1 RETURNING pg_backend_pid()",
+    )
+    .bind(registry)
+    .bind(login)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let ids = [registry];
+    let (deleted, ()) = tokio::join!(repository.delete_registries(actor, &ids), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(pool)
+            .await
+            .unwrap() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("deletion must wait for the pending attachment");
+        tx.commit().await.unwrap();
+    });
+    deleted.unwrap();
+    let detached: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND info::text LIKE '%Detached%'",
+    )
+    .bind(login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(detached, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn concurrent_attachment_and_deletion_cannot_both_commit() {
+    use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence;
+    use citadel_git::{
+        CreateGitRepository, GitRepositoryError, GitRepositoryPersistence, GitRepositorySyncMode,
+    };
+
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let service = CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        Arc::new(AesGcmSecretProtector::new(&[8; 32]).unwrap()),
+    );
+    let catalog = PostgresGitRepositoryPersistence::new(pool.clone());
+    for iteration in 0..12 {
+        let login = service
+            .create(
+                admin,
+                false,
+                CreateCredential {
+                    name: format!("concurrent-login-{iteration}"),
+                    description: None,
+                    tag_ids: vec![],
+                    scope: Scope {
+                        method: Method::Token,
+                        destination: "https://git.example.test".into(),
+                    },
+                    material: token("concurrent-sentinel"),
+                },
+            )
+            .await
+            .unwrap();
+        let request = CreateGitRepository {
+            name: format!("concurrent-project-{iteration}"),
+            description: None,
+            url: "team/project".into(),
+            default_branch: "main".into(),
+            credential_id: Some(login.id),
+            sync_mode: GitRepositorySyncMode::Manual,
+            sync_interval_minutes: None,
+            webhook: None,
+            on_clone: None,
+            on_pull: None,
+            tag_ids: vec![],
+        };
+        let ids = [login.id];
+        let (attached, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                catalog.create_git_repository(admin, &request),
+                service.delete(admin, &ids)
+            )
+        })
+        .await
+        .expect("credential attachment deadlocked with deletion");
+        match (attached, deleted) {
+            (Ok(repo), Err(CredentialError::Conflict(_))) => {
+                let usage = service.usage(admin, false, login.id).await.unwrap();
+                assert_eq!(usage.len(), 1);
+                assert_eq!(usage[0].id, repo.id);
+                sqlx::query("UPDATE gitrepositories SET credentialid=NULL WHERE id=$1")
+                    .bind(repo.id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                service.delete(admin, &ids).await.unwrap();
+            }
+            (Err(GitRepositoryError::NotFound), Ok(())) => {
+                let exists: bool =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT FROM gitrepositories WHERE name=$1)")
+                        .bind(&request.name)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                assert!(!exists);
+            }
+            _ => panic!("expected exactly one successful credential mutation"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn material_rotation_wakes_only_affected_images_after_commit() {
+    use citadel_adapters::persistence::postgres::platforms::image_updates::PostgresImageUpdateStore;
+    use citadel_platforms::{
+        image_update_store::ImageUpdateStore,
+        image_updates::{ImageTagUpdate, ImageUpdateRegistry, ImageUpdateStatus},
+    };
+    use tokio::time::{Duration, timeout};
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await.value();
+    let [
+        login,
+        unused,
+        first,
+        second,
+        platform,
+        direct,
+        observed,
+        other,
+    ] = std::array::from_fn(|_| Uuid::now_v7());
+    for id in [login, unused] {
+        sqlx::query("INSERT INTO credentials(id,name,usage,method,destination,protectedconfiguration,createdbyactorid) VALUES($1,$1::uuid::text,'Registry','Custom','registry.test','fixture',$2)")
+            .bind(id).bind(admin).execute(&pool).await.unwrap();
+    }
+    for id in [first, second] {
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid) VALUES($1,json_build_object('$type','Custom'),$2,$1::uuid::text,'registry.test','Active',$3)")
+            .bind(id).bind(admin).bind(login).execute(&pool).await.unwrap();
+    }
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'','Local',0,0,0,$1::uuid::text,0,'{"$type":"DockerStandalone"}','Online',0)"#)
+        .bind(platform).execute(&pool).await.unwrap();
+    let store = PostgresImageUpdateStore(pool.clone());
+    let future = chrono::Utc::now() + chrono::Duration::hours(8);
+    let generation: i64 =
+        sqlx::query_scalar("SELECT generation FROM imageupdateregistrygeneration")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for id in [direct, observed, other] {
+        sqlx::query(r#"INSERT INTO images(id,createdat,dockerimageid,name,platformid,registryid,tags) VALUES($1,now(),$1::uuid::text,'app',$2,$3,'["registry.test/app:latest"]')"#)
+            .bind(id).bind(platform).bind((id==direct).then_some(first)).execute(&pool).await.unwrap();
+    }
+    let old = ImageUpdateRegistry {
+        id: second,
+        host: "registry.test".into(),
+        namespace: None,
+        revision: "1:1".into(),
+    };
+    let result = ImageTagUpdate {
+        reference: "registry.test/app:latest".into(),
+        registry_id: Some(second),
+        status: ImageUpdateStatus::UpdateAvailable,
+        reason: None,
+        last_attempt_at: Some(chrono::Utc::now()),
+        last_success_at: Some(chrono::Utc::now()),
+        local_config_digest: None,
+        remote_config_digest: None,
+        remote_manifest_digest: None,
+        is_stale: false,
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &old, &result, false)
+            .await
+            .unwrap()
+    );
+    let before = store.candidates(Uuid::nil()).await.unwrap();
+    for row in before.iter().filter(|row| row.platform == platform) {
+        store
+            .schedule(row.id, generation, row.check_revision, future)
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .candidates(Uuid::nil())
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.platform != platform)
+    );
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+        .await
+        .unwrap();
+    listener.listen("citadel_schedules").await.unwrap();
+    const ROTATE: &str = "UPDATE credentials SET materialrevision=materialrevision+1 WHERE id=$1";
+    sqlx::query("UPDATE credentials SET description='edited' WHERE id=$1")
+        .bind(login)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(ROTATE)
+        .bind(unused)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(ROTATE)
+        .bind(login)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(ROTATE)
+        .bind(login)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), listener.recv())
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(2), listener.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .payload(),
+        "Image"
+    );
+    assert!(
+        timeout(Duration::from_millis(100), listener.recv())
+            .await
+            .is_err()
+    );
+    for row in before
+        .iter()
+        .filter(|row| row.platform == platform && row.id != other)
+    {
+        store
+            .schedule(row.id, generation, row.check_revision, future)
+            .await
+            .unwrap();
+    }
+    let due = store.candidates(Uuid::nil()).await.unwrap();
+    let ids: std::collections::BTreeSet<_> = due
+        .iter()
+        .filter(|row| row.platform == platform)
+        .map(|row| {
+            assert_eq!(row.registry_generation, generation);
+            row.id
+        })
+        .collect();
+    assert_eq!(ids, [direct, observed].into());
+    let current = ImageUpdateRegistry {
+        revision: "1:2".into(),
+        ..old.clone()
+    };
+    let updated = ImageTagUpdate {
+        status: ImageUpdateStatus::UpToDate,
+        last_attempt_at: Some(chrono::Utc::now()),
+        ..result.clone()
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &current, &updated, false)
+            .await
+            .unwrap()
+    );
+    let late = ImageTagUpdate {
+        last_attempt_at: Some(chrono::Utc::now()),
+        ..result
+    };
+    assert!(
+        store
+            .save(platform, &observed.to_string(), &old, &late, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT registryrevision FROM imageupdateobservations WHERE imageid=$1"
+        )
+        .bind(observed)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "1:2"
+    );
+}

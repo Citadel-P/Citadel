@@ -412,6 +412,8 @@ async fn permission_matrix_is_anonymous_keyed_and_matches_known_capabilities() {
     assert!(body.is_object());
     assert_eq!(body["Deployment"]["maximumLevel"], "Execute");
     assert_eq!(body["Deployment"]["specificPermissions"]["Apply"], "Read");
+    assert_eq!(body["GitRepository"]["label"], "Git Repository");
+    assert_eq!(body["Registry"]["label"], "Container Registry");
     assert_eq!(body["ServiceAccount"]["label"], "ServiceAccount");
     assert!(
         body["User"]["specificPermissions"]

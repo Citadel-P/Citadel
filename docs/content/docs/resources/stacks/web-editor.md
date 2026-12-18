@@ -174,7 +174,7 @@ For more detail, see [Variables and secrets](/guides/variables-and-secrets).
 On Docker Standalone and Swarm, Web Editor Stacks can check service image tags
 for new digests when a registry is selected.
 
-Select a **Registry** before enabling notifications or automatic updates. It is
+Select a **Container Registry** before enabling notifications or automatic updates. It is
 optional when updates are disabled and your images can be deployed without
 Registry credentials.
 
@@ -183,7 +183,7 @@ Registry credentials.
 - `Auto Deploy Services`: pull updated images and redeploy only changed services. Available for Docker Standalone only.
 - `Auto Deploy Stack`: pull updated images and redeploy the full stack.
 
-For registry setup, see [Registries](/resources/registries).
+For registry setup, see [Container Registries](/resources/registries).
 
 Image update checks only work for services with image references that can be resolved as repository and tag pairs. Pinned digest-only images are not checked as tag updates.
 
@@ -198,8 +198,8 @@ immediately. The check records service-image update state but does not pull or
 apply an image, emit an alert, or run an automatic deployment. It remains
 available when periodic update behavior is disabled.
 
-If no Registry is configured, the check opens a Registry selection dialog. Choose
-**Save Registry and check** to save it in the Stack configuration and run the
+If no Registry is configured, the check opens the **Container Registry** selector. Choose
+**Save registry and check** to save it in the Stack configuration and run the
 check. If the check fails, the Registry stays saved and you can retry.
 
 Citadel compares registry image content against the deployed image, so the first

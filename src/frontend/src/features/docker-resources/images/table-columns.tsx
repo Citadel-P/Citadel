@@ -19,7 +19,7 @@ export function ImageColumnsButton() {
   const [showId, setShowId] = useAtom(imageShowIdAtom);
   const options = [
     { label: 'ID', checked: showId, onCheckedChange: setShowId },
-    { label: 'Registry', checked: showRegistry, onCheckedChange: setShowRegistry },
+    { label: 'Container Registry', checked: showRegistry, onCheckedChange: setShowRegistry },
     { label: 'Created', checked: showCreated, onCheckedChange: setShowCreated },
   ];
   return (

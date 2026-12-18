@@ -109,6 +109,12 @@ export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const pluralize = (word: string) => (word.endsWith('y') ? word.slice(0, -1) + 'ies' : word + 's');
 
+export const humanizeResourceLabel = (label: string) =>
+  label
+    .replace(/^(Registry|Registries)(?=[A-Z]|$)/, 'Container $1')
+    .replace(/^GitRepo(?=[A-Z]|$)/, 'GitRepository')
+    .replace(/([a-z])([A-Z])/g, '$1 $2');
+
 export const formatActivityEvent = (event: string) => {
   switch (event) {
     case 'AgentUpdate':
@@ -116,7 +122,7 @@ export const formatActivityEvent = (event: string) => {
     case 'SwarmServiceForceUpdated':
       return 'Swarm Service Tasks Restarted';
     default:
-      return event.replace(/([a-z])([A-Z])/g, '$1 $2');
+      return humanizeResourceLabel(event);
   }
 };
 

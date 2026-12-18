@@ -40,6 +40,7 @@ const AUTHORIZED_ACTIVITY_CTES: &str = concat!(
         WHEN 'Platform' THEN 0
         WHEN 'Deployment' THEN 1
         WHEN 'Stack' THEN 2
+        WHEN 'Credential' THEN 5
         WHEN 'Registry' THEN 3
         WHEN 'GitRepository' THEN 4
         WHEN 'AlertRule' THEN 6

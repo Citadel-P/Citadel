@@ -1364,7 +1364,7 @@ async fn seed_dependencies(pool: &sqlx::PgPool, actor: ActorId) -> FixtureIds {
     };
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'http://localhost/' || $1::text,'Local',0,0,0,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
         .bind(ids.platform).bind(format!("execution-platform-{}", ids.platform.simple())).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$3,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$3,'docker.io','Enabled')")
         .bind(ids.registry).bind(actor.value()).bind(format!("execution-registry-{}", ids.registry.simple())).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/repo.git','Idle')")
         .bind(ids.git_repository).bind(actor.value()).bind(format!("execution-git-{}", ids.git_repository.simple())).execute(pool).await.unwrap();

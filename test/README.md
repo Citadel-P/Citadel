@@ -68,6 +68,7 @@ modules for required fixtures and explicit opt-ins.
 | Instance configuration and job diagnostics | Server: `configuration`, `mfa_http`, Jobs/realtime unit tests; Adapters: `job_history_persistence` (fresh statistics fixture; retention, compaction and seven-day workload audit); database migration parity |
 | Platform inventory, health and reads | Adapters: `platform_inventory_persistence`, `container_inspection`; Server: `platforms_http`, `platform_creation_http` |
 | Statistics, retention and query work | Adapters: `stats_batch_persistence`, `maintenance_retention`, `connection_pool`, `idle_worker_queries` |
+| Credential sharing, rotation and attachment races | Adapters `credential_lifecycle` with Git and a loopback HTTP fixture |
 | Resource metadata | Adapters: `resource_metadata_persistence`; Server: `resources_http`, `registries_http` |
 | Deployments, Stacks and Swarm | Adapters: `deployment_persistence`, `deployment_apply_persistence`, `stack_persistence`, `swarm_service_persistence`; Server: `deployments_http`, `stacks_http`, `swarm_services_http` |
 | Builds, Backups, Restores and Scripts | Adapters: `build_execution`, `backup_execution`, `script_execution`, `git_repository_execution`; Server: `execution_resources_http`, `script_http_execution` |
@@ -95,6 +96,8 @@ startup test uses a separate, empty older-major database via `CITADEL_UNSUPPORTE
 | Identity/access | `CITADEL_IDENTITY_DATABASE_URL` |
 | Platform inventory/HTTP | `CITADEL_PLATFORM_DATABASE_URL` |
 | Resource metadata | `CITADEL_METADATA_DATABASE_URL` |
+| Registry HTTP | `CITADEL_REGISTRIES_DATABASE_URL` |
+| Credential lifecycle | `CITADEL_CREDENTIALS_DATABASE_URL` with a disposable database name starting with `citadel_credentials_` |
 | Deployment/Stack/Swarm persistence | `CITADEL_WORKLOAD_DATABASE_URL` |
 | Build/Backup/Restore/Script/Alert execution | `CITADEL_EXECUTION_DATABASE_URL` |
 | Statistics | `CITADEL_STATISTICS_DATABASE_URL` |
@@ -211,6 +214,12 @@ SQLX_OFFLINE=true cargo test --locked -p citadel-updates
 SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --test instance_update_journal
 SQLX_OFFLINE=true cargo test --locked -p citadel-server --test update_release_cli
 ```
+
+The database regression job runs `test_development.JournalTests` against its
+disposable PostgreSQL 19 container. To include it in the Python suite locally,
+set `CITADEL_PREFLIGHT_PG19_CONTAINER` to a disposable container name and
+`CITADEL_PREFLIGHT_PG19_USER` to a role that can create databases (default
+`postgres`). The test creates and drops its own database.
 
 Database update/preflight/bootstrap tests require the fixtures above. Checkpoint
 round trips additionally need distinct empty source/target databases and compatible

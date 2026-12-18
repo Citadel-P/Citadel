@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub async fn verify(app: &Router, pool: &sqlx::PgPool, kind: TaggableResourceType, id: Uuid) {
     use TaggableResourceType::*;
     let (endpoint, field) = match kind {
+        Credential => ("credentials", "credentials"),
         Registry => ("registries", "registries"),
         GitRepository => ("gitRepositories", "gitRepositories"),
         Script => ("scripts", "scripts"),

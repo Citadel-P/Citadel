@@ -1,5 +1,5 @@
 use super::runtime::*;
-use citadel_adapters::persistence::postgres::git::accounts::PostgresGitAccountRepository;
+use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_git::*;
 use citadel_primitives::ActorId;
@@ -18,6 +18,15 @@ struct SlowStore {
     schedules: AtomicUsize,
 }
 impl GitRepositoryExecutionPersistence for SlowStore {
+    fn enqueue_build<'a>(
+        &'a self,
+        _: ActorId,
+        _: Uuid,
+        _: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
+        unreachable!()
+    }
     fn enqueue_webhook<'a>(
         &'a self,
         _: citadel_primitives::ActorId,
@@ -110,8 +119,8 @@ async fn schedule_ticks_do_not_drop_an_in_flight_execution() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://unused:unused@localhost/unused")
         .unwrap();
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool)),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool)),
         Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap()),
     ));
     let store = Arc::new(SlowStore {
@@ -164,8 +173,8 @@ async fn idle_git_waits_for_committed_signals_with_a_bounded_fallback() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://unused:unused@localhost/unused")
         .unwrap();
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool)),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool)),
         Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap()),
     ));
     let store = Arc::new(SlowStore::default());
@@ -230,8 +239,8 @@ async fn maintenance_keeps_git_queued_and_does_not_drop_an_admitted_execution() 
         delay: Duration::from_secs(120),
         ..Default::default()
     });
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool)),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool)),
         Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap()),
     ));
     let service = Arc::new(GitRepositoryExecutionService::new(

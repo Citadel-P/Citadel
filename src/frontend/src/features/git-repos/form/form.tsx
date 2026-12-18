@@ -1,6 +1,7 @@
+import { useWorkloadDraft } from '@/lib/use-workload-draft';
+import { containsCredential } from '@/lib/form-drafts';
+import { AlertMessage } from '@/components/custom/alert-message';
 import {
-  GitAccountView,
-  GitTransport,
   GitRepositoryConfigResponse,
   NewGitRepository,
   GitRepositoryPatch,
@@ -20,54 +21,11 @@ import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ResourceSelectorField } from '@/components/custom/common';
+import { CredentialPicker, gitDestination } from '@/features/credentials/picker';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { ResourceTagSelector } from '@/features/tags/components';
 
-const GitAccountSelector = ({
-  value,
-  onChange,
-  disabled,
-}: {
-  value?: string | null;
-  onChange: (v: string | null) => void;
-  disabled?: boolean;
-}) => {
-  const { data } = useRead('listGitAccounts');
-  const accounts: GitAccountView[] = data?.data?.gitAccounts ?? [];
-
-  const transportLabel: Record<GitTransport, string> = {
-    [GitTransport.Http]: 'HTTP',
-    [GitTransport.Https]: 'HTTPS',
-    [GitTransport.Ssh]: 'SSH',
-  };
-
-  return (
-    <ResourceSelectorField<Pick<GitAccountView, 'id' | 'name'>>
-      items={accounts}
-      selected={
-        value ? { id: value, name: accounts.find((account) => account.id === value)?.name ?? 'Unknown' } : undefined
-      }
-      clearLabel="No account (public access)"
-      placeholder="No account"
-      searchPlaceholder="Search Git accounts..."
-      disabled={disabled}
-      onSelect={(account) => onChange(account?.id ?? null)}
-      renderItem={(item) => {
-        const account = accounts.find((account) => account.id === item.id)!;
-        return (
-          <div className="flex flex-col">
-            <span className="font-medium">{account.name}</span>
-            <span className="text-xs text-muted-foreground">
-              {account.domain} &middot; {transportLabel[account.transport]} &middot; {account.authType}
-            </span>
-          </div>
-        );
-      }}
-    />
-  );
-};
 type GitRepositoryInput = NewGitRepository | GitRepositoryPatch;
 
 export const GitRepoForm = ({
@@ -87,7 +45,13 @@ export const GitRepoForm = ({
   const { mutateAsync: updateGitRepository } = useMutate('updateGitRepository');
   const { data: gitRepoCfg } = useRead('getGitRepositoryConfig', { id });
 
-  const resource: GitRepositoryConfigResponse | undefined = gitRepoCfg?.data;
+  const latest = gitRepoCfg?.data;
+  const { original: baseline, stale } = useWorkloadDraft(
+    id,
+    { rowVersion: latest?.rowVersion, resource: latest },
+    Object.keys(update).length > 0,
+  );
+  const resource = baseline.resource;
 
   const original =
     resource ??
@@ -97,6 +61,11 @@ export const GitRepoForm = ({
       webhook: { enabled: false },
     } as GitRepositoryConfigResponse);
   const currentSyncMode = update.syncMode ?? original.syncMode ?? GitRepositorySyncMode.PullInterval;
+  const url = update.url ?? original.url ?? '';
+  const destination = gitDestination(url);
+  const requiresChoice =
+    mode === 'add' ||
+    (url !== original.url && (resource?.authenticated || !destination || destination.startsWith('ssh:')));
 
   const refreshData = useCallback(() => {
     localStorage.removeItem(`GitRepo:${id ?? 'new'}`);
@@ -112,11 +81,13 @@ export const GitRepoForm = ({
   const { save: handleSave, isPending } = useSaveResource<GitRepositoryInput, any>({
     mode,
     basePath: 'git-repos',
-    entityName: 'Repository',
+    entityName: 'Git Repository',
     onCreate: (payload) => createGitRepository({ data: payload as NewGitRepository }),
-    onUpdate: async (payload) => {
+    onUpdate: async () => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
-      return updateGitRepository({ id, data: payload });
+      // FormShell's merged preview includes read-only config, tags and possibly
+      // an opaque credential reference. Only submit fields edited in this form.
+      return updateGitRepository({ id, data: { ...update, rowVersion: resource?.rowVersion } });
     },
     onRefresh: refreshData,
   });
@@ -151,7 +122,7 @@ export const GitRepoForm = ({
                           markdown
                           value={val}
                           onChange={(v) => set({ description: v || null })}
-                          placeholder="Repository description..."
+                          placeholder="Git repository description..."
                         />
                       ),
                     }),
@@ -170,18 +141,25 @@ export const GitRepoForm = ({
 
           defineGroupField<GitRepositoryInput>({
             id: 'repository',
-            label: 'Repository',
+            label: 'Git Repository',
             items: [
               defineField({
                 key: 'url',
-                label: 'Repo url',
+                label: 'Repository URL',
                 required: true,
-                description: 'The repository URL.',
-                validate: (v) => (!v ? 'Repo url is required' : null),
+                description: 'Enter the clone URL or a path relative to the credential’s Git host.',
+                validate: (v) => {
+                  if (!v) return 'Repository URL is required';
+                  return containsCredential(v, 'url') ? 'Remove embedded credentials and select a login below.' : null;
+                },
                 render: (val, set) => (
                   <FieldInput
                     value={val}
-                    onChange={(v) => set({ url: v })}
+                    onChange={(v) => {
+                      const wasRelative = !gitDestination(val ?? '');
+                      const stillRelative = !v?.includes(':') && !v?.startsWith('/');
+                      set(wasRelative && stillRelative ? { url: v } : { url: v, authentication: undefined });
+                    }}
                     placeholder="e.g. https://github.com/org/repo"
                   />
                 ),
@@ -199,17 +177,21 @@ export const GitRepoForm = ({
             ],
           }),
 
-          defineGroupField<GitRepositoryInput>({
-            id: 'authentication',
+          defineField({
+            key: 'authentication',
             label: 'Authentication',
-            items: [
-              defineField({
-                key: 'gitAccountId',
-                label: 'Git Account',
-                description: 'Optionally link a Git account for authentication.',
-                render: (val, set) => <GitAccountSelector value={val} onChange={(v) => set({ gitAccountId: v })} />,
-              }),
-            ],
+            required: requiresChoice,
+            validate: (v) => (!v && requiresChoice ? 'Choose how to authenticate' : null),
+            render: (value, set) => (
+              <CredentialPicker
+                usage="Git"
+                target={url}
+                existing={requiresChoice ? undefined : resource}
+                value={value}
+                disabled={disabled}
+                onChange={(authentication) => set({ authentication })}
+              />
+            ),
           }),
 
           defineGroupField<GitRepositoryInput>({
@@ -406,6 +388,9 @@ export const GitRepoForm = ({
     [
       mode,
       currentSyncMode,
+      url,
+      requiresChoice,
+      resource,
       original.syncIntervalMinutes,
       original.defaultBranch,
       original.onClone,
@@ -417,17 +402,25 @@ export const GitRepoForm = ({
   );
 
   return (
-    <FormShell
-      mode={mode}
-      schema={schema}
-      original={original}
-      update={update}
-      setUpdate={setUpdate}
-      onSave={handleSave}
-      pending={isPending}
-      disabled={disabled}
-      draftKey={`GitRepo:${id ?? 'new'}`}
-      draftVersion={1}
-    />
+    <>
+      {stale && !isPending && (
+        <AlertMessage type="warning" title="Git Repository changed">
+          Copy your edits, then reset the form to load the latest version before saving.
+        </AlertMessage>
+      )}
+      <FormShell
+        saveDisabled={stale || (mode === 'edit' && !resource)}
+        mode={mode}
+        schema={schema}
+        original={original}
+        update={update}
+        setUpdate={setUpdate}
+        onSave={handleSave}
+        pending={isPending}
+        disabled={disabled}
+        draftKey={`GitRepo:${id ?? 'new'}`}
+        draftVersion={resource?.rowVersion ?? 'new'}
+      />
+    </>
   );
 };

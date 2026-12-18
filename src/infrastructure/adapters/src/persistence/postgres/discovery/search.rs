@@ -56,6 +56,7 @@ impl GlobalSearchReader for PostgresGlobalSearchStore {
                 .bind(ResourceType::Build as i32)
                 .bind(ResourceType::BuildAgentPool as i32)
                 .bind(ResourceType::SwarmService as i32)
+                .bind(ResourceType::Credential as i32)
                 .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?;

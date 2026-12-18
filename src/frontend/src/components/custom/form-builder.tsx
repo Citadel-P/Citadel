@@ -966,6 +966,9 @@ function clearDraft(key: string, storage?: DraftStorage) {
 /*                                 FormShell                                  */
 /* -------------------------------------------------------------------------- */
 
+export const formSectionItemClass =
+  'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20';
+
 export function FormShell<T>({
   title,
   schema,
@@ -994,7 +997,8 @@ export function FormShell<T>({
   original: T;
   update: Partial<T>;
   setUpdate: React.Dispatch<React.SetStateAction<Partial<T>>>;
-  onSave: (payload: T) => Promise<void>;
+  /** Pass null when every section has independent actions and there is no form-wide save. */
+  onSave: ((payload: T) => Promise<void>) | null;
   disabled?: boolean;
   mode?: 'add' | 'edit';
   pending?: boolean;
@@ -1285,6 +1289,7 @@ export function FormShell<T>({
   );
 
   const confirm = useCallback(async () => {
+    if (!onSave) return;
     const valid = validateAll(merged);
     if (!valid) return;
 
@@ -1332,10 +1337,7 @@ export function FormShell<T>({
   );
 
   const groupedSections = mode === 'edit';
-  const sectionItemClass = cn(
-    'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20',
-    groupedSections && 'sm:px-6 sm:py-5',
-  );
+  const sectionItemClass = cn(formSectionItemClass, groupedSections && 'sm:px-6 sm:py-5');
 
   return (
     <div
@@ -1434,7 +1436,7 @@ export function FormShell<T>({
               })}
             </nav>
 
-            {hasChanges && (
+            {onSave && hasChanges && (
               <div
                 data-slot="form-sidebar-actions"
                 className="flex shrink-0 flex-col items-center gap-2 border-t bg-muted/10 p-[calc(var(--surface-padding)/2)]">
@@ -1710,27 +1712,29 @@ export function FormShell<T>({
       </div>
 
       {/* Bottom action bar for small screens */}
-      <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 max-sm:p-2 max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))] xl:hidden">
-        <div className="flex flex-wrap justify-end gap-2">
-          {mode === 'edit' && (
-            <>
-              <Button variant="outline" size="sm" onClick={reset} disabled={disabled || !hasChanges}>
-                <History className="size-4" />
-                <span className="max-sm:sr-only">Reset</span>
-              </Button>
+      {onSave && (
+        <div className="sticky bottom-0 z-20 rounded-lg border bg-sidebar p-3 max-sm:p-2 max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))] xl:hidden">
+          <div className="flex flex-wrap justify-end gap-2">
+            {mode === 'edit' && (
+              <>
+                <Button variant="outline" size="sm" onClick={reset} disabled={disabled || !hasChanges}>
+                  <History className="size-4" />
+                  <span className="max-sm:sr-only">Reset</span>
+                </Button>
 
-              <Button variant="outline" size="sm" disabled={!hasChanges} onClick={() => setPreviewOpen(true)}>
-                <Eye className="size-4" /> <span className="max-sm:sr-only">Preview Changes</span>
-              </Button>
-            </>
-          )}
-          {reviewErrors}
-          <Button size="sm" onClick={confirm} disabled={!canSave}>
-            {pending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Save className="w-3 h-3 mr-1" />}{' '}
-            {saveLabel}
-          </Button>
+                <Button variant="outline" size="sm" disabled={!hasChanges} onClick={() => setPreviewOpen(true)}>
+                  <Eye className="size-4" /> <span className="max-sm:sr-only">Preview Changes</span>
+                </Button>
+              </>
+            )}
+            {reviewErrors}
+            <Button size="sm" onClick={confirm} disabled={!canSave}>
+              {pending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Save className="w-3 h-3 mr-1" />}{' '}
+              {saveLabel}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Preview Modal */}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>

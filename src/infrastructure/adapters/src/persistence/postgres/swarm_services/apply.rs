@@ -26,7 +26,10 @@ impl PostgresSwarmServiceRepository {
             let row=sqlx::query("SELECT s.*,p.status platform_status,p.platformdescriptor FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR UPDATE OF s")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
             ensure_idle(&row)?;
-            if expected_version.is_some_and(|version| row.get::<i64, _>("rowversion") != version) {
+            if expected_version
+                .as_ref()
+                .is_some_and(|version| row.get::<i64, _>("rowversion") != version.row_version)
+            {
                 return Err(SwarmServiceError::Conflict(
                     "The Service configuration changed before automatic Apply.".into(),
                 ));
@@ -98,7 +101,38 @@ impl PostgresSwarmServiceRepository {
                     .await
                     .map_err(SwarmServiceError::Storage)?;
             }
+            let (registry, build) = match &spec.image {
+                citadel_swarm_services::SwarmServiceImageInfo::External { registry_id, .. } => {
+                    (Some(*registry_id), None)
+                }
+                citadel_swarm_services::SwarmServiceImageInfo::Build {
+                    build_project_id,
+                    resolved_build_run_id,
+                    ..
+                } => (None, Some((*build_project_id, *resolved_build_run_id))),
+            };
+            use crate::persistence::postgres::registries::pull_configuration;
+            let registry_association = if let Some(observed) = expected_version
+                .as_ref()
+                .and_then(|v| v.observation.as_ref())
+            {
+                Some(
+                    pull_configuration::lock_observation(&mut tx, registry, observed)
+                        .await
+                        .map_err(storage)?
+                        .ok_or_else(|| {
+                            SwarmServiceError::Conflict(
+                                "Registry observation changed before automatic Apply.".into(),
+                            )
+                        })?,
+                )
+            } else {
+                pull_configuration::claim_association(&mut tx, registry, build)
+                    .await
+                    .map_err(storage)?
+            };
             let claim = ServiceOperationClaim {
+                registry_association,
                 actor_id: actor_id.value(),
                 operation_id,
                 id,
@@ -320,7 +354,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'_, Result<Vec<(ActorId, ServiceOperationClaim)>, SwarmServiceError>> {
         Box::pin(async move {
             sqlx::query("SELECT id,platformid,dockername,dockerserviceid,dockerversionindex,rowversion,desiredspechash,spec,operationid,operationactorid FROM swarmservices WHERE controlstate='Processing' AND updatecheckid IS NULL AND operationstate='Accepted' AND ($1::uuid IS NULL OR id > $1) AND operationid IS NOT NULL AND operationkind<>'Delete' ORDER BY id LIMIT $2")
-            .bind(after).bind(limit.clamp(1, 100)).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
+            .bind(after).bind(limit.clamp(1, 100)).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{registry_association:None,actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
         })
     }
     pub(super) fn stale_operation_claims_impl(
@@ -330,7 +364,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'_, Result<Vec<(ActorId, ServiceOperationClaim)>, SwarmServiceError>> {
         Box::pin(async move {
             sqlx::query("SELECT id,platformid,dockername,dockerserviceid,dockerversionindex,rowversion,desiredspechash,spec,operationid,operationactorid FROM swarmservices WHERE controlstate='Processing' AND updatecheckid IS NULL AND controlstartedat <= $1 AND operationid IS NOT NULL AND operationkind<>'Delete' ORDER BY controlstartedat,id LIMIT $2")
-            .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
+            .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| Ok((ActorId::new(row.try_get("operationactorid").map_err(storage)?),ServiceOperationClaim{registry_association:None,actor_id:row.try_get("operationactorid").map_err(storage)?,operation_id:row.try_get("operationid").map_err(storage)?,id:row.try_get("id").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,docker_name:row.try_get("dockername").map_err(storage)?,docker_service_id:row.try_get("dockerserviceid").map_err(storage)?,docker_version_index:row.try_get("dockerversionindex").map_err(storage)?,row_version:row.try_get("rowversion").map_err(storage)?,desired_hash:row.try_get("desiredspechash").map_err(storage)?,spec:SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?}))).collect()
         })
     }
 }

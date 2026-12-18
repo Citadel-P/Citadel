@@ -24,6 +24,7 @@ pub struct ApplicationGroupReader {
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub image_store: Arc<dyn citadel_platforms::image_mutations::ImageMutationStore>,
     pub image_updates: Arc<citadel_platforms::image_updates::ImageUpdateService>,
+    pub credentials: Arc<citadel_credentials::CredentialService>,
     pub registries: Arc<dyn citadel_registries::RegistryRepository>,
     pub copy_eligibility: Option<Arc<citadel_resource_copies::CopyService>>,
     pub backup_coverage:
@@ -508,6 +509,17 @@ impl ApplicationGroupReader {
             Topic::Stack(..) | Topic::Stacks | Topic::StackInfo(..) => Stack,
             Topic::ManagedSwarmServices | Topic::SwarmService(..) | Topic::SwarmServices(..) => {
                 SwarmService
+            }
+            Topic::Credentials => {
+                let resources = self.credentials.list(actor, admin).await.map_err(failure)?;
+                let views = crate::api::resources::credentials::views::authorized_credentials(
+                    &self.identity,
+                    p,
+                    resources,
+                )
+                .await
+                .map_err(failure)?;
+                return rows("CredentialInfoUpdated", views, RowStyle::Update);
             }
             Topic::Registries => {
                 let resources = self

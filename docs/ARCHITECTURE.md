@@ -305,6 +305,14 @@ changes and session revocation in the services, not just the UI. Shared public
 accounts remain non-administrator/read-only; existing administrator recovery and
 MFA requirements still apply.
 
+Credentials own Git and registry login material. Repositories and Registries
+store references. List and discovery queries read authorized metadata only.
+Attachment requires Credential Use and target Write. Configured operations
+use the target's permission policy. Resolve material at execution against the
+saved method and destination. Metadata edits increment the row version, rotation
+also increments the material revision, and target changes increment the resource
+association version. These counters serve different concurrency checks.
+
 Secret resolution honors effective scope precedence before fetching values;
 invalid winning bindings fail rather than falling back. Reuse HTTP transports,
 not grants, tokens or plaintext values. Preserve secret-use authorization, verified

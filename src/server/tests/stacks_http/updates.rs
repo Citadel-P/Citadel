@@ -6,6 +6,7 @@ use citadel_stacks::{StackUpdateScanner, StackUpdateState};
 pub(super) struct Scanner {
     pool: sqlx::PgPool,
     mode: AtomicU8,
+    image_observation: Mutex<Option<citadel_stacks::StackRegistryObservation>>,
     calls: std::sync::atomic::AtomicUsize,
     cached_calls: std::sync::atomic::AtomicUsize,
     entered: tokio::sync::Notify,
@@ -16,6 +17,7 @@ impl Scanner {
         Self {
             pool,
             mode: AtomicU8::new(0),
+            image_observation: Mutex::default(),
             calls: Default::default(),
             cached_calls: Default::default(),
             entered: Default::default(),
@@ -28,14 +30,14 @@ impl StackUpdateScanner for Scanner {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         self.scan_images_cached(stack, cancel)
     }
     fn scan_cached<'a>(
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         self.cached_calls.fetch_add(1, Ordering::SeqCst);
         self.scan(stack, cancel)
     }
@@ -43,9 +45,13 @@ impl StackUpdateScanner for Scanner {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         if !matches!(stack.spec, Some(citadel_stacks::StackSpec::Git { .. })) {
-            return self.scan_cached(stack, cancel);
+            return Box::pin(async move {
+                let mut check = self.scan_cached(stack, cancel).await?;
+                check.registry = self.image_observation.lock().unwrap().clone();
+                Ok(check)
+            });
         }
         Box::pin(async move {
             self.cached_calls.fetch_add(1, Ordering::SeqCst);
@@ -69,14 +75,14 @@ impl StackUpdateScanner for Scanner {
                     last_checked_at: chrono::Utc::now(),
                     update_available: true,
                 }];
-            Ok(state)
+            Ok(state.into())
         })
     }
     fn scan<'a>(
         &'a self,
         stack: &'a citadel_stacks::Stack,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             match self.mode.load(Ordering::Relaxed) {
@@ -111,7 +117,8 @@ impl StackUpdateScanner for Scanner {
                             }),
                             last_checked_at: chrono::Utc::now(),
                         },
-                });
+                }
+                .into());
             }
             Ok(StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state: citadel_stacks::RecreateStackOnNewImageState {
@@ -124,7 +131,8 @@ impl StackUpdateScanner for Scanner {
                         update_available: true,
                     }],
                 },
-            })
+            }
+            .into())
         })
     }
 }
@@ -681,12 +689,14 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
 pub(super) struct Entitlements {
     automatic: std::sync::atomic::AtomicBool,
     guardrails: std::sync::atomic::AtomicBool,
+    rotate_after_check: Mutex<Option<(sqlx::PgPool, Uuid)>>,
 }
 impl Entitlements {
     pub(super) fn enabled() -> Self {
         Self {
             automatic: true.into(),
             guardrails: true.into(),
+            rotate_after_check: Mutex::default(),
         }
     }
 }
@@ -696,7 +706,20 @@ impl citadel_stacks::StackEntitlements for Entitlements {
         Box::pin(async { Ok(self.automatic.load(Ordering::Relaxed)) })
     }
     fn operational_guardrails(&self) -> BoxFuture<'_, Result<bool, StackError>> {
-        Box::pin(async { Ok(self.guardrails.load(Ordering::Relaxed)) })
+        let rotation = self.rotate_after_check.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((pool, credential)) = rotation {
+                // Entitlements are checked between the committed scan and Apply.
+                sqlx::query(
+                    "UPDATE credentials SET materialrevision=materialrevision+1 WHERE id=$1",
+                )
+                .bind(credential)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            Ok(self.guardrails.load(Ordering::Relaxed))
+        })
     }
 }
 pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm: bool) {
@@ -706,6 +729,7 @@ pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm
     let runtime = Arc::new(CompletingStackRuntime::default());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let entitlements = Arc::new(Entitlements::enabled());
+    let scanner = Arc::new(Scanner::new(pool.clone()));
     let service = StackService::new(
         Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
             citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
@@ -716,7 +740,7 @@ pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm
         Arc::new(NoopStackChangeNotifier),
         CancellationToken::new(),
     )
-    .with_update_scanner(Arc::new(Scanner::new(pool.clone())))
+    .with_update_scanner(scanner.clone())
     .with_entitlements(entitlements.clone())
     .with_alerts(alerts.clone());
     for (behavior, guardrails, rejected, kind) in [
@@ -787,6 +811,90 @@ pub(super) async fn verify_update_producers(pool: &sqlx::PgPool, id: Uuid, swarm
             }
         }
     }
+    if !swarm {
+        let registry = Uuid::now_v7();
+        let credential = Uuid::now_v7();
+        sqlx::query("INSERT INTO credentials(id,name,usage,method,destination,protectedconfiguration,createdbyactorid)
+            VALUES($1,$1::text,'Registry','Custom','docker.io','fixture',$2)")
+            .bind(credential).bind(SYSTEM_ACTOR_ID).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid)
+            VALUES($1,json_build_object('$type','Custom'),$2,$1::text,'docker.io','Enabled',$3)")
+            .bind(registry).bind(SYSTEM_ACTOR_ID).bind(credential).execute(pool).await.unwrap();
+        sqlx::query("UPDATE stackreleases SET status='Healthy',spec=spec::jsonb || jsonb_build_object('RegistryId',$2::uuid,'UpdateBehavior','StackAutoDeploy')
+            WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
+            .bind(id).bind(registry).execute(pool).await.unwrap();
+        *scanner.image_observation.lock().unwrap() =
+            Some(citadel_stacks::StackRegistryObservation {
+                registry_id: registry,
+                revision: "1:1".into(),
+                oldest_checked_at: chrono::Utc::now(),
+            });
+        *entitlements.rotate_after_check.lock().unwrap() = Some((pool.clone(), credential));
+        runtime.apply_failure.store(0, Ordering::Relaxed);
+        let calls = runtime.apply_calls.lock().unwrap().len();
+        let snapshot = || async {
+            sqlx::query_as::<_, (i64, String, Value)>(
+                "SELECT rowversion,controlstate,stackupdatestate FROM stacks WHERE id=$1",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        };
+        let before = snapshot().await;
+        service
+            .run_update_check_pass(true, &CancellationToken::new())
+            .await
+            .unwrap();
+        let checked = snapshot().await;
+        assert!(entitlements.rotate_after_check.lock().unwrap().is_none());
+        assert_eq!(checked.0, before.0 + 1, "only the image check committed");
+        assert_eq!(checked.1, "Idle");
+        assert_eq!(
+            runtime.apply_calls.lock().unwrap().len(),
+            calls,
+            "stale Apply must not reach Docker"
+        );
+
+        // Reusing the pre-rotation result must fail before persistence too.
+        service
+            .run_update_check_pass(true, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(snapshot().await, checked);
+        assert_eq!(runtime.apply_calls.lock().unwrap().len(), calls);
+        // A replacement credential can have the same material revision.
+        // Only the association version distinguishes the two observations.
+        let replacement = Uuid::now_v7();
+        sqlx::query("INSERT INTO credentials(id,name,usage,method,destination,protectedconfiguration,createdbyactorid,materialrevision)
+            SELECT $2::uuid,$2::text,usage,method,destination,protectedconfiguration,createdbyactorid,materialrevision FROM credentials WHERE id=$1")
+            .bind(credential).bind(replacement).execute(pool).await.unwrap();
+        sqlx::query("UPDATE registries SET credentialid=$2 WHERE id=$1")
+            .bind(registry)
+            .bind(replacement)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (revision, expected_calls) in [("1:2", calls), ("2:2", calls + 1)] {
+            scanner
+                .image_observation
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .revision = revision.into();
+            service
+                .run_update_check_pass(true, &CancellationToken::new())
+                .await
+                .unwrap();
+            if revision == "1:2" {
+                assert_eq!(snapshot().await, checked);
+            }
+            assert_eq!(runtime.apply_calls.lock().unwrap().len(), expected_calls);
+        }
+        sqlx::query("UPDATE stackreleases SET spec=jsonb_set(spec::jsonb,'{RegistryId}',to_jsonb($2::text)) WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
+            .bind(id).bind("00000000-0000-0000-0000-000000000100").execute(pool).await.unwrap();
+    }
     sqlx::query("UPDATE stackreleases SET status='Healthy',spec=jsonb_set(spec::jsonb,'{UpdateBehavior}','\"Disabled\"'::jsonb)::json WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
         .bind(id).execute(pool).await.unwrap();
 }
@@ -816,6 +924,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    git_inputs: None,
+                    image_observation: None,
                     source_commit: None,
                     caller: None,
                     expected_version: Some(before.row_version),
@@ -831,6 +941,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                git_inputs: None,
+                image_observation: None,
                 source_commit: None,
                 caller: None,
                 expected_version: Some(before.row_version),
@@ -860,6 +972,8 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                git_inputs: None,
+                image_observation: None,
                 source_commit: None,
                 caller: None,
                 expected_version: Some(snapshot.row_version),

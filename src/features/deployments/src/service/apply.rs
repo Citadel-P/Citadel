@@ -19,17 +19,26 @@ impl DeploymentService {
         id: Uuid,
         expected_version: i64,
     ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
-        self.apply_versioned(actor_id, administrator, id, true, Some(expected_version))
-            .await
+        self.apply_versioned(
+            actor_id,
+            administrator,
+            id,
+            true,
+            Some(citadel_primitives::auto_update::ApplyVersion {
+                row_version: expected_version,
+                observation: None,
+            }),
+        )
+        .await
     }
 
-    async fn apply_versioned(
+    pub(super) async fn apply_versioned(
         &self,
         actor_id: ActorId,
         administrator: bool,
         id: Uuid,
         recreate: bool,
-        expected_version: Option<i64>,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
         if id.is_nil() {
             return Err(DeploymentError::Validation(
@@ -246,6 +255,7 @@ impl ApplyOperation {
             image = self.runtime.prepare_image(
                 self.claim.platform_id,
                 &self.claim.spec.image,
+                self.claim.registry_association,
                 cancellation,
             ) => image?,
         };

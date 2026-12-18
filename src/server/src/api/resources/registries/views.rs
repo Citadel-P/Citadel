@@ -1,4 +1,4 @@
-use super::spec::{RegistryConfigurationView, RegistryKind};
+use super::spec::{RegistryKind, RegistrySpec};
 use crate::api::resources::{capabilities::ResourceCapabilitiesView, tags::views::TagSummary};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -24,13 +24,16 @@ pub(crate) struct AuthorizedRegistryView {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RegistryConfigResponse {
+    pub(crate) credential_id: Option<Uuid>,
+    pub(crate) authenticated: bool,
+    pub(crate) row_version: i64,
     pub(crate) id: Uuid,
     pub(crate) name: String,
     pub(crate) registry_host: String,
     #[schema(value_type = crate::api::resources::schema_models::registries::RegistryStatusSchema)]
     pub(crate) status: crate::api::resources::registries::views::RegistryStatus,
     pub(crate) description: String,
-    pub(crate) configuration: RegistryConfigurationView,
+    pub(crate) configuration: RegistrySpec,
     pub(crate) tags: Vec<crate::api::resources::tags::views::TagSummary>,
     pub(crate) capabilities: ResourceCapabilitiesView,
 }
@@ -40,6 +43,10 @@ pub use citadel_registries::RegistryStatus;
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryView {
+    #[serde(skip)]
+    pub credential_id: Option<Uuid>,
+    pub authenticated: bool,
+    pub row_version: i64,
     pub id: Uuid,
     pub created_by_actor_id: Uuid,
     pub name: String,
@@ -60,6 +67,9 @@ impl TryFrom<citadel_registries::RegistryDetails> for RegistryView {
     type Error = serde_json::Error;
     fn try_from(value: citadel_registries::RegistryDetails) -> Result<Self, Self::Error> {
         Ok(Self {
+            credential_id: value.credential_id,
+            authenticated: value.credential_id.is_some(),
+            row_version: value.row_version,
             id: value.id,
             created_by_actor_id: value.audit.created_by_actor_id.value(),
             name: value.name,

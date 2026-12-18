@@ -116,15 +116,16 @@ function StackRegistryCheckDialog({
         <DialogHeader>
           <DialogTitle>Check for updates</DialogTitle>
           <DialogDescription>
-            Select a Registry to check image updates for {stack.name}. This check does not download or deploy anything.
+            Select a container registry to check image updates for {stack.name}. This check does not download or deploy
+            anything.
           </DialogDescription>
         </DialogHeader>
         <DetailSection
-          title="Registry credentials"
-          description="Choose a Registry that matches the service images and has access to their repositories."
+          title="Container registry credentials"
+          description="Choose a container registry that matches the service images and has access to their repositories."
           icon={KeyRound}>
           <div className="min-w-0 space-y-2">
-            <Label htmlFor={inputId}>Registry</Label>
+            <Label htmlFor={inputId}>Container Registry</Label>
             <ResourceSelectorField
               id={inputId}
               sourceType={LookupResourceType.Stack}
@@ -133,12 +134,12 @@ function StackRegistryCheckDialog({
               selected={registry}
               onSelect={setRegistry}
               disabled={busy || saved || !permitted}
-              placeholder="Select a Registry"
+              placeholder="Select a container registry"
               className="max-w-none"
             />
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            This saves the Registry in the stack configuration for future image pulls and update checks.
+            This saves the container registry in the stack configuration for future image pulls and update checks.
           </p>
           <div className="border-t pt-3">
             <Button variant="link" size="sm" className="h-auto p-0 text-xs" disabled={busy} asChild>
@@ -149,14 +150,14 @@ function StackRegistryCheckDialog({
                   if (busy) event.preventDefault();
                   else onClose();
                 }}>
-                Manage Registries <ArrowRight className="size-3.5" aria-hidden="true" />
+                Manage Container Registries <ArrowRight className="size-3.5" aria-hidden="true" />
               </Link>
             </Button>
           </div>
         </DetailSection>
         {saved && !busy && (
           <p role="status" className="text-sm text-muted-foreground">
-            Registry saved. You can retry the update check.
+            Container registry saved. You can retry the update check.
           </p>
         )}
         {error && (
@@ -178,7 +179,7 @@ function StackRegistryCheckDialog({
               className={busy ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'}
               aria-hidden="true"
             />
-            {busy ? 'Checking…' : saved ? 'Retry check' : 'Save Registry and check'}
+            {busy ? 'Checking…' : saved ? 'Retry check' : 'Save registry and check'}
           </Button>
         </DialogFooter>
       </DialogContent>

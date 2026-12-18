@@ -3,10 +3,12 @@ use super::*;
 use crate::UpdateBehavior;
 use chrono::Utc;
 use citadel_primitives::AuthorizedResource;
+use citadel_primitives::auto_update::{ApplyVersion, ImageDigestObservation};
 use citadel_primitives::{AutoUpdateState, AutoUpdateStatus};
 
 pub struct DeploymentUpdateCheck {
     pub lease_id: Uuid,
+    pub observation: Option<ImageDigestObservation>,
     pub deployment: crate::Deployment,
 }
 
@@ -55,6 +57,7 @@ impl DeploymentService {
         let snapshot = self.store.get_authorized(actor, administrator, id).await?;
         self.check_update_snapshot(actor, administrator, snapshot, None, cancellation)
             .await
+            .map(|(resource, _)| resource)
     }
 
     async fn check_update_snapshot(
@@ -62,9 +65,15 @@ impl DeploymentService {
         actor: ActorId,
         administrator: bool,
         snapshot: AuthorizedResource<crate::Deployment>,
-        cached_digest: Option<String>,
+        cached_digest: Option<ImageDigestObservation>,
         cancellation: &CancellationToken,
-    ) -> Result<AuthorizedResource<crate::Deployment>, DeploymentError> {
+    ) -> Result<
+        (
+            AuthorizedResource<crate::Deployment>,
+            ImageDigestObservation,
+        ),
+        DeploymentError,
+    > {
         let (registry, reference, current) = checkable_deployment_image(&snapshot)?;
         let reference = reference.to_owned();
         let current = current.to_owned();
@@ -77,24 +86,26 @@ impl DeploymentService {
         let cancel = cancellation.clone();
         self.spawn_result("deployment.update_check", async move {
             let _permit = permit;
-            let claim = service.store.begin_update_check(actor, administrator, &snapshot).await?;
+            let mut claim = service.store.begin_update_check(actor, administrator, &snapshot).await?;
             service.notifier.changed(snapshot.id, "updated");
             let scan = tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(DeploymentError::Cancelled),
                 () = service.shutdown.cancelled() => Err(DeploymentError::Cancelled),
                 result = tokio::time::timeout(Duration::from_secs(45), async {
-                    let remote = match cached_digest {
+                    let observation = match cached_digest {
                         Some(digest) => digest,
                         None => service.runtime.remote_image_digest(snapshot.platform_id, registry, &reference, &cancel).await?,
                     };
-                    let changed = !citadel_primitives::image_digests_equal(&current, &remote)
-                        && service.runtime.image_content_changed(&snapshot, &remote, &cancel).await?;
-                    Ok((remote, changed))
+                    let remote = &observation.digest;
+                    claim.observation = Some(observation.clone());
+                    let changed = !citadel_primitives::image_digests_equal(&current, remote)
+                        && service.runtime.image_content_changed(&snapshot, &observation, &cancel).await?;
+                    Ok((observation, changed))
                 }) => result.unwrap_or_else(|_| Err(DeploymentError::Runtime("Registry update check timed out.".into()))),
             };
             let update = match &scan {
-                Ok((remote, changed)) => Some(AutoUpdateState::compared_content(&current, remote, *changed, Utc::now())),
+                Ok((observation, changed)) => Some(AutoUpdateState::compared_content(&current, &observation.digest, *changed, observation.checked_at)),
                 Err(DeploymentError::Cancelled) => None,
                 Err(_) => Some(AutoUpdateState {
                     last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed, current_digest: Some(current),
@@ -102,13 +113,18 @@ impl DeploymentService {
                     last_error: Some("Registry update check failed. Verify connectivity and credentials.".into()),
                 }),
             };
-            tokio::time::timeout(Duration::from_secs(5), service.store.complete_update_check(&claim, update.as_ref())).await
-                .map_err(|_| DeploymentError::Runtime("Update check cleanup timed out; recovery will release the lease.".into()))??;
+            let completed = tokio::time::timeout(Duration::from_secs(5), service.store.complete_update_check(&claim, update.as_ref())).await
+                .map_err(|_| DeploymentError::Runtime("Update check cleanup timed out; recovery will release the lease.".into()))?;
             service.notifier.changed(snapshot.id, "updated");
-            scan.map_err(|error| if matches!(error, DeploymentError::Cancelled) { error } else {
+            let version = completed?;
+            let (observation, _) = scan.map_err(|error| if matches!(error, DeploymentError::Cancelled) { error } else {
                 DeploymentError::Runtime("Registry update check failed. Verify connectivity and credentials.".into())
             })?;
-            service.store.get_authorized(actor, administrator, snapshot.id).await
+            let checked = service.store.get_authorized(actor, administrator, snapshot.id).await?;
+            if checked.row_version != version {
+                return Err(DeploymentError::Conflict("The Deployment changed after the update check.".into()));
+            }
+            Ok((checked, observation))
         }).ok_or(DeploymentError::Cancelled)?.await.map_err(|_| DeploymentError::Runtime("Update check was interrupted.".into()))?
     }
 
@@ -138,6 +154,7 @@ impl DeploymentService {
             if batch.is_empty() {
                 break;
             }
+            let mut scopes = Default::default();
             for id in batch {
                 after = id;
                 if cancellation.is_cancelled() || self.shutdown.is_cancelled() {
@@ -148,12 +165,18 @@ impl DeploymentService {
                     let (registry, reference, _) = checkable_deployment_image(&before)?;
                     let Some(digest) = self
                         .runtime
-                        .cached_image_digest(before.platform_id, registry, reference, cancellation)
+                        .cached_image_digest(
+                            &mut scopes,
+                            before.platform_id,
+                            registry,
+                            reference,
+                            cancellation,
+                        )
                         .await?
                     else {
                         return Ok(());
                     };
-                    let checked = self
+                    let (checked, observation) = self
                         .check_update_snapshot(
                             actor,
                             true,
@@ -197,7 +220,16 @@ impl DeploymentService {
                     }
                     let applied = async {
                         let mut output = self
-                            .redeploy_versioned(actor, true, id, checked.row_version)
+                            .apply_versioned(
+                                actor,
+                                true,
+                                id,
+                                true,
+                                Some(ApplyVersion {
+                                    row_version: checked.row_version,
+                                    observation: Some(observation),
+                                }),
+                            )
                             .await?;
                         while let Some(item) = output.recv().await {
                             if item.error.is_some() {

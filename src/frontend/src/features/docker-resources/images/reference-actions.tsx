@@ -231,11 +231,11 @@ export function ImageReferenceDialog({
             ) : (
               <>
                 <DetailSection
-                  title="Registry credentials"
-                  description="Choose a Registry that matches this image’s host and has access to the repository."
+                  title="Container registry credentials"
+                  description="Choose a container registry that matches this image’s host and has access to the repository."
                   icon={KeyRound}>
                   <div className="min-w-0 space-y-2">
-                    <Label htmlFor={registryInputId}>Registry</Label>
+                    <Label htmlFor={registryInputId}>Container Registry</Label>
                     <ResourceSelectorField
                       id={registryInputId}
                       className="max-w-none"
@@ -246,13 +246,13 @@ export function ImageReferenceDialog({
                         setRegistry(registry);
                         setResult(undefined);
                       }}
-                      placeholder="Select a Registry"
+                      placeholder="Select a container registry"
                       disabled={check.isPending}
                     />
                   </div>
                   <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                      Only images published to a Registry can be checked.
+                      Only images published to a container registry can be checked.
                     </p>
                     <Button
                       variant="link"
@@ -267,7 +267,7 @@ export function ImageReferenceDialog({
                           if (check.isPending) event.preventDefault();
                           else onClose();
                         }}>
-                        Manage Registries
+                        Manage Container Registries
                         <ArrowRight className="size-3.5" aria-hidden="true" />
                       </Link>
                     </Button>

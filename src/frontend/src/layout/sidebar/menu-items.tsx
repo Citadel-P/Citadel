@@ -58,8 +58,8 @@ const MenuItems: IMenuItem[] = [
   {
     group: 'Providers',
     items: [
-      { icon: renderIcon(CitadelIcons.Registry), label: 'Registries', route: '/registries' },
-      { icon: renderIcon(CitadelIcons.GitRepository), label: 'Repositories', route: '/git-repos' },
+      { icon: renderIcon(CitadelIcons.GitRepository), label: 'Git Repositories', route: '/git-repos' },
+      { icon: renderIcon(CitadelIcons.Registry), label: 'Container Registries', route: '/registries' },
     ],
   },
   {
@@ -89,6 +89,7 @@ export const UtilityItems: ISubMenuItem[] = [
         route: '/bindings',
         access: 'bindings',
       },
+      { icon: renderIcon(CitadelIcons.Credential), label: 'Credentials', route: '/credentials' },
       {
         icon: renderIcon(CitadelIcons.Tag),
         label: 'Tags',

@@ -14,18 +14,33 @@ pub(super) async fn verify_credentials(
     let protector = AesGcmSecretProtector::new(encryption_key).map_err(|_| failed())?;
     let mut cursor = (0_i32, Uuid::nil());
     loop {
-        let page: Vec<(i32, Uuid, Option<String>)> =
-            sqlx::query_as(include_str!("credentials.sql"))
-                .bind(cursor.0)
-                .bind(cursor.1)
-                .bind(PAGE_SIZE)
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(|_| failed())?;
-        for (kind, id, envelope) in &page {
+        type Record = (i32, Uuid, Option<String>, Option<serde_json::Value>);
+        let page: Vec<Record> = sqlx::query_as(include_str!("credentials.sql"))
+            .bind(cursor.0)
+            .bind(cursor.1)
+            .bind(PAGE_SIZE)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|_| failed())?;
+        for (kind, id, envelope, context) in &page {
             let envelope = envelope.as_deref().ok_or_else(failed)?;
             // The existing protector zeroizes plaintext when it is dropped.
-            drop(protector.unprotect(envelope).map_err(|_| failed())?);
+            if *kind == 3 {
+                let (method, destination, revision) =
+                    serde_json::from_value(context.clone().ok_or_else(failed)?)
+                        .map_err(|_| failed())?;
+                let sealed = citadel_credentials::SealedCredential {
+                    scope: citadel_credentials::Scope {
+                        method,
+                        destination,
+                    },
+                    revision,
+                    envelope: envelope.to_owned(),
+                };
+                sealed.open(*id, &protector).map_err(|_| failed())?;
+            } else {
+                drop(protector.unprotect(envelope).map_err(|_| failed())?);
+            }
             cursor = (*kind, *id);
         }
         if page.len() < PAGE_SIZE as usize {

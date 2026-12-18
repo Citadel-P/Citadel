@@ -596,3 +596,89 @@ async fn local_swarm_dispatch_applies_resolved_service_override() {
     f.docker_server.abort();
     let _ = tokio::fs::remove_file(f.docker_socket).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn scoped_registry_adoption_compares_the_effective_service_repository() {
+    let (f, runtime) = setup().await;
+    runtime.lock().await.nodes.get_mut("node-1").unwrap()["Description"]["Engine"] =
+        json!({"EngineVersion":"29.0.0"});
+    sqlx::query("UPDATE registries SET configuration=configuration::jsonb || jsonb_build_object('nameSpace','acme') WHERE id=$1")
+        .bind(Uuid::from_u128(0x100)).execute(&f.pool).await.unwrap();
+    for (original, image, expected) in [
+        (
+            "docker.io/library/redis:7",
+            "redis:7",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "docker.io/acme/redis:7",
+            "other/redis:8",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "docker.io/acme/redis:7",
+            "ghcr.io/acme/redis:8",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("docker.io/acme/redis:7", "redis:8", StatusCode::OK),
+    ] {
+        runtime.lock().await.services.get_mut("service-1").unwrap()["Spec"]["TaskTemplate"]["ContainerSpec"]
+            ["Image"] = json!(original);
+        let draft = status(
+            send(
+                &f,
+                &url(&f, "adoption-draft"),
+                Some(f.administrator.clone()),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let mut body = input(&draft);
+        body["spec"]["image"]["imageTag"] = json!(image);
+        let resource = status(
+            send_json(
+                &f,
+                Method::POST,
+                &url(&f, "adopt"),
+                f.administrator.clone(),
+                body,
+            )
+            .await,
+            expected,
+        )
+        .await;
+        assert!(runtime.lock().await.mutations.is_empty());
+        if expected == StatusCode::OK {
+            use citadel_swarm_services::{
+                ServiceOperationKind, ServiceOperationRequest, SwarmServiceRepository,
+                SwarmServiceRuntime,
+            };
+            let store = PostgresSwarmServiceRepository::new(f.pool.clone());
+            let request = ServiceOperationRequest {
+                id: Uuid::parse_str(resource["id"].as_str().unwrap()).unwrap(),
+                kind: ServiceOperationKind::Apply,
+                replicas: None,
+                expected_version: None,
+            };
+            let claim = store
+                .claim_operation(f.administrator.actor_id, true, request)
+                .await
+                .unwrap();
+            store.mark_attempted(&claim).await.unwrap();
+            SwarmServiceRuntimeRouter::new(f.pool.clone(), f.docker.clone(), None)
+                .apply(&claim, &CancellationToken::new())
+                .await
+                .unwrap();
+            let state = runtime.lock().await;
+            assert_eq!(state.mutations.len(), 1);
+            assert_eq!(
+                state.mutations[0].1["TaskTemplate"]["ContainerSpec"]["Image"],
+                "docker.io/acme/redis:8"
+            );
+        }
+    }
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}

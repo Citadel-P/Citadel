@@ -31,7 +31,7 @@ async fn registry_browsing_authorizes_before_using_credentials_and_maps_existing
                 assert_eq!(request.headers()["authorization"],"Bearer fixture-PAT");
                 json!([{"id":42,"name":"server","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","url":"https://api.github.test/packages/42","html_url":"https://github.test/packages/42"}])
             } else {
-                assert_eq!(path,"/user/packages/container/server/versions");
+                assert_eq!(path,"/users/tester/packages/container/server/versions");
                 assert_eq!(request.headers()["authorization"],"Bearer fixture-PAT");
                 json!([{"id":43,"name":"sha256:abc","url":"https://api.github.test/version/43","metadata":{"container":{"tags":["latest"]}}}])
             };
@@ -41,9 +41,23 @@ async fn registry_browsing_authorizes_before_using_credentials_and_maps_existing
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let credentials = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(
+            citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(
+                f.pool.clone(),
+            ),
+        ),
+        Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[5; 32])
+                .unwrap(),
+        ),
+    ));
     f.app = platforms_http::router(f.lookup_state.platforms.clone()).layer(axum::Extension(
-        Arc::new(RegistryBrowser::with_endpoints(&address, &address).unwrap())
-            as Arc<dyn citadel_registries::registry_images::RegistryBrowsePort>,
+        Arc::new(
+            RegistryBrowser::with_endpoints(&address, &address)
+                .unwrap()
+                .with_credentials(credentials.clone()),
+        ) as Arc<dyn citadel_registries::registry_images::RegistryBrowsePort>,
     ));
     let docker = Uuid::now_v7();
     let github = Uuid::now_v7();
@@ -53,17 +67,41 @@ async fn registry_browsing_authorizes_before_using_credentials_and_maps_existing
         (
             docker,
             &docker_name,
-            json!({"$type":"DockerHub","UserName":"tester","PAT":"fixture-PAT"}),
-            "registry-1.docker.io",
+            json!({"$type":"DockerHub","nameSpace":"tester"}),
+            "docker.io",
         ),
         (
             github,
             &github_name,
-            json!({"$type":"GitHub","NameSpace":"tester","PAT":"fixture-PAT","GhcrAuthEnabled":true}),
+            json!({"$type":"GitHub","nameSpace":"tester","ownerKind":"User"}),
             "ghcr.io",
         ),
     ] {
-        sqlx::query("INSERT INTO registries(id,name,registryhost,configuration,status,createdbyactorid) VALUES($1,$2,$3,$4,'Active',$5)").bind(id).bind(name).bind(host).bind(cfg).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
+        let login = credentials
+            .create(
+                f.administrator.actor_id,
+                true,
+                citadel_credentials::CreateCredential {
+                    name: format!("login-{id}"),
+                    description: None,
+                    tag_ids: vec![],
+                    scope: citadel_credentials::Scope {
+                        method: if id == docker {
+                            citadel_credentials::Method::DockerHub
+                        } else {
+                            citadel_credentials::Method::GitHub
+                        },
+                        destination: host.into(),
+                    },
+                    material: citadel_credentials::Material {
+                        username: Some("tester".into()),
+                        secret: "fixture-PAT".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO registries(credentialid,id,name,registryhost,configuration,status,createdbyactorid) VALUES($1,$2,$3,$4,$5,'Active',$6)").bind(login.id).bind(id).bind(name).bind(host).bind(cfg).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
     }
     let reader = super::lookup::subject(&f).await;
     let paths = [

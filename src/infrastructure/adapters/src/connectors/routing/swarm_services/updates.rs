@@ -1,12 +1,13 @@
 use super::*;
 use citadel_platforms::SwarmInventoryPort;
+use citadel_primitives::auto_update::{ImageDigestObservation, ImageUpdateScopes};
 use citadel_swarm_services::ServiceImageDigestPort;
 
 impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
     fn content_changed<'a>(
         &'a self,
         service: &'a citadel_swarm_services::SwarmService,
-        remote: &'a str,
+        remote: &'a ImageDigestObservation,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
         Box::pin(async move {
@@ -28,6 +29,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 crate::connectors::registries::workload_updates::swarm_targets(id, &nodes, &tasks)
                     .map_err(update_check_error)?;
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
+                credentials: self.credentials.clone(),
                 pool: self.pool.clone(),
                 runtime: self.runtime.clone(),
                 cache: self.image_cache.clone(),
@@ -37,7 +39,8 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 registry,
                 reference,
                 current: service.applied_image_digest.as_deref().unwrap(),
-                remote,
+                remote: &remote.digest,
+                revision: &remote.revision,
             };
             adapter
                 .workload_content_changed(&check, &targets, cancel)
@@ -47,19 +50,20 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
     }
     fn cached_digest<'a>(
         &'a self,
-        _platform: Uuid,
+        scopes: &'a mut ImageUpdateScopes,
+        platform: Uuid,
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>, SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<Option<ImageDigestObservation>, SwarmServiceError>> {
         Box::pin(async move {
             if !self.image_cache.wait_ready(cancel).await {
                 return Err(SwarmServiceError::Cancelled);
             }
             Ok(self
                 .image_cache
-                .get(registry, reference)
-                .map(|entry| entry.digest))
+                .current(&self.pool, scopes, platform, registry, reference)
+                .await)
         })
     }
     fn digest<'a>(
@@ -68,7 +72,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
         registry: Uuid,
         reference: &'a str,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, SwarmServiceError>> {
+    ) -> BoxFuture<'a, Result<ImageDigestObservation, SwarmServiceError>> {
         Box::pin(async move {
             let agent =
                 if self.connector(platform).await? == citadel_platforms::ConnectorKind::Local {
@@ -78,6 +82,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 };
             crate::connectors::registries::digest::inspect(
                 &self.pool,
+                self.credentials.as_deref(),
                 &self.docker,
                 agent,
                 registry,

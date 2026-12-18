@@ -1,4 +1,5 @@
 import { PlatformType, StackSource, StackUpdateBehavior } from '@/api/generated/api.types';
+import { useFormFieldAccessibility } from '@/components/custom/form-field-accessibility';
 import { renderCitadel } from '@/test/render-citadel';
 import { screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
@@ -37,7 +38,7 @@ vi.mock('monaco-editor', () => ({ MarkerSeverity: { Error: 8, Warning: 4 } }));
 vi.mock('@/components/custom/common', () => ({
   ResourceSelectorField: ({ selected, onSelect, targetType }: any) => (
     <select
-      aria-label={targetType}
+      aria-label={useFormFieldAccessibility()?.label ?? targetType}
       value={typeof selected === 'string' ? selected : (selected?.id ?? '')}
       onChange={(event) => onSelect?.(event.target.value ? { id: event.target.value } : undefined)}>
       <option value="">None</option>
@@ -95,7 +96,7 @@ describe('Stack Registry requirements', () => {
       .getAllByRole('link')
       .map((link) => link.textContent);
     const files = sections.indexOf('Files');
-    expect(sections.slice(files, files + 4)).toEqual(['Files', 'Registry', 'Build Images', 'Auto Update']);
+    expect(sections.slice(files, files + 4)).toEqual(['Files', 'Container Registry', 'Build Images', 'Auto Update']);
   });
 
   it('saves Git update behavior without a Registry', async () => {
@@ -126,7 +127,7 @@ describe('Stack Registry requirements', () => {
     await user.click(screen.getByRole('combobox', { name: 'Auto Update' }));
     await user.click(screen.getByRole('option', { name: /^Notify Only/ }));
     expect(saveButtons().every((button) => button.hasAttribute('disabled'))).toBe(true);
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Registry' }), 'registry');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Container Registry' }), 'registry');
     await waitFor(() => expect(saveButtons()[0]).toBeEnabled());
     await user.click(saveButtons()[0]);
     await waitFor(() =>
@@ -151,7 +152,7 @@ describe('Stack Registry requirements', () => {
       registryId: 'registry',
     };
     const { user } = renderForm();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Registry' }), '');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Container Registry' }), '');
     expect(saveButtons().every((button) => button.hasAttribute('disabled'))).toBe(true);
     await user.click(screen.getByRole('combobox', { name: 'Auto Update' }));
     await user.click(screen.getByRole('option', { name: /^Disabled/ }));
@@ -173,7 +174,7 @@ describe('Stack Registry requirements', () => {
   it('can clear existing registry credentials and save', async () => {
     fixture.config.spec.registryId = 'registry';
     const { user } = renderForm();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Registry' }), '');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Container Registry' }), '');
     await waitFor(() => expect(saveButtons()[0]).toBeEnabled());
     await user.click(saveButtons()[0]);
     await waitFor(() =>

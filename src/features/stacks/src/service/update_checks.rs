@@ -22,26 +22,26 @@ pub trait StackUpdateScanner: Send + Sync {
         &'a self,
         stack: &'a crate::Stack,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>>;
+    ) -> BoxFuture<'a, Result<crate::StackUpdateCheck, StackError>>;
     fn scan_cached<'a>(
         &'a self,
         stack: &'a crate::Stack,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<crate::StackUpdateCheck, StackError>> {
         self.scan(stack, cancellation)
     }
     fn scan_images_cached<'a>(
         &'a self,
         stack: &'a crate::Stack,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<crate::StackUpdateCheck, StackError>> {
         self.scan_cached(stack, cancellation)
     }
     fn scan<'a>(
         &'a self,
         stack: &'a crate::Stack,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>>;
+    ) -> BoxFuture<'a, Result<crate::StackUpdateCheck, StackError>>;
 }
 impl StackService {
     pub fn with_update_scanner(mut self, scanner: Arc<dyn StackUpdateScanner>) -> Self {
@@ -65,6 +65,7 @@ impl StackService {
             cancellation,
         )
         .await
+        .map(|(checked, _)| checked)
     }
     async fn check_updates_mode(
         &self,
@@ -74,7 +75,13 @@ impl StackService {
         mode: CheckMode,
         batch: Option<&dyn StackUpdateScanner>,
         cancellation: &CancellationToken,
-    ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+    ) -> Result<
+        (
+            AuthorizedResource<crate::Stack>,
+            Option<crate::StackRegistryObservation>,
+        ),
+        StackError,
+    > {
         let _permit = self
             .operations
             .clone()
@@ -132,9 +139,9 @@ impl StackService {
             .await?;
         self.notifier.changed(id, "updated");
         let mut checked = snapshot;
-        checked.resource.stack_update_state = next;
+        checked.resource.stack_update_state = next.state;
         checked.resource.row_version += 1;
-        Ok(checked)
+        Ok((checked, next.registry))
     }
 
     pub async fn run_update_checks(
@@ -189,6 +196,10 @@ impl StackService {
                     return Ok(());
                 }
                 let result = async {
+                    let git_inputs = match candidate.work {
+                        crate::StackCheckWork::CompareGit(inputs) | crate::StackCheckWork::PendingGit(inputs,_) => Some(inputs),
+                        crate::StackCheckWork::Images => None,
+                    };
                     let Some((checked, retry)) = self
                         .scheduled_update_action(actor, candidate, batch.as_deref(), cancellation)
                         .await?
@@ -224,6 +235,11 @@ impl StackService {
                             None => false,
                         };
                     if !auto {
+                        // Entitlement checks can yield after the candidate was read.
+                        if let Some(inputs)=git_inputs
+                            && self.store.pending_git_action(id,checked.row_version,inputs).await?.is_none() {
+                            return Ok(());
+                        }
                         self.report_update(
                             &checked,
                             if git {
@@ -273,6 +289,8 @@ impl StackService {
                                     source_commit: if images { checked.applied_commit.clone() } else { None },
                                     caller: None,
                                     expected_version: Some(checked.row_version),
+                                    git_inputs,
+                                    image_observation: checked.image_observation.clone(),
                                     service_names,
                                 },
                             )
@@ -287,6 +305,10 @@ impl StackService {
                         Ok::<_, StackError>(success)
                     }
                     .await;
+                    if matches!(applied, Err(StackError::Conflict(_))) && let Some(inputs)=git_inputs
+                        && self.store.pending_git_action(id,checked.row_version,inputs).await?.is_none() {
+                        return Ok(());
+                    }
                     let success = matches!(applied, Ok(true));
                     let kind = match (
                         git,
@@ -351,10 +373,12 @@ impl StackService {
             StackCheckWork::CompareGit(inputs) => CheckMode::Git(inputs),
             StackCheckWork::Images => CheckMode::Images,
         };
-        let checked = self
+        let (checked, observation) = self
             .check_updates_mode(actor, true, candidate.id, mode, batch, cancellation)
             .await?;
-        Ok(Some((checked.resource.try_into()?, None)))
+        let mut action = crate::StackUpdateAction::try_from(checked.resource)?;
+        action.image_observation = observation;
+        Ok(Some((action, None)))
     }
 
     async fn report_update(

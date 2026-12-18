@@ -65,6 +65,20 @@ These Role permissions apply across the resource type, so review the intended
 scope before granting them. Access to dependencies, such as the selected backup
 repository and source, is also required.
 
+### Delegate a login
+
+[Credentials](/resources/credentials) use **Read** for metadata and **Write** for
+creation and metadata changes. **Use** requires Read and allows attachment to a
+compatible Repository or Registry you can write. **Manage Credentials** requires
+Write and allows replacing material across all linked resources. **Execute**
+allows deleting an unused credential. Nobody can retrieve the saved value.
+
+The Admin role has both specific permissions, Operator has Write and Use, and
+Viewer has Read. Check team and global grants as well as direct grants. To limit
+who can publish images, restrict access to publisher Registries and Builds.
+Anyone allowed to run a configured operation can use its saved login through
+that operation.
+
 ## Grant Access to One Resource
 
 This example lets a teammate read the `Storefront` Stack and its logs while

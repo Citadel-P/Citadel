@@ -9,6 +9,7 @@ const SEARCH_TYPES: &[(ResourceType, &str, usize)] = &[
     (ResourceType::Stack, "Stack", 1),
     (ResourceType::Deployment, "Deployment", 2),
     (ResourceType::GitRepository, "GitRepository", 3),
+    (ResourceType::Credential, "Credential", 9),
     (ResourceType::Registry, "Registry", 4),
     (ResourceType::Script, "Script", 5),
     (ResourceType::BackupPolicy, "BackupPolicy", 6),
@@ -17,7 +18,7 @@ const SEARCH_TYPES: &[(ResourceType, &str, usize)] = &[
     (ResourceType::BuildAgentPool, "BuildAgentPool", 7),
     (ResourceType::SwarmService, "SwarmService", 8),
 ];
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 10] = [
     "Platforms",
     "Stacks",
     "Deployments",
@@ -27,6 +28,7 @@ pub const CATEGORIES: [&str; 9] = [
     "Backups",
     "Builds",
     "SwarmServices",
+    "Credentials",
 ];
 
 /// The same supported types drive validation, default searches, and the API schema.
@@ -148,7 +150,7 @@ impl GlobalSearchResults {
         query: String,
         matches: Vec<GlobalSearchMatch>,
     ) -> Result<Self, SearchError> {
-        let mut groups: [Vec<GlobalSearchItem>; 9] = std::array::from_fn(|_| Vec::new());
+        let mut groups: [Vec<GlobalSearchItem>; 10] = std::array::from_fn(|_| Vec::new());
         for item in matches {
             let index = SEARCH_TYPES
                 .iter()

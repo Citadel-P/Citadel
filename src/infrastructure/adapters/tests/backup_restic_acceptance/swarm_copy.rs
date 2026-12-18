@@ -22,7 +22,7 @@ pub(super) async fn verify(
     let node = run.items[0].docker_node_id.as_ref().unwrap();
     let volume = &run.items[0].volume_name;
     let registry = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}'::json,$2,$3,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom')::json,$2,$3,'docker.io','Enabled')")
         .bind(registry).bind(actor.value()).bind(format!("copy-registry-{registry}")).execute(pool).await.unwrap();
     let services = PostgresSwarmServiceRepository::new(pool.clone());
     let source = services.create(actor,true,&citadel_swarm_services::CreateSwarmService {

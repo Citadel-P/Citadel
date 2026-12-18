@@ -242,7 +242,7 @@ describe('ActivitiesTable', () => {
       <ActivitiesTable pagedResult={{ items: [activity], totalCount: 1, page: 1, pageSize: 20 }} isLoading={false} />,
     );
 
-    const event = screen.getByRole('button', { name: 'Git Repo Cloned' });
+    const event = screen.getByRole('button', { name: 'Git Repository Cloned' });
     expect(event).toHaveClass('max-w-96', 'overflow-hidden');
     expect(screen.queryByText(summary)).not.toBeInTheDocument();
     await user.click(event);

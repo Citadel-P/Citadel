@@ -118,6 +118,7 @@ impl Group {
                 Topic::SwarmServices(_) | Topic::ManagedSwarmServices | Topic::SwarmService(_) => {
                     "SwarmService"
                 }
+                Topic::Credentials => "Credential",
                 Topic::Registries => "Registry",
                 Topic::GitRepositories | Topic::GitRepo(_) => "GitRepository",
                 Topic::Scripts | Topic::Script(_) => "Script",
@@ -397,6 +398,9 @@ impl Group {
                         _ => true,
                     }
             }
+            // Association mutations publish a Credential event after commit.
+            // Routine Git syncs must not reload every open credential picker.
+            Topic::Credentials => event.resource_type == "Credential",
             Topic::Registries => event.resource_type == "Registry",
             Topic::GitRepo(..) | Topic::GitRepositories => event.resource_type == "GitRepository",
             Topic::Script(..) | Topic::Scripts | Topic::ScriptRuns(..) => {
@@ -1009,6 +1013,27 @@ mod tests {
             assert!(!group.affected_by(&event));
             event.platform_id = None;
             assert!(group.affected_by(&event));
+        }
+    }
+
+    #[test]
+    fn credential_snapshots_follow_association_events_without_reloading_on_every_sync() {
+        let group = Group::parse("credentials").unwrap();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type: "Credential",
+            resource_id: Uuid::nil(),
+            event_kind: "credentialChanged",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        for kind in ["GitRepository", "Registry"] {
+            event.resource_type = kind;
+            event.event_kind = "ownerChanged";
+            assert!(!group.affected_by(&event));
         }
     }
 

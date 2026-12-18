@@ -213,6 +213,24 @@ impl ActivityEvent {
         )
     }
 
+    pub fn new_credential_event(
+        resource_id: Uuid,
+        resource_name: String,
+        actor_id: ActorId,
+        info: ActivityEventInfo,
+        created_at: DateTime<Utc>,
+    ) -> Result<Self, ActivityInvariantError> {
+        Self::new_resource_event(
+            resource_id,
+            resource_name,
+            ActivityResourceType::Credential,
+            actor_id,
+            info,
+            ActivityStatus::Success,
+            created_at,
+        )
+    }
+
     pub fn new_registry_event(
         resource_id: Uuid,
         resource_name: String,

@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 /// Identifies the release configuration and healthy Git ref evaluated by a scheduled check.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitCheckInputs {
     pub release_revision: Uuid,
     pub ref_revision: Uuid,
@@ -60,7 +60,7 @@ pub trait StackRepository: Send + Sync {
         actor: ActorId,
         administrator: bool,
         expected: &'a crate::Stack,
-        state: &'a crate::StackUpdateState,
+        check: &'a crate::StackUpdateCheck,
         git_inputs: Option<GitCheckInputs>,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn claim_apply_versioned(

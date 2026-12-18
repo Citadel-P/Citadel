@@ -47,7 +47,11 @@ impl RegistryRepository for PostgresRegistryRepository {
                     predicate
                 }
             };
-            let query = authorized_catalog_query("registries", "", &predicate);
+            let query = authorized_catalog_query(
+                "registries",
+                ", COALESCE((SELECT materialrevision FROM credentials WHERE id=resource.credentialid),0) AS materialrevision",
+                &predicate,
+            );
             let mut query = sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(actor_id.value())
                 .bind(ResourceType::Registry as i32)
@@ -86,12 +90,24 @@ impl RegistryRepository for PostgresRegistryRepository {
         Box::pin(async move {
             let id = Uuid::now_v7();
             let now = Utc::now();
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
+            if registry.credential_id.is_some() {
+                crate::persistence::postgres::credentials::authorize_attachment(
+                    &mut transaction,
+                    actor_id,
+                    citadel_primitives::ResourceType::Registry,
+                    id,
+                )
+                .await
+                .map_err(|_| RegistryError::NotFound)?;
+            }
+            check_reference(&mut transaction, actor_id, registry).await?;
             validate_tag_ids(&mut transaction, &registry.tag_ids).await?;
             sqlx::query(
                 r#"
-INSERT INTO registries (id, name, description, registryhost, status, createdat, createdbyactorid, configuration)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO registries (id, name, description, registryhost, status, createdat, createdbyactorid, configuration,credentialid)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 "#,
             )
             .bind(id)
@@ -101,7 +117,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             .bind(registry.status.as_str())
             .bind(now)
             .bind(actor_id.value())
-            .bind(&registry.configuration)
+            .bind(&registry.configuration).bind(registry.credential_id)
             .execute(&mut *transaction)
             .await
             .map_err(database_error)?;
@@ -113,6 +129,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 &registry.tag_ids,
             )
             .await?;
+            crate::persistence::postgres::credentials::usage_event(
+                &mut transaction,
+                actor_id,
+                None,
+                registry.credential_id,
+            )
+            .await
+            .map_err(storage)?;
             let created = get_registry_tx(&mut transaction, id, false).await?;
             insert_registry_activity(
                 &mut transaction,
@@ -140,8 +164,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     "The default Registry cannot be modified.".to_owned(),
                 ));
             }
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let old = get_registry_tx(&mut transaction, id, true).await?;
+            if patch.row_version.is_some_and(|v| v != old.row_version) {
+                return Err(RegistryError::Conflict(
+                    "Registry changed. Reload and retry.".into(),
+                ));
+            }
             let mut updated = patch.apply_to(&old);
             match kind {
                 RegistryMutationKind::Update => updated.validate()?,
@@ -153,18 +183,44 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     updated.name = updated.name.trim().to_owned();
                 }
             }
+            if !matches!(patch.credential_id, citadel_primitives::PatchField::Missing) {
+                crate::persistence::postgres::credentials::authorize_attachment(
+                    &mut transaction,
+                    actor_id,
+                    citadel_primitives::ResourceType::Registry,
+                    id,
+                )
+                .await
+                .map_err(|_| RegistryError::NotFound)?;
+                check_reference(&mut transaction, actor_id, &updated).await?;
+            } else if updated.credential_id.is_some()
+                && (old.registry_host != updated.registry_host
+                    || old.configuration != updated.configuration)
+            {
+                return Err(RegistryError::Validation(
+                    "Select authentication for the changed destination.".into(),
+                ));
+            }
+            crate::persistence::postgres::credentials::usage_event(
+                &mut transaction,
+                actor_id,
+                old.credential_id,
+                updated.credential_id,
+            )
+            .await
+            .map_err(storage)?;
             if patch.tag_ids.is_some() {
                 validate_tag_ids(&mut transaction, &updated.tag_ids).await?;
             }
             let affected = sqlx::query(
-                "UPDATE registries SET name=$2, description=$3, registryhost=$4, status=$5, configuration=$6 WHERE id=$1",
+                "UPDATE registries SET name=$2, description=$3, registryhost=$4, status=$5, configuration=$6,credentialid=$7,rowversion=rowversion+1 WHERE id=$1",
             )
             .bind(id)
             .bind(&updated.name)
             .bind(updated.description.as_deref())
             .bind(&updated.registry_host)
             .bind(updated.status.as_str())
-            .bind(&updated.configuration)
+            .bind(&updated.configuration).bind(updated.credential_id)
             .execute(&mut *transaction)
             .await
             .map_err(database_error)?
@@ -215,6 +271,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     "The default Registry cannot be deleted.".to_owned(),
                 ));
             }
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let rows = load_registries_tx(&mut transaction, &ids).await?;
             if rows.len() != ids.len() {
@@ -226,6 +283,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 .await
                 .map_err(database_error)?;
             for registry in rows {
+                crate::persistence::postgres::credentials::usage_event(
+                    &mut transaction,
+                    actor_id,
+                    registry.credential_id,
+                    None,
+                )
+                .await
+                .map_err(storage)?;
                 insert_registry_activity(
                     &mut transaction,
                     actor_id,
@@ -239,4 +304,38 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             Ok(())
         })
     }
+}
+
+async fn check_reference(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    input: &NewRegistry,
+) -> Result<(), RegistryError> {
+    if let Some(id) = input.credential_id {
+        use crate::persistence::postgres::credentials;
+        credentials::authorize(
+            tx,
+            actor,
+            id,
+            1,
+            citadel_primitives::SpecificPermission::Use as i32,
+        )
+        .await
+        .map_err(|_| RegistryError::NotFound)?;
+        let (scope, revision) = credentials::scope(tx, id)
+            .await
+            .map_err(|_| RegistryError::NotFound)?;
+        citadel_credentials::validate_target(
+            &scope,
+            &registry_type(&input.configuration)?,
+            &input.registry_host,
+        )
+        .map_err(|e| RegistryError::Validation(e.to_string()))?;
+        if Some(revision) != input.checked_revision {
+            return Err(RegistryError::Conflict(
+                "Credential changed. Check again.".into(),
+            ));
+        }
+    }
+    Ok(())
 }

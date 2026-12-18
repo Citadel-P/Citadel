@@ -537,7 +537,7 @@ test ! -f "$root/fail"
                 .apply(
                     &stack_source(),
                     &["FAIL=application value".into()],
-                    Some(("registry.example", "fixture-auth")),
+                    Some(("registry.example", "fixture-auth", None)),
                     &CancellationToken::new(),
                     None,
                 )
@@ -1532,6 +1532,7 @@ async fn managed_config_survives_staging_cleanup_restart_and_rollback() {
             .collect(),
         );
         let claim = StackOperationClaim {
+            registry_association: None,
             stack_id: owner,
             release_id: Uuid::now_v7(),
             platform_id: Uuid::now_v7(),
@@ -1603,6 +1604,7 @@ async fn managed_config_survives_staging_cleanup_restart_and_rollback() {
         }
         let spec = serde_json::from_value(serde_json::json!({"$type":"Git","gitRepoId":Uuid::now_v7(),"branch":"main","composePaths":source.compose_paths})).unwrap();
         let claim = StackOperationClaim {
+            registry_association: None,
             stack_id: owner,
             release_id: Uuid::now_v7(),
             platform_id: Uuid::now_v7(),
@@ -1661,6 +1663,7 @@ fn nested_git_files_stay_private_and_reject_committed_collisions() {
         content: Some("TAG=one".into()),
     }]);
     let mut claim = StackOperationClaim {
+        registry_association: None,
         stack_id: Uuid::now_v7(),
         release_id: Uuid::now_v7(),
         platform_id: Uuid::now_v7(),

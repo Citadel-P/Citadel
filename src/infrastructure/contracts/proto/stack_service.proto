@@ -35,6 +35,7 @@ message StackApplyRequest {
     string workload_admission_json = 26;
     map<string,string> config_volumes = 27;
     bool private_environment = 28;
+    optional string registry_namespace = 29;
 }
 
 enum StackOrchestrationMode {

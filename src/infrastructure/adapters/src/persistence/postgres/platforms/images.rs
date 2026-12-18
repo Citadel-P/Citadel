@@ -3,7 +3,7 @@ use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind, RuntimeImageSummary, image_mutations::*,
 };
 use futures_util::future::BoxFuture;
-use serde_json::Value;
+
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 // Call inside the image mutation transaction, after locking the Platform row.
@@ -14,14 +14,17 @@ FROM (SELECT count(*) AS count FROM images WHERE platformid=$1) inventory
 WHERE p.id=$1 AND p.imagecount IS DISTINCT FROM inventory.count
 ";
 
-pub struct PostgresImageMutationStore(pub PgPool);
+pub struct PostgresImageMutationStore(
+    pub PgPool,
+    pub Option<std::sync::Arc<citadel_credentials::CredentialService>>,
+);
 impl ImageMutationStore for PostgresImageMutationStore {
     fn prepare_pull<'a>(
         &'a self,
         registry: Option<Uuid>,
         reference: &'a str,
     ) -> BoxFuture<'a, Result<PreparedImagePull, RuntimeCapabilityError>> {
-        Box::pin(prepare(&self.0, registry, reference))
+        Box::pin(prepare(&self.0, registry, reference, self.1.as_deref()))
     }
     fn persist_pull<'a>(
         &'a self,
@@ -169,54 +172,28 @@ pub async fn prepare(
     pool: &PgPool,
     id: Option<Uuid>,
     reference: &str,
+    credentials: Option<&citadel_credentials::CredentialService>,
 ) -> Result<PreparedImagePull, RuntimeCapabilityError> {
     let mut reference = normalize_reference(reference)?;
     let Some(id) = id else {
         return Ok((reference, None));
     };
-    let row = sqlx::query("SELECT registryhost,configuration,status FROM registries WHERE id=$1")
-        .bind(id)
-        .fetch_optional(pool)
+    let registry = super::super::registries::pull_configuration::load(pool, id)
         .await
         .map_err(db)?
         .ok_or_else(|| error(RuntimeErrorKind::NotFound, "Registry not found."))?;
-    if row.get::<String, _>("status") == "Disabled" {
+    if registry.status == "Disabled" {
         return Err(error(RuntimeErrorKind::Conflict, "Registry is disabled."));
     }
-    let host: String = row.get("registryhost");
-    let cfg: Value = row.get("configuration");
-    let kind = cfg.get("$type").and_then(Value::as_str).unwrap_or_default();
-    let get = |fields: &[&str]| {
-        fields
-            .iter()
-            .find_map(|f| cfg.get(*f).and_then(Value::as_str))
-    };
-    let host = host
-        .trim()
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_end_matches('/')
-        .to_ascii_lowercase();
-    let default_registry = id == Uuid::from_u128(0x100);
-    let first = reference.split('/').next().unwrap_or_default();
-    let explicit_host = reference.contains('/')
-        && (first.contains('.') || first.contains(':') || first == "localhost");
-    let matching_host = explicit_host
-        && citadel_platforms::image_updates::reference_host(&reference)
-            == citadel_platforms::image_updates::registry_host(&host);
-    if !default_registry && !matching_host && !reference.starts_with(&format!("{host}/")) {
-        let namespace = match kind {
-            "DockerHub" => get(&["UserName", "userName", "username"]),
-            "GitHub" => get(&["NameSpace", "nameSpace"]),
-            _ => None,
-        };
-        reference = match namespace.filter(|v| !v.is_empty()) {
-            Some(ns) => format!("{host}/{ns}/{reference}"),
-            None => format!("{host}/{reference}"),
-        };
-    }
-    let auth = crate::connectors::registries::credentials::registry_auth(id, &host, &cfg)
-        .map_err(|_| failure("Registry configuration is invalid."))?;
+    reference = crate::connectors::registries::credentials::qualify(&registry, &reference)
+        .map_err(failure)?;
+    let auth = crate::connectors::registries::credentials::registry_auth(
+        &registry,
+        credentials,
+        &reference,
+    )
+    .await
+    .map_err(failure)?;
     Ok((reference, auth))
 }
 
@@ -310,7 +287,7 @@ mod reference_tests {
             .connect_lazy("postgres://unused@localhost/unused")
             .unwrap();
         pool.close().await;
-        let (reference, auth) = prepare(&pool, None, "ghcr.io/team/app:ReleaseA")
+        let (reference, auth) = prepare(&pool, None, "ghcr.io/team/app:ReleaseA", None)
             .await
             .unwrap();
         assert_eq!(reference, "ghcr.io/team/app:ReleaseA");
@@ -319,14 +296,14 @@ mod reference_tests {
             "anonymous pulls must not load stored credentials"
         );
         assert_eq!(
-            prepare(&pool, Some(Uuid::now_v7()), "nginx bad")
+            prepare(&pool, Some(Uuid::now_v7()), "nginx bad", None)
                 .await
                 .unwrap_err()
                 .kind,
             RuntimeErrorKind::InvalidRequest
         );
         assert_eq!(
-            prepare(&pool, Some(Uuid::now_v7()), "nginx")
+            prepare(&pool, Some(Uuid::now_v7()), "nginx", None)
                 .await
                 .unwrap_err()
                 .kind,

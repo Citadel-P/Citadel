@@ -177,8 +177,25 @@ ORDER BY tag.name, tag.id
         tag_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<Vec<TagSummary>, TagError>> {
         Box::pin(async move {
+            use super::super::{credentials, identity::authorization_cache::AuthorizationCache};
+            let credential = resource_type == TaggableResourceType::Credential;
+            let _guard = if credential {
+                Some(AuthorizationCache::attach(&self.pool).read_fence().await)
+            } else {
+                None
+            };
             let mut transaction = self.pool.begin().await.map_err(storage)?;
-            ensure_resource_exists_tx(&mut transaction, resource_type, resource_id).await?;
+            if credential {
+                use citadel_credentials::CredentialError;
+                credentials::record_tag_edit(&mut transaction, actor_id, resource_id)
+                    .await
+                    .map_err(|error| match error {
+                        CredentialError::Denied | CredentialError::NotFound => TagError::NotFound,
+                        _ => storage(error),
+                    })?;
+            } else {
+                ensure_resource_exists_tx(&mut transaction, resource_type, resource_id).await?;
+            }
             validate_tag_ids(&mut transaction, tag_ids).await?;
             replace_resource_tags_tx(
                 &mut transaction,

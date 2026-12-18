@@ -42,6 +42,7 @@ pub struct SwarmServiceRuntimeRouter {
     pool: PgPool,
     docker: DockerClient,
     runtime: super::platforms::runtime::PlatformRuntimeRouter,
+    credentials: Option<std::sync::Arc<citadel_credentials::CredentialService>>,
     image_cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
 }
 
@@ -123,6 +124,7 @@ impl SwarmServiceRuntimeRouter {
             ),
             pool,
             docker,
+            credentials: None,
             image_cache: Default::default(),
         }
     }
@@ -135,6 +137,13 @@ impl SwarmServiceRuntimeRouter {
         self
     }
 
+    pub fn with_credentials(
+        mut self,
+        credentials: std::sync::Arc<citadel_credentials::CredentialService>,
+    ) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
     pub fn with_image_cache(
         mut self,
         cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
@@ -269,6 +278,48 @@ impl SwarmServiceRuntimeRouter {
         .await
     }
 
+    async fn apply_image(
+        &self,
+        claim: &ServiceOperationClaim,
+    ) -> Result<(String, Option<zeroize::Zeroizing<String>>), SwarmServiceError> {
+        use crate::connectors::registries::credentials;
+        use citadel_swarm_services::SwarmServiceImageInfo;
+        let invalid =
+            || SwarmServiceError::Validation("Service image or Registry is unavailable.".into());
+        let image = claim.spec.image.source_reference().ok_or_else(invalid)?;
+        let id = match &claim.spec.image {
+            SwarmServiceImageInfo::External { registry_id, .. } => *registry_id,
+            SwarmServiceImageInfo::Build {
+                resolved_build_run_id: Some(run),
+                build_project_id,
+                ..
+            } => {
+                crate::persistence::postgres::deployments::runtime_images::build_image(
+                    &self.pool,
+                    *build_project_id,
+                    Some(*run),
+                )
+                .await
+                .map_err(|_| invalid())?
+                .0
+            }
+            _ => return Err(invalid()),
+        };
+        let registry =
+            crate::persistence::postgres::registries::pull_configuration::load(&self.pool, id)
+                .await
+                .map_err(storage)?
+                .ok_or_else(invalid)?;
+        if claim.registry_association != Some((id, registry.association_version)) {
+            return Err(invalid());
+        }
+        let image = credentials::qualify(&registry, image).map_err(|_| invalid())?;
+        let auth = credentials::registry_auth(&registry, self.credentials.as_deref(), &image)
+            .await
+            .map_err(|_| invalid())?;
+        Ok((image, auth))
+    }
+
     async fn mutate_local(
         &self,
         submitted: &mut bool,
@@ -281,10 +332,11 @@ impl SwarmServiceRuntimeRouter {
             Some(id)=>Some(tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.inspect_swarm_service(id)=>result}.map_err(runtime)?),
             None=>None,
         };
+        let mut registry_auth = None;
         let mut spec = if kind == ServiceOperationKind::Apply {
-            let image = claim.spec.image.source_reference().ok_or_else(|| {
-                SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
-            })?;
+            let (reference, auth) = self.apply_image(claim).await?;
+            registry_auth = auth;
+            let image = reference.as_str();
             docker_spec(
                 &claim.spec,
                 &claim.docker_name,
@@ -339,9 +391,9 @@ impl SwarmServiceRuntimeRouter {
         let target_hash = self.record_target(claim, &spec).await?;
         *submitted = true;
         let response = if let Some(existing) = &existing {
-            tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec)=>result}.map_err(runtime)?
+            tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.update_swarm_service_authenticated(&existing.id,i64::try_from(existing.version.index).unwrap_or(i64::MAX),&spec,registry_auth.as_deref().map(String::as_str))=>result}.map_err(runtime)?
         } else {
-            tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.create_swarm_service(&spec)=>result}.map_err(runtime)?
+            tokio::select!{biased;()=cancellation.cancelled()=>return Err(SwarmServiceError::Cancelled),result=self.docker.create_swarm_service_authenticated(&spec,registry_auth.as_deref().map(String::as_str))=>result}.map_err(runtime)?
         };
         // Drop the request body, which can contain resolved secret values, before observation.
         spec = Value::Null;
@@ -394,17 +446,18 @@ impl SwarmServiceRuntimeRouter {
             (SERVICE_LABEL.to_owned(), claim.id.to_string()),
             (OPERATION_LABEL.to_owned(), claim.operation_id.to_string()),
         ]);
+        let mut registry_auth = None;
         let spec = if kind == ServiceOperationKind::Apply {
-            let image = claim.spec.image.source_reference().ok_or_else(|| {
-                SwarmServiceError::Validation("The Service image has not been resolved.".to_owned())
-            })?;
+            let (reference, auth) = self.apply_image(claim).await?;
+            registry_auth = auth;
+            let image = reference.as_str();
             labels.extend(claim.spec.labels.clone());
             Some(proto_spec(&claim.spec, image, 0))
         } else {
             None
         };
         let workload_admission_json = serde_json::to_string(&admission).map_err(storage)?;
-        let dispatch = |prepared| async {
+        let dispatch = |prepared, auth: String| async {
             if let Some(service_id) = &claim.docker_service_id {
                 agent
                     .prepare_or_update_swarm_service(
@@ -425,7 +478,7 @@ impl SwarmServiceRuntimeRouter {
                             },
                             force_update: kind == ServiceOperationKind::ForceUpdate,
                             labels: labels.clone(),
-                            registry_auth: String::new(),
+                            registry_auth: auth,
                         },
                         cancellation,
                     )
@@ -440,7 +493,7 @@ impl SwarmServiceRuntimeRouter {
                             docker_name: claim.docker_name.clone(),
                             spec: spec.clone(),
                             labels: labels.clone(),
-                            registry_auth: String::new(),
+                            registry_auth: auth,
                         },
                         cancellation,
                     )
@@ -449,7 +502,7 @@ impl SwarmServiceRuntimeRouter {
             .map_err(agent_runtime)
         };
         // A failed prepare cannot have submitted a Docker mutation.
-        let checked = dispatch(None)
+        let checked = dispatch(None, String::new())
             .await
             .map_err(|error| SwarmServiceError::RuntimeRejected(error.to_string()))?;
         if let Some(reason) = checked.authorization_denial {
@@ -487,7 +540,11 @@ impl SwarmServiceRuntimeRouter {
         .await?;
         let dispatch_started = chrono::Utc::now();
         *submitted = true;
-        let response = dispatch(Some(prepared)).await?;
+        let response = dispatch(
+            Some(prepared),
+            registry_auth.as_deref().cloned().unwrap_or_default(),
+        )
+        .await?;
         if response.authorization_denial.is_some() || response.policy_denial.is_some() {
             *submitted = false;
         }

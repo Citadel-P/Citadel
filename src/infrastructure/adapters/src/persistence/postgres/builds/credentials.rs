@@ -8,8 +8,6 @@ use citadel_builds::{
 
 use futures_util::future::BoxFuture;
 
-use serde_json::Value;
-
 use sqlx::PgPool;
 
 use uuid::Uuid;
@@ -53,35 +51,61 @@ impl BuildSecretResolver for PostgresBuildSecretResolver {
 
 #[derive(Clone)]
 pub struct PostgresBuildRegistryCredentialResolver {
+    credentials: Option<Arc<citadel_credentials::CredentialService>>,
     pool: PgPool,
 }
 
 impl PostgresBuildRegistryCredentialResolver {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            credentials: None,
+        }
+    }
+    pub fn with_credentials(
+        mut self,
+        credentials: Arc<citadel_credentials::CredentialService>,
+    ) -> Self {
+        self.credentials = Some(credentials);
+        self
     }
 }
 
 impl BuildRegistryCredentialResolver for PostgresBuildRegistryCredentialResolver {
     fn resolve(
         &self,
-        registry_id: Uuid,
+        run_id: Uuid,
     ) -> BoxFuture<'_, Result<Option<BuildRegistryCredentials>, BuildError>> {
         Box::pin(async move {
-            let configuration: Value = sqlx::query_scalar(
-                "SELECT configuration FROM registries WHERE id=$1 AND status<>'Disabled'",
+            let invalid =
+                || BuildError::Validation("Build Registry was changed or is unavailable.".into());
+            let (registry_id,version,host,image):(Uuid,i64,String,String)=sqlx::query_as("SELECT (registrysnapshot->>'id')::uuid,(registrysnapshot->>'associationVersion')::bigint,registrysnapshot->>'registryHost',imagerepository FROM buildruns WHERE id=$1").bind(run_id).fetch_one(&self.pool).await.map_err(build_storage)?;
+            let registry =
+                super::super::registries::pull_configuration::load(&self.pool, registry_id)
+                    .await
+                    .map_err(build_storage)?
+                    .ok_or_else(invalid)?;
+            if registry.association_version != version
+                || registry.host != host
+                || registry.status == "Disabled"
+            {
+                return Err(invalid());
+            }
+            crate::connectors::registries::credentials::qualify(
+                &registry,
+                &format!("{host}/{image}"),
             )
-            .bind(registry_id)
-            .fetch_optional(&self.pool)
+            .map_err(|_| invalid())?;
+            let material = crate::connectors::registries::credentials::login(
+                &registry,
+                self.credentials.as_deref(),
+            )
             .await
-            .map_err(build_storage)?
-            .ok_or_else(|| BuildError::Validation("Build Registry was not found.".to_owned()))?;
-            Ok(citadel_registries::RegistryConfiguration(&configuration)
-                .user_password()
-                .map(|(username, password)| BuildRegistryCredentials {
-                    username: username.into(),
-                    password: Zeroizing::new(password.into()),
-                }))
+            .map_err(|_| invalid())?;
+            Ok(material.map(|m| BuildRegistryCredentials {
+                username: m.username.clone().unwrap_or_default(),
+                password: Zeroizing::new(m.secret.clone()),
+            }))
         })
     }
 }

@@ -1,7 +1,17 @@
 use super::*;
 
 pub(super) async fn verify(app: &Router, pool: &sqlx::PgPool, admin: &ActorPrincipal) {
-    let invalid = json!({"name":"invalid", "url":"https://example.com/repo.git", "defaultBranch":"main", "webhook":{"provider":"Invalid"}});
+    let missing = json!({"name":"missing-auth", "url":"https://example.com/repo.git", "defaultBranch":"main"});
+    let response = request(
+        app,
+        Method::POST,
+        "/api/v1/gitRepositories",
+        Some(admin.clone()),
+        Some(missing),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let invalid = json!({"name":"invalid", "url":"https://example.com/repo.git", "defaultBranch":"main", "authentication":{"kind":"Anonymous"}, "webhook":{"provider":"Invalid"}});
     let response = request(
         app,
         Method::POST,
@@ -21,7 +31,7 @@ pub(super) async fn verify(app: &Router, pool: &sqlx::PgPool, admin: &ActorPrinc
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let created = response_json(request(app, Method::POST, "/api/v1/gitRepositories", Some(admin.clone()), Some(json!({
-        "name":"native-contract-fixture", "url":"https://example.com/repo.git", "defaultBranch":"main", "syncMode":"Manual",
+        "name":"native-contract-fixture", "url":"https://example.com/repo.git", "defaultBranch":"main", "authentication":{"kind":"Anonymous"}, "syncMode":"Manual",
         "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"fixture-secret","branchFilter":"main"}
     }))).await).await;
     assert_eq!(created["controlState"], "Queued");

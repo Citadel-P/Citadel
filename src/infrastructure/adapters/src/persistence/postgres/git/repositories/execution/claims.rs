@@ -8,7 +8,7 @@ impl PostgresGitRepositoryExecutionPersistence {
         id: Uuid,
         branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, branch, None, "Manual")
+        self.enqueue(actor_id, id, branch, None, "Manual", None)
     }
 }
 
@@ -20,7 +20,7 @@ impl PostgresGitRepositoryExecutionPersistence {
         branch: &'a str,
         expected: &'a WebhookConfig,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, Some(branch), Some(expected), "Webhook")
+        self.enqueue(actor_id, id, Some(branch), Some(expected), "Webhook", None)
     }
 }
 
@@ -51,7 +51,7 @@ LIMIT $1
                 owners.push(id);
                 let branch: String = row.try_get("branch").map_err(storage)?;
                 let actor_id: Uuid = row.try_get("createdbyactorid").map_err(storage)?;
-                upsert_pending_ref(&mut transaction, id, &branch, "Poll").await?;
+                upsert_pending_ref(&mut transaction, id, &branch, "Poll", None).await?;
                 sqlx::query(
                     "UPDATE gitrepositories SET status='Pending', controlstate='Queued', controltriggeredby=$2, controlstartedat=NULL, rowversion=rowversion+1 WHERE id=$1",
                 )
@@ -85,11 +85,12 @@ impl PostgresGitRepositoryExecutionPersistence {
                 r#"
 SELECT reference.id AS referenceid, reference.branch, reference.synctrigger, reference.resolvedcommitsha, reference.lasterror,
        repository.id, repository.name, repository.url, repository.defaultbranch,
-       repository.gitaccountid, repository.syncmode, repository.syncintervalminutes, repository.onclone, repository.onpull,
+       repository.associationversion, repository.credentialid, repository.syncmode, repository.syncintervalminutes, repository.onclone, repository.onpull,
        COALESCE(repository.controltriggeredby, repository.createdbyactorid) AS actorid
 FROM gitrepositoryrefs reference
 JOIN gitrepositories repository ON repository.id=reference.gitrepositoryid
 WHERE reference.status='Pending' AND repository.controlstate='Queued'
+  AND (reference.buildassociationversion IS NULL OR reference.buildassociationversion=repository.associationversion)
   AND NOT EXISTS (
     SELECT 1 FROM gitrepositoryrefs active
     WHERE active.gitrepositoryid=repository.id AND active.status='Syncing'

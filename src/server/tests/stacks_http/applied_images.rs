@@ -32,7 +32,7 @@ impl StackUpdateScanner for AppliedImageScanner {
         &'a self,
         _: &'a citadel_stacks::Stack,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         Box::pin(async { panic!("post-Apply must only check images, without synchronizing Git") })
     }
 
@@ -40,7 +40,7 @@ impl StackUpdateScanner for AppliedImageScanner {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackUpdateState, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::StackUpdateCheck, StackError>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::Relaxed);
             assert_eq!(stack.status, StackReleaseStatus::Healthy);
@@ -88,7 +88,7 @@ impl StackUpdateScanner for AppliedImageScanner {
                     "sha256:pulled"
                 },
             );
-            Ok(state)
+            Ok(state.into())
         })
     }
 }
