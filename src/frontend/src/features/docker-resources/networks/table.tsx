@@ -7,7 +7,7 @@ import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { truncate } from '@/lib/truncate';
 import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { SystemBadge } from '@/components/custom/system-badge';
 import { useAppContext } from '@/lib/context/app-context';
@@ -39,7 +39,7 @@ export const NetworksTable = ({
   items: NetworkView[];
   actions: Record<string, DropdownActionComponent<NetworkView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<NetworkView>('Network');
+  const setSelectedResources = useSetSelectedResources<NetworkView>('Network');
   const { currentPlatform } = useAppContext();
   const showNode = currentPlatform?.type === PlatformType.DockerSwarm;
   const visibleColumns = useAtomValue(networkColumnsAtom);

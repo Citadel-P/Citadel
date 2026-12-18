@@ -29,7 +29,7 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { useCallback, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { containerColumnsAtom } from './table-columns';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { CPUCell, MemoryUsageCell, UnmanagedResourceIcon } from '@/components/custom/common';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -66,7 +66,7 @@ export const ContainersTable = ({
   actions: Record<string, DropdownActionComponent<ContainerActionResource>>;
 }) => {
   const { currentPlatform } = useAppContext();
-  const [_, setSelectedResources] = useSelectedResources<ContainerActionResource>('Container');
+  const setSelectedResources = useSetSelectedResources<ContainerActionResource>('Container');
   const lastSelectionKeyRef = useRef('');
   const platformLimits = useMemo(() => getPlatformResourceLimits(currentPlatform), [currentPlatform]);
   const rows = useMemo(() => buildContainerRows(items, platformLimits), [items, platformLimits]);

@@ -13,6 +13,7 @@ type UseRealtimeGroupOpts = {
   onJoinedGroup?: (hub: RealtimeConnection) => void;
   skip?: boolean;
   enabled?: boolean;
+  retryJoinOnce?: boolean;
 };
 
 export const useRealtimeGroup = ({
@@ -24,6 +25,7 @@ export const useRealtimeGroup = ({
   onCollectionSnapshot,
   skip: skipGroup,
   enabled = true,
+  retryJoinOnce = false,
 }: UseRealtimeGroupOpts) => {
   const paused = useContext(ResourceReadsPaused);
   const skip = skipGroup || paused;
@@ -128,7 +130,12 @@ export const useRealtimeGroup = ({
         if (scopedSnapshot) listenerConnection.on('CollectionSnapshotStarted', startSnapshot);
         setupEventListeners(listenerConnection);
         for (const currentGroupName of groupNames) {
-          await joinGroup(currentGroupName);
+          try {
+            await joinGroup(currentGroupName);
+          } catch (error) {
+            if (!retryJoinOnce || disposed || connection.state !== RealtimeConnectionState.Connected) throw error;
+            await joinGroup(currentGroupName);
+          }
           joined.push(currentGroupName);
           if (disposed) break;
         }
@@ -164,6 +171,7 @@ export const useRealtimeGroup = ({
     groupName,
     skip,
     enabled,
+    retryJoinOnce,
     state,
     connection,
     joinGroup,

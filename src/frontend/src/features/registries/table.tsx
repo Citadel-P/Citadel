@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { Globe, InfoIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { DropdownActionComponent } from '@/pages/types';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
 import { DockerIcon, GitHubIcon } from '@/lib/icons';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -70,7 +70,7 @@ export const RegistriesTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<AuthorizedRegistryView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<AuthorizedRegistryView>('Registry');
+  const setSelectedResources = useSetSelectedResources<AuthorizedRegistryView>('Registry');
   const cols = useMemo(() => columns(actions ?? {}), [actions]);
 
   return (

@@ -49,7 +49,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DescribedSelect } from './described-select';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMutate, useRead } from '@/lib/hooks';
 import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Pencil, Plus, Trash2, Variable } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -160,7 +160,7 @@ const ResourceBindingsTabEditor = ({
   const create = useMutate('createResourceBinding', { onSuccess: onBindingSaved });
   const update = useMutate('updateResourceBinding', { onSuccess: onBindingSaved });
   const updateExternalSecret = useMutate('updateExternalSecret');
-  const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
+  const setSelectedResources = useSetSelectedResources<ResourceBindingView>('Binding');
   const [dialog, setDialog] = useState<{ entry: ResourceBindingView | null } | null>(null);
   const editingEntry = dialog?.entry;
   const conflict = editingEntry ? bindingEditConflict(editingEntry, serverEntries) : null;

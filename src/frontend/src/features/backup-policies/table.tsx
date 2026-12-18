@@ -12,7 +12,7 @@ import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useRead } from '@/lib/hooks';
@@ -38,7 +38,7 @@ export function BackupPoliciesTable({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<BackupPolicyView>>;
 }) {
-  const [, setSelectedResources] = useSelectedResources<BackupPolicyView>('BackupPolicy');
+  const setSelectedResources = useSetSelectedResources<BackupPolicyView>('BackupPolicy');
   const formatDateTime = useProfileDateTimeFormatter();
   const visible = useAtomValue(backupPolicyColumnsAtom);
   const sourceNames = useSourceNames(visible.source === false ? [] : items);

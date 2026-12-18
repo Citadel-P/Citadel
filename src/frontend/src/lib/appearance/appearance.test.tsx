@@ -20,6 +20,7 @@ import { DEFAULT_APPEARANCE, appearanceFromProfile, normalizeAppearance } from '
 import { applyAppearanceToDocument } from './apply-appearance';
 import { readAppearance, readBootstrapAppearance, setAppearanceUser, writeAppearance } from './appearance-storage';
 import { useAppearance } from './appearance-context';
+import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { AppearanceProvider } from './appearance-provider';
 
 const profile = (): UserPreferencesView => ({
@@ -99,6 +100,36 @@ describe('appearance tokens and cache', () => {
 });
 
 describe('appearance provider and customizer', () => {
+  it('shares one preferences read with timestamps per account and after saving', async () => {
+    let stored = profile();
+    const read = vi.fn(() => HttpResponse.json(stored));
+    server.use(
+      http.get('*/api/v1/profile/preferences', read),
+      http.patch('*/api/v1/profile/preferences', () => {
+        stored = { ...stored, themeColor: UserThemeColor.Violet };
+        return HttpResponse.json(stored);
+      }),
+    );
+    function DateProbe() {
+      const format = useProfileDateTimeFormatter();
+      return <span>{format('2026-03-01T10:00:00Z', 'exact')}</span>;
+    }
+    const { user, queryClient } = renderCitadel(
+      <AppearanceProvider>
+        <Probe />
+        <DateProbe />
+        <DateProbe />
+      </AppearanceProvider>,
+      { auth: { accessToken: token('alice') } },
+    );
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(read).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByText('Choose violet'));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(document.documentElement).toHaveAttribute('data-theme-color', 'violet');
+  });
+
   it('saves yellow from the picker and restores it from the profile', async () => {
     let stored = profile();
     server.use(

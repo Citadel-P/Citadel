@@ -1,7 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { truncate } from './truncate';
-import * as yaml from 'js-yaml';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -136,17 +135,6 @@ export function createEnvironmentParser(names: string[], resourceLabel: string, 
     return { key, references, error };
   };
 }
-
-export const serializeData = (data: unknown, format: 'json' | 'yaml' = 'yaml') => {
-  try {
-    if (format === 'yaml') {
-      return yaml.dump(data, { noRefs: true });
-    }
-    return JSON.stringify(data, null, 2);
-  } catch {
-    return format === 'yaml' ? '# Error serializing YAML' : '// Error serializing JSON';
-  }
-};
 
 export const isUnmanagedContainer = (container: {
   isSystem?: boolean;

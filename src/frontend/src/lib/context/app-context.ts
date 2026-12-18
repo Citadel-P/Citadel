@@ -9,6 +9,7 @@ interface IContext {
   platformRead?: ResourceReadState;
   currentPlatform: PlatformView | undefined;
   platforms: PlatformView[] | undefined;
+  platformsLive?: boolean;
   applicationInfo: ApplicationInfoView | undefined;
   unresolvedAlertCount: number;
   liveAlertEvents: Record<string, AlertEventView>;

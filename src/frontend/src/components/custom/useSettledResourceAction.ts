@@ -1,6 +1,6 @@
 import type { KnownResourceName, ResourceType, UseMutateVariables } from '@/api/types';
 import { ownsErrorFeedback, runFollowUp, runWithProgress } from '@/lib/action-feedback';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMutate } from '@/lib/hooks';
 import { notifyRequestError, requestErrorStatus } from '@/lib/request-error';
 import { useLocation, useNavigate } from 'react-router';
@@ -69,7 +69,7 @@ export function useRemoveResourceAction<T extends Item, K extends KnownResourceN
   },
 ) {
   const { mutateAsync } = useMutate(options.mutateKey, ownsErrorFeedback);
-  const [, setSelected] = useSelectedResources<T>(options.type);
+  const setSelected = useSetSelectedResources<T>(options.type);
   const location = useLocation();
   const navigate = useNavigate();
   const path = useRef<string | null>(null);

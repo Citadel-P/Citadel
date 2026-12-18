@@ -15,7 +15,7 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, CellContext, ColumnDef, Row } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -78,7 +78,7 @@ export const ServicesTable = ({
 }) => {
   const { platformId: routePlatformId = '' } = useParams<{ platformId: string }>();
   const platformId = platformIdProp ?? routePlatformId;
-  const [, setSelectedResources] = useSelectedResources<SwarmServiceListView>('Service');
+  const setSelectedResources = useSetSelectedResources<SwarmServiceListView>('Service');
   const rows = useMemo<ServiceTableRow[]>(
     () =>
       items.map((service) => ({

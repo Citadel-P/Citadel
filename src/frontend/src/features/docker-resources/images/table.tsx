@@ -14,7 +14,7 @@ import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { formatId } from '@/lib/utils';
 import { RegistryDisplay } from '@/components/custom/registry-display';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -37,7 +37,7 @@ export const ImagesTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<ImageView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<ImageView>('Image');
+  const setSelectedResources = useSetSelectedResources<ImageView>('Image');
   const { currentPlatform } = useAppContext();
   const formatDateTime = useProfileDateTimeFormatter();
   const [referenceAction, setReferenceAction] = useState<{ image: ImageView; kind: ImageReferenceAction } | null>(null);

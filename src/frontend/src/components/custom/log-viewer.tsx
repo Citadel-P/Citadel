@@ -49,7 +49,7 @@ interface RenderedLogEntry extends LogEntry {
 
 export type LogSeverity = 'info' | 'success' | 'warning' | 'error';
 
-interface LogViewerProps {
+export interface LogViewerProps {
   logs: string | string[] | LogEntry[];
   emptyMessage?: string;
   autoScroll?: boolean;

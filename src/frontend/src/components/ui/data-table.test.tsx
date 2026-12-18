@@ -57,6 +57,34 @@ it('shows initial loading without a false empty state and keeps rows visible dur
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
+it('updates selection without rendering unchanged workload cells and accepts fresh rows and columns', () => {
+  const name = vi.fn(({ row }: { row: Row<StockFeatures, TestRow> }) => <NameCell row={row} />);
+  const cols: typeof columns = [columns[0], { accessorKey: 'name', cell: name }];
+  const api = { id: 'api', name: 'API' };
+  const worker = { id: 'worker', name: 'Worker' };
+  const selected = vi.fn();
+  const table = (data: TestRow[], fields = cols) => (
+    <DataTable memoizeRows data={data} columns={fields} isLoading={false} onSelectionChange={selected} />
+  );
+  const { rerender } = render(table([api, worker]));
+  name.mockClear();
+  fireEvent.click(screen.getByLabelText('Select API'));
+  expect(screen.getByLabelText('Select API')).toBeChecked();
+  expect(selected).toHaveBeenLastCalledWith([api]);
+  expect(name).not.toHaveBeenCalled();
+  const updated = { ...api, name: 'API v2' };
+  rerender(table([updated, worker]));
+  expect(name).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('Select API v2')).toBeChecked();
+  expect(selected).toHaveBeenLastCalledWith([updated]);
+  rerender(
+    table([updated, worker], [columns[0], { accessorKey: 'name', cell: ({ row }) => row.original.name.toUpperCase() }]),
+  );
+  expect(screen.getByText('WORKER')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Select Worker'));
+  expect(selected).toHaveBeenLastCalledWith([updated, worker]);
+});
+
 describe('DataTable nested row selection', () => {
   it('reports an individually selected child row', async () => {
     const onSelectionChange = vi.fn();

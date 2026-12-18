@@ -2,7 +2,7 @@ import { ProblemDetails } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
-import { serializeData } from '@/lib/utils';
+import { serializeData } from '@/lib/serialize-data';
 import { SwarmNodeInfoView } from '../hooks/useNodesGroup';
 
 export const NodeInspect = ({ node }: { node: SwarmNodeInfoView }) => {

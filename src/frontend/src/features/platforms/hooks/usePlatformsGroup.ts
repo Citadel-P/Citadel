@@ -1,7 +1,9 @@
+import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { mergePlatformIoSample } from '../platform-io';
 import { useCollectionRows } from '@/hooks/useCollectionRows';
-import { useMemo, useCallback } from 'react';
+import { AppContext } from '@/lib/context/app-context';
+import { use, useCallback, useMemo } from 'react';
 import { PlatformView } from '@/api/generated/api.types';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { PlatformStatsBatchView } from '@/api/types';
@@ -29,13 +31,22 @@ type UsePlatformsGroupOptions = {
 
 export const usePlatformsGroup = ({ useTagFilter = true }: UsePlatformsGroupOptions = {}) => {
   const { selectedTagNames, filterReady } = useResourceTagFilter(useTagFilter);
-  return usePlatformCollection(selectedTagNames, filterReady);
+  const shell = useTagFilter && !selectedTagNames.length ? use(AppContext) : undefined;
+  const shared = shell?.platformsLive !== undefined ? shell : undefined;
+  const collection = usePlatformCollection(selectedTagNames, filterReady, shared?.platformsLive);
+  return shared
+    ? { ...collection, platformsMessage: shared.platforms, isConnected: !!shared.platformsLive }
+    : collection;
 };
 
-export const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, live = true) => {
+const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, shellLive?: boolean) => {
   const { groupName, readArgs } = useCollectionScope('platforms', selectedTagNames);
+  const structuralSharing = useCollectionStructuralSharing(groupName);
   const { data, isSuccess, dataUpdatedAt, isLoading, error, refetch, isFetching } = useRead('listPlatforms', readArgs, {
     enabled,
+    // A route switching back from a tag filter also changes its query key.
+    staleTime: shellLive ? Infinity : 0,
+    structuralSharing,
   });
   const capabilities = data?.data.capabilities;
   const snapshot = useMemo(() => data?.data.platforms?.map(normalizePlatform), [data?.data.platforms]);
@@ -46,6 +57,7 @@ export const usePlatformCollection = (selectedTagNames: string[], enabled: boole
   const {
     rows: platforms,
     onEvent: update,
+    onDelete: handlePlatformDeleted,
     onJoinedGroup,
     onCollectionSnapshot,
     transformRows: setPlatforms,
@@ -62,12 +74,6 @@ export const usePlatformCollection = (selectedTagNames: string[], enabled: boole
       update(normalizePlatform(platform), 'create');
     },
     [update],
-  );
-  const handlePlatformDeleted = useCallback(
-    (id: string) => {
-      setPlatforms((rows) => rows?.filter((row) => row.id !== id));
-    },
-    [setPlatforms],
   );
 
   const handlePlatformStatsUpdated = useCallback(
@@ -138,8 +144,9 @@ export const usePlatformCollection = (selectedTagNames: string[], enabled: boole
     [handlePlatformsUpdated, handlePlatformUpdated, handlePlatformDeleted, handlePlatformStatsUpdated],
   );
 
-  useRealtimeGroup({
-    enabled: enabled && live,
+  const { isConnected } = useRealtimeGroup({
+    enabled: enabled && shellLive === undefined,
+    retryJoinOnce: groupName === 'platforms',
     onJoinedGroup,
     onCollectionSnapshot,
     groupName,
@@ -148,6 +155,7 @@ export const usePlatformCollection = (selectedTagNames: string[], enabled: boole
   });
 
   return {
+    isConnected,
     groupName,
     error,
     refetch,

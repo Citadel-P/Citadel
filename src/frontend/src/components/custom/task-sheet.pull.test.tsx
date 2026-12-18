@@ -113,7 +113,7 @@ it('samples measured layers, keeps phase logs compact and waits for the persiste
   expect(screen.getByText('1 of 3 known layers ready')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Technical logs' }));
-  expect(screen.getByText(/layer1: Downloading/).textContent?.match(/layer1: Downloading/g)).toHaveLength(1);
+  expect((await screen.findByText(/layer1: Downloading/)).textContent?.match(/layer1: Downloading/g)).toHaveLength(1);
   expect(screen.queryByText(/====>/)).not.toBeInTheDocument();
   stream.enqueue(encoder.encode(',{"id":"layer1","status":"Pull complete"},{"id":"layer2","status":"Pull complete"}'));
   expect(await screen.findByRole('progressbar', { name: 'Finishing image pull' })).toBeVisible();

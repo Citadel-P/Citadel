@@ -5,7 +5,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState } from 'react';
@@ -23,7 +23,7 @@ export function TagsTable({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<TagView>>;
 }) {
-  const [_, setSelectedResources] = useSelectedResources<TagView>('Tag');
+  const setSelectedResources = useSetSelectedResources<TagView>('Tag');
   const formatDateTime = useProfileDateTimeFormatter();
   const [editingTag, setEditingTag] = useState<TagView | null>(null);
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);

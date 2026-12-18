@@ -7,7 +7,7 @@ import { actionsColumn, selectionColumn } from '@/components/custom/resource-col
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { EmptyValue } from '@/features/tags/components';
-import { useSelectedResources, type useTeamQuery, type useUserQuery } from '@/lib/atoms';
+import { useSetSelectedResources, type useTeamQuery, type useUserQuery } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
 
 type Member = TeamView | UserView;
@@ -31,7 +31,7 @@ export function AccessTable<T extends Member>({
   pagination: ReturnType<typeof useTeamQuery | typeof useUserQuery>;
   columns: ColumnDef<StockFeatures, T>[];
 }) {
-  const [, setSelectedResources] = useSelectedResources<T>(type);
+  const setSelectedResources = useSetSelectedResources<T>(type);
   const tableColumns = useMemo<ColumnDef<StockFeatures, T>[]>(
     () => [
       selectionColumn<T>(`Select ${type.toLowerCase()}`),

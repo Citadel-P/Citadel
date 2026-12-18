@@ -31,7 +31,11 @@ const AppProviderContent: React.FC<{
     refetch,
     isFetching,
   } = useRead('getPlatfom', { id: selectedPlatformId }, { subscribed: !deleting });
-  const { platformsMessage, isLoading: platformsIsLoading } = usePlatformsGroup({ useTagFilter: false });
+  const {
+    platformsMessage,
+    isLoading: platformsIsLoading,
+    isConnected: platformsLive,
+  } = usePlatformsGroup({ useTagFilter: false });
   const alertEventsGroup = useAlertEventsGroup();
 
   const currentPlatform = useMemo(() => {
@@ -49,6 +53,7 @@ const AppProviderContent: React.FC<{
       platformRead: { error, refetch, isFetching },
       currentPlatform,
       platforms: platformsMessage,
+      platformsLive,
       applicationInfo,
       ...alertEventsGroup,
     }),
@@ -57,6 +62,7 @@ const AppProviderContent: React.FC<{
       platformsIsLoading,
       currentPlatform,
       platformsMessage,
+      platformsLive,
       applicationInfo,
       alertEventsGroup,
       error,

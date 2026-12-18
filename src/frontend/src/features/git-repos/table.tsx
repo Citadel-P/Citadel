@@ -5,7 +5,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router';
 import { DropdownActionComponent } from '@/pages/types';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { EmptyValue } from '@/features/tags/components';
@@ -56,7 +56,7 @@ export const GitReposTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<AuthorizedGitRepositoryView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<AuthorizedGitRepositoryView>('GitRepository');
+  const setSelectedResources = useSetSelectedResources<AuthorizedGitRepositoryView>('GitRepository');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 

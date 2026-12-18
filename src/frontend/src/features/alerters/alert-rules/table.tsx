@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 import { AlertRuleStatus, AlertType, type AlertRuleListItem } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -31,7 +31,7 @@ export function AlertRulesTable({
   isLoading: boolean;
   actions: RuleActions;
 }) {
-  const [, setSelected] = useSelectedResources<AlertRuleListItem>('AlertRule');
+  const setSelected = useSetSelectedResources<AlertRuleListItem>('AlertRule');
   const { value: filters } = useAlertRuleFilters();
   const rows = useMemo(() => groupRules(items, filters), [items, filters]);
   const cols = useMemo(() => columns(actions ?? {}), [actions]);

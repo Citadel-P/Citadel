@@ -6,7 +6,7 @@ import { AppContent } from '@/components/custom/app-content';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { PageEmptyStateProvider } from '@/components/ui/empty-state';
 import TaskSheet from '@/components/custom/task-sheet';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { Fragment, useCallback, useMemo, useState, useEffect, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { RegularResourceComponents } from './types';
@@ -59,7 +59,7 @@ const ResourceList = <T,>({ Components, type, showTaskSheet = true, toolbarContr
     [items, search, Components],
   );
 
-  const [_, setSelected] = useSelectedResources(type as ResourceType);
+  const setSelected = useSetSelectedResources(type as ResourceType);
   useEffect(() => {
     return () => setSelected([]);
   }, [type, setSelected, updatesFilter]);

@@ -1,3 +1,4 @@
+import { serializeData } from '@/lib/serialize-data';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DiffEditor, Editor, Monaco, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
@@ -5,7 +6,7 @@ import * as monaco from 'monaco-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useAppearance } from '@/lib/appearance/appearance-context';
 import { useLocalStorage, useWindowDimensions } from '../hooks';
-import { cn, serializeData } from '../utils';
+import { cn } from '../utils';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Button } from '@/components/ui/button';
 import { Columns2, Rows4 } from 'lucide-react';

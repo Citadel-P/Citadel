@@ -1,8 +1,19 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown, SquareTerminal } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { LogViewer, type LogEntry } from './log-viewer';
+import type { LogEntry, LogViewerProps } from './log-viewer';
+import Loader from '@/components/ui/loader';
 import './task-progress.css';
+
+const LogViewer = lazy(() => import('./log-viewer').then(({ LogViewer }) => ({ default: LogViewer })));
+
+export function TaskLogs(props: LogViewerProps) {
+  return (
+    <Suspense fallback={<Loader label="Loading logs…" />}>
+      <LogViewer {...props} />
+    </Suspense>
+  );
+}
 
 export function TaskProgress({ label, percent, children }: { label: string; percent?: number; children?: ReactNode }) {
   return (
@@ -63,7 +74,7 @@ export function TechnicalLogs({
           className={cn('ml-auto size-4 text-muted-foreground motion-safe:transition-transform', open && 'rotate-180')}
         />
       </button>
-      {open && <LogViewer logs={logs} enableSearch={enableSearch} autoScroll={live} className="max-h-[45dvh]" />}
+      {open && <TaskLogs logs={logs} enableSearch={enableSearch} autoScroll={live} className="max-h-[45dvh]" />}
     </section>
   );
 }

@@ -1,7 +1,6 @@
 import { actionsColumn, platformColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { parseCitadelDate } from '@/lib/date-time';
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { Timestamp } from '@/components/custom/timestamp';
+import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { DataTable, DataTableEmptyState } from '@/components/ui/data-table';
@@ -11,7 +10,7 @@ import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-tab
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { HardDrive } from 'lucide-react';
 import { formatId } from '@/lib/utils';
@@ -31,7 +30,7 @@ export const DeploymentsTable = ({
   emptyState?: DataTableEmptyState;
   actions: Record<string, DropdownActionComponent<DeploymentView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<DeploymentView>('Deployment');
+  const setSelectedResources = useSetSelectedResources<DeploymentView>('Deployment');
   const showHealth = useHealthColumn('Deployment');
   const cols = useMemo(
     () => columns(actions ?? {}).filter((column) => showHealth || column.id !== 'probeHealth'),
@@ -40,6 +39,7 @@ export const DeploymentsTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={cols}
       data={items}
       isLoading={isLoading}
@@ -129,7 +129,6 @@ const DeploymentNameRow = ({ deployment }: { deployment: DeploymentView }) => {
 };
 
 const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView }) => {
-  const formatDateTime = useProfileDateTimeFormatter();
   const state = deployment.autoUpdateState;
   if (!state) return <span className="text-muted-foreground text-sm">Not checked</span>;
   const status = state.status;
@@ -158,12 +157,7 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
             <p className="text-xs text-muted-foreground">
               {parseCitadelDate(state.lastCheckedAt) ? (
                 <>
-                  Checked{' '}
-                  <Timestamp
-                    value={state.lastCheckedAt}
-                    formatDateTime={formatDateTime}
-                    className="text-xs text-inherit"
-                  />
+                  Checked <ProfileTimestamp value={state.lastCheckedAt} className="text-xs text-inherit" />
                 </>
               ) : status === AutoUpdateStatus.UpToDate ? (
                 'Not checked since deployment'

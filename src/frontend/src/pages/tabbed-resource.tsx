@@ -7,7 +7,7 @@ import { SearchField } from '@/components/custom/search-field';
 import TaskSheet from '@/components/custom/task-sheet';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useLocalStorage } from '@/lib/hooks';
 import {
   resourceTabBarClassName,
@@ -40,7 +40,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
     setSearch('');
     setSearchKey((key) => key + 1);
   };
-  const [_, setSelected] = useSelectedResources(type);
+  const setSelected = useSetSelectedResources(type);
 
   const tabs = Components.Tabs;
   const header = {

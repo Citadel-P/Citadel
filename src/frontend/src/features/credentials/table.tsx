@@ -5,7 +5,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router';
 import { DropdownActionComponent } from '@/pages/types';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
@@ -77,7 +77,7 @@ export const CredentialsTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<AuthorizedCredentialView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<AuthorizedCredentialView>('Credential');
+  const setSelectedResources = useSetSelectedResources<AuthorizedCredentialView>('Credential');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
   return (

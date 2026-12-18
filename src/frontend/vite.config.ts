@@ -6,6 +6,19 @@ import path from 'path';
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  build: {
+    rolldownOptions: {
+      output: {
+        // Batch tiny modules shared across many lazy resource screens.
+        codeSplitting: {
+          groups: [
+            { name: 'icons', test: /lucide-react/, minShareCount: 2 },
+            { name: 'shared', test: /[\\/]src[\\/](?:hooks|lib)[\\/]/, minShareCount: 20 },
+          ],
+        },
+      },
+    },
+  },
   worker: {
     format: 'es',
   },

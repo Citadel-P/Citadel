@@ -9,7 +9,7 @@ import { ActionBar } from '@/components/custom/action-bar';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
 import { DataTable } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
 import { DashboardRowActions, dashboardGroupActions } from './actions';
 import { audiences } from './visibility';
@@ -50,7 +50,7 @@ const columns: ColumnDef<StockFeatures, DashboardSummaryView>[] = [
 ];
 
 export function DashboardsTable({ items, isLoading }: { items: DashboardSummaryView[]; isLoading: boolean }) {
-  const [, setSelected] = useSelectedResources<DashboardSummaryView>('Dashboard');
+  const setSelected = useSetSelectedResources<DashboardSummaryView>('Dashboard');
   const home = useRead('getDashboardDefault', undefined, { enabled: items.length > 0, staleTime: 0 });
   const homeId = home.isError ? undefined : home.data?.data.dashboardId;
   return (

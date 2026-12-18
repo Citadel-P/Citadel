@@ -5,7 +5,7 @@ import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { AppContext } from '@/lib/context/app-context';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -27,7 +27,7 @@ export function BuildsTable({
   isLoading: boolean;
   actions: ActionMap;
 }) {
-  const [, setSelectedResources] = useSelectedResources<AuthorizedProject>('Build');
+  const setSelectedResources = useSetSelectedResources<AuthorizedProject>('Build');
   const formatDateTime = useProfileDateTimeFormatter();
   const latestRuns = useMemo(() => indexLatestRuns(items), [items]);
   const cols = useMemo(() => columns(actions ?? {}, latestRuns, formatDateTime), [actions, latestRuns, formatDateTime]);

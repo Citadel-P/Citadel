@@ -1,5 +1,4 @@
 import { createRoutesFromElements, Outlet, Route } from 'react-router';
-import Layout from '@/layout/layout';
 import NotFound from '@/pages/not-found';
 import { lazy, Suspense } from 'react';
 import { AppLoadingScreen } from './components/custom/app-loading-screen';
@@ -7,12 +6,13 @@ import { RequireAuth, RequireNoAuth } from './features/auth/auth-route-guards';
 import { RequireSetup, RequireSetupComplete } from './features/setup/setup-route-guards';
 import { ResourceForm } from '@/pages/resource-form';
 import Resources from '@/pages/resource';
-import PlatformResource from '@/pages/platform-resource';
 import { ResourceSkeleton } from '@/pages/resource-skeleton';
 import { DashboardSkeleton } from '@/features/dashboards/skeleton';
 
 export { REDIRECT_TO_KEY } from './features/auth/auth-route-guards';
 
+const Layout = lazy(() => import('@/layout/layout'));
+const PlatformResource = lazy(() => import('@/pages/platform-resource'));
 const Login = lazy(() => import('@/features/auth/login'));
 const MfaVerify = lazy(() => import('@/features/auth/mfa/verify'));
 const MandatoryMfaSetup = lazy(() => import('@/features/auth/mfa/mandatory-setup'));

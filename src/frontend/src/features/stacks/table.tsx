@@ -1,6 +1,5 @@
 import { actionsColumn, platformColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { Timestamp } from '@/components/custom/timestamp';
+import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -18,7 +17,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { truncate } from '@/lib/truncate';
@@ -45,7 +44,7 @@ export const StacksTable = ({
   emptyState?: DataTableEmptyState;
   actions: Record<string, DropdownActionComponent<StackView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<StackView>('Stack');
+  const setSelectedResources = useSetSelectedResources<StackView>('Stack');
   const showHealth = useHealthColumn('Stack');
   const cols = useMemo(
     () => columns(actions ?? {}).filter((column) => showHealth || column.id !== 'probeHealth'),
@@ -54,6 +53,7 @@ export const StacksTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={cols}
       data={items}
       isLoading={isLoading}
@@ -163,7 +163,6 @@ const StackSourceCell = ({ stack }: { stack: StackView }) => {
 };
 
 const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
-  const formatDateTime = useProfileDateTimeFormatter();
   const states = getStackImageUpdateStates(stack);
   const gitState = getStackGitUpdateState(stack);
   const warning = getStackGitWarning(gitState);
@@ -190,7 +189,7 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
             <h4 className="text-sm font-medium leading-none text-foreground">{stack.name}</h4>
             {updatedAt && (
               <p className="text-xs text-muted-foreground">
-                Checked <Timestamp value={updatedAt} formatDateTime={formatDateTime} className="text-inherit" />
+                Checked <ProfileTimestamp value={updatedAt} className="text-inherit" />
               </p>
             )}
           </div>

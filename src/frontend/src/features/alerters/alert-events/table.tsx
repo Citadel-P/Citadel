@@ -6,7 +6,7 @@ import { PagedDataTable } from '@/components/custom/common';
 import { createResourceTargetColumn } from '@/components/custom/resource-target-column';
 import { StateBadge } from '@/components/custom/state-badge';
 import type { AlertEventView, AlertEventPage } from '@/api/generated/api.types';
-import { useAlertEventQuery, useSelectedResources } from '@/lib/atoms';
+import { useAlertEventQuery, useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
@@ -26,7 +26,7 @@ export const AlertEventsTable = ({
   actions: Record<string, DropdownActionComponent<AlertEventView>>;
 }) => {
   const [query, setQuery] = useAlertEventQuery();
-  const [_, setSelectedResources] = useSelectedResources<AlertEventView>('Alert');
+  const setSelectedResources = useSetSelectedResources<AlertEventView>('Alert');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 

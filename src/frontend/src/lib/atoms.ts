@@ -1,5 +1,5 @@
 import { ResourceType } from '@/api/types';
-import { atom, PrimitiveAtom, useAtom } from 'jotai';
+import { atom, PrimitiveAtom, useAtom, useSetAtom } from 'jotai';
 import { atomFamily } from 'jotai-family';
 import { TaskSpec, TaskSheetState } from '@/components/custom/task-sheet';
 import { useCallback, useEffect } from 'react';
@@ -145,6 +145,10 @@ export type AlertEventFiltersState = {
 export function useSegmentTitle() {
   const [segmentTitle, setSegmentTitle] = useAtom(segmentTitleAtom);
   return [segmentTitle, setSegmentTitle] as const;
+}
+
+export function useSetSelectedResources<T>(key: ResourceType) {
+  return useSetAtom(selectedResourcesAtoms(key)) as (items: T[] | ((current: T[]) => T[])) => void;
 }
 
 export function useSelectedResources<T>(key: ResourceType) {

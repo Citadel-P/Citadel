@@ -10,7 +10,7 @@ import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useNavigate, useParams } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { truncate } from '@/lib/truncate';
@@ -30,7 +30,7 @@ export const VolumesTable = ({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<VolumeView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<VolumeView>('Volume');
+  const setSelectedResources = useSetSelectedResources<VolumeView>('Volume');
   const formatDateTime = useProfileDateTimeFormatter();
   const { currentPlatform } = useAppContext();
   const [browsingVolume, setBrowsingVolume] = useState<VolumeView | null>(null);

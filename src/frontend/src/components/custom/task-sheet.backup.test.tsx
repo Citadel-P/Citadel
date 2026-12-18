@@ -69,7 +69,7 @@ it('shows the saved failure first and keeps engine output available on demand', 
   expect(logs).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
   await user.click(logs);
-  expect(screen.getByTestId('execution-log')).toHaveTextContent(mocks.logs);
+  expect(await screen.findByTestId('execution-log')).toHaveTextContent(mocks.logs);
 });
 it('does not present a successful empty log as a failure', () => {
   mocks.run = { status: 'Succeeded', errorMessage: '', errorCode: '', items: [] };
@@ -150,7 +150,7 @@ it('summarizes the saved run and retention without mounting the raw viewer until
   expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
   const toggle = screen.getByRole('button', { name: 'Technical logs' });
   await user.click(toggle);
-  expect(screen.getByTestId('execution-log').textContent).toEqual(mocks.logs);
+  expect((await screen.findByTestId('execution-log')).textContent).toEqual(mocks.logs);
   await user.click(toggle);
   expect(screen.queryByTestId('execution-log')).not.toBeInTheDocument();
 });

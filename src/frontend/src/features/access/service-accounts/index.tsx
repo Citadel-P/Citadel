@@ -4,7 +4,7 @@ import { LicenseCapability, PagedResultServiceAccountView, ServiceAccountView } 
 import { PagedDataTable } from '@/components/custom/common';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources, useUserQuery } from '@/lib/atoms';
+import { useSetSelectedResources, useUserQuery } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { DropdownActionComponent } from '@/pages/types';
@@ -66,7 +66,7 @@ export const ServiceAccounts = ({
   isLoading: boolean;
 }) => {
   const [query, setQuery] = useUserQuery();
-  const [, setSelected] = useSelectedResources<ServiceAccountView>('ServiceAccount');
+  const setSelected = useSetSelectedResources<ServiceAccountView>('ServiceAccount');
   const formatDateTime = useProfileDateTimeFormatter();
   const { hasCapability } = useLicenseEntitlements();
   const columns = useMemo(() => buildColumns(actions, formatDateTime), [actions, formatDateTime]);

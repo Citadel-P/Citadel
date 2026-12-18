@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
@@ -44,7 +44,7 @@ export function ConfigSecretTable<T extends Resource>({
   isLoading,
 }: ConfigSecretTableProps<T> & { kind: Kind }) {
   const { platformId = '' } = useParams<{ platformId: string }>();
-  const [, setSelectedResources] = useSelectedResources<T>(kind === 'config' ? 'Config' : 'Secret');
+  const setSelectedResources = useSetSelectedResources<T>(kind === 'config' ? 'Config' : 'Secret');
   const [editing, setEditing] = useState<T | null>(null);
   const formatDateTime = useProfileDateTimeFormatter();
   const columns = useMemo<ColumnDef<StockFeatures, T>[]>(

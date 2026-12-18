@@ -22,7 +22,7 @@ const { selected, platform, inspection } = vi.hoisted(() => ({
 vi.mock('./map/canvas', () => ({ default: () => <div data-testid="canvas">Connections diagram</div> }));
 vi.mock('./hooks/useNetworkInspection', () => ({ useNetworkInspection: () => inspection }));
 vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: platform }) }));
-vi.mock('@/lib/atoms', () => ({ useSelectedResources: () => [[], selected] }));
+vi.mock('@/lib/atoms', () => ({ useSetSelectedResources: () => selected }));
 vi.mock('@/components/custom/dropdown-with-dialog', () => ({ RowActionMenu: () => null }));
 vi.mock('@/lib/use-profile-date-time', () => ({ useProfileDateTimeFormatter: () => String }));
 

@@ -16,7 +16,7 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { EmptyValue, TagChips } from '@/features/tags/components';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { getTaskName } from '@/lib/utils';
 import { truncate } from '@/lib/truncate';
 import { ActionData } from '@/pages/types';
@@ -54,7 +54,7 @@ export const SwarmServicesTable = ({
   isLoading: boolean;
   actions: SwarmServiceActions;
 }) => {
-  const [, setSelected] = useSelectedResources<ManagedSwarmServiceView>('SwarmService');
+  const setSelected = useSetSelectedResources<ManagedSwarmServiceView>('SwarmService');
   const rows = useMemo<ManagedServiceTableRow[]>(
     () =>
       items.map((service) => ({
@@ -85,6 +85,7 @@ export const SwarmServicesTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={columns}
       data={rows}
       isLoading={isLoading}

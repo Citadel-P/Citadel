@@ -1,3 +1,4 @@
+import { serializeData } from '@/lib/serialize-data';
 import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -58,7 +59,7 @@ import {
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { formatActivityEvent, formatActivityTitle, serializeData } from '@/lib/utils';
+import { formatActivityEvent, formatActivityTitle } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -77,7 +78,7 @@ import { DockerTaskProgress, type DockerOperation } from './docker-task-progress
 import { BackupRunSheet } from './backup-run-sheet';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { LogViewer } from '@/components/custom/log-viewer';
+import { TaskLogs } from './task-progress';
 
 interface PullImageParams {
   platformId?: string;
@@ -197,7 +198,7 @@ function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages,
         />
       ) : (
         <div className="pt-0 pb-4 px-4">
-          <LogViewer logs={state.logs} autoScroll enableSearch={false} />
+          <TaskLogs logs={state.logs} autoScroll enableSearch={false} />
         </div>
       )}
     </>

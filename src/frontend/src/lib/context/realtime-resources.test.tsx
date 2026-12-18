@@ -9,6 +9,8 @@ import { useVolumesGroup } from '@/features/docker-resources/volumes/hooks/useVo
 import { useNetworksGroup } from '@/features/docker-resources/networks/hooks/useNetworksGroup';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
 import { usePlatformGroup } from '@/features/platforms/forms/hooks/usePlatformGroup';
+import { AppContext } from './app-context';
+import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { usePlatformsGroup } from '@/features/platforms/hooks/usePlatformsGroup';
 
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
@@ -18,7 +20,7 @@ import { useRead } from '@/lib/hooks';
 import { BuildFormComponents } from '@/features/builds/form';
 import { BuildPoolFormComponents } from '@/features/build-pools/form';
 import { useActivitiesGroup } from '@/features/activities/hooks/useActivitiesGroup';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useSearchParams } from 'react-router';
 import { ComponentProps, useCallback, useState } from 'react';
 import { Platforms } from '@/features/platforms/platforms';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
@@ -166,6 +168,179 @@ it('uses resource events to remove Volumes and Networks without refetching', asy
   expect(volumes).toHaveBeenCalledTimes(1);
   expect(networks).toHaveBeenCalledTimes(1);
   rendered.unmount();
+});
+
+function renderPlatformShell(fake: FakeRealtimeConnection, children: React.ReactNode, route = '/platforms') {
+  function Shell() {
+    const { platformsMessage, isConnected } = usePlatformsGroup({ useTagFilter: false });
+    const [page, setPage] = useState(false);
+    return (
+      <AppContext.Provider
+        value={{
+          platforms: platformsMessage,
+          platformsLive: isConnected,
+          applicationInfo: undefined,
+          currentPlatform: undefined,
+          isLoading: false,
+          liveAlertEvents: {},
+          receivedAlertEventIds: [],
+          unresolvedAlertCount: 0,
+        }}>
+        <button disabled={!isConnected || !platformsMessage} onClick={() => setPage(!page)}>
+          Toggle page
+        </button>
+        {page && children}
+      </AppContext.Provider>
+    );
+  }
+  return renderCitadel(<Shell />, {
+    route,
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+}
+
+function PlatformNames() {
+  const { platformsMessage } = usePlatformsGroup();
+  return <output>{platformsMessage?.map((row) => row.name).join(', ')}</output>;
+}
+
+it('keeps platform updates and deletions that precede the initial HTTP response', async () => {
+  const fake = new FakeRealtimeConnection();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi.fn(async () => {
+    await pending;
+    return HttpResponse.json({
+      platforms: [
+        { id: 'p1', name: 'Old' },
+        { id: 'p2', name: 'Deleted' },
+        { id: 'p3', name: 'Unchanged' },
+      ],
+      capabilities: {},
+    });
+  });
+  server.use(http.get('*/api/v1/platforms', read));
+  const { user } = renderPlatformShell(fake, <PlatformNames />);
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await waitFor(() => expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1));
+  act(() => {
+    fake.emit('PlatformUpdated', { id: 'p1', name: 'Renamed' });
+    fake.emit('PlatformsDeleted', 'p2');
+    fake.emit('PlatformUpdated', { id: 'p4', name: 'Created' });
+  });
+  release();
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  expect(await screen.findByText('Renamed, Unchanged, Created')).toBeVisible();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it('recovers the shell subscription after a transient join failure', async () => {
+  const fake = new FakeRealtimeConnection();
+  fake.invoke.mockRejectedValueOnce(new Error('temporary join failure'));
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  server.use(http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [], capabilities: {} })));
+  const { user, unmount } = renderPlatformShell(fake, <PlatformNames />);
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'Recovered' }));
+  expect(screen.getByText('Recovered')).toBeVisible();
+  expect(fake.invoke.mock.calls.filter(([method]) => method === 'JoinGroup')).toHaveLength(2);
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1);
+  unmount();
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(0);
+});
+
+it('skips unrelated shell statistics on a tagged Platforms page', async () => {
+  const fake = new FakeRealtimeConnection();
+  server.use(
+    http.get('*/api/v1/tags/_filter', () => HttpResponse.json({ prod: 'prod' })),
+    http.get('*/api/v1/platforms', ({ request }) =>
+      HttpResponse.json({
+        platforms: [
+          new URL(request.url).searchParams.has('tags') ? { id: 'p2', name: 'Tagged' } : { id: 'p1', name: 'Outside' },
+        ],
+        capabilities: {},
+      }),
+    ),
+  );
+  const rendered = vi.fn();
+  function Page() {
+    const { platformsMessage } = usePlatformsGroup();
+    rendered();
+    return <output>{platformsMessage?.[0]?.name}</output>;
+  }
+  const { user } = renderPlatformShell(fake, <Page />, '/platforms?tags=prod');
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  expect(await screen.findByText('Tagged')).toBeVisible();
+  rendered.mockClear();
+  act(() => fake.emit('PlatformStatsUpdated', { platformId: 'p1', stat: { created: 1, cpuUsage: 5 } }));
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+it('shares the live shell inventory with an unfiltered page and its platform picker', async () => {
+  const fake = new FakeRealtimeConnection();
+  const read = vi.fn(() =>
+    HttpResponse.json({ platforms: [{ id: 'p1', name: 'Original' }], capabilities: { canWrite: true } }),
+  );
+  server.use(
+    http.get('*/api/v1/platforms', read),
+    http.get('*/api/v1/tags/_filter', () => HttpResponse.json({ prod: 'prod' })),
+  );
+  function Page() {
+    const [, setSearchParams] = useSearchParams();
+    const { platformsMessage, capabilities } = usePlatformsGroup();
+    return (
+      <>
+        <output>
+          {platformsMessage?.[0]?.name} {capabilities?.canWrite ? 'editable' : ''}
+        </output>
+        <ResourcePlatformFilter />
+        <button onClick={() => setSearchParams({ tags: 'prod' })}>Tagged</button>
+        <button onClick={() => setSearchParams({})}>All</button>
+      </>
+    );
+  }
+  const { user, unmount } = renderPlatformShell(fake, <Page />, '/platforms?platformId=p1');
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'Current' }));
+  await user.click(toggle);
+  expect(screen.getByText('Current editable')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Clear Current platform filter' })).toBeVisible();
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1);
+  expect(read).toHaveBeenCalledTimes(1);
+  act(() => fake.emit('PlatformUpdated', { id: 'p1', name: 'Updated' }));
+  expect(screen.getByText('Updated editable')).toBeVisible();
+  const scope = collectionGroup('platforms', ['prod']);
+  await user.click(screen.getByText('Tagged'));
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', scope));
+  act(() => {
+    fake.emit(collectionEventKey(scope, 'CollectionSnapshotStarted'));
+    fake.emit(collectionEventKey(scope, 'PlatformUpdated'), { id: 'p2', name: 'Scoped' });
+    fake.emit('PlatformUpdated', { id: 'p1', name: 'Unfiltered' });
+  });
+  expect(await screen.findByText('Scoped editable')).toBeVisible();
+  await user.click(screen.getByText('All'));
+  expect(await screen.findByText('Unfiltered editable')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+  act(() => fake.reconnecting());
+  expect(screen.getByText('Unfiltered editable')).toBeVisible();
+  act(() => fake.reconnected());
+  await waitFor(() => expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1));
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await waitFor(() => expect(screen.getByText('Original editable')).toBeVisible());
+  expect(read).toHaveBeenCalledTimes(3);
+  await user.click(toggle);
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(1);
+  unmount();
+  expect(fake.listenerCount('PlatformStatsUpdated')).toBe(0);
 });
 
 it('recovers the shared Platforms list after capacity rejection while another group stays live', async () => {

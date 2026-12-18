@@ -16,7 +16,7 @@ import { Link, useParams } from 'react-router';
 import { SwarmNodeListView } from './hooks/useNodesGroup';
 import { DropdownActionComponent } from '@/pages/types';
 import { NodeEditDialog } from './node-edit-dialog';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 
 type NodeRow = {
   id: string;
@@ -45,7 +45,7 @@ export const NodesTable = ({
   isLoading: boolean;
 }) => {
   const { platformId = '' } = useParams<{ platformId: string }>();
-  const [, setSelectedResources] = useSelectedResources<SwarmNodeListView>('Node');
+  const setSelectedResources = useSetSelectedResources<SwarmNodeListView>('Node');
   const [editing, setEditing] = useState<SwarmNodeListView | null>(null);
   const rows = useMemo<NodeTableRow[]>(
     () =>

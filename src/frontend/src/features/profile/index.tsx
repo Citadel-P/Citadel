@@ -9,14 +9,16 @@ import { Button } from '@/components/ui/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { useRead } from '@/lib/hooks';
 import { CalendarClock, Mail, ShieldCheck, Users } from 'lucide-react';
-import { ReactNode, useId, useState } from 'react';
+import { ReactNode, useContext, useId, useState } from 'react';
+import { PreferencesUserContext } from '@/lib/appearance/appearance-context';
 import { ProfileForm } from './profile-form';
 import { getInitials, ProfileDateFormatter } from './utils';
 import { ResourceSkeleton } from '@/pages/resource-skeleton';
 
 export default function ProfilePage() {
   const profileQuery = useRead('getCurrentProfile');
-  const preferencesQuery = useRead('getProfilePreferences');
+  const cacheRevision = useContext(PreferencesUserContext);
+  const preferencesQuery = useRead('getProfilePreferences', undefined, { cacheRevision });
 
   const profile = profileQuery.data?.data;
   const preferences = preferencesQuery.data?.data;

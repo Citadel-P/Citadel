@@ -3,7 +3,7 @@ import { OidcProviderView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useMemo } from 'react';
@@ -18,7 +18,7 @@ export function OidcProvidersTable({
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<OidcProviderView>>;
 }) {
-  const [, setSelectedResources] = useSelectedResources<OidcProviderView>('OidcProvider');
+  const setSelectedResources = useSetSelectedResources<OidcProviderView>('OidcProvider');
   const cols = useMemo(() => columns(actions ?? {}), [actions]);
 
   return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
