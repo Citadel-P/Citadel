@@ -374,7 +374,8 @@ impl StackUpdateRuntime {
                         let entry = self
                             .runtime
                             .image_cache
-                            .get(check.key.registry_id, &check.image_name)
+                            .current(&self.runtime.pool, check.key.registry_id, &check.image_name)
+                            .await
                             .ok_or_else(|| {
                                 StackError::Conflict(
                                     "No recent registry observation is available.".into(),
@@ -386,6 +387,7 @@ impl StackUpdateRuntime {
                         let checked_at = chrono::Utc::now();
                         let digest = crate::connectors::registries::digest::inspect(
                             &self.runtime.pool,
+                            self.runtime.credentials.as_deref(),
                             &self.runtime.docker,
                             peer.clone(),
                             check.key.registry_id,
@@ -405,6 +407,7 @@ impl StackUpdateRuntime {
                 }
             }
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
+                credentials: self.runtime.credentials.clone(),
                 pool: self.runtime.pool.clone(),
                 runtime: self.runtime.runtime.clone(),
                 cache: self.runtime.image_cache.clone(),

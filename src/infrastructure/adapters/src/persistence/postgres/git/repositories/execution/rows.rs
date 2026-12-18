@@ -6,7 +6,7 @@ pub(super) async fn get_source(
     id: Uuid,
 ) -> Result<GitRepositorySource, GitRepositoryExecutionError> {
     sqlx::query(
-        "SELECT id,name,url,defaultbranch,gitaccountid,syncmode,syncintervalminutes,onclone,onpull FROM gitrepositories WHERE id=$1",
+        "SELECT id,name,url,defaultbranch,associationversion,credentialid,syncmode,syncintervalminutes,onclone,onpull FROM gitrepositories WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -21,11 +21,12 @@ pub(super) fn map_source(
 ) -> Result<GitRepositorySource, GitRepositoryExecutionError> {
     let sync_mode: String = row.try_get("syncmode").map_err(storage)?;
     Ok(GitRepositorySource {
+        association_version: row.try_get("associationversion").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
         url: row.try_get("url").map_err(storage)?,
         default_branch: row.try_get("defaultbranch").map_err(storage)?,
-        git_account_id: row.try_get("gitaccountid").map_err(storage)?,
+        credential_id: row.try_get("credentialid").map_err(storage)?,
         sync_mode: match sync_mode.as_str() {
             "Manual" => GitRepositorySyncMode::Manual,
             "PullInterval" => GitRepositorySyncMode::PullInterval,

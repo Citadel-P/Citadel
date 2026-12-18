@@ -7,6 +7,7 @@ pub enum TaggableResourceType {
     Platform,
     GitRepository,
     Registry,
+    Credential,
     Script,
     BackupPolicy,
     Build,

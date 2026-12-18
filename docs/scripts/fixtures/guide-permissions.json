@@ -65,11 +65,11 @@
       "Terminal": "Terminal"
     }
   },
-  "GitAccount": {
+  "Credential": {
     "maximumLevel": "Execute",
-    "specificPermissions": {},
-    "label": "Git Account",
-    "specificPermissionLabels": {}
+    "specificPermissions": { "Use": "Read", "ManageCredentials": "Write" },
+    "label": "Credential",
+    "specificPermissionLabels": { "Use": "Use", "ManageCredentials": "Manage Credentials" }
   },
   "GitRepository": {
     "maximumLevel": "Execute",

@@ -359,6 +359,7 @@ impl StackService {
                 materializer
                     .materialize(
                         &StackOperationClaim {
+                            registry_association: None,
                             stack_id: Uuid::nil(),
                             release_id: Uuid::nil(),
                             platform_id,

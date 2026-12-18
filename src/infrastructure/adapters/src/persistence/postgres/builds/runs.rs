@@ -13,7 +13,7 @@ impl PostgresBuildRepository {
     ) -> BoxFuture<'a, Result<BuildRun, BuildError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let project = sqlx::query("SELECT project.*,repo.name AS gitrepositoryname,platform.name AS platformname,platform.address AS platformaddress,registry.name AS registryname,registry.registryhost AS registryhost FROM buildprojects project JOIN gitrepositories repo ON repo.id=project.gitrepositoryid LEFT JOIN platforms platform ON platform.id=project.platformid LEFT JOIN registries registry ON registry.id=project.registryid WHERE project.id=$1 AND project.archivedat IS NULL FOR UPDATE OF project")
+            let project = sqlx::query("SELECT project.*,repo.name AS gitrepositoryname,repo.associationversion AS gitversion,platform.name AS platformname,platform.address AS platformaddress,registry.name AS registryname,registry.registryhost AS registryhost,registry.associationversion AS registryversion FROM buildprojects project JOIN gitrepositories repo ON repo.id=project.gitrepositoryid LEFT JOIN platforms platform ON platform.id=project.platformid LEFT JOIN registries registry ON registry.id=project.registryid WHERE project.id=$1 AND project.archivedat IS NULL FOR UPDATE OF project")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(BuildError::NotFound)?;
             if expected_version.is_some_and(|version| {
                 project.try_get::<i64, _>("rowversion").ok() != Some(version)
@@ -40,12 +40,12 @@ impl PostgresBuildRepository {
                 ));
             }
             let run_id = Uuid::now_v7();
-            let platform = serde_json::json!({"id":project.try_get::<Option<Uuid>,_>("platformid").map_err(storage)?,"name":project.try_get::<Option<String>,_>("platformname").map_err(storage)?,"address":project.try_get::<Option<String>,_>("platformaddress").map_err(storage)?,"builderKind":project.try_get::<String,_>("builderkind").map_err(storage)?,"buildAgentPoolId":project.try_get::<Option<Uuid>,_>("buildagentpoolid").map_err(storage)?});
+            let platform = serde_json::json!({"gitAssociationVersion":project.try_get::<i64,_>("gitversion").map_err(storage)?,"id":project.try_get::<Option<Uuid>,_>("platformid").map_err(storage)?,"name":project.try_get::<Option<String>,_>("platformname").map_err(storage)?,"address":project.try_get::<Option<String>,_>("platformaddress").map_err(storage)?,"builderKind":project.try_get::<String,_>("builderkind").map_err(storage)?,"buildAgentPoolId":project.try_get::<Option<Uuid>,_>("buildagentpoolid").map_err(storage)?});
             let registry = if project
                 .try_get::<bool, _>("pushtoregistry")
                 .map_err(storage)?
             {
-                serde_json::json!({"id":project.try_get::<Uuid,_>("registryid").map_err(storage)?,"name":project.try_get::<String,_>("registryname").map_err(storage)?,"registryHost":project.try_get::<String,_>("registryhost").map_err(storage)?})
+                serde_json::json!({"associationVersion":project.try_get::<i64,_>("registryversion").map_err(storage)?,"id":project.try_get::<Uuid,_>("registryid").map_err(storage)?,"name":project.try_get::<String,_>("registryname").map_err(storage)?,"registryHost":project.try_get::<String,_>("registryhost").map_err(storage)?})
             } else {
                 serde_json::Value::Null
             };
@@ -217,6 +217,9 @@ impl PostgresBuildRepository {
             BuildChange::include_project(&mut change, project.id);
             Ok(BuildClaimOutcome {
                 claim: Some(BuildClaim {
+                    git_association_version: target["gitAssociationVersion"]
+                        .as_i64()
+                        .ok_or_else(|| BuildError::Storage("Missing Git association.".into()))?,
                     attempt_id,
                     project,
                     run,

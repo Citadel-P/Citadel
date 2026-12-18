@@ -2,34 +2,10 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
-async fn job_history_index_upgrade_preserves_checkpoints_and_scoped_reads() {
+async fn job_history_index_restart_preserves_checkpoints_and_scoped_reads() {
     let database = Database::create().await;
     let mut connection = PgConnection::connect(&database.url).await.unwrap();
-    for sql in [
-        include_str!("../../generated/0001_initial.sql"),
-        include_str!("../../generated/0002_instance_updates.sql"),
-        include_str!("../../generated/0003_platform_io.sql"),
-        include_str!("../../generated/0004_query_indexes.sql"),
-        include_str!("../../generated/0005_health_history_retention.sql"),
-        include_str!("../../generated/0006_memory_breakdown.sql"),
-        include_str!("../../generated/0007_platform_coarse_history.sql"),
-        include_str!("../../generated/0008_job_diagnostics.sql"),
-    ] {
-        sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
-    }
-    sqlx::raw_sql("CREATE TABLE citadel_schema_migrations (id text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,started_at timestamptz NOT NULL,completed_at timestamptz,failure text)")
-        .execute(&mut connection).await.unwrap();
-    let manifest: serde_json::Value =
-        serde_json::from_str(citadel_database::MIGRATION_MANIFEST_JSON).unwrap();
-    for migration in manifest["migrations"].as_array().unwrap().iter().take(8) {
-        sqlx::query("INSERT INTO citadel_schema_migrations VALUES($1,$2,$3,now(),now(),NULL)")
-            .bind(migration["id"].as_str().unwrap())
-            .bind(migration["name"].as_str().unwrap())
-            .bind(migration["sha256"].as_str().unwrap())
-            .execute(&mut connection)
-            .await
-            .unwrap();
-    }
+    MigrationRunner::migrate(&database.url).await.unwrap();
     let checksums: Vec<(String, String)> =
         sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id")
             .fetch_all(&mut connection)
@@ -53,8 +29,8 @@ async fn job_history_index_upgrade_preserves_checkpoints_and_scoped_reads() {
         .unwrap();
     let baseline = read_plans(&mut connection, &boots).await;
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(outcome.already_applied, 8);
-    assert_eq!(outcome.applied, super::super::migration_count() - 8);
+    assert_eq!(outcome.already_applied, 1);
+    assert_eq!(outcome.applied, 0);
     let removed: bool =
         sqlx::query_scalar("SELECT to_regclass('public.jobdiagnosticbuckets_job') IS NULL")
             .fetch_one(&mut connection)

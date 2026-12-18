@@ -115,6 +115,7 @@ impl DeploymentRuntime for RecordingRuntime {
         &'a self,
         _platform_id: Uuid,
         image: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async move {

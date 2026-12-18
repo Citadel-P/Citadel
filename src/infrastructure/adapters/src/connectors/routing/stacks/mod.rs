@@ -33,6 +33,7 @@ pub struct StackRuntimeRouter {
     docker: DockerClient,
     runtime: super::platforms::runtime::PlatformRuntimeRouter,
     local_calls: std::sync::Arc<tokio::sync::Semaphore>,
+    credentials: Option<std::sync::Arc<citadel_credentials::CredentialService>>,
     image_cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
 }
 
@@ -51,6 +52,7 @@ impl StackRuntimeRouter {
             local_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(
                 citadel_platforms::containers::CONTAINER_IO_CONCURRENCY,
             )),
+            credentials: None,
             image_cache: Default::default(),
         }
     }
@@ -63,6 +65,13 @@ impl StackRuntimeRouter {
         self
     }
 
+    pub fn with_credentials(
+        mut self,
+        credentials: std::sync::Arc<citadel_credentials::CredentialService>,
+    ) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
     pub fn with_image_cache(
         mut self,
         cache: std::sync::Arc<crate::connectors::registries::digest_cache::ImageDigestCache>,
@@ -135,7 +144,13 @@ impl StackRuntimeRouter {
         .apply(
             source,
             environment,
-            registry.map(|registry| (registry.host.as_str(), registry.auth.as_str())),
+            registry.map(|registry| {
+                (
+                    registry.host.as_str(),
+                    registry.auth.as_str(),
+                    registry.namespace.as_deref(),
+                )
+            }),
             cancellation,
             progress,
         )
@@ -330,7 +345,9 @@ impl StackRuntime for StackRuntimeRouter {
                 cancellation,
             )
             .await?;
-            let registry = self.stack_registry(claim.spec.common().registry_id).await?;
+            let registry = self
+                .stack_registry(claim.spec.common().registry_id, claim.registry_association)
+                .await?;
             let mut result = if target.connector == citadel_platforms::ConnectorKind::Local {
                 self.apply_local(
                     admission,
@@ -1099,6 +1116,7 @@ impl StackRuntimeRouter {
     async fn stack_registry(
         &self,
         registry_id: Option<Uuid>,
+        association: Option<(Uuid, i64)>,
     ) -> Result<Option<AgentStackRegistry>, StackError> {
         let Some(registry_id) = registry_id else {
             return Ok(None);
@@ -1110,17 +1128,34 @@ impl StackRuntimeRouter {
         .await
         .map_err(storage)?
         .ok_or_else(|| StackError::Validation("The selected Registry was not found.".to_owned()))?;
+        if association != Some((registry_id, registry.association_version)) {
+            return Err(StackError::Validation(
+                "Registry changed. Start a new apply.".into(),
+            ));
+        }
         if registry.status.eq_ignore_ascii_case("Disabled") {
             return Err(StackError::Validation(
                 "The selected Registry is disabled.".to_owned(),
             ));
         }
-        let configuration = registry.configuration;
-        let Some((username, password)) = registry_user_password(registry_id, &configuration)?
+        let Some(material) = crate::connectors::registries::credentials::login(
+            &registry,
+            self.credentials.as_deref(),
+        )
+        .await
+        .map_err(|e| StackError::Validation(e.into()))?
         else {
             return Ok(None);
         };
+        let username = material
+            .username
+            .as_deref()
+            .ok_or_else(|| StackError::Validation("Registry login unavailable.".into()))?;
+        let password = &material.secret;
         Ok(Some(AgentStackRegistry {
+            namespace: registry.configuration["nameSpace"]
+                .as_str()
+                .map(str::to_owned),
             name: registry.name,
             host: registry.host,
             auth: zeroize::Zeroizing::new(
@@ -1129,14 +1164,6 @@ impl StackRuntimeRouter {
             ),
         }))
     }
-}
-
-fn registry_user_password(
-    id: Uuid,
-    configuration: &Value,
-) -> Result<Option<(&str, &str)>, StackError> {
-    crate::connectors::registries::credentials::pull_credentials(id, configuration)
-        .map_err(|message| StackError::Validation(message.into()))
 }
 
 fn validate_stack_execution(claim: &StackOperationClaim) -> Result<(), StackError> {
@@ -1235,6 +1262,7 @@ mod tests {
     #[test]
     fn swarm_stack_rejects_compose_only_execution_options() {
         let claim = StackOperationClaim {
+            registry_association: None,
             stack_id: Uuid::now_v7(),
             release_id: Uuid::now_v7(),
             platform_id: Uuid::now_v7(),
@@ -1346,32 +1374,6 @@ mod tests {
                 .containers
                 .iter()
                 .any(|c| c.service_name == "demo-app" && c.state == "running")
-        );
-    }
-
-    #[test]
-    fn stack_registry_credentials_follow_the_existing_registry_contract() {
-        let configuration = serde_json::json!({
-            "$type": "DockerHub",
-            "UserName": "citadel",
-            "PAT": "secret"
-        });
-        let credentials = registry_user_password(Uuid::nil(), &configuration)
-            .unwrap()
-            .unwrap();
-        assert_eq!(credentials, ("citadel", "secret"));
-        assert_eq!(
-            registry_user_password(
-                Uuid::nil(),
-                &serde_json::json!({
-                    "$type": "Custom",
-                    "AuthEnabled": false,
-                    "UserName": "ignored",
-                    "Password": "ignored"
-                })
-            )
-            .unwrap(),
-            None
         );
     }
 }

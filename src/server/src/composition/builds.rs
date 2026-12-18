@@ -38,7 +38,10 @@ pub(super) fn build(
     let build_secrets = Arc::new(PostgresBuildSecretResolver::with_resolver(
         runtime.secret_values.clone(),
     ));
-    let build_registries = Arc::new(PostgresBuildRegistryCredentialResolver::new(pool.clone()));
+    let build_registries = Arc::new(
+        PostgresBuildRegistryCredentialResolver::new(pool.clone())
+            .with_credentials(runtime.credentials.clone()),
+    );
     let build_store = Arc::new(PostgresBuildRepository::new(pool.clone()));
     let local_builds = Arc::new(
         LocalDockerBuildExecutor::new(

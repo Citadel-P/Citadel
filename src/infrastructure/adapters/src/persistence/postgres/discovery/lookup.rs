@@ -312,6 +312,7 @@ fn metadata(
         Platform => ("platforms", ResourceType::Platform),
         Deployment => ("deployments", ResourceType::Deployment),
         Stack => ("stacks", ResourceType::Stack),
+        Credential => ("credentials", ResourceType::Credential),
         Registry => ("registries", ResourceType::Registry),
         GitRepository => ("gitrepositories", ResourceType::GitRepository),
         Image => ("images", ResourceType::Platform),

@@ -348,7 +348,7 @@ export enum ResourceType {
   Stack = "Stack",
   Registry = "Registry",
   GitRepository = "GitRepository",
-  GitAccount = "GitAccount",
+  Credential = "Credential",
   Alert = "Alert",
   AlertChannel = "AlertChannel",
   User = "User",
@@ -425,12 +425,14 @@ export enum RegistryStatus {
   Deprecated = "Deprecated",
 }
 
+export enum RegistryOwnerKind {
+  User = "User",
+  Organization = "Organization",
+}
+
 export enum RegistryKind {
   Custom = "Custom",
   DockerHub = "DockerHub",
-  Azure = "Azure",
-  AWS = "AWS",
-  Gitlab = "Gitlab",
   GitHub = "GitHub",
 }
 
@@ -531,7 +533,7 @@ export enum LookupResourceType {
   Volume = "Volume",
   Registry = "Registry",
   GitRepository = "GitRepository",
-  GitAccount = "GitAccount",
+  Credential = "Credential",
   OidcProvider = "OidcProvider",
   Script = "Script",
   Alert = "Alert",
@@ -676,6 +678,7 @@ export enum GlobalSearchResourceType {
   Stack = "Stack",
   Deployment = "Deployment",
   GitRepository = "GitRepository",
+  Credential = "Credential",
   Registry = "Registry",
   Script = "Script",
   BackupPolicy = "BackupPolicy",
@@ -691,16 +694,11 @@ export enum GlobalSearchCategory {
   Deployments = "Deployments",
   Repositories = "Repositories",
   Registries = "Registries",
+  Credentials = "Credentials",
   Scripts = "Scripts",
   Backups = "Backups",
   Builds = "Builds",
   SwarmServices = "SwarmServices",
-}
-
-export enum GitTransport {
-  Http = "Http",
-  Https = "Https",
-  Ssh = "Ssh",
 }
 
 export enum GitRepositorySyncMode {
@@ -737,12 +735,6 @@ export enum GitChangedPathStatus {
   Renamed = "Renamed",
   Copied = "Copied",
   TypeChanged = "TypeChanged",
-}
-
-export enum GitAuthType {
-  Basic = "Basic",
-  Token = "Token",
-  SshKey = "SshKey",
 }
 
 export enum DeploymentStatus {
@@ -856,6 +848,15 @@ export enum DashboardAttentionTab {
 export enum CurrentProfileAuthenticationType {
   Local = "Local",
   Oidc = "Oidc",
+}
+
+export enum CredentialMethod {
+  Basic = "Basic",
+  Token = "Token",
+  SshKey = "SshKey",
+  DockerHub = "DockerHub",
+  GitHub = "GitHub",
+  Custom = "Custom",
 }
 
 export enum CpuArchitecture {
@@ -1191,6 +1192,7 @@ export enum ActivityStatus {
 
 export enum ActivityResourceType {
   Platform = "Platform",
+  Credential = "Credential",
   Registry = "Registry",
   Deployment = "Deployment",
   Stack = "Stack",
@@ -1237,6 +1239,7 @@ export enum ActivityEventType {
   PlatformLimitExceptionChanged = "PlatformLimitExceptionChanged",
   PlatformProtectionsChanged = "PlatformProtectionsChanged",
   PlatformNodeAgentLifecycle = "PlatformNodeAgentLifecycle",
+  CredentialChanged = "CredentialChanged",
   RegistryCreated = "RegistryCreated",
   RegistryRenamed = "RegistryRenamed",
   RegistryUpdated = "RegistryUpdated",
@@ -1779,7 +1782,19 @@ export interface ArchiveServiceAccountsRequest {
   ids: string[];
 }
 
-export type AuthorizedGitAccountView = GitAccountView & {
+export type Authentication =
+  | {
+      kind: "Anonymous";
+    }
+  | {
+      /** @format uuid */
+      credentialId: string;
+      kind: "Credential";
+    };
+
+export type AuthorizedCredentialView = CredentialView & {
+  canReplace: boolean;
+  canUse: boolean;
   capabilities: ResourceCapabilitiesView;
 };
 
@@ -3208,6 +3223,70 @@ export type CreatedServiceAccountTokenView = ServiceAccountTokenView & {
   token: string;
 };
 
+export interface CredentialInput {
+  description?: string | null;
+  destination: string;
+  material: CredentialMaterial;
+  method: CredentialMethod;
+  name: string;
+  tagIds?: string[];
+}
+
+export interface CredentialMaterial {
+  secret: string;
+  username?: string | null;
+}
+
+export interface CredentialPatch {
+  description?: string | null;
+  name?: string | null;
+  /** @format int64 */
+  rowVersion: number;
+  tagIds?: string[] | null;
+}
+
+export interface CredentialTestInput {
+  /** @format uuid */
+  targetId: string;
+}
+
+export interface CredentialUseView {
+  canWrite: boolean;
+  /** @format uuid */
+  id: string;
+  name: string;
+  resourceType: string;
+}
+
+export interface CredentialView {
+  configured: boolean;
+  /** @format date-time */
+  createdAt: string;
+  /** @format uuid */
+  createdByActorId: string;
+  description?: string | null;
+  destination: string;
+  /** @format uuid */
+  id: string;
+  /** @format int64 */
+  materialRevision: number;
+  method: CredentialMethod;
+  name: string;
+  /** @format int64 */
+  rowVersion: number;
+  tags: ResourcesTagsTagSummary[];
+  /** @format date-time */
+  updatedAt: string;
+  usage: string;
+  /** @format int64 */
+  visibleUses: number;
+}
+
+export interface CredentialsResponse {
+  capabilities: ResourceCapabilitiesView;
+  credentials: AuthorizedCredentialView[];
+}
+
 export interface CurrentProfileAuthenticationView {
   canChangePassword: boolean;
   canUseLocalPasswordMfa: boolean;
@@ -3501,7 +3580,7 @@ export interface DeleteContainerOptions {
   v?: boolean;
 }
 
-export interface DeleteGitAccountsInput {
+export interface DeleteCredentialsInput {
   ids: string[];
 }
 
@@ -3932,92 +4011,6 @@ export interface FileBinding {
   secretRef?: string | null;
 }
 
-export interface GitAccountConfigView {
-  authType: GitAuthType;
-  configuration: GitAuthMetadataView;
-  domain: string;
-  /** @format uuid */
-  id: string;
-  name: string;
-  transport: GitTransport;
-}
-
-export interface GitAccountInput {
-  authType: GitAuthType;
-  configuration: GitAuthConfiguration;
-  domain: string;
-  name: string;
-  transport: GitTransport;
-}
-
-export interface GitAccountPatch {
-  authType?: GitAuthType | null;
-  configuration?: GitAuthConfigurationPatch | null;
-  domain?: string | null;
-  name?: string | null;
-  transport?: GitTransport | null;
-}
-
-export interface GitAccountView {
-  authType: GitAuthType;
-  /** @format date-time */
-  createdAt: string;
-  /** @format uuid */
-  createdByActorId: string;
-  domain: string;
-  /** @format uuid */
-  id: string;
-  name: string;
-  transport: GitTransport;
-}
-
-export interface GitAccountsResponse {
-  capabilities: ResourceCapabilitiesView;
-  gitAccounts: AuthorizedGitAccountView[];
-}
-
-export type GitAuthConfiguration =
-  | {
-      $type: "Basic";
-      password: string;
-      username: string;
-    }
-  | {
-      $type: "Token";
-      token: string;
-    }
-  | {
-      $type: "SshKey";
-      passphrase?: string | null;
-      privateKey: string;
-      username: string;
-    };
-
-export type GitAuthConfigurationPatch =
-  | {
-      $type: "Basic";
-      password?: string;
-      username?: string;
-    }
-  | {
-      $type: "Token";
-      token?: string;
-    }
-  | {
-      $type: "SshKey";
-      passphrase?: string | null;
-      privateKey?: string;
-      username?: string;
-    };
-
-export interface GitAuthMetadataView {
-  hasPassphrase?: boolean | null;
-  hasPassword: boolean;
-  hasPrivateKey: boolean;
-  hasToken: boolean;
-  username?: string | null;
-}
-
 export interface GitChangedPath {
   path: string;
   previousPath?: string | null;
@@ -4098,8 +4091,6 @@ export interface GitRepositoryActivitySnapshot {
   defaultBranch: string;
   description?: string | null;
   /** @format uuid */
-  gitAccountId?: string | null;
-  /** @format uuid */
   id: string;
   name: string;
   onClone?: any;
@@ -4122,15 +4113,18 @@ export interface GitRepositoryBranchesResponse {
 }
 
 export interface GitRepositoryConfigResponse {
+  authenticated: boolean;
+  /** @format uuid */
+  credentialId: string | null;
   defaultBranch: string;
   description: string | null;
-  /** @format uuid */
-  gitAccountId: string | null;
   /** @format uuid */
   id: string;
   name: string;
   onClone: RepoCommand | null;
   onPull: RepoCommand | null;
+  /** @format int64 */
+  rowVersion: number;
   /** @format int32 */
   syncIntervalMinutes: number | null;
   syncMode: GitRepositorySyncMode;
@@ -4140,13 +4134,14 @@ export interface GitRepositoryConfigResponse {
 }
 
 export interface GitRepositoryPatch {
+  authentication?: Authentication;
   defaultBranch?: string | null;
   description?: string | null;
-  /** @format uuid */
-  gitAccountId?: string | null;
   name?: string | null;
   onClone?: RepoCommand | null;
   onPull?: RepoCommand | null;
+  /** @format int64 */
+  rowVersion?: number | null;
   /** @format int32 */
   syncIntervalMinutes?: number | null;
   syncMode?: GitRepositorySyncMode | null;
@@ -4184,6 +4179,7 @@ export interface GitRepositorySyncStatusView {
 }
 
 export interface GitRepositoryView {
+  authenticated: boolean;
   controlState: ResourceControlState;
   /** @format date-time */
   createdAt: string;
@@ -4191,8 +4187,6 @@ export interface GitRepositoryView {
   createdByActorId: string;
   defaultBranch: string;
   description: string | null;
-  /** @format uuid */
-  gitAccountId: string | null;
   /** @format uuid */
   id: string;
   latestActivityView: LatestActivityView | null;
@@ -5488,10 +5482,9 @@ export interface NetworksResponse {
 }
 
 export interface NewGitRepository {
+  authentication: Authentication;
   defaultBranch: string;
   description?: string | null;
-  /** @format uuid */
-  gitAccountId?: string | null;
   name: string;
   onClone?: RepoCommand | null;
   onPull?: RepoCommand | null;
@@ -5504,6 +5497,7 @@ export interface NewGitRepository {
 }
 
 export interface NewRegistry {
+  authentication: Authentication;
   configuration: RegistrySpec;
   description?: string | null;
   name: string;
@@ -6698,6 +6692,10 @@ export type PublicActivityEventInfo =
       provider: OidcProviderActivitySnapshot;
     }
   | {
+      $type: "CredentialChanged";
+      action: string;
+    }
+  | {
       $type: "RegistryCreated";
       registry: RegistryActivitySnapshot;
     }
@@ -7316,77 +7314,30 @@ export interface RegistryActivitySnapshot {
 }
 
 export interface RegistryConfigResponse {
+  authenticated: boolean;
   capabilities: ResourceCapabilitiesView;
-  /** Public settings and credential presence; secret values are write-only. */
-  configuration: RegistryConfigurationView;
+  configuration: RegistrySpec;
+  /** @format uuid */
+  credentialId?: string | null;
   description: string;
   /** @format uuid */
   id: string;
   name: string;
   registryHost: string;
+  /** @format int64 */
+  rowVersion: number;
   status: RegistryStatus;
   tags: ResourcesTagsTagSummary[];
 }
 
-/** Partial provider settings; omission preserves a value and null removes it. */
-export interface RegistryConfigurationPatch {
-  $type?: RegistryKind | null;
-  accessKey?: string | null;
-  authEnabled?: boolean | null;
-  authenticationRequired?: boolean | null;
-  ghcrAuthEnabled?: boolean | null;
-  instanceUrl?: string | null;
-  nameSpace?: string | null;
-  password?: string | null;
-  pat?: string | null;
-  region?: string | null;
-  secretAccessKey?: string | null;
-  userName?: string | null;
-}
-
-/** Public settings and credential presence; secret values are write-only. */
-export type RegistryConfigurationView =
-  | {
-      $type: "Custom";
-      authEnabled?: boolean | null;
-      hasPassword: boolean;
-      userName?: string | null;
-    }
-  | {
-      $type: "DockerHub";
-      hasPat: boolean;
-      userName?: string | null;
-    }
-  | {
-      $type: "Azure";
-      hasPassword: boolean;
-      userName: string;
-    }
-  | {
-      $type: "AWS";
-      accessKey: string;
-      authenticationRequired?: boolean | null;
-      hasSecretAccessKey: boolean;
-      region: string;
-    }
-  | {
-      $type: "Gitlab";
-      hasPat: boolean;
-      instanceUrl: string;
-      userName: string;
-    }
-  | {
-      $type: "GitHub";
-      ghcrAuthEnabled?: boolean | null;
-      hasPat: boolean;
-      nameSpace?: string | null;
-    };
-
 export interface RegistryPatch {
-  configuration?: RegistryConfigurationPatch | null;
+  authentication?: Authentication;
+  configuration?: RegistrySpec | null;
   description?: string | null;
   name?: string | null;
   registryHost?: string | null;
+  /** @format int64 */
+  rowVersion?: number | null;
   status?: RegistryStatus | null;
   tagIds?: string[] | null;
 }
@@ -7394,41 +7345,20 @@ export interface RegistryPatch {
 export type RegistrySpec =
   | {
       $type: "Custom";
-      authEnabled?: boolean | null;
-      password?: string | null;
-      userName?: string | null;
+      nameSpace?: string | null;
     }
   | {
       $type: "DockerHub";
-      pat?: string | null;
-      userName?: string | null;
-    }
-  | {
-      $type: "Azure";
-      password: string;
-      userName: string;
-    }
-  | {
-      $type: "AWS";
-      accessKey: string;
-      authenticationRequired?: boolean | null;
-      region: string;
-      secretAccessKey: string;
-    }
-  | {
-      $type: "Gitlab";
-      instanceUrl: string;
-      pat: string;
-      userName: string;
+      nameSpace?: string | null;
     }
   | {
       $type: "GitHub";
-      ghcrAuthEnabled?: boolean | null;
-      nameSpace?: string | null;
-      pat?: string | null;
+      nameSpace: string;
+      ownerKind: RegistryOwnerKind;
     };
 
 export interface RegistryView {
+  authenticated: boolean;
   /** @format date-time */
   createdAt: string;
   /** @format uuid */
@@ -7438,6 +7368,8 @@ export interface RegistryView {
   id: string;
   name: string;
   registryHost: string;
+  /** @format int64 */
+  rowVersion: number;
   status: RegistryStatus;
   tags: ResourcesTagsTagSummary[];
   type: RegistryKind;
@@ -7525,6 +7457,12 @@ export interface RenameUserRequest {
   /** @format uuid */
   id: string;
   name: string;
+}
+
+export interface ReplaceCredentialMaterial {
+  material: CredentialMaterial;
+  /** @format int64 */
+  rowVersion: number;
 }
 
 export interface ReplacePlatformPolicy {
@@ -13803,6 +13741,324 @@ export class Api<
     /**
      * No description
      *
+     * @tags Credentials
+     * @name DeleteCredentials
+     * @summary Delete Credentials
+     * @request DELETE:/api/v1/credentials
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    deleteCredentials: (
+      data: DeleteCredentialsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/credentials`,
+        method: "DELETE",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name ListCredentials
+     * @summary List Credentials
+     * @request GET:/api/v1/credentials
+     * @secure
+     * @response `200` `CredentialsResponse` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listCredentials: (params: RequestParams = {}) =>
+      this.request<CredentialsResponse, ProblemDetails>({
+        path: `/api/v1/credentials`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name CreateCredential
+     * @summary Create a Credential
+     * @request POST:/api/v1/credentials
+     * @secure
+     * @response `200` `CredentialView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    createCredential: (data: CredentialInput, params: RequestParams = {}) =>
+      this.request<CredentialView, ProblemDetails>({
+        path: `/api/v1/credentials`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name GetCredential
+     * @summary Get a Credential
+     * @request GET:/api/v1/credentials/{id}
+     * @secure
+     * @response `200` `AuthorizedCredentialView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getCredential: (id: string, params: RequestParams = {}) =>
+      this.request<AuthorizedCredentialView, ProblemDetails>({
+        path: `/api/v1/credentials/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name UpdateCredential
+     * @summary Update a Credential
+     * @request PATCH:/api/v1/credentials/{id}
+     * @secure
+     * @response `200` `CredentialView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    updateCredential: (
+      id: string,
+      data: CredentialPatch,
+      params: RequestParams = {},
+    ) =>
+      this.request<CredentialView, ProblemDetails>({
+        path: `/api/v1/credentials/${id}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name GetCredentialConfig
+     * @summary Get Credential configuration
+     * @request GET:/api/v1/credentials/{id}/_cfg
+     * @secure
+     * @response `200` `AuthorizedCredentialView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getCredentialConfig: (id: string, params: RequestParams = {}) =>
+      this.request<AuthorizedCredentialView, ProblemDetails>({
+        path: `/api/v1/credentials/${id}/_cfg`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name ReplaceCredentialMaterial
+     * @summary Replace credential material
+     * @request POST:/api/v1/credentials/{id}/replace
+     * @secure
+     * @response `200` `CredentialView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    replaceCredentialMaterial: (
+      id: string,
+      data: ReplaceCredentialMaterial,
+      params: RequestParams = {},
+    ) =>
+      this.request<CredentialView, ProblemDetails>({
+        path: `/api/v1/credentials/${id}/replace`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name GetCredentialTags
+     * @summary Get Credential tags
+     * @request GET:/api/v1/credentials/{id}/tags
+     * @secure
+     * @response `200` `ResourceTagsResponse` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getCredentialTags: (id: string, params: RequestParams = {}) =>
+      this.request<ResourceTagsResponse, ProblemDetails>({
+        path: `/api/v1/credentials/${id}/tags`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name ReplaceCredentialTags
+     * @summary Replace Credential tags
+     * @request PUT:/api/v1/credentials/{id}/tags
+     * @secure
+     * @response `200` `ResourceTagsResponse` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    replaceCredentialTags: (
+      id: string,
+      data: ReplaceResourceTagsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<ResourceTagsResponse, ProblemDetails>({
+        path: `/api/v1/credentials/${id}/tags`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name TestCredential
+     * @summary Test read access on a linked repository or registry
+     * @request POST:/api/v1/credentials/{id}/test
+     * @secure
+     * @response `204` `void` Read succeeded
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    testCredential: (
+      id: string,
+      data: CredentialTestInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/credentials/${id}/test`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Credentials
+     * @name GetCredentialUsage
+     * @summary List visible credential uses
+     * @request GET:/api/v1/credentials/{id}/usage
+     * @secure
+     * @response `200` `(CredentialUseView)[]` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getCredentialUsage: (id: string, params: RequestParams = {}) =>
+      this.request<CredentialUseView[], ProblemDetails>({
+        path: `/api/v1/credentials/${id}/usage`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
      * @tags Dashboards
      * @name ListDashboards
      * @summary List visible dashboards
@@ -14754,175 +15010,6 @@ export class Api<
         path: `/api/v1/deployments/${id}/stats`,
         method: "GET",
         query: query,
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name DeleteGitAccounts
-     * @summary Delete Git accounts
-     * @request DELETE:/api/v1/gitAccounts
-     * @secure
-     * @response `204` `void` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    deleteGitAccounts: (
-      data: DeleteGitAccountsInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<void, ProblemDetails>({
-        path: `/api/v1/gitAccounts`,
-        method: "DELETE",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name ListGitAccounts
-     * @summary List Git accounts
-     * @request GET:/api/v1/gitAccounts
-     * @secure
-     * @response `200` `GitAccountsResponse` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    listGitAccounts: (params: RequestParams = {}) =>
-      this.request<GitAccountsResponse, ProblemDetails>({
-        path: `/api/v1/gitAccounts`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name CreateGitAccount
-     * @summary Create a Git account
-     * @request POST:/api/v1/gitAccounts
-     * @secure
-     * @response `200` `GitAccountView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    createGitAccount: (data: GitAccountInput, params: RequestParams = {}) =>
-      this.request<GitAccountView, ProblemDetails>({
-        path: `/api/v1/gitAccounts`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name GetGitAccount
-     * @summary Get a Git account
-     * @request GET:/api/v1/gitAccounts/{id}
-     * @secure
-     * @response `200` `AuthorizedGitAccountView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    getGitAccount: (id: string, params: RequestParams = {}) =>
-      this.request<AuthorizedGitAccountView, ProblemDetails>({
-        path: `/api/v1/gitAccounts/${id}`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name UpdateGitAccount
-     * @summary Update a Git account
-     * @request PATCH:/api/v1/gitAccounts/{id}
-     * @secure
-     * @response `200` `GitAccountView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    updateGitAccount: (
-      id: string,
-      data: GitAccountPatch,
-      params: RequestParams = {},
-    ) =>
-      this.request<GitAccountView, ProblemDetails>({
-        path: `/api/v1/gitAccounts/${id}`,
-        method: "PATCH",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags GitAccounts
-     * @name GetGitAccountConfig
-     * @summary Get Git account configuration
-     * @request GET:/api/v1/gitAccounts/{id}/_cfg
-     * @secure
-     * @response `200` `GitAccountConfigView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    getGitAccountConfig: (id: string, params: RequestParams = {}) =>
-      this.request<GitAccountConfigView, ProblemDetails>({
-        path: `/api/v1/gitAccounts/${id}/_cfg`,
-        method: "GET",
         secure: true,
         format: "json",
         ...params,

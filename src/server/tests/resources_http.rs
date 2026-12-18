@@ -9,10 +9,7 @@ use chrono::{Duration, Utc};
 use citadel_adapters::{
     persistence::postgres::{
         bindings::PostgresBindingRepository,
-        git::{
-            accounts::PostgresGitAccountRepository,
-            repositories::PostgresGitRepositoryExecutionPersistence,
-        },
+        git::repositories::PostgresGitRepositoryExecutionPersistence,
         identity::authentication::store::{PostgresIdentityStore, StaticEntitlementService},
         scripts::PostgresScriptRepository,
     },
@@ -26,7 +23,7 @@ use citadel_adapters::{
 };
 use citadel_bindings::SecretService;
 use citadel_database::MigrationRunner;
-use citadel_git::{GitAccountService, GitCli, GitRepositoryExecutionService};
+use citadel_git::{GitCli, GitRepositoryExecutionService};
 use citadel_identity::{
     ADMIN_ROLE_ID, ActorPrincipal, AuthenticatedPrincipalType, IdentityService,
     NoopServiceAccountLastUsedTracker, SYSTEM_ACTOR_ID, SystemClock,
@@ -34,8 +31,8 @@ use citadel_identity::{
 use citadel_primitives::{ActorId, PermissionLevel, ResourceType};
 use citadel_scripts::{ScriptRepository, ScriptRuntimeConfig, ScriptService};
 use citadel_server::api::routes::{
-    bindings, git_accounts as git_accounts_http,
-    git_accounts::GitAccountsHttpState,
+    bindings, credentials as credentials_http,
+    credentials::CredentialsHttpState,
     git_repositories as git_repositories_http,
     git_repositories::{GitCatalogHttpState, GitRepositoriesHttpState},
     registries, scripts as script_http,
@@ -95,14 +92,18 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             .unwrap(),
         )),
     );
-    let git_accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+    let credentials = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(
+            citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(
+                pool.clone(),
+            ),
+        ),
         secret_protector,
     ));
     let git_cache = std::env::temp_dir().join(format!("citadel-execution-{}", Uuid::now_v7()));
     let git_execution = Arc::new(GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::clone(&git_accounts),
+        Arc::clone(&credentials),
         Arc::new(GitCli::new(
             std::sync::Arc::new(citadel_processes::SystemProcess),
             std::sync::Arc::new(
@@ -168,9 +169,9 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         ),
         realtime: None,
     }))
-    .merge(git_accounts_http::router(GitAccountsHttpState {
+    .merge(credentials_http::router(CredentialsHttpState {git:git_execution.clone(),registries:Arc::new(citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone())),checker:Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints("http://127.0.0.1:1","http://127.0.0.1:1").unwrap().with_credentials(credentials.clone())),cancellation:cancellation.clone(),
         identity: Arc::clone(&identity),
-        accounts: git_accounts,
+        credentials,
         realtime: None,
     }))
     .merge(git_repositories_http::router(GitRepositoriesHttpState {
@@ -584,303 +585,48 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         Some("application/problem+json")
     );
 
-    let git_account_response = request(
-        &app,
-        Method::POST,
-        "/api/v1/gitAccounts",
-        Some(administrator.clone()),
-        Some(json!({
-            "name":format!("account-{suffix}"),
-            "domain":"git.example.test",
-            "transport":"Https",
-            "authType":"Token",
-            "configuration":{"$type":"Token","token":"execution-secret-token"}
-        })),
-    )
-    .await;
-    assert_eq!(git_account_response.status(), StatusCode::OK);
-    let git_account = response_json(git_account_response).await;
-    let git_account_id = git_account["id"].as_str().unwrap();
-    assert!(git_account.get("configuration").is_none());
-    let basic_git_account = response_json(
-        request(
-            &app,
-            Method::POST,
-            "/api/v1/gitAccounts",
-            Some(administrator.clone()),
-            Some(json!({
-                "name":format!("basic-{suffix}"),
-                "domain":"github.com",
-                "transport":"Https",
-                "authType":"Basic",
-                "configuration":{
-                    "$type":"Basic",
-                    "username":"execution-user",
-                    "password":"execution-password"
-                }
-            })),
-        )
-        .await,
-    )
-    .await;
-    let basic_git_account_id = basic_git_account["id"].as_str().unwrap();
-    assert_eq!(basic_git_account["authType"], "Basic");
-    let ssh_git_account = response_json(
-        request(
-            &app,
-            Method::POST,
-            "/api/v1/gitAccounts",
-            Some(administrator.clone()),
-            Some(json!({
-                "name":format!("ssh-{suffix}"),
-                "domain":"github.com",
-                "transport":"Ssh",
-                "authType":"SshKey",
-                "configuration":{
-                    "$type":"SshKey",
-                    "username":"git",
-                    "privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----execution"
-                }
-            })),
-        )
-        .await,
-    )
-    .await;
-    let ssh_git_account_id = ssh_git_account["id"].as_str().unwrap();
-    assert_eq!(ssh_git_account["transport"], "Ssh");
-    for invalid in [
-        json!({
-            "name":"",
-            "domain":"github.com",
-            "transport":"Https",
-            "authType":"Token",
-            "configuration":{"$type":"Token","token":"execution-token"}
-        }),
-        json!({
-            "name":format!("empty-token-{suffix}"),
-            "domain":"github.com",
-            "transport":"Https",
-            "authType":"Token",
-            "configuration":{"$type":"Token","token":""}
-        }),
-        json!({
-            "name":format!("mismatch-{suffix}"),
-            "domain":"github.com",
-            "transport":"Https",
-            "authType":"Basic",
-            "configuration":{
-                "$type":"SshKey",
-                "username":"git",
-                "privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----execution"
-            }
-        }),
-    ] {
-        assert_eq!(
-            request(
-                &app,
-                Method::POST,
-                "/api/v1/gitAccounts",
-                Some(administrator.clone()),
-                Some(invalid),
-            )
-            .await
-            .status(),
-            StatusCode::BAD_REQUEST
-        );
+    let (credential_id,basic_credential_id)=Box::pin(async {
+    let input=json!({"name":format!("token-{suffix}"),"method":"Token","destination":"https://git.example.test","material":{"secret":"execution-secret-token"}});
+    let credential=response_json(request(&app,Method::POST,"/api/v1/credentials",Some(administrator.clone()),Some(input.clone())).await).await;
+    let credential_id=credential["id"].as_str().unwrap();
+    let path=format!("/api/v1/credentials/{credential_id}");
+    assert_eq!(credential["method"],"Token");
+    assert_eq!(credential["rowVersion"],1);
+    assert!(credential.get("material").is_none());
+    let basic_credential=response_json(request(&app,Method::POST,"/api/v1/credentials",Some(administrator.clone()),Some(json!({"name":format!("basic-{suffix}"),"method":"Basic","destination":"https://git.example.test","material":{"username":"operator","secret":"execution-secret-password"}}))).await).await;
+    let basic_credential_id=basic_credential["id"].as_str().unwrap();
+    for invalid in [json!({"method":"Token","destination":"ssh://git.example.test","material":{"secret":"fixture"}}),json!({"method":"Basic","destination":"https://git.example.test","material":{"secret":"fixture"}}),json!({"method":"SshKey","destination":"ssh://git.example.test","material":{"username":"git","secret":"ENCRYPTED"}})]{
+        let mut payload=invalid;
+        payload["name"]=json!(format!("invalid-{suffix}"));
+        assert_eq!(request(&app,Method::POST,"/api/v1/credentials",Some(administrator.clone()),Some(payload)).await.status(),StatusCode::BAD_REQUEST);
     }
-    let persisted_configuration: Value =
-        sqlx::query_scalar("SELECT configuration FROM gitaccounts WHERE id=$1")
-            .bind(Uuid::parse_str(git_account_id).unwrap())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(persisted_configuration.get("$protected").is_some());
-    assert!(
-        !persisted_configuration
-            .to_string()
-            .contains("execution-secret-token")
-    );
-    let git_account_config = response_json(
-        request(
-            &app,
-            Method::GET,
-            &format!("/api/v1/gitAccounts/{git_account_id}/_cfg"),
-            Some(administrator.clone()),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(git_account_config["configuration"]["hasToken"], true);
-    let ssh_patch = response_json(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({
-                "domain":"gitlab.com",
-                "transport":"Ssh",
-                "authType":"SshKey",
-                "configuration":{
-                    "$type":"SshKey",
-                    "username":"git",
-                    "privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----patched"
-                }
-            })),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(ssh_patch["domain"], "gitlab.com");
-    assert_eq!(ssh_patch["transport"], "Ssh");
-    assert_eq!(ssh_patch["authType"], "SshKey");
-    assert_eq!(
-        response_json(
-            request(
-                &app,
-                Method::GET,
-                &format!("/api/v1/gitAccounts/{git_account_id}/_cfg"),
-                Some(administrator.clone()),
-                None,
-            )
-            .await,
-        )
-        .await["configuration"]["hasPrivateKey"],
-        true
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({"name":""})),
-        )
-        .await
-        .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({
-                "transport":"Https",
-                "authType":"Basic",
-                "configuration":{
-                    "$type":"SshKey",
-                    "username":"git",
-                    "privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----invalid"
-                }
-            })),
-        )
-        .await
-        .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({
-                "domain":"git.example.test",
-                "transport":"Https",
-                "authType":"Token",
-                "configuration":{"$type":"Token","token":"execution-secret-token"}
-            })),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let renamed_git_account = response_json(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({"name":format!("renamed-{suffix}")})),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(renamed_git_account["name"], format!("renamed-{suffix}"));
-    let preserved_git_account_config = response_json(
-        request(
-            &app,
-            Method::GET,
-            &format!("/api/v1/gitAccounts/{git_account_id}/_cfg"),
-            Some(administrator.clone()),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(
-        preserved_git_account_config["configuration"]["hasToken"],
-        true
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({"name":format!("basic-{suffix}")})),
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-    let missing_git_account_id = Uuid::now_v7();
-    assert_eq!(
-        request(
-            &app,
-            Method::PATCH,
-            &format!("/api/v1/gitAccounts/{missing_git_account_id}"),
-            Some(administrator.clone()),
-            Some(json!({"name":format!("missing-{suffix}")})),
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::DELETE,
-            "/api/v1/gitAccounts",
-            Some(administrator.clone()),
-            Some(json!({"ids":[missing_git_account_id]})),
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        request(
-            &app,
-            Method::POST,
-            "/api/v1/gitAccounts",
-            Some(administrator.clone()),
-            Some(json!({
-                "name":format!("renamed-{suffix}"),
-                "domain":"git.example.test",
-                "transport":"Https",
-                "authType":"Token",
-                "configuration":{"$type":"Token","token":"another-token"}
-            })),
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-
+    assert_eq!(request(&app,Method::POST,"/api/v1/credentials",Some(administrator.clone()),Some(input)).await.status(),StatusCode::CONFLICT);
+    let sealed="SELECT protectedconfiguration FROM credentials WHERE id=$1";
+    let key=Uuid::parse_str(credential_id).unwrap();
+    let original:String=sqlx::query_scalar(sealed).bind(key).fetch_one(&pool).await.unwrap();
+    assert!(!original.contains("execution-secret-token"));
+    let cfg=response_json(request(&app,Method::GET,&format!("{path}/_cfg"),Some(administrator.clone()),None).await).await;
+    assert_eq!(cfg["configured"],true);
+    assert!(!cfg.to_string().contains("execution-secret-token"));
+    assert!(cfg.get("material").is_none());
+    let renamed=response_json(request(&app,Method::PATCH,&path,Some(administrator.clone()),Some(json!({"rowVersion":1,"name":format!("renamed-{suffix}")}))).await).await;
+    assert_eq!(renamed["materialRevision"],1);
+    assert_eq!(renamed["rowVersion"],2);
+    assert_eq!(original,sqlx::query_scalar::<_,String>(sealed).bind(key).fetch_one(&pool).await.unwrap());
+    let replace=format!("{path}/replace");
+    let payload=json!({"rowVersion":2,"material":{"secret":"rotated-private-token"}});
+    let rotated=response_json(request(&app,Method::POST,&replace,Some(administrator.clone()),Some(payload.clone())).await).await;
+    assert_eq!(rotated["materialRevision"],2);
+    assert!(!rotated.to_string().contains("rotated-private-token"));
+    assert_ne!(original,sqlx::query_scalar::<_,String>(sealed).bind(key).fetch_one(&pool).await.unwrap());
+    assert_eq!(request(&app,Method::POST,&replace,Some(administrator.clone()),Some(payload)).await.status(),StatusCode::CONFLICT);
+    let missing=Uuid::now_v7();
+    assert_eq!(request(&app,Method::GET,&format!("/api/v1/credentials/{missing}"),Some(administrator.clone()),None).await.status(),StatusCode::NOT_FOUND);
+    assert_eq!(request(&app,Method::DELETE,"/api/v1/credentials",Some(administrator.clone()),Some(json!({"ids":[missing]}))).await.status(),StatusCode::NOT_FOUND);
+    (credential_id.to_owned(),basic_credential_id.to_owned())
+    }).await;
+    let (credential_id, basic_credential_id) =
+        (credential_id.as_str(), basic_credential_id.as_str());
     let tag_response = request(
         &app,
         Method::POST,
@@ -902,7 +648,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             "name":format!("registry-{suffix}"),
             "registryHost":"registry.example.test",
             "status":"Active",
-            "configuration":{"$type":"Custom","userName":"user","password":"password"},
+            "configuration":{"$type":"Custom"},"authentication":{"kind":"Anonymous"},
             "tagIds":[tag_id]
         })),
     )
@@ -921,7 +667,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             "name":format!("repository-{suffix}"),
             "url":"https://git.example.test/team/repository.git",
             "defaultBranch":"main",
-            "gitAccountId":git_account_id,
+            "authentication":{"kind":"Credential","credentialId":credential_id},
             "syncMode":"Manual",
             "webhook":{
                 "enabled":true,
@@ -974,13 +720,13 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             PermissionLevel::Execute,
         ),
         (
-            ResourceType::GitAccount,
-            Uuid::parse_str(git_account_id).unwrap(),
+            ResourceType::Credential,
+            Uuid::parse_str(credential_id).unwrap(),
             PermissionLevel::Read,
         ),
         (
-            ResourceType::GitAccount,
-            Uuid::parse_str(basic_git_account_id).unwrap(),
+            ResourceType::Credential,
+            Uuid::parse_str(basic_credential_id).unwrap(),
             PermissionLevel::Write,
         ),
     ] {
@@ -1116,22 +862,22 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     ))
     .await;
     let cold_queries = resource_permission_queries();
-    let listed_git_accounts = response_json(
+    let listed_credentials = response_json(
         request(
             &app,
             Method::GET,
-            "/api/v1/gitAccounts",
+            "/api/v1/credentials",
             Some(resource_actor.clone()),
             None,
         )
         .await,
     )
     .await;
-    let visible_git_accounts = listed_git_accounts["gitAccounts"].as_array().unwrap();
+    let visible_credentials = listed_credentials["credentials"].as_array().unwrap();
     assert_eq!(resource_permission_queries() - cold_queries, 1);
-    assert_eq!(visible_git_accounts.len(), 2);
-    for (id, can_write) in [(git_account_id, false), (basic_git_account_id, true)] {
-        let account = visible_git_accounts
+    assert_eq!(visible_credentials.len(), 2);
+    for (id, can_write) in [(credential_id, false), (basic_credential_id, true)] {
+        let account = visible_credentials
             .iter()
             .find(|row| row["id"] == id)
             .unwrap();
@@ -1143,14 +889,29 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         request(
             &app,
             Method::GET,
-            &format!("/api/v1/gitAccounts/{git_account_id}/_cfg"),
+            &format!("/api/v1/credentials/{credential_id}/_cfg"),
             Some(resource_actor.clone()),
             None,
         )
         .await,
     )
     .await;
-    assert_eq!(reader_config["configuration"]["hasToken"], true);
+    assert_eq!(reader_config["configured"], true);
+    assert!(reader_config.get("material").is_none());
+    assert_eq!(reader_config["canUse"], false);
+    assert_eq!(reader_config["canReplace"], false);
+    Box::pin(async {
+        let uses=response_json(request(&app, Method::GET,&format!("/api/v1/credentials/{credential_id}/usage"),Some(resource_actor.clone()),None).await).await;
+        assert_eq!(uses[0]["id"],repository_id);
+        assert_eq!(uses[0]["canWrite"],true);
+        for (route,payload) in [
+            ("replace",json!({"rowVersion":1,"material":{"username":"operator","secret":"forbidden-material"}})),
+            ("test",json!({"targetId":repository_id})),
+        ] {
+            let response=request(&app,Method::POST,&format!("/api/v1/credentials/{basic_credential_id}/{route}"),Some(resource_actor.clone()),Some(payload)).await;
+            assert_eq!(response.status(),StatusCode::FORBIDDEN);
+        }
+    }).await;
     assert!(reader_config["configuration"].get("token").is_none());
     assert!(reader_config["configuration"].get("password").is_none());
     assert!(reader_config["configuration"].get("privateKey").is_none());
@@ -1418,13 +1179,13 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         request(
             &app,
             Method::DELETE,
-            "/api/v1/gitAccounts",
+            "/api/v1/credentials",
             Some(administrator.clone()),
-            Some(json!({"ids":[git_account_id,basic_git_account_id,ssh_git_account_id]})),
+            Some(json!({"ids":[credential_id,basic_credential_id]})),
         )
         .await
         .status(),
-        StatusCode::NO_CONTENT
+        StatusCode::CONFLICT
     );
     assert_eq!(
         request(
@@ -1458,6 +1219,18 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             "/api/v1/gitRepositories",
             Some(resource_actor),
             Some(json!({"ids":[repository_id]})),
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(
+            &app,
+            Method::DELETE,
+            "/api/v1/credentials",
+            Some(administrator.clone()),
+            Some(json!({"ids":[credential_id,basic_credential_id]})),
         )
         .await
         .status(),

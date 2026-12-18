@@ -15,7 +15,7 @@ use citadel_adapters::external::builds::executor::LocalDockerBuildExecutor;
 use citadel_adapters::persistence::postgres::builds::PostgresBuildRepository;
 use citadel_adapters::persistence::postgres::builds::credentials::PostgresBuildRegistryCredentialResolver;
 use citadel_adapters::persistence::postgres::builds::credentials::PostgresBuildSecretResolver;
-use citadel_adapters::persistence::postgres::git::accounts::PostgresGitAccountRepository;
+use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
 use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence;
 use citadel_adapters::persistence::postgres::stacks::build_images::PostgresStackBuildImageResolver;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
@@ -25,7 +25,7 @@ use citadel_builds::{
     BuildRegistryCredentialResolver, BuildRepository, BuildSecretResolver,
 };
 use citadel_database::MigrationRunner;
-use citadel_git::{GitAccountService, GitCli, GitRepositoryExecutionService};
+use citadel_git::{GitCli, GitRepositoryExecutionService};
 use citadel_primitives::ActorId;
 use citadel_stacks::{StackBuildImageBinding, StackBuildImageResolverPort};
 use sqlx::postgres::PgPoolOptions;
@@ -61,7 +61,7 @@ async fn build_runs_claim_once_persist_results_cancel_and_recover() {
         .await
         .unwrap();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'http://localhost/' || $1::text,'Local',0,0,0,$2,0,'{\"$type\":\"Docker\"}','Online',0)").bind(platform).bind(format!("build-platform-{}",platform.simple())).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}'::json,$2,$3,'docker.io','Enabled')").bind(registry).bind(actor.value()).bind(format!("build-registry-{}",registry.simple())).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom')::json,$2,$3,'docker.io','Enabled')").bind(registry).bind(actor.value()).bind(format!("build-registry-{}",registry.simple())).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/repo.git','Idle')").bind(repository).bind(actor.value()).bind(format!("build-repo-{}",repository.simple())).execute(&pool).await.unwrap();
     let store = PostgresBuildRepository::new(pool.clone());
     let mut input = BuildProjectConfiguration {
@@ -509,8 +509,8 @@ async fn build_runs_claim_once_persist_results_cancel_and_recover() {
     let target_guard_protector = Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap());
     let git_execution = Arc::new(GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(PostgresCredentialRepository::new(pool.clone())),
             target_guard_protector.clone(),
         )),
         Arc::new(GitCli::new(
@@ -680,31 +680,110 @@ async fn build_registry_credentials_are_loaded_only_for_authenticated_registries
         .execute(&pool)
         .await
         .unwrap();
-    for (id, configuration) in [
-        (
-            authenticated,
-            serde_json::json!({"$type":"Custom","AuthEnabled":true,"Username":"builder","Password":"registry-secret"}),
-        ),
-        (
-            anonymous,
-            serde_json::json!({"$type":"Custom","AuthEnabled":false,"Username":"ignored","Password":"ignored"}),
-        ),
-    ] {
-        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,$2,$3,$4,'registry.example.test','Enabled')")
-            .bind(id)
-            .bind(configuration)
-            .bind(actor.value())
-            .bind(format!("registry-{}", id.simple()))
-            .execute(&pool)
-            .await
-            .unwrap();
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Admin'",
+    )
+    .bind(actor.value())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let service = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        Arc::new(AesGcmSecretProtector::new(&[27; 32]).unwrap()),
+    ));
+    let material = |value: &str| citadel_credentials::Material {
+        username: Some("builder".into()),
+        secret: value.into(),
+    };
+    let login = service
+        .create(
+            actor,
+            true,
+            citadel_credentials::CreateCredential {
+                name: format!("login-{authenticated}"),
+                description: None,
+                tag_ids: vec![],
+                scope: citadel_credentials::Scope {
+                    method: citadel_credentials::Method::Custom,
+                    destination: "registry.example.test".into(),
+                },
+                material: material("registry-secret"),
+            },
+        )
+        .await
+        .unwrap();
+    let repository = Uuid::now_v7();
+    let platform = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$1::uuid::text,'Local',1,0,1000,$1::uuid::text,0,'{}','Online',0)").bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url) VALUES($1,$2,'main',$1::uuid::text,'Healthy','Manual','https://example.invalid/repo')").bind(repository).bind(actor.value()).execute(&pool).await.unwrap();
+    for id in [authenticated, anonymous] {
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status,credentialid) VALUES($1,json_build_object('$type','Custom'),$2,$1::uuid::text,'registry.example.test','Active',$3)").bind(id).bind(actor.value()).bind((id==authenticated).then_some(login.id)).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO buildprojects(id,branch,createdbyactorid,gitrepositoryid,imagerepository,name,normalizedname,platformid) VALUES($1,'main',$2,$3,'team/app',$1::uuid::text,upper($1::uuid::text),$4)").bind(id).bind(actor.value()).bind(repository).bind(platform).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO buildruns(id,branch,buildprojectid,contextpath,dockerfilepath,gitrepositoryid,gitrepositorynamesnapshot,imagerepository,platformsnapshot,projectnamesnapshot,registrysnapshot,status,timeoutseconds,trigger,triggeredbyactorid) VALUES($1,'main',$1,'.','Dockerfile',$2,'fixture','team/app','{}','fixture',$3,'Queued',60,'Manual',$4)").bind(id).bind(repository).bind(serde_json::json!({"id":id,"registryHost":"registry.example.test","associationVersion":1})).bind(actor.value()).execute(&pool).await.unwrap();
     }
-    let resolver = PostgresBuildRegistryCredentialResolver::new(pool.clone());
+    let resolver = PostgresBuildRegistryCredentialResolver::new(pool.clone())
+        .with_credentials(service.clone());
     let credentials = resolver.resolve(authenticated).await.unwrap().unwrap();
     assert_eq!(credentials.username, "builder");
     assert_eq!(credentials.password.as_str(), "registry-secret");
     assert!(resolver.resolve(anonymous).await.unwrap().is_none());
-
+    service
+        .replace(
+            actor,
+            true,
+            login.id,
+            login.row_version,
+            material("next-secret"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resolver
+            .resolve(authenticated)
+            .await
+            .unwrap()
+            .unwrap()
+            .password
+            .as_str(),
+        "next-secret"
+    );
+    sqlx::query("UPDATE registries SET credentialid=NULL WHERE id=$1")
+        .bind(authenticated)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(resolver.resolve(authenticated).await.is_err());
+    for statement in [
+        "DELETE FROM buildruns WHERE id=ANY($1)",
+        "DELETE FROM buildprojects WHERE id=ANY($1)",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind([authenticated, anonymous])
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("DELETE FROM gitrepositories WHERE id=$1")
+        .bind(repository)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    service.delete(actor, &[login.id]).await.unwrap();
+    sqlx::query("DELETE FROM activityevents WHERE createdbyactorid=$1")
+        .bind(actor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM actorroles WHERE actorid=$1")
+        .bind(actor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM registries WHERE id=ANY($1)")
         .bind([authenticated, anonymous])
         .execute(&pool)
@@ -792,8 +871,8 @@ async fn assert_local_build_skips_registry(
     let protector = Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap());
     let git = Arc::new(GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(PostgresCredentialRepository::new(pool.clone())),
             protector.clone(),
         )),
         Arc::new(GitCli::with_process(

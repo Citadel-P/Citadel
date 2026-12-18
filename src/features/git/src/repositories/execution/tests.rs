@@ -1,5 +1,6 @@
+use super::discovery::compose_projects;
 use super::*;
-use super::{credentials::normalize_remote_url, discovery::compose_projects};
+use citadel_credentials::{Method, Scope, git_remote as normalize_remote_url};
 
 fn entry(path: &str) -> GitTreeEntry {
     GitTreeEntry {
@@ -20,7 +21,11 @@ fn account_relative_urls_preserve_transport_and_ssh_username() {
     assert_eq!(
         normalize_remote_url(
             "team/repository.git",
-            Some(("git.example.test", GitTransport::Https, None)),
+            Some(&Scope {
+                method: Method::Token,
+                destination: "https://git.example.test".into()
+            }),
+            None,
         )
         .unwrap(),
         "https://git.example.test/team/repository.git"
@@ -28,10 +33,14 @@ fn account_relative_urls_preserve_transport_and_ssh_username() {
     assert_eq!(
         normalize_remote_url(
             "team/repository.git",
-            Some(("git.example.test", GitTransport::Ssh, Some("deploy"))),
+            Some(&Scope {
+                method: Method::SshKey,
+                destination: "ssh://git.example.test".into()
+            }),
+            Some("deploy"),
         )
         .unwrap(),
-        "deploy@git.example.test:team/repository.git"
+        "ssh://deploy@git.example.test/team/repository.git"
     );
 }
 

@@ -39,6 +39,7 @@ pub(super) fn reader(f: &Fixture) -> ApplicationGroupReader {
         admission: citadel_runtime::admission::AdmissionGate::default(),
         image_store: f.lookup_state.platforms.image_store.clone(),
         image_updates: f.lookup_state.platforms.image_updates.clone(),
+        credentials:Arc::new(citadel_credentials::CredentialService::new(Arc::new(citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(f.pool.clone())),Arc::new(citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17;32]).unwrap()))),
         registries: f.lookup_state.platforms.registries.clone(),
         copy_eligibility: None,
         backup_coverage: None,

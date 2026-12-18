@@ -163,6 +163,7 @@ pub enum GlobalSearchCategory {
     Deployments,
     Repositories,
     Registries,
+    Credentials,
     Scripts,
     Backups,
     Builds,

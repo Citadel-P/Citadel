@@ -1699,7 +1699,7 @@ async fn maintenance_releases_each_orphan_resource_kind() {
         .bind(deployment).bind(deployment.to_string()).bind(actor).bind(platform).execute(&pool).await.unwrap();
     let statements = [
         "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
-        "INSERT INTO registries(id,name,createdbyactorid,configuration,registryhost,status) VALUES($1,$2,$3,'{}','fixture.invalid','Enabled')",
+        "INSERT INTO registries(id,name,createdbyactorid,configuration,registryhost,status) VALUES($1,$2,$3,json_build_object('$type','Custom'),'fixture.invalid','Enabled')",
         "INSERT INTO gitrepositories(id,name,createdbyactorid,defaultbranch,url,status) VALUES($1,$2,$3,'main','https://fixture.invalid/git','Healthy')",
         "INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$2,$2,$3,'DirectAgent','{}')",
         "INSERT INTO buildprojects(id,name,normalizedname,createdbyactorid,gitrepositoryid,registryid,branch,imagerepository,platformid) VALUES($1,$2,$2,$3,$1,$1,'main','fixture/image',$4)",
@@ -3235,7 +3235,7 @@ async fn image_deletion_fences_newer_pulls_and_cross_process_row_versions() {
         .unwrap();
     let platform = Uuid::now_v7();
     seed_platform(&pool, platform, Uuid::now_v7(), Uuid::now_v7()).await;
-    let store = PostgresImageMutationStore(pool.clone());
+    let store = PostgresImageMutationStore(pool.clone(), None);
     let registry = Uuid::from_u128(0x100);
     let mut image = RuntimeImageSummary {
         id: "same-id".into(),

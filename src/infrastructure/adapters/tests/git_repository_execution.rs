@@ -5,15 +5,15 @@ use std::time::Duration;
 
 use chrono::Utc;
 use citadel_adapters::filesystem::stacks::materializer::GitStackSourceMaterializer;
-use citadel_adapters::persistence::postgres::git::accounts::PostgresGitAccountRepository;
+use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
 use citadel_adapters::persistence::postgres::git::repositories::{
     PostgresGitRepositoryExecutionPersistence, PostgresGitRepositoryPersistence,
 };
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+
 use citadel_database::MigrationRunner;
 use citadel_git::{
-    GitAccountService, GitCli, GitRepositoryExecutionPersistence, GitRepositoryExecutionService,
-    SyncResult,
+    GitCli, GitRepositoryExecutionPersistence, GitRepositoryExecutionService, SyncResult,
 };
 use citadel_primitives::ActorId;
 use citadel_stacks::{
@@ -70,8 +70,8 @@ async fn unchanged_sync_commits_fresh_observation_and_wakes_explicit_waiters() {
     .await;
     let service = GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(PostgresCredentialRepository::new(pool.clone())),
             Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap()),
         )),
         Arc::new(GitCli::new(
@@ -260,8 +260,8 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
         "real",
     )
     .await;
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
         Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap()),
     ));
     let notifications = Arc::new(AtomicUsize::new(0));
@@ -387,6 +387,7 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
     assert_eq!(selected.files[0].content, snapshot.files[0].content);
 
     let claim = StackOperationClaim {
+        registry_association: None,
         stack_id: Uuid::now_v7(),
         release_id: Uuid::now_v7(),
         platform_id: Uuid::now_v7(),
@@ -588,6 +589,16 @@ async fn poll_activity_scope_and_webhook_failure_snapshot_match_job_policy() {
         .await
         .unwrap();
     insert_repository(&pool, actor, id, "file:///unused", "poll-policy").await;
+    // The later source edit rechecks repository Write inside the transaction.
+    sqlx::query("INSERT INTO resourceaccesses(id, actorid, permissionlevel, resourceid, resourcetype, specificpermissions) VALUES($1,$2,$3,$4,$5,0)")
+        .bind(Uuid::now_v7())
+        .bind(actor)
+        .bind(citadel_primitives::PermissionLevel::Write as i32)
+        .bind(id)
+        .bind(citadel_primitives::ResourceType::GitRepository as i32)
+        .execute(&pool)
+        .await
+        .unwrap();
     let store = PostgresGitRepositoryExecutionPersistence::new(pool.clone());
     let claim = store
         .claim_next(Utc::now() - chrono::Duration::minutes(10))
@@ -786,6 +797,12 @@ async fn poll_activity_scope_and_webhook_failure_snapshot_match_job_policy() {
         ActorId::new(actor),
         id,
         &citadel_git::GitRepositoryPatch {
+            row_version: Some(
+                citadel_git::GitRepositoryPersistence::get_git_repository(&catalog, id)
+                    .await
+                    .unwrap()
+                    .row_version,
+            ),
             url: Some("https://example.test/fixed.git".into()),
             ..Default::default()
         },
@@ -1118,10 +1135,10 @@ async fn invalid_credentials_and_unresolvable_remote_release_claim_without_runni
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO gitaccounts(id,authtype,configuration,createdbyactorid,domain,name,transport) VALUES($1,'Token','{}',$2,'github.com',$1::text,'Https')")
+    sqlx::query("INSERT INTO credentials(id,method,protectedconfiguration,createdbyactorid,destination,name,usage) VALUES($1,'Token','malformed',$2,'https://github.com',$1::uuid::text,'Git')")
         .bind(account).bind(actor).execute(&pool).await.unwrap();
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
         Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap()),
     ));
     let store = Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone()));
@@ -1147,7 +1164,7 @@ async fn invalid_credentials_and_unresolvable_remote_release_claim_without_runni
     ] {
         let id = Uuid::now_v7();
         insert_repository(&pool, actor, id, "relative/repository", "invalid-remote").await;
-        sqlx::query("UPDATE gitrepositories SET gitaccountid=$2 WHERE id=$1")
+        sqlx::query("UPDATE gitrepositories SET credentialid=$2 WHERE id=$1")
             .bind(id)
             .bind(linked_account)
             .execute(&pool)
@@ -1179,7 +1196,7 @@ async fn invalid_credentials_and_unresolvable_remote_release_claim_without_runni
             .await
             .unwrap();
     }
-    sqlx::query("DELETE FROM gitaccounts WHERE id=$1")
+    sqlx::query("DELETE FROM credentials WHERE id=$1")
         .bind(account)
         .execute(&pool)
         .await

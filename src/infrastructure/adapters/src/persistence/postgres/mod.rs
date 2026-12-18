@@ -7,6 +7,7 @@ pub mod swarm_services;
 
 pub mod backups;
 pub mod builds;
+pub mod credentials;
 pub mod git;
 
 pub mod alerts;

@@ -1,0 +1,82 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+use zeroize::Zeroize;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CredentialError {
+    #[error("{0}")]
+    Validation(String),
+    #[error("Credential not found")]
+    NotFound,
+    #[error("Access denied")]
+    Denied,
+    #[error("{0}")]
+    Conflict(String),
+    #[error("Credential material is unavailable")]
+    Credential,
+    #[error("Credential storage failed")]
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Method {
+    Basic,
+    Token,
+    SshKey,
+    DockerHub,
+    GitHub,
+    Custom,
+}
+
+impl Method {
+    pub fn usage(self) -> &'static str {
+        match self {
+            Self::Basic | Self::Token | Self::SshKey => "Git",
+            _ => "Registry",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Basic => "Basic",
+            Self::Token => "Token",
+            Self::SshKey => "SshKey",
+            Self::DockerHub => "DockerHub",
+            Self::GitHub => "GitHub",
+            Self::Custom => "Custom",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Scope {
+    pub method: Method,
+    pub destination: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    pub username: Option<String>,
+    pub secret: String,
+}
+impl Drop for Material {
+    fn drop(&mut self) {
+        self.username.zeroize();
+        self.secret.zeroize();
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedPayload {
+    pub id: Uuid,
+    pub scope: Scope,
+    pub revision: i64,
+    pub material: Material,
+}
+
+pub struct SealedCredential {
+    pub scope: Scope,
+    pub revision: i64,
+    pub envelope: String,
+}

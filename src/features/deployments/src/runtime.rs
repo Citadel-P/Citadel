@@ -66,6 +66,7 @@ pub trait DeploymentRuntime: Send + Sync {
         &'a self,
         platform_id: Uuid,
         image: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         let _ = (platform_id, image, cancellation);

@@ -903,6 +903,7 @@ fn deployment_command() -> RuntimeDeploymentCommand {
 fn stack_claim() -> StackOperationClaim {
     let stack_id = uuid::Uuid::now_v7();
     StackOperationClaim {
+        registry_association: None,
         stack_id,
         release_id: uuid::Uuid::now_v7(),
         platform_id: uuid::Uuid::now_v7(),

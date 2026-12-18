@@ -27,7 +27,9 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
     description: null,
     url: 'https://example.test/app.git',
     defaultBranch: 'main',
-    gitAccountId: null,
+    credentialId: null,
+    authenticated: true,
+    rowVersion: 1,
     tags: [],
     webhook: null,
     syncMode: GitRepositorySyncMode.Manual,
@@ -38,7 +40,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
   let payload: any;
   server.use(
     http.get('http://localhost/api/v1/gitRepositories/repo-1/_cfg', () => HttpResponse.json(resource)),
-    http.get('http://localhost/api/v1/gitAccounts', () => HttpResponse.json({ gitAccounts: [], capabilities: {} })),
+    http.get('http://localhost/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: {} })),
     http.patch('http://localhost/api/v1/gitRepositories/repo-1', async ({ request }) => {
       payload = await request.json();
       return HttpResponse.json({});
@@ -48,7 +50,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
     <Routes>
       <Route path="/git-repos/edit/:id" element={<GitRepoForm mode="edit" disabled={disabled} />} />
     </Routes>,
-    { route: '/git-repos/edit/repo-1' },
+    { groups: { realtimeTransport: 'Disabled' }, route: '/git-repos/edit/repo-1' },
   );
   await screen.findByDisplayValue('setup');
   if (disabled) {
@@ -68,9 +70,7 @@ it.each([false, true])('honors write permission for hook controls (disabled=%s)'
   await waitFor(() => expect(save).toBeEnabled());
   await user.click(save);
   await waitFor(() => expect(payload?.defaultBranch).toBe('release'));
-  // Patch omission preserves the original values; a full submission must preserve them exactly.
-  if ('onClone' in payload) expect(payload.onClone).toEqual(resource.onClone);
-  if ('onPull' in payload) expect(payload.onPull).toEqual(resource.onPull);
+  expect(payload).toEqual({ defaultBranch: 'release', rowVersion: 1 });
   const cloneCommands = screen.getByDisplayValue('echo clone');
   await user.clear(cloneCommands);
   await user.type(cloneCommands, 'echo updated');

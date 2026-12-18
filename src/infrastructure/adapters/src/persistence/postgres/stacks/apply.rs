@@ -291,7 +291,16 @@ impl PostgresStackRepository {
                     .bind(id).bind(set).execute(&mut *tx).await.map_err(storage)?;
             }
             self.hydrate_files(&mut tx, id, &mut spec).await?;
+            let registry_association =
+                crate::persistence::postgres::registries::pull_configuration::claim_association(
+                    &mut tx,
+                    spec.common().registry_id,
+                    None,
+                )
+                .await
+                .map_err(storage)?;
             let claim = StackOperationClaim {
+                registry_association,
                 stack_id: id,
                 release_id,
                 platform_id,
@@ -634,7 +643,7 @@ impl PostgresStackRepository {
                     let platform_type=crate::persistence::postgres::platforms::classification::platform_kind(descriptor.get("$type").and_then(Value::as_str).unwrap_or("Docker")).map_err(storage)?;
                     let name:String=row.try_get("name").map_err(storage)?;
                     let actor=ActorId::new(row.try_get("controltriggeredby").map_err(storage)?);
-                    Ok((actor,StackOperationClaim { stack_id:id,release_id:row.try_get("currentstackreleaseid").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,project_name:spec.common().project_name.clone().unwrap_or_else(|| normalize_project_name(&name,id)),platform_type,spec,row_version:row.try_get("rowversion").map_err(storage)?,actor_id:actor.value(),name,operation:"Apply".to_owned(),service_names:row.try_get("applyservices").map_err(storage)? }))
+                    Ok((actor,StackOperationClaim {registry_association:None, stack_id:id,release_id:row.try_get("currentstackreleaseid").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,project_name:spec.common().project_name.clone().unwrap_or_else(|| normalize_project_name(&name,id)),platform_type,spec,row_version:row.try_get("rowversion").map_err(storage)?,actor_id:actor.value(),name,operation:"Apply".to_owned(),service_names:row.try_get("applyservices").map_err(storage)? }))
                 }).collect()
         })
     }

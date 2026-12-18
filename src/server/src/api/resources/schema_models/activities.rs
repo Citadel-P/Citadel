@@ -546,6 +546,10 @@ pub enum ActivityEventInfoSchema {
         provider: Box<citadel_activities::OidcProviderActivitySnapshot>,
     },
 
+    CredentialChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
     RegistryCreated {
         #[serde(rename = "Registry")]
         #[schema(value_type = crate::api::resources::schema_models::activities::RegistryActivitySnapshotSchema)]
@@ -1189,10 +1193,10 @@ pub enum ActivityEventInfoSchema {
     BuildUpdated {
         #[serde(rename = "OldBuild")]
         #[schema(value_type = crate::api::resources::schema_models::activities::BuildProjectActivitySnapshotSchema)]
-        old_build: citadel_activities::BuildProjectActivitySnapshot,
+        old_build: Box<citadel_activities::BuildProjectActivitySnapshot>,
         #[serde(rename = "NewBuild")]
         #[schema(value_type = crate::api::resources::schema_models::activities::BuildProjectActivitySnapshotSchema)]
-        new_build: citadel_activities::BuildProjectActivitySnapshot,
+        new_build: Box<citadel_activities::BuildProjectActivitySnapshot>,
     },
 
     BuildRenamed {
@@ -1643,6 +1647,9 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             }
             citadel_activities::ActivityEventInfo::OidcProviderDeleted { provider } => {
                 Self::OidcProviderDeleted { provider }
+            }
+            citadel_activities::ActivityEventInfo::CredentialChanged { action } => {
+                Self::CredentialChanged { action }
             }
             citadel_activities::ActivityEventInfo::RegistryCreated { registry } => {
                 Self::RegistryCreated { registry }
@@ -2140,8 +2147,8 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 old_build,
                 new_build,
             } => Self::BuildUpdated {
-                old_build,
-                new_build,
+                old_build: Box::new(old_build),
+                new_build: Box::new(new_build),
             },
             citadel_activities::ActivityEventInfo::BuildRenamed { old_name, new_name } => {
                 Self::BuildRenamed { old_name, new_name }
@@ -2240,6 +2247,7 @@ enum_schema!(
     citadel_activities::ActivityResourceType,
     [
         Platform,
+        Credential,
         Registry,
         Deployment,
         Stack,
@@ -2291,6 +2299,7 @@ enum_schema!(
         PlatformLimitExceptionChanged,
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
+        CredentialChanged,
         RegistryCreated,
         RegistryRenamed,
         RegistryUpdated,
@@ -2868,8 +2877,7 @@ schema_model! {
         pub url: String,
         #[serde(rename = "DefaultBranch")]
         pub default_branch: String,
-        #[serde(rename = "GitAccountId")]
-        pub git_account_id: Option<Uuid>,
+
         #[serde(rename = "SyncMode")]
         pub sync_mode: String,
         #[serde(rename = "SyncIntervalMinutes")]

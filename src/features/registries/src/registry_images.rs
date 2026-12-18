@@ -111,7 +111,7 @@ pub struct DockerHubTagImage {
 pub trait RegistryBrowsePort: Send + Sync {
     fn browse<'a>(
         &'a self,
-        configuration: &'a serde_json::Value,
+        registry: &'a crate::RegistryDetails,
         kind: RegistryBrowseKind,
         name: Option<&'a str>,
     ) -> futures_util::future::BoxFuture<'a, Result<serde_json::Value, crate::RegistryError>>;

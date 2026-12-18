@@ -22,7 +22,7 @@ const MAX_STACK_SOURCE_BYTES: usize = 12 * 1024 * 1024;
 
 pub struct GitRepositoryExecutionService {
     store: Arc<dyn GitRepositoryExecutionPersistence>,
-    accounts: Arc<GitAccountService>,
+    credentials: Arc<citadel_credentials::CredentialService>,
     cli: Arc<GitCli>,
     cache_root: PathBuf,
     stale_after: Duration,
@@ -34,14 +34,14 @@ impl GitRepositoryExecutionService {
     #[must_use]
     pub fn new(
         store: Arc<dyn GitRepositoryExecutionPersistence>,
-        accounts: Arc<GitAccountService>,
+        credentials: Arc<citadel_credentials::CredentialService>,
         cli: Arc<GitCli>,
         cache_root: PathBuf,
         stale_after: Duration,
     ) -> Self {
         Self {
             store,
-            accounts,
+            credentials,
             cli,
             cache_root,
             stale_after,

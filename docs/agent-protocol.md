@@ -70,6 +70,12 @@ the start, `ApplyDeploymentResponse` carries the container ID, the observed stat
 (including `Created`) and an optional `start_error`. Core masks resolved secrets
 before reporting or recording the failure and keeps the ID for the next redeploy.
 
+Authenticated Stack requests carry the optional `registry_namespace` field
+alongside the registry host. Core and the Agent use matching contracts. The
+executor checks resolved Compose images against the requested registry and
+namespace before providing Docker credentials. A namespace-restricted login
+cannot be used for a Compose build with unverified image dependencies.
+
 Compose Stack apply completion reports the command outcome, including deployment
 hooks, on both Direct and Edge. As with Local execution, a successful apply does
 not wait for application healthchecks. The final `StackApplyResponse` carries

@@ -397,7 +397,10 @@ impl SwarmService for Runtime {
         }
         let result = self
             .docker
-            .create_swarm_service_authenticated(&spec, Some(&r.registry_auth))
+            .create_swarm_service_authenticated(
+                &spec,
+                (!r.registry_auth.is_empty()).then_some(r.registry_auth.as_str()),
+            )
             .await
             .map_err(docker_error)?;
         let mut response = mutation(result, None)?;
@@ -453,7 +456,7 @@ impl SwarmService for Runtime {
                 &r.service_id,
                 version,
                 &spec,
-                Some(&r.registry_auth),
+                (!r.registry_auth.is_empty()).then_some(r.registry_auth.as_str()),
             )
             .await
             .map_err(docker_error)?;

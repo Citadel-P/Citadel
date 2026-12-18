@@ -52,7 +52,7 @@ pub async fn read_update_database_state(
             .collect::<Result<Vec<_>, sqlx::Error>>()
             .map_err(unavailable)?;
         let catalog_sha256 = MigrationRunner::validate_applied_catalog(&entries)
-            .map_err(|_| UpdateError::Unavailable("The live migration journal does not exactly match this Core build. Preserve its history and resolve missing, failed, unknown or altered migrations before updating.".into()))?;
+            .map_err(|_| UpdateError::Unavailable("The live migration journal does not exactly match this Core build. Preserve the database and journal.".into()))?;
         let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
             .fetch_one(&mut *tx)
             .await

@@ -63,10 +63,12 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         .create_registry(
             actor,
             &NewRegistry {
+                checked_revision: None,
+                credential_id: None,
                 name: format!("registry-{suffix}"),
                 registry_host: "registry.example.test".into(),
                 status: RegistryStatus::Active,
-                configuration: json!({"$type":"Custom","Username":"user","Password":"secret"}),
+                configuration: json!({"$type":"Custom"}),
                 description: None,
                 tag_ids: vec![tag.id],
             },
@@ -100,7 +102,13 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
     assert_eq!(activity_status, "Success");
     assert!(activity_info.contains("\"Configuration\""));
     let activity: serde_json::Value = serde_json::from_str(&activity_info).unwrap();
-    assert_eq!(activity["Registry"]["Configuration"]["Password"], "******");
+    assert!(
+        activity["Registry"]["Configuration"]
+            .get("Password")
+            .is_none()
+    );
+    assert!(!activity_info.contains("credentialId"));
+    assert!(!activity_info.contains("CredentialId"));
     assert!(!activity_info.contains("\"Password\":\"secret\""));
 
     let missing_tag = Uuid::now_v7();

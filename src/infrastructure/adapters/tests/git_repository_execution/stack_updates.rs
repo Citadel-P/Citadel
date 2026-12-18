@@ -295,7 +295,7 @@ pub async fn verify(
     // A pinned Stack with a Registry is an image candidate even when its Git
     // observation is unavailable. Discovery uses the applied local tree only.
     let registry = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','DockerHub'),$2,$1::text,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$1::text,'docker.io','Enabled')")
         .bind(registry).bind(actor.value()).execute(pool).await.unwrap();
     stack
         .resource

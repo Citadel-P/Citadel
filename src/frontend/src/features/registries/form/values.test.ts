@@ -1,24 +1,13 @@
 import { RegistryKind } from '@/api/generated/api.types';
 import { registrySettings, registryUpdate } from './values';
-
-describe('write-only registry credentials', () => {
-  it('keeps presence flags out of form values and requests', () => {
-    expect(registrySettings({ $type: 'DockerHub', userName: 'operator', hasPat: true })).toEqual({
-      $type: 'DockerHub',
-      userName: 'operator',
-    });
-    expect(registrySettings({ $type: 'Custom', authEnabled: true, hasPassword: true })).toEqual({
-      $type: 'Custom',
-      authEnabled: true,
-    });
+it('keeps login material out of provider settings and preserves omitted authentication', () => {
+  expect(registrySettings(RegistryKind.GitHub)).toEqual({ $type: 'GitHub', ownerKind: 'Organization', nameSpace: '' });
+  expect(registryUpdate({ configuration: { $type: 'Custom', nameSpace: '' } }, 7)).toEqual({
+    configuration: { $type: 'Custom' },
+    rowVersion: 7,
   });
-  it('omits empty replacements but preserves explicit rotation and removal', () => {
-    const value = { configuration: { $type: RegistryKind.Custom, password: '' } };
-    expect(registryUpdate(value)).toEqual({ configuration: { $type: 'Custom' } });
-    expect(value.configuration.password).toBe('');
-    expect(registryUpdate({ configuration: { pat: 'replacement' } })).toEqual({
-      configuration: { pat: 'replacement' },
-    });
-    expect(registryUpdate({ configuration: { password: null } })).toEqual({ configuration: { password: null } });
+  expect(registryUpdate({ authentication: { kind: 'Anonymous' } }, 9)).toEqual({
+    authentication: { kind: 'Anonymous' },
+    rowVersion: 9,
   });
 });

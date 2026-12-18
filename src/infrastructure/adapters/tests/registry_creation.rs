@@ -49,6 +49,10 @@ impl RegistryRepository for Repository {
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(RegistryDetails {
+                credential_id: input.credential_id,
+                row_version: 1,
+                association_version: 1,
+                material_revision: 1,
                 id: Uuid::now_v7(),
                 audit: citadel_primitives::AuditMetadata {
                     created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
@@ -135,21 +139,21 @@ async fn creation_checks_credentials_before_persistence() {
     let server = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let checker = RegistryBrowser::with_endpoints(&endpoint, &endpoint).unwrap();
-    for flag in [None, Some(false)] {
-        let mut cfg = json!({"$type":"GitHub","nameSpace":"public-user","pat":"retained-secret"});
-        if let Some(flag) = flag {
-            cfg["ghcrAuthEnabled"] = json!(flag);
-        }
-        checker
-            .browse(
-                &cfg,
-                citadel_registries::registry_images::RegistryBrowseKind::GithubVersions,
-                Some("app"),
-            )
-            .await
-            .unwrap();
-    }
+    let checker = RegistryBrowser::with_endpoints(&endpoint, &endpoint)
+        .unwrap()
+        .with_credentials(std::sync::Arc::new(Logins));
+    let public = Repository::default()
+        .create_registry(ActorId::new(Uuid::now_v7()), &input(public_github()))
+        .await
+        .unwrap();
+    checker
+        .browse(
+            &public,
+            citadel_registries::registry_images::RegistryBrowseKind::GithubVersions,
+            Some("app"),
+        )
+        .await
+        .unwrap();
     for (kind, token, accepted) in [
         ("DockerHub", "accepted-token", true),
         ("DockerHub", "rejected-token", false),
@@ -158,9 +162,7 @@ async fn creation_checks_credentials_before_persistence() {
         ("GitHub", "rejected-token", false),
     ] {
         let repository = Repository::default();
-        let mut input = input(
-            json!({"$type":kind,"userName":"test-user","nameSpace":"test-user","pat":token,"ghcrAuthEnabled":true}),
-        );
+        let mut input = private_input(kind, token);
         let result = create_registry(
             &repository,
             &checker,
@@ -186,9 +188,8 @@ async fn creation_checks_credentials_before_persistence() {
     }
     for kind in ["DockerHub", "GitHub"] {
         let actor = ActorId::new(Uuid::now_v7());
-        let initial = input(
-            json!({"$type":kind,"userName":"test-user","nameSpace":"test-user","pat":"accepted-token","ghcrAuthEnabled":true}),
-        );
+        let mut initial = private_input(kind, "accepted-token");
+        initial.validate().unwrap();
         let current = Repository::default()
             .create_registry(actor, &initial)
             .await
@@ -196,7 +197,8 @@ async fn creation_checks_credentials_before_persistence() {
         for (token, accepted) in [("rejected-token", false), ("accepted-token", true)] {
             let repository = Repository(AtomicUsize::new(0), Some(current.clone()));
             let patch = RegistryPatch {
-                configuration: PatchField::Value(json!({"pat":token})),
+                row_version: Some(current.row_version),
+                credential_id: PatchField::Value(login_id(token)),
                 ..Default::default()
             };
             let result = update_registry(
@@ -239,18 +241,19 @@ async fn unreachable_provider_blocks_private_creation_but_public_github_needs_no
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let checker = RegistryBrowser::with_endpoints(&endpoint, &endpoint).unwrap();
+    let checker = RegistryBrowser::with_endpoints(&endpoint, &endpoint)
+        .unwrap()
+        .with_credentials(std::sync::Arc::new(Logins));
     let repository = Repository::default();
     let actor = ActorId::new(Uuid::now_v7());
-    let mut private =
-        input(json!({"$type":"DockerHub","UserName":"test-user","PAT":"accepted-token"}));
+    let mut private = private_input("DockerHub", "accepted-token");
     assert!(
         create_registry(&repository, &checker, actor, &mut private)
             .await
             .is_err()
     );
     assert_eq!(repository.0.load(Ordering::SeqCst), 0);
-    let mut public = input(json!({"$type":"GitHub","ghcrAuthEnabled":false}));
+    let mut public = input(public_github());
     assert!(
         create_registry(&repository, &checker, actor, &mut public)
             .await
@@ -261,11 +264,64 @@ async fn unreachable_provider_blocks_private_creation_but_public_github_needs_no
 
 fn input(configuration: Value) -> NewRegistry {
     NewRegistry {
+        checked_revision: None,
+        credential_id: None,
         name: "test-registry".into(),
         registry_host: String::new(),
         status: RegistryStatus::Active,
         configuration,
         description: None,
         tag_ids: vec![],
+    }
+}
+
+fn public_github() -> Value {
+    json!({"$type":"GitHub","ownerKind":"User","nameSpace":"public-user"})
+}
+fn private_input(kind: &str, token: &str) -> NewRegistry {
+    let mut cfg = json!({"$type":kind,"nameSpace":"test-user"});
+    if kind == "GitHub" {
+        cfg["ownerKind"] = json!("User");
+    }
+    let mut value = input(cfg);
+    value.credential_id = Some(login_id(token));
+    value
+}
+fn login_id(token: &str) -> Uuid {
+    Uuid::from_u128(match token {
+        "accepted-token" => 1,
+        "malformed-token" => 2,
+        _ => 3,
+    })
+}
+struct Logins;
+impl citadel_credentials::RegistryLogin for Logins {
+    fn resolve_registry<'a>(
+        &'a self,
+        id: Uuid,
+        provider: &'a str,
+        host: &'a str,
+    ) -> BoxFuture<
+        'a,
+        Result<(i64, citadel_credentials::Material), citadel_credentials::CredentialError>,
+    > {
+        assert!(matches!(
+            (provider, host),
+            ("DockerHub", "docker.io") | ("GitHub", "ghcr.io")
+        ));
+        let secret = match id.as_u128() {
+            1 => "accepted-token",
+            2 => "malformed-token",
+            _ => "rejected-token",
+        };
+        Box::pin(async move {
+            Ok((
+                1,
+                citadel_credentials::Material {
+                    username: Some("test-user".into()),
+                    secret: secret.into(),
+                },
+            ))
+        })
     }
 }

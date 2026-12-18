@@ -2,11 +2,12 @@ use super::*;
 
 #[derive(Debug, Clone)]
 pub struct GitRepositorySource {
+    pub association_version: i64,
     pub id: Uuid,
     pub name: String,
     pub url: String,
     pub default_branch: String,
-    pub git_account_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
     pub sync_mode: GitRepositorySyncMode,
     pub sync_interval_minutes: Option<i32>,
     pub on_clone: Option<RepoCommand>,
@@ -34,12 +35,13 @@ pub enum GitWebhookOutcome {
 
 #[derive(Debug, Clone)]
 pub struct GitRepository {
+    pub row_version: i64,
     pub id: Uuid,
     pub name: String,
     pub description: Option<String>,
     pub url: String,
     pub default_branch: String,
-    pub git_account_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
     pub sync_mode: GitRepositorySyncMode,
     pub sync_interval_minutes: Option<i32>,
     pub webhook: Option<citadel_primitives::WebhookConfig>,

@@ -109,7 +109,7 @@ enum_schema!(
         Stack,
         Registry,
         GitRepository,
-        GitAccount,
+        Credential,
         Alert,
         AlertChannel,
         User,

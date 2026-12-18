@@ -5,9 +5,14 @@ pub fn registry_host(host: &str) -> String {
         _ => host,
     }
 }
-fn explicit_host(reference: &str) -> Option<(&str, &str)> {
+/// Docker interprets an uppercase first component as a registry domain,
+/// even without a dot or port. Never offer Hub credentials to that host.
+pub fn explicit_host(reference: &str) -> Option<(&str, &str)> {
     let (host, path) = reference.split_once('/')?;
-    (host.contains(['.', ':']) || host.eq_ignore_ascii_case("localhost")).then_some((host, path))
+    (host.contains(['.', ':'])
+        || host.eq_ignore_ascii_case("localhost")
+        || host.bytes().any(|b| b.is_ascii_uppercase()))
+    .then_some((host, path))
 }
 
 pub fn reference_host(reference: &str) -> String {
@@ -98,6 +103,29 @@ pub fn repository(reference: &str) -> Option<String> {
     Some(canonical_path(path))
 }
 
+/// Automatic selection must never rewrite the image to fit a login.
+pub fn matches_registry(reference: &str, host: &str, namespace: Option<&str>) -> bool {
+    if reference
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+        || reference
+            .rsplit_once('/')
+            .is_some_and(|(path, _)| path.contains('@'))
+        || reference_host(reference) != registry_host(host)
+    {
+        return false;
+    }
+    namespace.is_none_or(|ns| {
+        ns.is_empty()
+            || canonical_reference(reference)
+                .split_once('/')
+                .is_some_and(|(_, path)| {
+                    path.strip_prefix(ns)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +153,20 @@ mod tests {
         for value in ["", "sha256:a", "<none>:<none>", "${IMAGE}"] {
             assert_eq!(repository(value), None);
         }
+    }
+
+    #[test]
+    fn automatic_selection_requires_the_same_host_port_and_namespace_segment() {
+        let matches = |s| matches_registry(s, "registry.test:5000", Some("team"));
+        assert!(matches("registry.test:5000/team/image:latest"));
+        assert!(matches("registry.test:5000/team/sub/image"));
+        assert!(!matches("registry.test:5000/teams/image"));
+        assert!(!matches("registry.test:5001/team/image"));
+        assert!(!matches("other.test:5000/team/image"));
+        assert!(!matches("team/image"));
+        assert!(matches_registry("nginx", "docker.io", Some("library")));
+        assert!(matches_registry("team/app:Release", "docker.io", None));
+        assert!(!matches_registry("Private/app", "docker.io", None));
+        assert!(!matches_registry("user@host/app", "docker.io", None));
     }
 }

@@ -704,6 +704,7 @@ impl DeploymentRuntime for SuccessfulApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async {
@@ -768,6 +769,7 @@ impl DeploymentRuntime for PendingApplyRuntime {
         &'a self,
         _: Uuid,
         _: &'a DeploymentImageInfo,
+        _registry_association: Option<(Uuid, i64)>,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<PreparedDeploymentImage, DeploymentError>> {
         async {
@@ -1363,6 +1365,7 @@ fn apply_store(
         },
         releases: Arc::new(AtomicUsize::new(0)),
         apply_claim: Some(ApplyClaim {
+            registry_association: None,
             previous_container_removed: false,
             stop_requested_at: None,
             admission_messages: Vec::new(),

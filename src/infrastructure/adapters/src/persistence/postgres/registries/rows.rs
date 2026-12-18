@@ -2,6 +2,11 @@ use super::*;
 pub(super) fn map_registry(row: PgRow) -> Result<RegistryDetails, RegistryError> {
     let configuration: Value = row.try_get("configuration").map_err(storage)?;
     Ok(RegistryDetails {
+        credential_id: row.try_get("credentialid").map_err(storage)?,
+        row_version: row.try_get("rowversion").map_err(storage)?,
+        association_version: row.try_get("associationversion").map_err(storage)?,
+        material_revision: row.try_get("materialrevision").map_err(storage)?,
+
         id: row.try_get("id").map_err(storage)?,
         audit: citadel_primitives::AuditMetadata {
             created_by_actor_id: citadel_primitives::ActorId::new(

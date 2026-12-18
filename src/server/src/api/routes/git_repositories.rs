@@ -613,7 +613,14 @@ async fn get_git_repository_config(
             description: repository.description,
             url: repository.url,
             default_branch: repository.default_branch,
-            git_account_id: repository.git_account_id,
+            credential_id: crate::api::resources::credentials::views::visible_id(
+                &state.identity,
+                &principal,
+                repository.credential_id,
+            )
+            .await,
+            authenticated: repository.credential_id.is_some(),
+            row_version: repository.row_version,
             sync_mode: repository.sync_mode.into(),
             sync_interval_minutes: repository.sync_interval_minutes,
             webhook: repository.webhook.map(Into::into),
@@ -656,6 +663,18 @@ async fn create_git_repository(
     .await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let input: citadel_git::CreateGitRepository = input.into();
+    if let Some(credential) = input.credential_id {
+        authorize_resource(
+            &state.identity,
+            &principal,
+            ResourceType::Credential,
+            credential,
+            PermissionLevel::Read,
+            Some(citadel_primitives::SpecificPermission::Use),
+            &headers,
+        )
+        .await?;
+    }
     let service = citadel_git::GitRepositoryService::new(state.git_repositories.clone());
     let repository = api_result(
         service
@@ -665,6 +684,9 @@ async fn create_git_repository(
         &headers,
     )?;
     if let Some(hub) = &state.realtime {
+        if repository.credential_id.is_some() {
+            hub.publish_resource_change("Credential", Uuid::nil(), "credentialChanged");
+        }
         hub.publish_resource_change("GitRepository", repository.id, "ownerChanged");
     }
     Ok(no_store(
@@ -738,6 +760,18 @@ async fn mutate_git_repository(
     )
     .await?;
     let input: citadel_git::GitRepositoryPatch = api_result(input, &headers)?.into();
+    if let citadel_primitives::PatchField::Value(credential) = input.credential_id {
+        authorize_resource(
+            &state.identity,
+            &principal,
+            ResourceType::Credential,
+            credential,
+            PermissionLevel::Read,
+            Some(citadel_primitives::SpecificPermission::Use),
+            &headers,
+        )
+        .await?;
+    }
     let repository = api_result(
         state
             .git_repositories
@@ -747,6 +781,9 @@ async fn mutate_git_repository(
         &headers,
     )?;
     if let Some(hub) = &state.realtime {
+        if !matches!(input.credential_id, PatchField::Missing) {
+            hub.publish_resource_change("Credential", Uuid::nil(), "credentialChanged");
+        }
         hub.publish_resource_change("GitRepository", repository.id, "ownerChanged");
     }
     Ok(no_store(
@@ -878,6 +915,7 @@ async fn delete_git_repositories(
         &headers,
     )?;
     if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Credential", Uuid::nil(), "credentialChanged");
         for id in input.ids {
             hub.publish_resource_change("GitRepository", id, "ownerChanged");
         }

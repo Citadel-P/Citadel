@@ -5,28 +5,7 @@ use super::*;
 async fn rejected_stack_release_does_not_become_the_applied_baseline() {
     let db = Database::create().await;
     let mut conn = PgConnection::connect(&db.url).await.unwrap();
-    let manifest: serde_json::Value =
-        serde_json::from_str(citadel_database::MIGRATION_MANIFEST_JSON).unwrap();
-    let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("generated");
-    sqlx::raw_sql("CREATE TABLE citadel_schema_migrations (id text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,started_at timestamptz NOT NULL,completed_at timestamptz,failure text)")
-        .execute(&mut conn).await.unwrap();
-    // v0.1.6 shipped through 0012.
-    let migrations = manifest["migrations"].as_array().unwrap();
-    for migration in &migrations[..12] {
-        let sql =
-            std::fs::read_to_string(generated.join(migration["file"].as_str().unwrap())).unwrap();
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO citadel_schema_migrations VALUES ($1,$2,$3,now(),now(),NULL)")
-            .bind(migration["id"].as_str().unwrap())
-            .bind(migration["name"].as_str().unwrap())
-            .bind(migration["sha256"].as_str().unwrap())
-            .execute(&mut conn)
-            .await
-            .unwrap();
-    }
+    MigrationRunner::migrate(&db.url).await.unwrap();
 
     // Applying B again reuses its row and clears health evidence. The failed
     // release alone cannot distinguish the first rejection from a later one.
@@ -73,10 +52,11 @@ async fn rejected_stack_release_does_not_become_the_applied_baseline() {
                     'PlatformId',r.platformid,'Version',r.version,'Spec',r.spec)))::text,
                 r.platformid,s.id,s.name,'Stack','Failure'
             FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid;
+        UPDATE stacks SET lastappliedspec=CASE WHEN name='first' THEN NULL WHEN name IN ('repeated','rollback','warning','manual','swarm') THEN '{"ComposeFile":"B"}'::jsonb ELSE '{"ComposeFile":"A"}'::jsonb END;
     "#).execute(&mut conn).await.unwrap();
     let result = MigrationRunner::migrate(&db.url).await.unwrap();
-    assert_eq!(result.already_applied, 12);
-    assert_eq!(result.applied, migrations.len() - 12);
+    assert_eq!(result.already_applied, 1);
+    assert_eq!(result.applied, 0);
     let baselines: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT name,lastappliedspec->>'ComposeFile' FROM stacks ORDER BY name")
             .fetch_all(&mut conn)

@@ -82,6 +82,7 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .unwrap();
     sqlx::query("INSERT INTO mfasetupsessions(id,createdat,expiresat,protectedtotpsecret,userid) VALUES($1,now(),now()+interval '1 hour',$2,$3)")
         .bind(Uuid::now_v7()).bind(envelope).bind(user).execute(&source).await.unwrap();
+    let login = seed_credentials(&source, actor).await;
     let token = CancellationToken::new();
     // Post-restore validation and the outcome write are atomic. Exercise the
     // same restored source rows without allowing these rejected attempts to
@@ -93,6 +94,25 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
             .await
             .is_err()
     );
+    let original: String =
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(login)
+            .fetch_one(&source)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE credentials SET protectedconfiguration=(SELECT protectedconfiguration FROM credentials WHERE id<>$1 ORDER BY id LIMIT 1) WHERE id=$1")
+        .bind(login).execute(&source).await.unwrap();
+    assert!(
+        finish(&source, &f.operation, &[7; 32], &token)
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE credentials SET protectedconfiguration=$2 WHERE id=$1")
+        .bind(login)
+        .bind(original)
+        .execute(&source)
+        .await
+        .unwrap();
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(
@@ -173,6 +193,32 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .await
         .unwrap();
     assert_eq!(restored.phase, UpdatePhase::Failed);
+    let credentials = credential_service(&target);
+    let linked = credentials
+        .usage(citadel_primitives::ActorId::new(actor), false, login)
+        .await
+        .unwrap();
+    assert_eq!(linked.len(), 2);
+    for repo in linked {
+        let url: String =
+            sqlx::query_scalar("SELECT url FROM gitrepositories WHERE id=$1 AND credentialid=$2")
+                .bind(repo.id)
+                .bind(login)
+                .fetch_one(&target)
+                .await
+                .unwrap();
+        let (_, _, material) = credentials.resolve_git(login, &url).await.unwrap();
+        assert!(material.secret == "fixture-login-material");
+    }
+    let id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='Custom'")
+        .fetch_one(&target)
+        .await
+        .unwrap();
+    let (_, material) = credentials
+        .resolve_registry(id, "Custom", "registry.example.test:5000")
+        .await
+        .unwrap();
+    assert!(material.secret == "fixture-login-material");
     assert!(
         restored
             .message
@@ -220,4 +266,62 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
     );
     source.close().await;
     target.close().await;
+}
+
+fn credential_service(pool: &sqlx::PgPool) -> citadel_credentials::CredentialService {
+    use crate::persistence::postgres::credentials::PostgresCredentialRepository;
+    citadel_credentials::CredentialService::new(
+        std::sync::Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        std::sync::Arc::new(AesGcmSecretProtector::new(&[7; 32]).unwrap()),
+    )
+}
+
+// Exercise the same encrypted records and grants as a live install. Leave
+// unused logins before the shared reference to cross the verifier page size.
+async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
+    use citadel_credentials::{CreateCredential, Material, Method, Scope};
+    let service = credential_service(pool);
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Operator'",
+    )
+    .bind(actor)
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut shared = Uuid::nil();
+    for index in 0..20 {
+        let (method, destination) = match index {
+            0 => (Method::DockerHub, "docker.io"),
+            1 => (Method::GitHub, "ghcr.io"),
+            2 => (Method::Custom, "registry.example.test:5000"),
+            3 => (Method::Basic, "https://git.example.test"),
+            _ => (Method::Token, "https://git.example.test"),
+        };
+        let row = service
+            .create(
+                citadel_primitives::ActorId::new(actor),
+                false,
+                CreateCredential {
+                    name: format!("restore-{index}"),
+                    description: None,
+                    tag_ids: vec![],
+                    scope: Scope {
+                        method,
+                        destination: destination.into(),
+                    },
+                    material: Material {
+                        username: (method != Method::Token).then(|| "fixture".into()),
+                        secret: "fixture-login-material".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        shared = row.id;
+    }
+    for name in ["project-a", "project-b"] {
+        sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,credentialid) VALUES(gen_random_uuid(),$1,'main',$2,'Unknown','Manual',$3,$4)")
+            .bind(actor).bind(name).bind(format!("team/{name}")).bind(shared).execute(pool).await.unwrap();
+    }
+    shared
 }

@@ -41,7 +41,12 @@ impl ImageUpdateAdapter {
         cancel: &CancellationToken,
     ) -> Result<ImagePlatform, RuntimeCapabilityError> {
         let registry = self.load_registry(check.registry).await?;
-        let reference = pinned_reference(&registry.host, check.reference, check.current)?;
+        let reference = pinned_reference(
+            &registry.host,
+            registry.namespace.as_deref(),
+            check.reference,
+            check.current,
+        )?;
         let image = self
             .runtime
             .images(check.platform, None, cancel)
@@ -85,8 +90,18 @@ async fn compare_content(
             "The workload's image platforms are unavailable or exceed the check limit.",
         ));
     }
-    let current = pinned_reference(&registry.host, check.reference, check.current)?;
-    let remote = pinned_reference(&registry.host, check.reference, check.remote)?;
+    let current = pinned_reference(
+        &registry.host,
+        registry.namespace.as_deref(),
+        check.reference,
+        check.current,
+    )?;
+    let remote = pinned_reference(
+        &registry.host,
+        registry.namespace.as_deref(),
+        check.reference,
+        check.remote,
+    )?;
     let mut changed = false;
     // Complete every comparison: incomplete coverage must never trigger Apply.
     for target in targets.iter().collect::<BTreeSet<_>>() {
@@ -120,10 +135,11 @@ fn digest(value: &str) -> Result<&str, RuntimeCapabilityError> {
 }
 fn pinned_reference(
     host: &str,
+    namespace: Option<&str>,
     reference: &str,
     value: &str,
 ) -> Result<String, RuntimeCapabilityError> {
-    let reference = citadel_platforms::image_reference::qualify_image_reference(host, reference)
+    let reference = super::credentials::qualify_reference(host, namespace, reference)
         .map_err(|_| unavailable("The image reference is unavailable."))?;
     Ok(citadel_platforms::image_reference::pin_to_digest(
         &reference,
@@ -250,6 +266,7 @@ mod tests {
     async fn workload_content_ignores_unrelated_platforms_but_requires_complete_verified_coverage()
     {
         let registry = ImageUpdateRegistry {
+            namespace: None,
             id: Uuid::now_v7(),
             host: "docker.io".into(),
             revision: "revision".into(),
@@ -373,9 +390,20 @@ mod tests {
     #[test]
     fn pinned_baselines_preserve_registry_ports_and_cannot_follow_the_downloaded_tag() {
         assert_eq!(
-            pinned_reference("registry.example:5000", "team/app:ReleaseA", &hash('a')).unwrap(),
+            pinned_reference(
+                "registry.example:5000",
+                None,
+                "team/app:ReleaseA",
+                &hash('a')
+            )
+            .unwrap(),
             format!("registry.example:5000/team/app@{}", hash('a'))
         );
-        assert!(pinned_reference("docker.io", "app:latest", "not-a-digest").is_err());
+        assert_eq!(
+            pinned_reference("ghcr.io", Some("team"), "app:ReleaseA", &hash('a')).unwrap(),
+            format!("ghcr.io/team/app@{}", hash('a'))
+        );
+        assert!(pinned_reference("ghcr.io", Some("team"), "other/app:latest", &hash('a')).is_err());
+        assert!(pinned_reference("docker.io", None, "app:latest", "not-a-digest").is_err());
     }
 }

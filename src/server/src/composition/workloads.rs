@@ -54,10 +54,12 @@ pub(super) fn build(
     } = runtime;
     let image_cache = runtime.image_cache.clone();
     let swarm_runtime = SwarmServiceRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
+        .with_credentials(runtime.credentials.clone())
         .with_image_cache(image_cache.clone())
         .with_edge(edge_registry.clone())
         .with_runtime_router(container_runtime.runtime_router());
     let stack_runtime = StackRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
+        .with_credentials(runtime.credentials.clone())
         .with_image_cache(image_cache.clone())
         .with_edge(edge_registry.clone())
         .with_runtime_router(container_runtime.runtime_router());
@@ -66,6 +68,7 @@ pub(super) fn build(
             pool.clone(),
             Arc::new(
                 DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
+                    .with_credentials(runtime.credentials.clone())
                     .with_edge(edge_registry.clone())
                     .with_runtime_router(container_runtime.runtime_router()),
             ),
@@ -86,6 +89,7 @@ pub(super) fn build(
             ),
             Arc::new(
                 DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
+                    .with_credentials(runtime.credentials.clone())
                     .with_image_cache(image_cache.clone())
                     .with_edge(edge_registry.clone())
                     .with_runtime_router(container_runtime.runtime_router()),

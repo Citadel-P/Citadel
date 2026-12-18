@@ -246,6 +246,7 @@ impl ApplyOperation {
             image = self.runtime.prepare_image(
                 self.claim.platform_id,
                 &self.claim.spec.image,
+                self.claim.registry_association,
                 cancellation,
             ) => image?,
         };

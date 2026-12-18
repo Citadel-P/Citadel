@@ -121,6 +121,26 @@ GitRepositoryCandidates AS (
     ORDER BY MatchRank, lower(repository.Name), repository.Id
     LIMIT $7
 ),
+CredentialCandidates AS (
+    SELECT
+        credential.Id,
+        CASE
+            WHEN lower(credential.Name) = lower($4) THEN 0
+            WHEN credential.Name ILIKE $5 ESCAPE E'\\' THEN 1
+            WHEN credential.Name ILIKE $6 ESCAPE E'\\' THEN 2
+            WHEN credential.Destination ILIKE $5 ESCAPE E'\\' THEN 3
+            ELSE 4
+        END AS MatchRank
+    FROM Credentials credential
+    WHERE $21 = ANY($3)
+      AND (
+          credential.Name ILIKE $6 ESCAPE E'\\'
+          OR credential.Destination ILIKE $6 ESCAPE E'\\')
+      AND ($2 OR $21 IN (SELECT ResourceType FROM GlobalResourceTypes)
+          OR credential.Id IN (SELECT ResourceId FROM ScopedResources WHERE ResourceType = $21))
+    ORDER BY MatchRank, lower(credential.Name), credential.Id
+    LIMIT $7
+),
 RegistryCandidates AS (
     SELECT
         registry.Id,
@@ -318,6 +338,21 @@ Matches AS (
         candidate.MatchRank
     FROM GitRepositoryCandidates candidate
     JOIN GitRepositories repository ON repository.Id = candidate.Id
+
+    UNION ALL
+
+    SELECT
+        credential.Id,
+        $21 AS ResourceType,
+        credential.Name,
+        credential.Destination AS SecondaryText,
+        NULL::text AS Status,
+        NULL::uuid AS ParentId,
+        NULL::integer AS ParentResourceType,
+        NULL::text AS ParentName,
+        candidate.MatchRank
+    FROM CredentialCandidates candidate
+    JOIN Credentials credential ON credential.Id = candidate.Id
 
     UNION ALL
 

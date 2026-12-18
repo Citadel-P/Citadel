@@ -52,7 +52,7 @@ impl LookupQuery {
             ));
         }
         let supported = match self.source {
-            None => !matches!(self.target, Network | Volume | GitAccount | AlertChannel),
+            None => !matches!(self.target, Network | Volume | AlertChannel),
             Some(Deployment) => matches!(
                 self.target,
                 Platform | Registry | Image | Network | ResourceBinding

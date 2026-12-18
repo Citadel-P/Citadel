@@ -90,6 +90,8 @@ impl StackProgressItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackOperationClaim {
+    /// Registry ID and association version captured for this dispatch only.
+    pub registry_association: Option<(Uuid, i64)>,
     pub stack_id: Uuid,
     pub release_id: Uuid,
     pub platform_id: Uuid,

@@ -71,6 +71,23 @@ impl GitRepositoryExecutionService {
         self.store.list_refs(id).await
     }
 
+    pub async fn check_credential(
+        &self,
+        id: Uuid,
+        credential: Uuid,
+        cancellation: &CancellationToken,
+    ) -> Result<(), GitRepositoryExecutionError> {
+        let source = self.store.get_source(id).await?;
+        if source.credential_id != Some(credential) {
+            return Err(GitRepositoryExecutionError::Credential);
+        }
+        let remote = self.prepare_remote(&source).await?;
+        self.cli
+            .test_connection_with_environment(&remote.url, &remote.environment, cancellation)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn discover_branches(
         &self,
         id: Uuid,

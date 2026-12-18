@@ -10,6 +10,7 @@
     "swarm-services",
     "builds",
     "build-pools",
+    "credentials",
     "registries",
     "git-repositories",
     "backups",

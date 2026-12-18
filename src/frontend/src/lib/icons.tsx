@@ -73,7 +73,7 @@ export const CitadelIcons: Record<ResourceType, React.ComponentType<{ className?
   ['AlertChannel']: Rss,
   ['License']: KeyRound,
   ['GitRepository']: GitBranch,
-  ['GitAccount']: KeyRound,
+  ['Credential']: KeyRound,
   ['Webhook']: Webhook,
   ['Script']: FileBraces,
   ['Build']: Hammer,

@@ -6,7 +6,7 @@ use axum::{
     routing::get,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use citadel_git::{CreateGitAccount, GitAuthConfiguration, GitAuthType, GitTransport};
+use citadel_credentials::{CreateCredential, Material, Method, Scope};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -122,8 +122,8 @@ async fn private_submodules_use_the_repository_account_without_leaking_to_other_
     );
     let id = Uuid::now_v7();
     insert_repository(&pool, actor, id, &remote, "submodules").await;
-    let accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+    let accounts = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
         Arc::new(AesGcmSecretProtector::new(&[91_u8; 32]).unwrap()),
     ));
     let service = GitRepositoryExecutionService::new(
@@ -144,34 +144,56 @@ async fn private_submodules_use_the_repository_account_without_leaking_to_other_
     // This source fails without credentials, just like a private hosted submodule.
     assert!(
         service
-            .initialize_submodules(id, &workspace, &CancellationToken::new())
+            .initialize_submodules(
+                id,
+                service.source(id).await.unwrap().association_version,
+                &workspace,
+                &CancellationToken::new()
+            )
             .await
             .is_err()
     );
     private_requests.lock().unwrap().clear();
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Admin'",
+    )
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
     let account = accounts
         .create(
             ActorId::new(actor),
-            CreateGitAccount {
+            true,
+            CreateCredential {
                 name: format!("submodules-{}", id.simple()),
-                domain: "127.0.0.1".into(),
-                transport: GitTransport::Http,
-                auth_type: GitAuthType::Token,
-                configuration: GitAuthConfiguration::Token {
-                    token: token.into(),
+                scope: Scope {
+                    method: Method::Token,
+                    destination: origin.clone(),
                 },
+                material: Material {
+                    username: None,
+                    secret: token.into(),
+                },
+                tag_ids: vec![],
+                description: None,
             },
         )
         .await
         .unwrap();
-    sqlx::query("UPDATE gitrepositories SET gitaccountid=$1 WHERE id=$2")
+    sqlx::query("UPDATE gitrepositories SET credentialid=$1 WHERE id=$2")
         .bind(account.id)
         .bind(id)
         .execute(&pool)
         .await
         .unwrap();
     service
-        .initialize_submodules(id, &workspace, &CancellationToken::new())
+        .initialize_submodules(
+            id,
+            service.source(id).await.unwrap().association_version,
+            &workspace,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     for path in ["contracts", "public"] {
@@ -211,7 +233,20 @@ async fn private_submodules_use_the_repository_account_without_leaking_to_other_
         .execute(&pool)
         .await
         .unwrap();
-    accounts.delete(&[account.id]).await.unwrap();
+    accounts
+        .delete(ActorId::new(actor), &[account.id])
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM activityevents WHERE createdbyactorid=$1")
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM actorroles WHERE actorid=$1")
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM actors WHERE id=$1")
         .bind(actor)
         .execute(&pool)

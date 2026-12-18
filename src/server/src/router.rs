@@ -77,7 +77,7 @@ pub fn router(
         tags,
         registries,
         registry_connections,
-        git_accounts,
+        credentials,
         git_execution,
         agent_setup,
         agent_setup_context,
@@ -177,10 +177,14 @@ pub fn router(
             service_accounts,
         },
     ))
-    .merge(citadel_server::api::routes::git_accounts::router(
-        citadel_server::api::routes::git_accounts::GitAccountsHttpState {
+    .merge(citadel_server::api::routes::credentials::router(
+        citadel_server::api::routes::credentials::CredentialsHttpState {
+            git: git_execution.clone(),
+            registries: registries.clone(),
+            checker: registry_connections.clone(),
+            cancellation: cancellation.clone(),
             identity: Arc::clone(&identity),
-            accounts: git_accounts,
+            credentials,
             realtime: realtime_hub.clone(),
         },
     ))

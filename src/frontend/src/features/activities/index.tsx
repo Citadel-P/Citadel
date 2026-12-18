@@ -14,6 +14,7 @@ import { useRead } from '@/lib/hooks';
 
 const activityEventPrefixes = {
   [ActivityResourceType.Deployment]: 'Deployment',
+  [ActivityResourceType.Credential]: 'Credential',
   [ActivityResourceType.Registry]: 'Registry',
   [ActivityResourceType.Platform]: 'Platform',
   [ActivityResourceType.Stack]: 'Stack',
@@ -44,6 +45,7 @@ const activityResourceLabels: Partial<Record<ActivityResourceType, string>> = {
 
 const activityLookupTargets = {
   [ActivityResourceType.Deployment]: LookupResourceType.Deployment,
+  [ActivityResourceType.Credential]: LookupResourceType.Credential,
   [ActivityResourceType.Registry]: LookupResourceType.Registry,
   [ActivityResourceType.Platform]: LookupResourceType.Platform,
   [ActivityResourceType.Stack]: LookupResourceType.Stack,

@@ -19,10 +19,7 @@ pub fn router(
 ) -> Router {
     use citadel_adapters::{
         persistence::postgres::{
-            git::{
-                accounts::PostgresGitAccountRepository,
-                repositories::PostgresGitRepositoryExecutionPersistence,
-            },
+            git::repositories::PostgresGitRepositoryExecutionPersistence,
             scripts::PostgresScriptRepository,
         },
         security::identity::{
@@ -31,8 +28,8 @@ pub fn router(
     };
     let git = Arc::new(citadel_git::GitRepositoryExecutionService::new(
         Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-        Arc::new(citadel_git::GitAccountService::new(
-            Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+        Arc::new(citadel_credentials::CredentialService::new(
+            Arc::new(citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(pool.clone())),
             Arc::new(AesGcmSecretProtector::new(&[59; 32]).unwrap()),
         )),
         Arc::new(citadel_git::GitCli::new(

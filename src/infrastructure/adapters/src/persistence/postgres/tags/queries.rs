@@ -29,6 +29,7 @@ pub(super) async fn ensure_resource_exists_tx(
         TaggableResourceType::Stack => "stacks",
         TaggableResourceType::Platform => "platforms",
         TaggableResourceType::GitRepository => "gitrepositories",
+        TaggableResourceType::Credential => "credentials",
         TaggableResourceType::Registry => "registries",
         TaggableResourceType::Script => "scripts",
         TaggableResourceType::BackupPolicy => "backuppolicies",

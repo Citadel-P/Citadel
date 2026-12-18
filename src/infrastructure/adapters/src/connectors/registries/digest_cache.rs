@@ -9,6 +9,7 @@ const MAX_ENTRIES: usize = 4096;
 const LOW_WATER_MARK: usize = 3584;
 #[derive(Clone, Debug)]
 pub struct ImageDigestEntry {
+    pub revision: String,
     pub digest: String,
     pub checked_at: DateTime<Utc>,
 }
@@ -73,6 +74,19 @@ impl ImageDigestCache {
             tokio::select! {()=cancel.cancelled()=>return false, _=completed=>{}}
         }
     }
+    pub(crate) async fn current(
+        &self,
+        pool: &sqlx::PgPool,
+        registry: Uuid,
+        reference: &str,
+    ) -> Option<ImageDigestEntry> {
+        let entry = self.get(registry, reference)?;
+        let current =
+            crate::persistence::postgres::registries::pull_configuration::load(pool, registry)
+                .await
+                .ok()??;
+        (current.status != "Disabled" && entry.revision == current.revision()).then_some(entry)
+    }
     pub fn get(&self, registry: Uuid, reference: &str) -> Option<ImageDigestEntry> {
         self.get_at(registry, reference, Utc::now())
     }
@@ -96,6 +110,16 @@ impl ImageDigestCache {
         entries.get(&key).cloned()
     }
     pub fn set(&self, registry: Uuid, reference: &str, digest: String, checked_at: DateTime<Utc>) {
+        self.set_revision(registry, String::new(), reference, digest, checked_at)
+    }
+    pub(crate) fn set_revision(
+        &self,
+        registry: Uuid,
+        revision: String,
+        reference: &str,
+        digest: String,
+        checked_at: DateTime<Utc>,
+    ) {
         let Some(key) = key(registry, reference) else {
             return;
         };
@@ -109,7 +133,14 @@ impl ImageDigestCache {
         {
             return;
         }
-        entries.insert(key, ImageDigestEntry { digest, checked_at });
+        entries.insert(
+            key,
+            ImageDigestEntry {
+                digest,
+                checked_at,
+                revision,
+            },
+        );
         if entries.len() > MAX_ENTRIES {
             entries.retain(|_, entry| checked_at - entry.checked_at <= TTL);
             if entries.len() > MAX_ENTRIES {
@@ -189,6 +220,26 @@ mod tests {
                 .is_none()
         );
         assert!(cache.get(registry, "nginx@sha256:123").is_none());
+    }
+    #[test]
+    fn delayed_pre_rotation_result_cannot_displace_a_new_revision() {
+        let cache = ImageDigestCache::default();
+        let registry = Uuid::now_v7();
+        let first = Utc::now();
+        let second = first + chrono::Duration::seconds(1);
+        cache.set_revision(registry, "1:2".into(), "team/app", "new".into(), second);
+        cache.set_revision(
+            registry,
+            "1:1".into(),
+            "team/app:latest",
+            "old".into(),
+            first,
+        );
+        let entry = cache.get_at(registry, "team/app", second).unwrap();
+        assert_eq!(
+            (entry.revision.as_str(), entry.digest.as_str()),
+            ("1:2", "new")
+        );
     }
     #[test]
     fn compaction_is_bounded_and_keeps_recent_entries() {

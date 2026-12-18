@@ -1,3 +1,6 @@
+use crate::api::resources::credentials::requests::{
+    Authentication, authentication_patch, reference,
+};
 use crate::api::resources::git_repositories::spec::*;
 use citadel_primitives::PatchField;
 use citadel_primitives::{WebhookConfig, WebhookPatch};
@@ -5,13 +8,13 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewGitRepository {
     pub name: String,
     pub description: Option<String>,
     pub url: String,
     pub default_branch: String,
-    pub git_account_id: Option<Uuid>,
+    pub authentication: Authentication,
     #[serde(default)]
     pub sync_mode: GitRepositorySyncMode,
     #[serde(default = "default_sync_interval")]
@@ -31,7 +34,7 @@ impl From<NewGitRepository> for citadel_git::CreateGitRepository {
             description: value.description,
             url: value.url,
             default_branch: value.default_branch,
-            git_account_id: value.git_account_id,
+            credential_id: value.authentication.id(),
             sync_mode: value.sync_mode.into(),
             sync_interval_minutes: value.sync_interval_minutes,
             webhook: value.webhook,
@@ -43,7 +46,7 @@ impl From<NewGitRepository> for citadel_git::CreateGitRepository {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitRepositoryPatch {
     pub name: Option<String>,
     #[serde(default)]
@@ -51,9 +54,10 @@ pub struct GitRepositoryPatch {
     pub description: PatchField<String>,
     pub url: Option<String>,
     pub default_branch: Option<String>,
-    #[serde(default)]
-    #[schema(value_type = Option<Uuid>, required = false)]
-    pub git_account_id: PatchField<Uuid>,
+    pub row_version: Option<i64>,
+    #[serde(default, deserialize_with = "authentication_patch")]
+    #[schema(value_type=Authentication, required=false)]
+    pub authentication: PatchField<Authentication>,
     pub sync_mode: Option<GitRepositorySyncMode>,
     #[serde(default)]
     #[schema(value_type = Option<i32>, required = false)]
@@ -77,7 +81,8 @@ impl From<GitRepositoryPatch> for citadel_git::GitRepositoryPatch {
             description: value.description,
             url: value.url,
             default_branch: value.default_branch,
-            git_account_id: value.git_account_id,
+            credential_id: reference(value.authentication),
+            row_version: value.row_version,
             sync_mode: value.sync_mode.map(|v| v.into()),
             sync_interval_minutes: value.sync_interval_minutes,
             webhook: value.webhook,

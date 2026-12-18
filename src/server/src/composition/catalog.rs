@@ -3,11 +3,11 @@ use citadel_activities::ActivityService;
 use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
 use citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository;
 use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
-use citadel_adapters::persistence::postgres::git::accounts::PostgresGitAccountRepository;
+use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
 use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_bindings::SecretService;
-use citadel_git::{GitAccountService, GitCli, GitRepositoryExecutionService};
+use citadel_git::{GitCli, GitRepositoryExecutionService};
 use citadel_server::config::Config;
 use citadel_server::realtime::RealtimeHub;
 use sqlx::PgPool;
@@ -21,7 +21,7 @@ pub(super) struct CatalogComponents {
     pub registry_connections: Arc<dyn citadel_registries::RegistryConnectionChecker>,
     pub secrets: Arc<SecretService>,
     pub secret_values: PostgresSecretValueResolver,
-    pub git_accounts: Arc<GitAccountService>,
+    pub credentials: Arc<citadel_credentials::CredentialService>,
     pub git_execution: Arc<GitRepositoryExecutionService>,
     pub search: Arc<citadel_adapters::persistence::postgres::discovery::search::PostgresGlobalSearchStore>,
     pub actors: Arc<citadel_adapters::persistence::postgres::identity::actors::repository::PostgresActorRepository>,
@@ -53,15 +53,15 @@ pub(super) fn build(
         SecretService::new(binding_store, secret_protector.clone())
             .with_secret_provider_tester(Arc::new(secret_values.clone())),
     );
-    let git_accounts = Arc::new(GitAccountService::new(
-        Arc::new(PostgresGitAccountRepository::new(pool.clone())),
+    let credentials = Arc::new(citadel_credentials::CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
         secret_protector.clone(),
     ));
     let data_root = &config.execution.paths.data_root;
     let git_execution = Arc::new(
         GitRepositoryExecutionService::new(
             Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
-            Arc::clone(&git_accounts),
+            Arc::clone(&credentials),
             Arc::new(
                 GitCli::new(
                     std::sync::Arc::new(citadel_processes::SystemProcess),
@@ -106,11 +106,12 @@ pub(super) fn build(
         tags,
         registries,
         registry_connections: Arc::new(
-            citadel_adapters::connectors::registries::browser::RegistryBrowser::new()?,
+            citadel_adapters::connectors::registries::browser::RegistryBrowser::new()?
+                .with_credentials(credentials.clone()),
         ),
         secrets,
         secret_values,
-        git_accounts,
+        credentials,
         git_execution,
         search,
         actors,

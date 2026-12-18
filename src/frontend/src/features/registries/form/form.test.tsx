@@ -1,9 +1,9 @@
 import { Routes, Route, useParams } from 'react-router';
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { RegistryStatus, type RegistryConfigResponse } from '@/api/generated/api.types';
+import { RegistryOwnerKind, RegistryStatus, type RegistryConfigResponse } from '@/api/generated/api.types';
 import { RegistryForm } from './form';
 import { RegistryFormComponents } from './index';
 import { useRegistryConfig } from '../queries';
@@ -22,9 +22,30 @@ const resource: RegistryConfigResponse = {
   description: '',
   tags: [],
   capabilities: { canRead: true, canWrite: true, canExecute: true },
-  configuration: { $type: 'DockerHub', userName: 'operator', hasPat: true },
+  authenticated: true,
+  rowVersion: 1,
+  configuration: { $type: 'DockerHub', nameSpace: 'operator' },
 };
 
+beforeEach(() =>
+  server.use(
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: [
+          {
+            id: 'docker-id',
+            name: 'docker-login',
+            usage: 'Registry',
+            method: 'DockerHub',
+            destination: 'docker.io',
+            canUse: true,
+          },
+        ],
+        capabilities: { canWrite: true },
+      }),
+    ),
+  ),
+);
 function RegistryConfigPage() {
   const { id } = useParams();
   const { data } = useRegistryConfig(id);
@@ -50,7 +71,7 @@ it.each([
       <Route path="/registries/add" element={<RegistryForm mode="add" />} />
       <Route path="/registries/edit/:id" element={<span>Registry created</span>} />
     </Routes>,
-    { route: '/registries/add' },
+    { groups: { realtimeTransport: 'Disabled' }, route: '/registries/add' },
   );
 
   await user.type(screen.getByPlaceholderText('my-registry'), 'test-registry');
@@ -59,15 +80,17 @@ it.each([
     await user.click(selector);
     await user.click(screen.getByRole('option', { name: /Disabled/ }));
   }
-  if (provider === 'DockerHub') {
-    await user.type(screen.getByRole('textbox', { name: 'Username' }), 'operator');
-    await user.type(screen.getByPlaceholderText('Personal access token'), 'example-token');
-  } else {
+  if (provider !== 'DockerHub') {
     await user.click(screen.getByRole('combobox', { name: 'Provider' }));
     await user.click(screen.getByRole('option', { name: provider === 'GitHub' ? /GitHub/ : /Custom/ }));
-    if (provider === 'Custom') await user.type(screen.getByPlaceholderText('myregistry.example'), 'registry.example');
-    else await user.type(screen.getByPlaceholderText('e.g. jellyfin'), 'example');
   }
+  if (provider === 'Custom')
+    await user.type(screen.getByPlaceholderText('registry.example.com:5000'), 'registry.example');
+  else await user.type(screen.getByRole('textbox', { name: 'Namespace' }), 'example');
+  if (provider === 'DockerHub') {
+    await user.click(screen.getByLabelText('Credential'));
+    await user.click(await screen.findByText(/docker-login/));
+  } else await user.click(screen.getByText('Use anonymous access'));
   expect(selector).toHaveTextContent(status);
   await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   await screen.findByText('Registry created');
@@ -75,9 +98,9 @@ it.each([
 });
 
 it.each<RegistryConfigResponse['configuration']>([
-  { $type: 'DockerHub', userName: 'operator', hasPat: true },
-  { $type: 'GitHub', nameSpace: 'example', ghcrAuthEnabled: true, hasPat: true },
-  { $type: 'Custom', authEnabled: true, userName: 'operator', hasPassword: true },
+  { $type: 'DockerHub', nameSpace: 'operator' },
+  { $type: 'GitHub', nameSpace: 'example', ownerKind: RegistryOwnerKind.User },
+  { $type: 'Custom', nameSpace: 'operator' },
 ])('disables configuration controls for a read-only user (%j)', async (configuration) => {
   server.use(
     http.get('http://localhost/api/v1/registries/registry-1/_cfg', () =>
@@ -92,7 +115,7 @@ it.each<RegistryConfigResponse['configuration']>([
     <Routes>
       <Route path="/registries/edit/:id" element={<RegistryConfigPage />} />
     </Routes>,
-    { route: '/registries/edit/registry-1' },
+    { groups: { realtimeTransport: 'Disabled' }, route: '/registries/edit/registry-1' },
   );
 
   await screen.findByRole('combobox', { name: 'Status' });
@@ -103,66 +126,38 @@ it.each<RegistryConfigResponse['configuration']>([
   expect(screen.getByRole('combobox', { name: 'Jump to section' })).toBeEnabled();
 });
 
-it('keeps configuration editing available when the API grants Write permission', async () => {
-  server.use(http.get('http://localhost/api/v1/registries/registry-1/_cfg', () => HttpResponse.json(resource)));
+it('requires explicit authentication when the destination changes', async () => {
   const { user } = renderCitadel(
     <Routes>
-      <Route path="/registries/edit/:id" element={<RegistryConfigPage />} />
+      <Route path="/registries/edit/:id" element={<RegistryForm mode="edit" resource={resource} />} />
     </Routes>,
-    { route: '/registries/edit/registry-1' },
+    { groups: { realtimeTransport: 'Disabled' }, route: '/registries/edit/registry-1' },
   );
-
-  const username = await screen.findByDisplayValue('operator');
-  expect(username).toBeEnabled();
-  expect(screen.getByRole('combobox', { name: 'Status' })).toBeEnabled();
-  await user.type(username, '-updated');
+  expect(screen.queryByPlaceholderText(/leave unchanged/)).toBeNull();
+  await user.type(screen.getByDisplayValue('operator'), '-updated');
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
+  await user.click(screen.getByLabelText('Credential'));
+  await user.click(await screen.findByText(/docker-login/));
   expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
 });
 
-it('saves public settings without requesting or resubmitting a stored PAT', async () => {
-  let payload: unknown;
-  server.use(
-    http.patch('http://localhost/api/v1/registries/registry-1', async ({ request }) => {
-      payload = await request.json();
-      return HttpResponse.json({});
-    }),
-  );
-  const { user } = renderCitadel(
+it('blocks a stale credential selection after a concurrent registry edit', async () => {
+  const page = (rowVersion: number) => (
     <Routes>
-      <Route path="/registries/edit/:id" element={<RegistryForm mode="edit" resource={resource} />} />
-    </Routes>,
-    { route: '/registries/edit/registry-1' },
+      <Route
+        path="/registries/edit/:id"
+        element={<RegistryForm mode="edit" resource={{ ...resource, rowVersion }} />}
+      />
+    </Routes>
   );
-  expect(screen.getByPlaceholderText('****** — leave unchanged to keep')).toHaveValue('');
-  await user.type(screen.getByDisplayValue('operator'), '-updated');
-  const save = screen.getAllByRole('button', { name: 'Save' })[0];
-  expect(save).toBeEnabled();
-  await user.click(save);
-  await waitFor(() =>
-    expect(payload).toMatchObject({ configuration: { $type: 'DockerHub', userName: 'operator-updated' } }),
-  );
-  expect(JSON.stringify(payload)).not.toMatch(/pat|hasPat|\*{6}/);
-});
-
-it('masks a replacement in the diff while sending the actual replacement only on save', async () => {
-  let payload: unknown;
-  server.use(
-    http.patch('http://localhost/api/v1/registries/registry-1', async ({ request }) => {
-      payload = await request.json();
-      return HttpResponse.json({});
-    }),
-  );
-  const { user } = renderCitadel(
-    <Routes>
-      <Route path="/registries/edit/:id" element={<RegistryForm mode="edit" resource={resource} />} />
-    </Routes>,
-    { route: '/registries/edit/registry-1' },
-  );
-  await user.type(screen.getByPlaceholderText('****** — leave unchanged to keep'), 'replacement-token');
-  await user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
-  expect(screen.getByTestId('diff')).not.toHaveTextContent('replacement-token');
-  expect(screen.getByTestId('diff')).toHaveTextContent('******');
-  await user.keyboard('{Escape}');
-  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
-  await waitFor(() => expect(payload).toMatchObject({ configuration: { pat: 'replacement-token' } }));
+  const { user, rerender } = renderCitadel(page(1), {
+    groups: { realtimeTransport: 'Disabled' },
+    route: '/registries/edit/registry-1',
+  });
+  await user.click(screen.getByLabelText('Credential'));
+  await user.click(await screen.findByText(/docker-login/));
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
+  rerender(page(2));
+  expect(screen.getByText('Registry changed')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
 });

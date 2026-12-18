@@ -198,7 +198,7 @@ async fn managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle() {
     sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
         VALUES($1,$2,'Local',1,0,1,$2,0,'{"$type":"DockerSwarm","clusterId":"fixture","controlAvailable":true}'::json,'Online',0)"#)
         .bind(platform_id).bind(format!("swarm-{suffix}")).execute(&mut *tx).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}'::json,$2,$3,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom')::json,$2,$3,'docker.io','Enabled')")
         .bind(registry_id).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{suffix}"))
         .execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();

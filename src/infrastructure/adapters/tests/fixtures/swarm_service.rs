@@ -23,7 +23,7 @@ pub async fn platform_and_registry(pool: &sqlx::PgPool, suffix: &str) -> (Uuid, 
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}'::json,$2,$3,'docker.io','Enabled')",
+        "INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom')::json,$2,$3,'docker.io','Enabled')",
     )
     .bind(registry_id)
     .bind(SYSTEM_ACTOR_ID)

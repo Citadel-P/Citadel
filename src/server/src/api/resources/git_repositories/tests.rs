@@ -38,7 +38,7 @@ fn webhook_patch_preserves_omitted_null_and_value() {
 #[test]
 fn create_preserves_webhook_and_command_defaults() {
     let input: NewGitRepository = serde_json::from_value(json!({
-        "name":"repo", "url":"https://example.com/repo.git", "defaultBranch":"main",
+        "authentication":{"kind":"Anonymous"}, "name":"repo", "url":"https://example.com/repo.git", "defaultBranch":"main",
         "webhook":{}, "onClone":{"commands":["echo ready"]}
     }))
     .unwrap();
@@ -54,12 +54,13 @@ fn create_preserves_webhook_and_command_defaults() {
 
 fn repository() -> citadel_git::GitRepository {
     citadel_git::GitRepository {
+        row_version: 1,
         id: Uuid::new_v4(),
         name: "repo".into(),
         description: None,
         url: "https://example.com/repo.git".into(),
         default_branch: "main".into(),
-        git_account_id: None,
+        credential_id: None,
         sync_mode: citadel_git::GitRepositorySyncMode::Manual,
         sync_interval_minutes: None,
         webhook: None,

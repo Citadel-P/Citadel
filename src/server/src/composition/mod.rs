@@ -29,7 +29,7 @@ use citadel_bindings::SecretService;
 use citadel_builds::BuildService;
 use citadel_deployments::DeploymentService;
 use citadel_docker::client::DockerClient;
-use citadel_git::{GitAccountService, GitRepositoryExecutionService};
+use citadel_git::GitRepositoryExecutionService;
 use citadel_identity::{
     IdentityService, MfaService, OidcService, ProfileService, RoleMutationService, RoleReadService,
     ServiceAccountService, TeamMutationService, TeamReadService, UserReadService,
@@ -50,6 +50,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct RuntimeContext {
+    pub credentials: Arc<citadel_credentials::CredentialService>,
     pub secret_values: PostgresSecretValueResolver,
     pub local_execution_authority: uuid::Uuid,
     pub local_heavy_work: citadel_runtime::IoBudget,
@@ -101,7 +102,7 @@ pub struct ServerComponents {
     pub tags: Arc<dyn citadel_tags::TagRepository>,
     pub registries: Arc<dyn citadel_registries::RegistryRepository>,
     pub registry_connections: Arc<dyn citadel_registries::RegistryConnectionChecker>,
-    pub git_accounts: Arc<GitAccountService>,
+    pub credentials: Arc<citadel_credentials::CredentialService>,
     pub git_execution: Arc<GitRepositoryExecutionService>,
     pub agent_setup: Arc<citadel_server::api::resources::platforms::views::AgentSetupView>,
     pub agent_setup_context: platforms_http::AgentSetupContext,
@@ -144,8 +145,6 @@ impl ServerComponents {
         let (instance, jobs) = instance::build(config, &pool);
         let restart = crate::restart::RestartControl::new(instance.restart().cloned());
         let database_health = Arc::new(postgres_runtime::PostgresDatabaseHealth(pool.clone()));
-        let git_repositories: Arc<dyn citadel_git::GitRepositoryPersistence> =
-            Arc::new(PostgresGitRepositoryPersistence::new(pool.clone()));
         let docker = DockerClient::with_host_root(
             &config.docker_socket,
             config.docker_request_timeout,
@@ -182,6 +181,10 @@ impl ServerComponents {
             secret_protector,
             last_used_worker,
         } = identity::build(config, &pool, &entitlements)?;
+        let git_repositories: Arc<dyn citadel_git::GitRepositoryPersistence> = Arc::new(
+            PostgresGitRepositoryPersistence::new(pool.clone())
+                .with_protector(secret_protector.clone()),
+        );
         let catalog::CatalogComponents {
             activities,
             dashboards,
@@ -190,7 +193,7 @@ impl ServerComponents {
             registry_connections,
             secrets,
             secret_values,
-            git_accounts,
+            credentials,
             git_execution,
             search,
             actors,
@@ -215,6 +218,7 @@ impl ServerComponents {
             container_runtime,
         } = connectors::build(config, &pool, &docker)?;
         let runtime = RuntimeContext {
+            credentials: credentials.clone(),
             secret_values,
             local_execution_authority: uuid::Uuid::now_v7(),
             local_heavy_work: citadel_runtime::IoBudget::new(
@@ -301,6 +305,7 @@ impl ServerComponents {
                     admission: admission.clone(),
                     image_store: platform_state.image_store.clone(),
                     image_updates: platform_state.image_updates.clone(),
+                    credentials: credentials.clone(),
                     registries: platform_state.registries.clone(),
                     copy_eligibility: Some(copies.clone()),
                     backup_coverage: Some(backup_coverage.clone()),
@@ -395,7 +400,7 @@ impl ServerComponents {
                 tags,
                 registries,
                 registry_connections,
-                git_accounts,
+                credentials,
                 git_execution,
                 agent_setup,
                 agent_setup_context,

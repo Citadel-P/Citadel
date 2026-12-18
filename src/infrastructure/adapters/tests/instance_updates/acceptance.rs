@@ -36,8 +36,51 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
         .unwrap();
     sqlx::query("INSERT INTO secretproviders(id,name,providertype,configuration) VALUES($1,'update-provider','Vault',$2)")
         .bind(credential).bind(serde_json::json!({"ProtectedToken":envelope}).to_string()).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO gitaccounts(id,name,domain,transport,authtype,createdbyactorid,configuration) VALUES($1,'update-git','example.test','Https','Token',$2,$3)")
-        .bind(credential).bind(citadel_identity::SYSTEM_ACTOR_ID).bind(serde_json::json!({"$protected":envelope})).execute(pool).await.unwrap();
+    use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
+    use citadel_credentials::{CreateCredential, CredentialService, Material, Method, Scope};
+    use std::sync::Arc;
+    let service = CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        Arc::new(AesGcmSecretProtector::new(&key).unwrap()),
+    );
+    let actor = citadel_primitives::ActorId::new(
+        sqlx::query_scalar("SELECT actorid FROM users WHERE id=$1")
+            .bind(user)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+    );
+    let mut credentials = Vec::new();
+    for index in 0..20 {
+        let (method, destination) = match index {
+            0 => (Method::DockerHub, "docker.io"),
+            1 => (Method::GitHub, "ghcr.io"),
+            2 => (Method::Custom, "registry.example.test:5000"),
+            3 => (Method::Basic, "https://git.example.test"),
+            _ => (Method::Token, "https://git.example.test"),
+        };
+        let row = service
+            .create(
+                actor,
+                true,
+                CreateCredential {
+                    name: format!("update-login-{index}"),
+                    description: None,
+                    tag_ids: vec![],
+                    scope: Scope {
+                        method,
+                        destination: destination.into(),
+                    },
+                    material: Material {
+                        username: (method != Method::Token).then(|| "fixture".into()),
+                        secret: "fixture-secret-material".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        credentials.push(row.id);
+    }
     sqlx::query("INSERT INTO oidcproviders(id,name,displayname,issuer,clientid,scopes,createdbyactorid,clientsecretciphertext) VALUES($1,'update-oidc','Update OIDC','https://example.test','fixture','openid',$2,$3)")
         .bind(credential).bind(citadel_identity::SYSTEM_ACTOR_ID).bind(&envelope).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO usermfasettings(userid,createdat,enabledat,protectedtotpsecret) VALUES($1,now(),now(),$2)")
@@ -50,6 +93,46 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     )
     .await
     .unwrap();
+    check_target_update_database(pool, journal, None, &key)
+        .await
+        .unwrap();
+    // A valid envelope from another row and a valid envelope with the wrong
+    // revision must be rejected even beyond the first page.
+    let last = *credentials.last().unwrap();
+    let original: String =
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(last)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let swapped: String =
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(credentials[15])
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let malformed = protector.protect(b"{}").unwrap();
+    for (cipher, revision) in [(&swapped, 1_i64), (&malformed, 1), (&original, 2)] {
+        sqlx::query(
+            "UPDATE credentials SET protectedconfiguration=$2,materialrevision=$3 WHERE id=$1",
+        )
+        .bind(last)
+        .bind(cipher)
+        .bind(revision)
+        .execute(pool)
+        .await
+        .unwrap();
+        let err = check_target_update_database(pool, journal, None, &key)
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().contains(cipher));
+        assert!(!err.to_string().contains("fixture-secret-material"));
+    }
+    sqlx::query("UPDATE credentials SET materialrevision=1 WHERE id=$1")
+        .bind(last)
+        .execute(pool)
+        .await
+        .unwrap();
     check_target_update_database(pool, journal, None, &key)
         .await
         .unwrap();
@@ -115,11 +198,11 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
             .await
             .is_err()
     );
+    service.delete(actor, &credentials).await.unwrap();
     for query in [
         "DELETE FROM internalsecretvalues WHERE secretid=$1",
         "DELETE FROM secretdefinitions WHERE id=$1",
         "DELETE FROM secretproviders WHERE id=$1",
-        "DELETE FROM gitaccounts WHERE id=$1",
         "DELETE FROM oidcproviders WHERE id=$1",
     ] {
         sqlx::query(query)

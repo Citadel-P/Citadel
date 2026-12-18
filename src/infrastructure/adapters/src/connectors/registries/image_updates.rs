@@ -4,12 +4,13 @@ use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind, image_updates:
 use citadel_primitives::ActorId;
 use citadel_registries::{RegistryListFilter, RegistryRepository, RegistryStatus};
 use futures_util::future::BoxFuture;
-use sha2::{Digest, Sha256};
+
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub struct ImageUpdateAdapter {
+    pub credentials: Option<std::sync::Arc<citadel_credentials::CredentialService>>,
     pub pool: sqlx::PgPool,
     pub runtime: crate::connectors::routing::platforms::runtime::PlatformRuntimeRouter,
     pub cache: Arc<ImageDigestCache>,
@@ -43,7 +44,10 @@ impl ImageUpdateAdapter {
                 .ok_or_else(|| failure("Registry configuration is unavailable."))?;
         Ok(ImageUpdateRegistry {
             id,
-            revision: revision(&config.host, &config.configuration),
+            namespace: config.configuration["nameSpace"]
+                .as_str()
+                .map(str::to_owned),
+            revision: config.revision(),
             host: config.host,
         })
     }
@@ -73,8 +77,9 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
                 .filter(|r| r.status != RegistryStatus::Disabled)
                 .map(|r| ImageUpdateRegistry {
                     id: r.id,
+                    namespace: r.configuration["nameSpace"].as_str().map(str::to_owned),
                     host: r.registry_host.clone(),
-                    revision: revision(&r.registry_host, &r.configuration),
+                    revision: format!("{}:{}", r.association_version, r.material_revision),
                 })
                 .collect())
         })
@@ -100,6 +105,11 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
             let mut entry = tokio::select! {()=cancel.cancelled()=>return Err(failure("Image check cancelled.")),entry=slot.lock()=>entry};
             // Pinned documents are immutable. Share successful platform-specific
             // observations across workload checks without reusing mutable tags.
+            if !registry.id.is_nil()
+                && self.load_registry(registry.id).await?.revision != registry.revision
+            {
+                return Err(failure("Registry configuration changed. Check again."));
+            }
             if entry.reusable(reference, requested)
                 && let Some(result) = &entry.result
             {
@@ -119,16 +129,16 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
                     .map_err(|_| failure("Registry configuration is unavailable."))?
                     .ok_or_else(|| failure("Registry configuration is unavailable."))?;
                 if configuration.status == "Disabled"
-                    || revision(&configuration.host, &configuration.configuration)
-                        != registry.revision
+                    || configuration.revision() != registry.revision
                 {
                     return Err(failure("Registry configuration changed. Check again."));
                 }
                 crate::connectors::registries::credentials::registry_auth(
-                    registry.id,
-                    &configuration.host,
-                    &configuration.configuration,
+                    &configuration,
+                    self.credentials.as_deref(),
+                    reference,
                 )
+                .await
                 .map_err(|_| failure("Registry credentials are unavailable."))?
             };
             let result=async {
@@ -147,12 +157,19 @@ impl ImageUpdateResolver for ImageUpdateAdapter {
                 }
                 Ok(RegistryImageObservation {config_digest:response.config_digest,manifest_digest:response.manifest_digest,index_digest:response.descriptor.map(|d|d.digest).unwrap_or_default(),observed_at:chrono::Utc::now()})
             }.await;
+            if !registry.id.is_nil()
+                && self.load_registry(registry.id).await?.revision != registry.revision
+            {
+                return Err(failure("Registry changed during inspection."));
+            }
             if let Ok(observed) = &result {
-                self.cache.set(
+                self.cache.set_revision(
                     registry.id,
+                    registry.revision.clone(),
                     reference,
                     observed.index_digest.clone(),
-                    observed.observed_at,
+                    // A slower, older probe must not replace a later scan.
+                    requested,
                 );
             }
             entry.completed_at = Some(chrono::Utc::now());
@@ -170,12 +187,6 @@ fn valid_digest(digest: &str) -> bool {
     digest
         .strip_prefix("sha256:")
         .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-fn revision(host: &str, configuration: &serde_json::Value) -> String {
-    Sha256::digest(format!("{host}\n{configuration}"))
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 fn failure(message: &str) -> RuntimeCapabilityError {
     RuntimeCapabilityError::new(RuntimeErrorKind::Remote, message, false)

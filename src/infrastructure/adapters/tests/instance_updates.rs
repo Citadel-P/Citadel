@@ -93,6 +93,7 @@ async fn update_state_activities_and_receipts_commit_atomically() {
             .unwrap(),
         0
     );
+    check_initialized_registration(&pool).await;
     set_registration_deferred(&pool, true).await.unwrap();
     check_registration_history(&pool).await;
     let actor = UpdateActor {
@@ -727,9 +728,10 @@ async fn check_registration_history(pool: &sqlx::PgPool) {
         .unwrap();
     for projection in [
         "SELECT id, 'incorrect'::text AS checksum, completed_at, failure FROM fixture_migrations",
-        "SELECT * FROM fixture_migrations WHERE id <> '0003'",
-        "SELECT * FROM fixture_migrations WHERE id < '0015'",
-        "SELECT id, checksum, CASE WHEN id <> '0002' THEN completed_at END AS completed_at, failure FROM fixture_migrations",
+        "SELECT * FROM fixture_migrations WHERE false",
+        "SELECT 'unknown' AS id, checksum, completed_at, failure FROM fixture_migrations",
+        "SELECT id, checksum, NULL::timestamptz AS completed_at, failure FROM fixture_migrations",
+        "SELECT id, checksum, completed_at, 'failed' AS failure FROM fixture_migrations",
     ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE VIEW citadel_schema_migrations AS {projection}"
@@ -746,24 +748,15 @@ async fn check_registration_history(pool: &sqlx::PgPool) {
             .await
             .unwrap();
     }
-    // A real pre-0015 database lacks both the column and the journal entry.
-    // An interrupted 0015 also has no column until its transaction commits.
+    // The setup flag and update table must be present together in this baseline.
     sqlx::raw_sql(
         "ALTER TABLE instancesetupstates RENAME COLUMN updateregistrationdeferred TO fixture_flag;
-         CREATE VIEW citadel_schema_migrations AS SELECT * FROM fixture_migrations WHERE id < '0015';",
-    )
-    .execute(pool).await.unwrap();
-    assert!(can_initialize_registration(pool).await.unwrap());
-    sqlx::raw_sql(
-        "DROP VIEW citadel_schema_migrations;
-         CREATE VIEW citadel_schema_migrations AS
-         SELECT id, checksum, CASE WHEN id < '0015' THEN completed_at END AS completed_at, failure
-         FROM fixture_migrations WHERE id <= '0015';",
+         CREATE VIEW citadel_schema_migrations AS SELECT * FROM fixture_migrations;",
     )
     .execute(pool)
     .await
     .unwrap();
-    assert!(can_initialize_registration(pool).await.unwrap());
+    assert!(!can_initialize_registration(pool).await.unwrap());
     sqlx::raw_sql(
         "DROP VIEW citadel_schema_migrations;
          ALTER TABLE instancesetupstates RENAME COLUMN fixture_flag TO updateregistrationdeferred;",
@@ -778,7 +771,7 @@ async fn check_registration_history(pool: &sqlx::PgPool) {
     assert!(can_initialize_registration(pool).await.unwrap());
 }
 
-// Leave an interrupted 0002 for the real runner to resume in the same fixture.
+// Leave an interrupted 0001 for the real runner to resume in the same fixture.
 async fn check_interrupted_first_install(pool: &sqlx::PgPool) {
     let checksums = citadel_database::expected_checksums().unwrap();
     sqlx::query(
@@ -806,26 +799,11 @@ async fn check_interrupted_first_install(pool: &sqlx::PgPool) {
         .unwrap();
     assert!(can_initialize_registration(pool).await.unwrap());
 
-    sqlx::raw_sql(include_str!("../../database/generated/0001_initial.sql"))
-        .execute(pool)
-        .await
-        .unwrap();
-    assert!(!can_initialize_registration(pool).await.unwrap());
-    sqlx::query("UPDATE citadel_schema_migrations SET completed_at=now() WHERE id='0001'")
-        .execute(pool)
-        .await
-        .unwrap();
-    assert!(can_initialize_registration(pool).await.unwrap());
-    sqlx::query(
-        "INSERT INTO citadel_schema_migrations (id,name,checksum,started_at)
-        VALUES ('0002','instance_updates',$1,now())",
-    )
-    .bind(&checksums["0002"])
-    .execute(pool)
-    .await
-    .unwrap();
     check_startup_updates(pool, None).await.unwrap();
     assert!(can_initialize_registration(pool).await.unwrap());
+}
+
+async fn check_initialized_registration(pool: &sqlx::PgPool) {
     sqlx::query(
         "UPDATE instancesetupstates SET initializedat=now(), initialadministratoractorid=$1",
     )

@@ -40,6 +40,7 @@ database_string_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ActivityResourceType {
         Platform,
+        Credential,
         Registry,
         Deployment,
         Stack,
@@ -100,6 +101,7 @@ database_string_enum! {
         PlatformLimitExceptionChanged,
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
+        CredentialChanged,
         RegistryCreated,
         RegistryRenamed,
         RegistryUpdated,
@@ -273,6 +275,7 @@ impl ActivityEventType {
             | Self::PlatformProtectionsChanged
             | Self::PlatformRenamed
             | Self::PlatformNodeAgentLifecycle => ActivityResourceType::Platform,
+            Self::CredentialChanged => ActivityResourceType::Credential,
             Self::RegistryCreated
             | Self::RegistryRenamed
             | Self::RegistryUpdated

@@ -8,7 +8,7 @@ projects on Standalone Platforms or native Stacks on Swarm Platforms. They
 support repositories with one application and monorepos containing several
 independent applications.
 
-Configure the Git repository and any required Git account before creating a Git stack. See [Git repositories and accounts](/resources/git-repositories).
+Configure the Git repository and any required Git credential before creating a Git stack. See [Git repositories](/resources/git-repositories).
 
 Use deployments instead when the workload is a single Docker container and does not need Compose. See [Deployments](/resources/deployments).
 
@@ -24,7 +24,7 @@ You need a connected Platform and a repository that has synced successfully in
 **Repositories**. Ask the application's maintainer for its Compose file path.
 
 1. In **Repositories**, [connect the repository](/resources/git-repositories#connect-a-repository)
-   and confirm its initial sync succeeds. For private source, configure its Git Account first.
+   and confirm its initial sync succeeds. For private source, configure its Git credential first.
 2. Open **Stacks**, select **Add Stack**, enter a name, and choose **Git** as the source.
 3. Select the Platform, repository, and branch. Leave **Pin Commit SHA** empty to track
    that branch, or enter a commit SHA for a fixed revision.
@@ -152,7 +152,7 @@ or env-file changes. Save the Stack before browsing the updated configuration.
 
 Browsing and comparison use the local Git object database. They do not
 synchronize the repository, run hooks, deploy the Stack, or change update
-state. See [Git repositories and accounts](/resources/git-repositories) for content and cache limitations.
+state. See [Git repositories](/resources/git-repositories) for content and cache limitations.
 
 ## Git source requirements
 

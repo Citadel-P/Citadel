@@ -63,7 +63,19 @@ fn upgrade_requires_complete_approved_source_and_unchanged_target_prefix() {
             4 => entries[0].checksum = "0".repeat(64),
             5 => entries[0].completed = false,
             6 => entries[0].failed = true,
-            _ => entries.reverse(),
+            _ => {
+                // A reversed singleton is unchanged. Supply an out-of-order future
+                // migration when this target contains only the initial baseline.
+                if entries.len() == 1 {
+                    entries.push(AppliedMigration {
+                        id: "0002".into(),
+                        checksum: "a".repeat(64),
+                        completed: true,
+                        failed: false,
+                    });
+                }
+                entries.reverse();
+            }
         }
         assert!(
             MigrationRunner::validate_upgrade_source(&entries, manifest, &checksum).is_err(),
@@ -88,6 +100,12 @@ fn upgrade_requires_complete_approved_source_and_unchanged_target_prefix() {
         .collect();
     let mut entries = applied();
     entries.pop();
-    MigrationRunner::validate_upgrade_source(&entries, &source, &hash).unwrap();
+    let prefix = MigrationRunner::validate_upgrade_source(&entries, &source, &hash);
+    if entries.is_empty() {
+        // Fresh installation is not an upgrade from an empty catalog.
+        assert!(prefix.is_err());
+    } else {
+        prefix.unwrap();
+    }
     assert!(MigrationRunner::validate_upgrade_source(&applied(), &source, &hash).is_err());
 }

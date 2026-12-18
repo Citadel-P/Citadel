@@ -160,7 +160,7 @@ use citadel_adapters::persistence::postgres::platforms::edge::store::PostgresEdg
             }
         }).await.unwrap())
         };
-        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{\"AuthEnabled\":false}'::json,$2,$3,$4,'Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{suffix}")).bind(&host).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{\"$type\":\"Custom\"}'::json,$2,$3,$4,'Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{suffix}")).bind(&host).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/fixture.git','Idle')").bind(repository).bind(SYSTEM_ACTOR_ID).bind(format!("repo-{suffix}")).execute(&pool).await.unwrap();
         let checkout=directory.join(repository.to_string());tokio::fs::create_dir(&checkout).await.unwrap();
         let checkout=checkout.to_str().unwrap();

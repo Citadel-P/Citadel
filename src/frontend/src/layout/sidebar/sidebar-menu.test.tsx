@@ -170,13 +170,13 @@ it('opens Instance from the collapsed sidebar without expanding it', async () =>
   expect(screen.getByTestId('sidebar-state')).toHaveTextContent('collapsed');
 });
 
-it('opens Dashboards under Configuration for regular users', async () => {
+it('lists Credentials and opens Dashboards under Configuration for regular users', async () => {
   mocks.administrator = false;
   const { user } = renderCitadel(<Harness />);
   expect(screen.queryByRole('link', { name: 'Dashboards' })).not.toBeInTheDocument();
   const configuration = screen.getByRole('button', { name: 'Configuration' });
   await user.click(configuration);
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Dashboards']);
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Credentials', 'Dashboards']);
   await user.click(screen.getByRole('menuitem', { name: 'Dashboards' }));
   expect(screen.getByTestId('location')).toHaveTextContent(/^\/dashboards$/);
   expect(configuration).toHaveAttribute('data-active', 'true');

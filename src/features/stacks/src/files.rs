@@ -731,6 +731,7 @@ mod tests {
         (
             source,
             crate::StackOperationClaim {
+                registry_association: None,
                 stack_id: Uuid::now_v7(),
                 release_id: Uuid::now_v7(),
                 platform_id: Uuid::now_v7(),

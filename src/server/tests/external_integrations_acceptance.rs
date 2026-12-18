@@ -5,14 +5,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::routing::stacks::StackRuntimeRouter;
 use citadel_adapters::filesystem::stacks::materializer::GitStackSourceMaterializer;
 use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
-use citadel_adapters::persistence::postgres::git::accounts::PostgresGitAccountRepository;
+use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
 use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence;
 use citadel_adapters::persistence::postgres::scripts::PostgresScriptRepository;
 use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
 use citadel_adapters::persistence::postgres::stacks::bindings::PostgresStackBindingResolver;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_docker::client::DockerClient;
-use citadel_git::{GitAccountService, GitCli, GitRepositoryExecutionService};
+use citadel_git::{GitCli, GitRepositoryExecutionService};
 use citadel_identity::SYSTEM_ACTOR_ID;
 use citadel_primitives::ActorId;
 use citadel_scripts::{ScriptError, ScriptRunTokenIssuer, ScriptRuntimeConfig, ScriptService};
@@ -163,14 +163,16 @@ async fn forgejo_push_applies_git_stack_with_vault_secret_and_redacted_audit() {
         let initial_commit = initial["commit"]["sha"].as_str().unwrap();
         let file_sha = initial["content"]["sha"].as_str().unwrap();
         let protector = Arc::new(AesGcmSecretProtector::new(&[61;32]).unwrap());
-        let accounts = Arc::new(GitAccountService::new(Arc::new(PostgresGitAccountRepository::new(pool.clone())), protector.clone()));
-        let account = accounts.create(ActorId::new(SYSTEM_ACTOR_ID), serde_json::from_value(json!({
-            "name":format!("forgejo-{repository}"),"domain":reqwest::Url::parse(&forgejo).unwrap().host_str().unwrap(),
-            "transport":"Http","authType":"Basic","configuration":{"$type":"Basic","username":USER,"password":PASSWORD}
-        })).unwrap()).await.unwrap();
+        let accounts = Arc::new(citadel_credentials::CredentialService::new(Arc::new(PostgresCredentialRepository::new(pool.clone())), protector.clone()));
+        let owner=Uuid::now_v7();
+        sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')").bind(owner).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Operator'").bind(owner).execute(&pool).await.unwrap();
+        let account=accounts.create(ActorId::new(owner),false,citadel_credentials::CreateCredential{
+name:format!("forgejo-{repository}"),description:None,tag_ids:vec![],scope:citadel_credentials::Scope{method:citadel_credentials::Method::Basic,destination:forgejo.to_string()},material:citadel_credentials::Material{username:Some(USER.into()),secret:PASSWORD.into()}
+}).await.unwrap();
         sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',0,0,0,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
             .bind(platform).bind(platform.to_string()).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate,gitaccountid) VALUES($1,$2,'main',$3,'Unknown','Manual',$4,'Idle',$5)")
+        sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate,credentialid) VALUES($1,$2,'main',$3,'Unknown','Manual',$4,'Idle',$5)")
             .bind(repository).bind(SYSTEM_ACTOR_ID).bind(repo_name).bind(clone_url).bind(account.id).execute(&pool).await.unwrap();
         let git = Arc::new(GitRepositoryExecutionService::new(
             Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())), accounts,

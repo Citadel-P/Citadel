@@ -85,7 +85,7 @@ impl PostgresGitRepositoryExecutionPersistence {
                 r#"
 SELECT reference.id AS referenceid, reference.branch, reference.synctrigger, reference.resolvedcommitsha, reference.lasterror,
        repository.id, repository.name, repository.url, repository.defaultbranch,
-       repository.gitaccountid, repository.syncmode, repository.syncintervalminutes, repository.onclone, repository.onpull,
+       repository.associationversion, repository.credentialid, repository.syncmode, repository.syncintervalminutes, repository.onclone, repository.onpull,
        COALESCE(repository.controltriggeredby, repository.createdbyactorid) AS actorid
 FROM gitrepositoryrefs reference
 JOIN gitrepositories repository ON repository.id=reference.gitrepositoryid

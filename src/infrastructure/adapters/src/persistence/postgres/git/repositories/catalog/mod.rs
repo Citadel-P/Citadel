@@ -87,14 +87,31 @@ impl GitRepositoryPersistence for PostgresGitRepositoryPersistence {
         Box::pin(async move {
             let id = Uuid::now_v7();
             let now = Utc::now();
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
+            if repository.credential_id.is_some() {
+                crate::persistence::postgres::credentials::authorize_attachment(
+                    &mut transaction,
+                    actor_id,
+                    citadel_primitives::ResourceType::GitRepository,
+                    id,
+                )
+                .await
+                .map_err(|_| GitRepositoryError::NotFound)?;
+            }
             validate_tag_ids(&mut transaction, &repository.tag_ids).await?;
-            validate_git_account(&mut transaction, repository.git_account_id, &repository.url)
-                .await?;
+            validate_credential(
+                self.protector.as_deref(),
+                &mut transaction,
+                actor_id,
+                repository.credential_id,
+                &repository.url,
+            )
+            .await?;
             sqlx::query(
                 r#"
 INSERT INTO gitrepositories (
-    id, name, description, url, defaultbranch, gitaccountid, status,
+    id, name, description, url, defaultbranch, credentialid, status,
     createdat, createdbyactorid, rowversion, controlstate, controltriggeredby,
     syncmode, syncintervalminutes, webhook, onclone, onpull)
 VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
@@ -105,7 +122,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             .bind(repository.description.as_deref())
             .bind(&repository.url)
             .bind(&repository.default_branch)
-            .bind(repository.git_account_id)
+            .bind(repository.credential_id)
             .bind(now)
             .bind(actor_id.value())
             .bind(repository.sync_mode.as_database_str())
@@ -134,6 +151,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
                 &repository.tag_ids,
             )
             .await?;
+            association_event(&mut transaction, actor_id, None, repository.credential_id).await?;
             let created = get_git_repository_tx(&mut transaction, id, false).await?;
             insert_git_activity(
                 &mut transaction,
@@ -155,6 +173,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
         kind: GitRepositoryMutationKind,
     ) -> BoxFuture<'a, Result<GitRepository, GitRepositoryError>> {
         Box::pin(async move {
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let old = get_git_repository_tx(&mut transaction, id, true).await?;
             let mut updated = CreateGitRepository {
@@ -165,9 +184,9 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
                     .default_branch
                     .clone()
                     .unwrap_or_else(|| old.default_branch.clone()),
-                git_account_id: patch
-                    .git_account_id
-                    .merge_optional(old.git_account_id.as_ref()),
+                credential_id: patch
+                    .credential_id
+                    .merge_optional(old.credential_id.as_ref()),
                 sync_mode: patch.sync_mode.unwrap_or(old.sync_mode),
                 sync_interval_minutes: patch
                     .sync_interval_minutes
@@ -196,21 +215,61 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
                     updated.name = updated.name.trim().to_owned();
                 }
             }
-            validate_git_account(&mut transaction, updated.git_account_id, &updated.url).await?;
+            if patch.row_version.is_some_and(|v| v != old.row_version)
+                || (old.url != updated.url || !matches!(patch.credential_id, PatchField::Missing))
+                    && patch.row_version.is_none()
+            {
+                return Err(GitRepositoryError::Conflict(
+                    "Repository changed. Reload and retry.".into(),
+                ));
+            }
+            if matches!(patch.credential_id, PatchField::Missing)
+                && old.credential_id.is_some()
+                && old.url != updated.url
+            {
+                return Err(GitRepositoryError::Validation(
+                    "Select authentication for the changed URL.".into(),
+                ));
+            }
+            if old.url != updated.url || !matches!(patch.credential_id, PatchField::Missing) {
+                crate::persistence::postgres::credentials::authorize_attachment(
+                    &mut transaction,
+                    actor_id,
+                    citadel_primitives::ResourceType::GitRepository,
+                    id,
+                )
+                .await
+                .map_err(|_| GitRepositoryError::NotFound)?;
+                validate_credential(
+                    self.protector.as_deref(),
+                    &mut transaction,
+                    actor_id,
+                    updated.credential_id,
+                    &updated.url,
+                )
+                .await?;
+            }
+            association_event(
+                &mut transaction,
+                actor_id,
+                old.credential_id,
+                updated.credential_id,
+            )
+            .await?;
             if patch.tag_ids.is_some() {
                 validate_tag_ids(&mut transaction, &updated.tag_ids).await?;
             }
             let source_changed = old.url != updated.url
                 || old.default_branch != updated.default_branch
-                || old.git_account_id != updated.git_account_id;
+                || old.credential_id != updated.credential_id;
             if source_changed || old.on_clone != updated.on_clone || old.on_pull != updated.on_pull
             {
                 ensure_not_syncing(&mut transaction, &[id]).await?;
             }
             let affected = sqlx::query(
-                "UPDATE gitrepositories SET name=$2, description=$3, url=$4, defaultbranch=$5, gitaccountid=$6, syncmode=$7, syncintervalminutes=$8, webhook=$9, onclone=$10, onpull=$11, status=CASE WHEN $12 THEN 'Pending' ELSE status END, controlstate=CASE WHEN $12 AND controlstate<>'Processing' THEN 'Queued' ELSE controlstate END, controltriggeredby=CASE WHEN $12 THEN $13 ELSE controltriggeredby END, controlstartedat=CASE WHEN $12 AND controlstate<>'Processing' THEN NULL ELSE controlstartedat END, rowversion=rowversion+1 WHERE id=$1",
+                "UPDATE gitrepositories SET name=$2, description=$3, url=$4, defaultbranch=$5, credentialid=$6, syncmode=$7, syncintervalminutes=$8, webhook=$9, onclone=$10, onpull=$11, status=CASE WHEN $12 THEN 'Pending' ELSE status END, controlstate=CASE WHEN $12 AND controlstate<>'Processing' THEN 'Queued' ELSE controlstate END, controltriggeredby=CASE WHEN $12 THEN $13 ELSE controltriggeredby END, controlstartedat=CASE WHEN $12 AND controlstate<>'Processing' THEN NULL ELSE controlstartedat END, rowversion=rowversion+1 WHERE id=$1",
             )
-            .bind(id).bind(&updated.name).bind(updated.description.as_deref()).bind(&updated.url).bind(&updated.default_branch).bind(updated.git_account_id)
+            .bind(id).bind(&updated.name).bind(updated.description.as_deref()).bind(&updated.url).bind(&updated.default_branch).bind(updated.credential_id)
             .bind(updated.sync_mode.as_database_str()).bind(updated.sync_interval_minutes)
             .bind(updated.webhook.as_ref().map(sqlx::types::Json)).bind(serialize_optional(&updated.on_clone)?).bind(serialize_optional(&updated.on_pull)?).bind(source_changed).bind(actor_id.value())
             .execute(&mut *transaction).await.map_err(database_error)?.rows_affected();
@@ -266,6 +325,7 @@ ON CONFLICT(gitrepositoryid,branch) DO UPDATE SET status='Pending',lasterror=NUL
                     "Ids must not be empty.".into(),
                 ));
             }
+            let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let rows = load_git_repositories_tx(&mut transaction, &ids).await?;
             if rows.len() != ids.len() {
@@ -278,6 +338,8 @@ ON CONFLICT(gitrepositoryid,branch) DO UPDATE SET status='Pending',lasterror=NUL
                 .await
                 .map_err(database_error)?;
             for repository in rows {
+                association_event(&mut transaction, actor_id, repository.credential_id, None)
+                    .await?;
                 insert_git_activity(
                     &mut transaction,
                     actor_id,
@@ -313,12 +375,23 @@ const LATEST_GIT_ACTIVITY: &str = r#"
 
 #[derive(Clone)]
 pub struct PostgresGitRepositoryPersistence {
+    protector: Option<std::sync::Arc<dyn citadel_credentials::CredentialProtector>>,
     pool: PgPool,
 }
 
 impl PostgresGitRepositoryPersistence {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protector: None,
+        }
+    }
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_credentials::CredentialProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
     }
 }
 

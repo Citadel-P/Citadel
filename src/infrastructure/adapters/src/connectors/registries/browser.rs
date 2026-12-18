@@ -6,6 +6,7 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct RegistryBrowser {
+    credentials: Option<std::sync::Arc<dyn citadel_credentials::RegistryLogin>>,
     client: reqwest::Client,
     docker_hub: String,
     github: String,
@@ -24,27 +25,57 @@ impl RegistryBrowser {
             .build()
             .map_err(|_| failure())?;
         Ok(Self {
+            credentials: None,
             client,
             docker_hub: docker_hub.trim_end_matches('/').into(),
             github: github.trim_end_matches('/').into(),
         })
     }
+    pub fn with_credentials(
+        mut self,
+        credentials: std::sync::Arc<dyn citadel_credentials::RegistryLogin>,
+    ) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+    async fn login(
+        &self,
+        id: Option<uuid::Uuid>,
+        provider: &str,
+        host: &str,
+    ) -> Result<Option<(i64, citadel_credentials::Material)>, RegistryError> {
+        let Some(id) = id else { return Ok(None) };
+        self.credentials
+            .as_ref()
+            .ok_or_else(failure)?
+            .resolve_registry(id, provider, host)
+            .await
+            .map(Some)
+            .map_err(|_| {
+                RegistryError::Validation("Registry credential unavailable or incompatible.".into())
+            })
+    }
     pub async fn browse(
         &self,
-        configuration: &Value,
+        registry: &citadel_registries::RegistryDetails,
         kind: RegistryBrowseKind,
         name: Option<&str>,
     ) -> Result<Value, RegistryError> {
-        let cfg_type = citadel_registries::RegistryConfiguration(configuration).kind();
+        let cfg_type = registry.registry_type.as_str();
+        let configuration = &registry.configuration;
+        let material = self
+            .login(registry.credential_id, cfg_type, &registry.registry_host)
+            .await?;
+        let login = material.as_ref().map(|(_, m)| m);
         match (cfg_type, kind) {
             (
                 "DockerHub",
                 RegistryBrowseKind::Repositories
                 | RegistryBrowseKind::DockerHubRepositories
                 | RegistryBrowseKind::DockerHubTags,
-            ) => self.docker(configuration, kind, name).await,
+            ) => self.docker(configuration, login, kind, name).await,
             ("GitHub", RegistryBrowseKind::Repositories | RegistryBrowseKind::GithubVersions) => {
-                self.github(configuration, kind, name).await
+                self.github(configuration, login, kind, name).await
             }
             _ => Err(RegistryError::NotFound),
         }
@@ -52,13 +83,12 @@ impl RegistryBrowser {
     async fn docker(
         &self,
         cfg: &Value,
+        login: Option<&citadel_credentials::Material>,
         kind: RegistryBrowseKind,
         name: Option<&str>,
     ) -> Result<Value, RegistryError> {
-        let username = citadel_registries::RegistryConfiguration(cfg)
-            .string("userName")
-            .unwrap_or_default();
-        let token = self.docker_token(cfg).await?;
+        let username = cfg["nameSpace"].as_str().ok_or_else(failure)?;
+        let token = self.docker_token(login).await?;
         let namespace = urlencoding::encode(username);
         let path = if kind == RegistryBrowseKind::DockerHubTags {
             format!(
@@ -108,10 +138,13 @@ impl RegistryBrowser {
         }
         Ok(Value::Array(result))
     }
-    async fn docker_token(&self, cfg: &Value) -> Result<String, RegistryError> {
-        let (username, secret) = citadel_registries::RegistryConfiguration(cfg)
-            .user_password()
-            .ok_or_else(failure)?;
+    async fn docker_token(
+        &self,
+        login: Option<&citadel_credentials::Material>,
+    ) -> Result<String, RegistryError> {
+        let material = login.ok_or_else(failure)?;
+        let username = material.username.as_deref().ok_or_else(failure)?;
+        let secret = &material.secret;
         let response = self
             .client
             .post(format!("{}/v2/auth/token", self.docker_hub))
@@ -135,34 +168,32 @@ impl RegistryBrowser {
     async fn github(
         &self,
         cfg: &Value,
+        login: Option<&citadel_credentials::Material>,
         kind: RegistryBrowseKind,
         name: Option<&str>,
     ) -> Result<Value, RegistryError> {
-        let config = citadel_registries::RegistryConfiguration(cfg);
-        let namespace = config.string("nameSpace").unwrap_or_default();
-        let credentials = config.user_password();
+        let namespace = cfg["nameSpace"].as_str().ok_or_else(failure)?;
+        let owner = if cfg["ownerKind"] == "Organization" {
+            "orgs"
+        } else {
+            "users"
+        };
+        let account = format!("/{owner}/{}", urlencoding::encode(namespace));
         let path = if kind == RegistryBrowseKind::GithubVersions {
-            let account = if credentials.is_some() {
-                "user".into()
-            } else {
-                format!("users/{}", urlencoding::encode(namespace))
-            };
             format!(
-                "/{account}/packages/container/{}/versions?page=1&per_page=100",
+                "{account}/packages/container/{}/versions?page=1&per_page=100",
                 urlencoding::encode(name.unwrap_or_default())
             )
         } else {
-            format!(
-                "/users/{}/packages?package_type=container&page=1&per_page=100",
-                urlencoding::encode(namespace)
-            )
+            format!("{account}/packages?package_type=container&page=1&per_page=100")
         };
         let mut request = self
             .client
             .get(format!("{}{path}", self.github))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28");
-        if let Some((_, token)) = credentials {
+        if let Some(material) = login {
+            let token = &material.secret;
             request = request.bearer_auth(token);
         }
         let response = body(request.send().await.map_err(|_| failure())?).await?;
@@ -198,21 +229,26 @@ impl RegistryBrowser {
 impl citadel_registries::RegistryConnectionChecker for RegistryBrowser {
     fn check<'a>(
         &'a self,
-        configuration: &'a Value,
-    ) -> futures_util::future::BoxFuture<'a, Result<(), RegistryError>> {
+        registry: &'a citadel_registries::NewRegistry,
+    ) -> futures_util::future::BoxFuture<'a, Result<Option<i64>, RegistryError>> {
         Box::pin(async move {
-            let github_auth_enabled =
-                citadel_registries::RegistryConfiguration(configuration).auth_enabled();
-            match citadel_registries::registry_type(configuration)?.as_str() {
-                "DockerHub" => self.docker_token(configuration).await.map(|_| ()),
-                "GitHub" if github_auth_enabled => {
-                    self.github(configuration, RegistryBrowseKind::Repositories, None)
-                        .await.map(|_| ()).map_err(|_| RegistryError::Validation(
-                            "GitHub registry connection failed. Check connectivity, namespace, and personal access token permissions (read:packages).".into(),
-                        ))
+            let kind = citadel_registries::registry_type(&registry.configuration)?;
+            let Some((revision, login)) = self
+                .login(registry.credential_id, &kind, &registry.registry_host)
+                .await?
+            else {
+                return Ok(None);
+            };
+            match kind.as_str() {
+                "DockerHub" => {
+                    self.docker_token(Some(&login)).await?;
                 }
-                _ => Ok(()),
+                "GitHub" => {
+                    self.github(&registry.configuration,Some(&login),RegistryBrowseKind::Repositories,None).await.map_err(|_|RegistryError::Validation("GitHub registry connection failed. Check connectivity, namespace, and read:packages permission.".into()))?;
+                }
+                _ => {}
             }
+            Ok(Some(revision))
         })
     }
 }
@@ -274,11 +310,11 @@ fn tag_view(value: &Value) -> Value {
 impl RegistryBrowsePort for RegistryBrowser {
     fn browse<'a>(
         &'a self,
-        configuration: &'a Value,
+        registry: &'a citadel_registries::RegistryDetails,
         kind: RegistryBrowseKind,
         name: Option<&'a str>,
     ) -> futures_util::future::BoxFuture<'a, Result<Value, RegistryError>> {
-        Box::pin(self.browse(configuration, kind, name))
+        Box::pin(self.browse(registry, kind, name))
     }
 }
 /// Preserve lazy client initialization while keeping concrete HTTP clients out of routes.
@@ -287,7 +323,7 @@ pub struct DefaultRegistryBrowser(std::sync::OnceLock<Result<RegistryBrowser, St
 impl RegistryBrowsePort for DefaultRegistryBrowser {
     fn browse<'a>(
         &'a self,
-        configuration: &'a Value,
+        registry: &'a citadel_registries::RegistryDetails,
         kind: RegistryBrowseKind,
         name: Option<&'a str>,
     ) -> futures_util::future::BoxFuture<'a, Result<Value, RegistryError>> {
@@ -297,7 +333,7 @@ impl RegistryBrowsePort for DefaultRegistryBrowser {
                 .get_or_init(|| RegistryBrowser::new().map_err(|e| e.to_string()))
                 .as_ref()
                 .map_err(|error| RegistryError::Storage(error.clone()))?;
-            browser.browse(configuration, kind, name).await
+            browser.browse(registry, kind, name).await
         })
     }
 }

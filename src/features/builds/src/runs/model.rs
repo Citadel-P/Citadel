@@ -32,6 +32,7 @@ pub struct BuildRun {
 
 #[derive(Debug, Clone)]
 pub struct BuildClaim {
+    pub git_association_version: i64,
     /// Durable ownership token, replaced whenever this run is claimed again.
     pub attempt_id: Uuid,
     pub project: BuildProject,

@@ -28,6 +28,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 crate::connectors::registries::workload_updates::swarm_targets(id, &nodes, &tasks)
                     .map_err(update_check_error)?;
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
+                credentials: self.credentials.clone(),
                 pool: self.pool.clone(),
                 runtime: self.runtime.clone(),
                 cache: self.image_cache.clone(),
@@ -58,7 +59,8 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
             }
             Ok(self
                 .image_cache
-                .get(registry, reference)
+                .current(&self.pool, registry, reference)
+                .await
                 .map(|entry| entry.digest))
         })
     }
@@ -78,6 +80,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 };
             crate::connectors::registries::digest::inspect(
                 &self.pool,
+                self.credentials.as_deref(),
                 &self.docker,
                 agent,
                 registry,

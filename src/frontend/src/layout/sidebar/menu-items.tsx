@@ -76,6 +76,7 @@ export const UtilityItems: ISubMenuItem[] = [
     icon: <Settings className="w-4 h-4" />,
     label: 'Configuration',
     children: [
+      { icon: renderIcon(CitadelIcons.Credential), label: 'Credentials', route: '/credentials' },
       { icon: renderIcon(CitadelIcons.Dashboard), label: 'Dashboards', route: '/dashboards' },
       {
         icon: renderIcon(CitadelIcons.AlertRule),

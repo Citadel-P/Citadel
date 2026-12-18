@@ -33,7 +33,7 @@
     },
     "Registry": { "maximumLevel": "Execute", "specifics": {} },
     "GitRepository": { "maximumLevel": "Execute", "specifics": {} },
-    "GitAccount": { "maximumLevel": "Execute", "specifics": {} },
+    "Credential": { "maximumLevel": "Execute", "specifics": { "Use": "Read", "ManageCredentials": "Write" } },
     "Alert": { "maximumLevel": "Execute", "specifics": {} },
     "AlertChannel": { "maximumLevel": "Execute", "specifics": {} },
     "User": { "maximumLevel": "Execute", "specifics": {} },

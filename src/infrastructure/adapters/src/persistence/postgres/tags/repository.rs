@@ -188,6 +188,15 @@ ORDER BY tag.name, tag.id
                 tag_ids,
             )
             .await?;
+            if resource_type == TaggableResourceType::Credential {
+                sqlx::query(
+                    "UPDATE credentials SET rowversion=rowversion+1,updatedat=now() WHERE id=$1",
+                )
+                .bind(resource_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(storage)?;
+            }
             let tags = load_resource_tags(&mut transaction, resource_type, resource_id).await?;
             transaction.commit().await.map_err(storage)?;
             Ok(tags)

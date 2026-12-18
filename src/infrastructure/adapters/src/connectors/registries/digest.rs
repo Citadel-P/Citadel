@@ -15,6 +15,7 @@ pub(crate) const CHECK_FAILED: &str =
 
 pub(crate) async fn inspect(
     pool: &PgPool,
+    credentials: Option<&citadel_credentials::CredentialService>,
     docker: &DockerClient,
     agent: Option<AgentExecutionClient>,
     registry: Uuid,
@@ -27,13 +28,10 @@ pub(crate) async fn inspect(
             .map_err(|_| CHECK_FAILED)?
             .filter(|registry| registry.status != "Disabled")
             .ok_or("The configured Registry does not exist or is disabled.")?;
-    let host = configuration.host;
-    let configuration = configuration.configuration;
-    let image = citadel_platforms::image_reference::qualify_image_reference(&host, reference)
+    let image = super::credentials::qualify(&configuration, reference).map_err(|_| CHECK_FAILED)?;
+    let auth = super::credentials::registry_auth(&configuration, credentials, &image)
+        .await
         .map_err(|_| CHECK_FAILED)?;
-    let auth =
-        crate::connectors::registries::credentials::registry_auth(registry, &host, &configuration)
-            .map_err(|_| CHECK_FAILED)?;
     let digest = match agent {
         None => {
             let response = docker
@@ -70,6 +68,13 @@ pub(crate) async fn inspect(
             response.descriptor.map(|v| v.digest).unwrap_or_default()
         }
     };
+    if crate::persistence::postgres::registries::pull_configuration::load(pool, registry)
+        .await
+        .map_err(|_| CHECK_FAILED)?
+        .is_none_or(|current| current.revision() != configuration.revision())
+    {
+        return Err(CHECK_FAILED);
+    }
     if !digest
         .strip_prefix("sha256:")
         .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))

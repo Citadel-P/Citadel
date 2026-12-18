@@ -52,33 +52,36 @@ async fn preflight_reads_exact_catalog_without_repairing_history_or_ownership() 
         MigrationRunner::catalog_sha256().unwrap()
     );
     assert!(state.database_bytes > 0);
-    let original: serde_json::Value =
-        sqlx::query_scalar("SELECT json_agg(t ORDER BY id) FROM citadel_schema_migrations t")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let original: serde_json::Value = sqlx::query_scalar(
+        "SELECT COALESCE(json_agg(t ORDER BY id),'[]'::json) FROM citadel_schema_migrations t",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     // Deliberately corrupt only this disposable fixture, then restore fixture rows
     // after asserting the production reader preserves the exact failure evidence.
     for mutation in [
-        "DELETE FROM citadel_schema_migrations WHERE id='0002'",
-        "UPDATE citadel_schema_migrations SET checksum='altered' WHERE id='0002'",
-        "UPDATE citadel_schema_migrations SET completed_at=NULL WHERE id='0002'",
-        "UPDATE citadel_schema_migrations SET failure='private-test-detail' WHERE id='0002'",
-        "UPDATE citadel_schema_migrations SET id='unknown' WHERE id='0002'",
+        "DELETE FROM citadel_schema_migrations WHERE id='0001'",
+        "UPDATE citadel_schema_migrations SET checksum='altered' WHERE id='0001'",
+        "UPDATE citadel_schema_migrations SET completed_at=NULL WHERE id='0001'",
+        "UPDATE citadel_schema_migrations SET failure='private-test-detail' WHERE id='0001'",
+        "UPDATE citadel_schema_migrations SET id='unknown' WHERE id='0001'",
     ] {
         sqlx::raw_sql(mutation).execute(&pool).await.unwrap();
-        let before: serde_json::Value =
-            sqlx::query_scalar("SELECT json_agg(t ORDER BY id) FROM citadel_schema_migrations t")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let before: serde_json::Value = sqlx::query_scalar(
+            "SELECT COALESCE(json_agg(t ORDER BY id),'[]'::json) FROM citadel_schema_migrations t",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         let error = read_update_database_state(&pool, &token).await.unwrap_err();
         assert!(!error.to_string().contains("private-test-detail"));
-        let after: serde_json::Value =
-            sqlx::query_scalar("SELECT json_agg(t ORDER BY id) FROM citadel_schema_migrations t")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let after: serde_json::Value = sqlx::query_scalar(
+            "SELECT COALESCE(json_agg(t ORDER BY id),'[]'::json) FROM citadel_schema_migrations t",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(before, after);
         sqlx::query("DELETE FROM citadel_schema_migrations")
             .execute(&pool)

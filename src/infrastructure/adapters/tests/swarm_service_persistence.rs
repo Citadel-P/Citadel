@@ -524,7 +524,7 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     let cluster = format!("cluster-{platform}");
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount,clusterid) VALUES($1,'unix:///fixture','Local',1,0,1024,$2,0,$3,'Online',0,$4)")
         .bind(platform).bind(format!("platform-{platform}")).bind(serde_json::json!({"$type":"DockerSwarm","clusterId":cluster,"controlAvailable":true})).bind(&cluster).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$3,'docker.io','Enabled')")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$3,'docker.io','Enabled')")
         .bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
     let mut desired = spec(registry, 1);
     desired.environment.push("APP_NAME".into());
@@ -1292,7 +1292,7 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
     let registry = Uuid::now_v7();
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///'||$2,'Local',1,0,1024,$2,0,'{\"$type\":\"Docker\"}','Online',0)").bind(platform).bind(format!("scanner-{platform}")).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','DockerHub'),$2,$3,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$3,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).bind(format!("registry-{registry}")).execute(&pool).await.unwrap();
     let input = citadel_deployments::CreateDeployment {
         name: format!("deployment-{platform}"),
         platform_id: platform,
@@ -1490,7 +1490,7 @@ async fn service_health_joins_exact_node_and_excludes_superseded_tasks() {
     let platform = workload_health_fixture::platform(&pool, true).await;
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let registry = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$1::text,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$1::text,'docker.io','Enabled')").bind(registry).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
     let store = PostgresSwarmServiceRepository::new(pool.clone());
     let service = store
         .create(

@@ -1,12 +1,7 @@
 #![forbid(unsafe_code)]
-pub mod accounts;
+
 mod cli;
 pub mod repositories;
-pub use accounts::{
-    CreateGitAccount, GitAccount, GitAccountConfiguration, GitAccountError, GitAccountRepository,
-    GitAccountService, GitAuthConfiguration, GitAuthConfigurationPatch, GitAuthMetadata,
-    GitAuthType, GitCredentialProtector, GitTransport, StoredGitAccount, UpdateGitAccount,
-};
 pub use cli::{
     GitBlob, GitChangedPath, GitChangedPathListing, GitChangedPathStatus, GitCli, GitEntryType,
     GitError, GitProcessPort, GitTreeEntry, GitTreeListing, RemoteBranch, SyncResult,

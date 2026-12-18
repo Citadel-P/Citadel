@@ -139,6 +139,13 @@ pub fn permission_matrix() -> BTreeMap<ResourceType, PermissionCapability> {
         .map(|resource| {
             let specifics = match resource {
                 ResourceType::ServiceAccount => SERVICE_ACCOUNT,
+                ResourceType::Credential => &[
+                    (SpecificPermission::Use, PermissionLevel::Read),
+                    (
+                        SpecificPermission::ManageCredentials,
+                        PermissionLevel::Write,
+                    ),
+                ],
                 ResourceType::Platform => PLATFORM,
                 ResourceType::Deployment => DEPLOYMENT,
                 ResourceType::SwarmService => SWARM_SERVICE,

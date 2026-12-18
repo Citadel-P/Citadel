@@ -1,0 +1,119 @@
+use super::super::{
+    activities::store::insert_activity, authorization::EFFECTIVE_RESOURCE_PERMISSION,
+};
+use citadel_activities::{ActivityEvent, ActivityEventInfo};
+use citadel_credentials::{CredentialError as Error, Scope};
+use citadel_primitives::{ActorId, ResourceType};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+pub(crate) async fn authorize(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+    level: i32,
+    specific: i32,
+) -> Result<(), Error> {
+    check_grant(tx, actor, ResourceType::Credential, id, level, specific).await
+}
+
+// The HTTP grant may have changed during a provider probe. Check the target
+// again inside the same permission fence and transaction as the reference.
+pub(crate) async fn authorize_attachment(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    target: ResourceType,
+    id: Uuid,
+) -> Result<(), Error> {
+    check_grant(
+        tx,
+        actor,
+        target,
+        id,
+        citadel_primitives::PermissionLevel::Write as i32,
+        0,
+    )
+    .await
+}
+
+async fn check_grant(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    resource: ResourceType,
+    id: Uuid,
+    level: i32,
+    specific: i32,
+) -> Result<(), Error> {
+    let (effective, bits): (i32, i32) = sqlx::query_as(EFFECTIVE_RESOURCE_PERMISSION)
+        .bind(actor.value())
+        .bind(resource as i32)
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| Error::Storage)?;
+    if effective < level || bits & specific != specific {
+        return Err(Error::Denied);
+    }
+    Ok(())
+}
+pub(crate) async fn scope(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<(Scope, i64), Error> {
+    let (method, destination, revision): (String, String, i64) = sqlx::query_as(
+        "SELECT method,destination,materialrevision FROM credentials WHERE id=$1 FOR SHARE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| Error::Storage)?
+    .ok_or(Error::NotFound)?;
+    Ok((
+        Scope {
+            method: serde_json::from_value(method.into()).map_err(|_| Error::Storage)?,
+            destination,
+        },
+        revision,
+    ))
+}
+pub(super) async fn event(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+    name: String,
+    action: &str,
+) -> Result<(), Error> {
+    let event = ActivityEvent::new_credential_event(
+        id,
+        name,
+        actor,
+        ActivityEventInfo::CredentialChanged {
+            action: action.to_owned(),
+        },
+        chrono::Utc::now(),
+    )
+    .map_err(|_| Error::Storage)?;
+    insert_activity(tx, &event)
+        .await
+        .map_err(|_| Error::Storage)
+}
+pub(crate) async fn usage_event(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    old: Option<Uuid>,
+    new: Option<Uuid>,
+) -> Result<(), Error> {
+    if old != new {
+        for (reference, action) in [(old, "Detached"), (new, "Attached")] {
+            if let Some(id) = reference {
+                let name = sqlx::query_scalar("SELECT name FROM credentials WHERE id=$1")
+                    .bind(id)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(|_| Error::Storage)?;
+                event(tx, actor, id, name, action).await?;
+            }
+        }
+    }
+    Ok(())
+}

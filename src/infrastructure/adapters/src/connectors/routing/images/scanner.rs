@@ -61,7 +61,27 @@ impl ImageScanner {
     }
     pub async fn run_cycle(&self, cancel: &CancellationToken) -> Result<usize, sqlx::Error> {
         let tasks = self.load_tasks(cancel).await?;
-        let scanned = scan_unique(self.runtime.as_ref(), &self.cache, tasks, cancel).await;
+        // A slow cycle must never supersede a newer observation made after rotation.
+        let started = chrono::Utc::now();
+        let scanned = if tasks.is_empty() || cancel.is_cancelled() {
+            0
+        } else {
+            let ids: Vec<_> = tasks.iter().map(|task| task.registry).collect();
+            let revisions =
+                crate::persistence::postgres::registries::pull_configuration::scan_revisions(
+                    &self.pool, &ids,
+                )
+                .await?;
+            scan_unique(
+                self.runtime.as_ref(),
+                &self.cache,
+                tasks,
+                &revisions,
+                started,
+                cancel,
+            )
+            .await
+        };
         if !cancel.is_cancelled() {
             self.cache.mark_ready();
         }
@@ -147,6 +167,8 @@ async fn scan_unique(
     runtime: &dyn ImageScanRuntime,
     cache: &ImageDigestCache,
     tasks: Vec<ImageScanTask>,
+    revisions: &BTreeMap<Uuid, String>,
+    started: chrono::DateTime<chrono::Utc>,
     cancel: &CancellationToken,
 ) -> usize {
     let mut unique = BTreeMap::new();
@@ -159,11 +181,19 @@ async fn scan_unique(
     }
     let mut count = 0;
     for task in unique.into_values() {
-        let started = chrono::Utc::now();
+        let Some(revision) = revisions.get(&task.registry) else {
+            continue;
+        };
         let result = tokio::select! {biased;()=cancel.cancelled()=>break,result=tokio::time::timeout(Duration::from_secs(30),runtime.inspect(&task,cancel))=>result};
         match result {
             Ok(Ok(digest)) => {
-                cache.set(task.registry, &task.reference, digest, started);
+                cache.set_revision(
+                    task.registry,
+                    revision.clone(),
+                    &task.reference,
+                    digest,
+                    started,
+                );
                 count += 1;
             }
             _ => {
@@ -209,7 +239,15 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            scan_unique(&runtime, &cache, tasks, &CancellationToken::new()).await,
+            scan_unique(
+                &runtime,
+                &cache,
+                tasks,
+                &BTreeMap::from([(registry, "1:2".to_owned())]),
+                chrono::Utc::now(),
+                &CancellationToken::new()
+            )
+            .await,
             2
         );
         assert_eq!(runtime.0.lock().unwrap().len(), 3);
@@ -217,6 +255,7 @@ mod tests {
             cache.get(registry, "nginx").unwrap().digest,
             "sha256:remote"
         );
+        assert_eq!(cache.get(registry, "nginx").unwrap().revision, "1:2");
         assert!(cache.get(registry, "bad").is_none());
     }
 }

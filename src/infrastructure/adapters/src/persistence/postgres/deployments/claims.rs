@@ -328,7 +328,25 @@ impl PostgresDeploymentRepository {
                 .claim(&mut tx, &mut spec.config_files)
                 .await
                 .map_err(DeploymentError::Storage)?;
+            let (registry, build) = match &spec.image {
+                citadel_deployments::DeploymentImageInfo::External { registry_id, .. } => {
+                    (Some(*registry_id), None)
+                }
+                citadel_deployments::DeploymentImageInfo::Build {
+                    build_project_id,
+                    resolved_build_run_id,
+                    ..
+                } => (None, Some((*build_project_id, *resolved_build_run_id))),
+                citadel_deployments::DeploymentImageInfo::Local { .. } => (None, None),
+            };
+            let registry_association =
+                crate::persistence::postgres::registries::pull_configuration::claim_association(
+                    &mut tx, registry, build,
+                )
+                .await
+                .map_err(storage)?;
             let claim = ApplyClaim {
+                registry_association,
                 previous_container_removed: false,
                 stop_requested_at,
                 admission_messages: Vec::new(),
@@ -618,6 +636,7 @@ impl PostgresDeploymentRepository {
                     Ok((
                         actor_id,
                         ApplyClaim {
+                            registry_association: None,
                             previous_container_removed: false,
                             stop_requested_at: row
                                 .try_get("applystoprequestedat")

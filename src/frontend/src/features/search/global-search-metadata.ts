@@ -62,6 +62,14 @@ export const globalSearchResourceMetadata: Record<GlobalSearchResourceType, Reso
     listPath: '/git-repos',
     getDetailsPath: (id) => `/git-repos/edit/${id}`,
   },
+  [GlobalSearchResourceType.Credential]: {
+    category: GlobalSearchCategory.Credentials,
+    label: 'Credentials',
+    singularLabel: 'Credential',
+    icon: iconFor(GlobalSearchResourceType.Credential),
+    listPath: '/credentials',
+    getDetailsPath: (id) => `/credentials/edit/${id}`,
+  },
   [GlobalSearchResourceType.Registry]: {
     category: GlobalSearchCategory.Registries,
     label: 'Registries',
@@ -142,6 +150,12 @@ export const globalSearchCategories: CategorySearchMetadata[] = [
     label: 'Repositories',
     icon: iconFor(GlobalSearchResourceType.GitRepository),
     listPath: '/git-repos',
+  },
+  {
+    category: GlobalSearchCategory.Credentials,
+    label: 'Credentials',
+    icon: iconFor(GlobalSearchResourceType.Credential),
+    listPath: '/credentials',
   },
   {
     category: GlobalSearchCategory.Registries,

@@ -17,7 +17,7 @@ pub(super) async fn repository_snapshot(
         description: row.try_get("description").map_err(storage)?,
         url: source.url.clone(),
         default_branch: source.default_branch.clone(),
-        git_account_id: source.git_account_id,
+
         sync_mode: match source.sync_mode {
             GitRepositorySyncMode::Manual => "Manual",
             GitRepositorySyncMode::PullInterval => "PullInterval",

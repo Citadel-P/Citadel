@@ -59,7 +59,7 @@ impl LocalStackApply {
         &self,
         source: &StackApplySource,
         environment: &[String],
-        registry: Option<(&str, &str)>,
+        registry: Option<(&str, &str, Option<&str>)>,
         cancellation: &CancellationToken,
         progress: Option<&citadel_stacks::StackProgress>,
     ) -> Result<StackRuntimeResult, StackError> {
@@ -88,7 +88,7 @@ impl LocalStackApply {
         root: &Path,
         source: &StackApplySource,
         environment: &[String],
-        registry: Option<(&str, &str)>,
+        registry: Option<(&str, &str, Option<&str>)>,
         convert_compose_to_swarm: bool,
         cancellation: &CancellationToken,
         progress: Option<&citadel_stacks::StackProgress>,
@@ -207,21 +207,26 @@ impl LocalStackApply {
             };
             let generated_env = private.path().join("environment.env");
 
-            let docker_config = if let Some(registry) = registry {
-                let directory = private.path().to_owned();
-                let config = serde_json::to_vec(&serde_json::json!({
-                    "auths": {
-                        registry.0: { "auth": registry.1 }
-                    }
-                }))
-                .map_err(runtime_io)?;
-                tokio::fs::write(directory.join("config.json"), config)
-                    .await
-                    .map_err(runtime_io)?;
-                set_private_file(&directory.join("config.json")).await?;
-                Some(directory)
-            } else {
-                None
+            let prepare_login = || async {
+                let docker_config = if let Some(registry) = registry {
+                    let directory = private.path().to_owned();
+                    let config = zeroize::Zeroizing::new(
+                        serde_json::to_vec(&serde_json::json!({
+                            "auths": {
+                                registry.0: { "auth": registry.1 }
+                            }
+                        }))
+                        .map_err(runtime_io)?,
+                    );
+                    tokio::fs::write(directory.join("config.json"), config.as_slice())
+                        .await
+                        .map_err(runtime_io)?;
+                    set_private_file(&directory.join("config.json")).await?;
+                    Some(directory)
+                } else {
+                    None
+                };
+                Ok::<_, StackError>(docker_config)
             };
             let mut messages = Vec::new();
             if let Some(command) = self.pre_deploy.as_ref() {
@@ -265,7 +270,6 @@ impl LocalStackApply {
                     &["config", "--format", "json"],
                 );
                 args.extend(self.service_names.iter().cloned());
-                prepend_docker_config(&mut args, docker_config.as_deref());
                 args
             };
             if let Some(labels) = ownership.as_mut()
@@ -312,6 +316,7 @@ impl LocalStackApply {
                     self,
                     StackOrchestrationMode::DockerCompose,
                     ownership.as_ref(),
+                    registry.map(|(host, _, ns)| (host, ns)),
                     config,
                     &working_directory,
                     source.private_environment.then_some(root),
@@ -345,11 +350,12 @@ impl LocalStackApply {
                     .collect::<Vec<_>>();
                 let mut config = vec!["stack".to_owned(), "config".to_owned()];
                 config.extend_from_slice(&files);
-                prepend_docker_config(&mut config, docker_config.as_deref());
+
                 let (findings, _) = engine_access::check_rendered(
                     self,
                     StackOrchestrationMode::DockerSwarm,
                     ownership.as_ref(),
+                    registry.map(|(host, _, ns)| (host, ns)),
                     config,
                     &working_directory,
                     source.private_environment.then_some(root),
@@ -362,6 +368,7 @@ impl LocalStackApply {
                 {
                     return Ok(rejected);
                 }
+                let docker_config = prepare_login().await?;
                 let mut restore = compose_args(
                     &compose_paths,
                     labels_override.as_deref(),
@@ -464,6 +471,7 @@ impl LocalStackApply {
                     messages,
                 })
             } else {
+                let docker_config = prepare_login().await?;
                 if self.destroy_before_deploy && self.service_names.is_empty() {
                     // Remove the project containers while retaining networks whose
                     // ownership Compose cannot prove before a project-wide down.

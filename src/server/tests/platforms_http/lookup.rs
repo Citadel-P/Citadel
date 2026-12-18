@@ -248,7 +248,7 @@ async fn lookup_validation_admin_precedence_and_all_add_targets_match_dotnet() {
 
 async fn registry(f: &Fixture) -> Uuid {
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,name,registryhost,status,configuration,createdbyactorid) VALUES($1,$2,$2,'Active','{\"password\":\"must-not-leak\"}',$3)").bind(id).bind(format!("lookup-registry-{id}")).bind(SYSTEM_ACTOR_ID).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,name,registryhost,status,configuration,createdbyactorid) VALUES($1,$2,$2,'Active',json_build_object('$type','Custom','nameSpace','must-not-leak'),$3)").bind(id).bind(format!("lookup-registry-{id}")).bind(SYSTEM_ACTOR_ID).execute(&f.pool).await.unwrap();
     id
 }
 

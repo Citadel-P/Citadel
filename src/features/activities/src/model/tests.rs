@@ -500,7 +500,7 @@ fn catalog_activity_uses_compatible_fields_and_git_creation_status() {
         description: None,
         url: "https://git.example.test/team/repository".to_owned(),
         default_branch: "main".to_owned(),
-        git_account_id: None,
+
         sync_mode: "Manual".to_owned(),
         sync_interval_minutes: None,
         webhook: None,

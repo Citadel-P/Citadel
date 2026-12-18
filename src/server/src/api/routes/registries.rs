@@ -237,6 +237,14 @@ async fn get_registry_config(
     let value = load_registry(&state, id, &headers).await?;
     Ok(no_store(
         Json(RegistryConfigResponse {
+            credential_id: crate::api::resources::credentials::views::visible_id(
+                &state.identity,
+                &principal,
+                value.credential_id,
+            )
+            .await,
+            authenticated: value.authenticated,
+            row_version: value.row_version,
             id: value.id,
             name: value.name,
             registry_host: value.registry_host,
@@ -246,7 +254,6 @@ async fn get_registry_config(
                 serde_json::from_value::<crate::api::resources::registries::spec::RegistrySpec>(
                     value.configuration,
                 )
-                .map(Into::into)
                 .map_err(ApiError::internal),
                 &headers,
             )?,
@@ -264,9 +271,6 @@ async fn get_registry_config(
     tag = "Registries",
     summary = "Create a Registry",
     request_body(content = NewRegistry, examples(
-            ("Azure" = (value = json!(examples::azure()))),
-            ("AWS" = (value = json!(examples::aws()))),
-            ("Gitlab" = (value = json!(examples::gitlab()))),
             ("DockerHub" = (value = json!(examples::dockerhub()))),
             ("GitHub" = (value = json!(examples::github()))),
             ("Custom" = (value = json!(examples::custom())))
@@ -295,6 +299,18 @@ async fn create_registry(
         &headers,
     )
     .await?;
+    if let Some(credential) = input.credential_id {
+        authorize_resource(
+            &state.identity,
+            &principal,
+            ResourceType::Credential,
+            credential,
+            PermissionLevel::Read,
+            Some(citadel_primitives::SpecificPermission::Use),
+            &headers,
+        )
+        .await?;
+    }
     let registry = api_result(
         citadel_registries::create_registry(
             state.registries.as_ref(),
@@ -306,6 +322,9 @@ async fn create_registry(
         .map_err(metadata_error),
         &headers,
     )?;
+    if registry.credential_id.is_some() {
+        publish_resource_change(&state.realtime, "Credential", "credentialChanged");
+    }
     publish_resource_change(&state.realtime, "Registry", "registryChanged");
     Ok(no_store(
         Json(api_result(
@@ -324,17 +343,11 @@ async fn create_registry(
     summary = "Update a Registry",
     request_body(content(
         (RegistryPatch = "application/json", examples(
-            ("Azure" = (value = json!(examples::azure()))),
-            ("AWS" = (value = json!(examples::aws()))),
-            ("Gitlab" = (value = json!(examples::gitlab()))),
             ("DockerHub" = (value = json!(examples::dockerhub()))),
             ("GitHub" = (value = json!(examples::github()))),
             ("Custom" = (value = json!(examples::custom())))
         )),
         (RegistryPatch = "application/merge-patch+json", examples(
-            ("Azure" = (value = json!(examples::azure()))),
-            ("AWS" = (value = json!(examples::aws()))),
-            ("Gitlab" = (value = json!(examples::gitlab()))),
             ("DockerHub" = (value = json!(examples::dockerhub()))),
             ("GitHub" = (value = json!(examples::github()))),
             ("Custom" = (value = json!(examples::custom())))
@@ -392,6 +405,18 @@ async fn mutate_registry(
     )
     .await?;
     prevent_default_registry(id, &headers)?;
+    if let citadel_primitives::PatchField::Value(credential) = input.credential_id {
+        authorize_resource(
+            &state.identity,
+            &principal,
+            ResourceType::Credential,
+            credential,
+            PermissionLevel::Read,
+            Some(citadel_primitives::SpecificPermission::Use),
+            &headers,
+        )
+        .await?;
+    }
     let registry = api_result(
         citadel_registries::update_registry(
             state.registries.as_ref(),
@@ -405,6 +430,9 @@ async fn mutate_registry(
         .map_err(metadata_error),
         &headers,
     )?;
+    if !matches!(input.credential_id, citadel_primitives::PatchField::Missing) {
+        publish_resource_change(&state.realtime, "Credential", "credentialChanged");
+    }
     publish_resource_change(&state.realtime, "Registry", "registryChanged");
     Ok(no_store(
         Json(api_result(
@@ -540,6 +568,7 @@ async fn delete_registries(
             .map_err(metadata_error),
         &headers,
     )?;
+    publish_resource_change(&state.realtime, "Credential", "credentialChanged");
     publish_resource_change(&state.realtime, "Registry", "registryChanged");
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }

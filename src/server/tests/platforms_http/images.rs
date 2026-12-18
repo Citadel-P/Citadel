@@ -480,7 +480,7 @@ async fn image_update_checks_are_fresh_metadata_only_and_list_payload_is_authori
     state.image_updates = Arc::new(citadel_platforms::image_updates::ImageUpdateService::new(
         Arc::new(runtime.clone()),
         Arc::new(
-            citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {
+            citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {credentials:None,
                 pool: f.pool.clone(),
                 runtime,
                 cache: Arc::new(Default::default()),
@@ -823,6 +823,7 @@ async fn scheduled_image_checks_follow_pulled_tags_and_survive_restart() {
             Arc::new(runtime.clone()),
             Arc::new(
                 citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {
+                    credentials: None,
                     pool: f.pool.clone(),
                     runtime,
                     cache: Arc::new(Default::default()),
@@ -1171,7 +1172,7 @@ async fn containerd_image_checks_compare_platform_content_and_fence_missing_iden
             );
         let service = citadel_platforms::image_updates::ImageUpdateService::new(
             Arc::new(runtime.clone()),
-            Arc::new(citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {
+            Arc::new(citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {credentials:None,
                 pool: f.pool.clone(), runtime, cache: Arc::new(Default::default()),
             }),
             Arc::new(citadel_adapters::persistence::postgres::platforms::image_updates::PostgresImageUpdateStore(f.pool.clone())),

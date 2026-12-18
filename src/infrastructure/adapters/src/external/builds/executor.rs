@@ -407,9 +407,9 @@ impl AgentDockerBuildExecutor {
         let dockerfile_path =
             dockerfile_in_context(&claim.run.context_path, &claim.run.dockerfile_path)?;
         let credentials = match claim.run.registry_id {
-            Some(id) => self
+            Some(_) => self
                 .registries
-                .resolve(id)
+                .resolve(claim.run.id)
                 .await
                 .map_err(|error| BuildFailure::Validation(error.to_string()))?,
             None => None,
@@ -710,6 +710,7 @@ impl LocalDockerBuildExecutor {
             .materialize_workspace(
                 &repository,
                 claim.run.git_repository_id,
+                claim.git_association_version,
                 claim.run.id,
                 &commit,
                 cancellation,
@@ -719,9 +720,9 @@ impl LocalDockerBuildExecutor {
         let mut dispatched = false;
         let outcome = async {
             let credentials = match claim.run.registry_id {
-                Some(id) => self
+                Some(_) => self
                     .registries
-                    .resolve(id)
+                    .resolve(claim.run.id)
                     .await
                     .map_err(|error| BuildFailure::Validation(error.to_string()))?,
                 None => None,
@@ -822,6 +823,7 @@ impl LocalDockerBuildExecutor {
         &self,
         repository: &Path,
         repository_id: uuid::Uuid,
+        git_association_version: i64,
         run_id: uuid::Uuid,
         commit: &str,
         cancellation: &CancellationToken,
@@ -895,7 +897,12 @@ impl LocalDockerBuildExecutor {
         }
         if let Err(error) = self
             .git
-            .initialize_submodules(repository_id, &workspace, cancellation)
+            .initialize_submodules(
+                repository_id,
+                git_association_version,
+                &workspace,
+                cancellation,
+            )
             .await
         {
             remove_directory_if_present(&workspace).await;
@@ -1180,6 +1187,19 @@ async fn synchronize_input(
     logs: &dyn citadel_builds::BuildLogSink,
     cancellation: &CancellationToken,
 ) -> Result<BuildClaim, BuildFailure> {
+    let check_source = || async {
+        let source = git
+            .source(claim.run.git_repository_id)
+            .await
+            .map_err(|_| BuildFailure::Validation("Git source unavailable.".into()))?;
+        if source.association_version != claim.git_association_version {
+            return Err(BuildFailure::Validation(
+                "Git destination changed after this Build was queued.".into(),
+            ));
+        }
+        Ok(())
+    };
+    check_source().await?;
     logs.append("system", "Synchronizing Build Git source...")
         .await
         .map_err(|error| BuildFailure::Io(error.to_string()))?;
@@ -1197,6 +1217,7 @@ async fn synchronize_input(
             )) => BuildFailure::Process(error),
             error => BuildFailure::Validation(error.to_string()),
         })?;
+    check_source().await?;
     let mut prepared = claim.clone();
     if prepared.run.resolved_commit_sha.is_none() {
         prepared.run.resolved_commit_sha = Some(commit);

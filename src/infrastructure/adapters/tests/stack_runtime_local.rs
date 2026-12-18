@@ -1503,6 +1503,7 @@ impl Fixture {
 
     fn claim(&self) -> StackOperationClaim {
         StackOperationClaim {
+            registry_association: None,
             stack_id: self.stack_id,
             release_id: self.release_id,
             platform_id: self.platform_id,

@@ -77,6 +77,12 @@ impl ImageUpdateStore for PostgresImageUpdateStore {
             let payload = serde_json::to_value(result)
                 .map_err(|_| failure("Invalid image update observation."))?;
             let mut tx = self.0.begin().await.map_err(storage)?;
+            if !registry.id.is_nil() {
+                let current:Option<String>=sqlx::query_scalar("SELECT r.associationversion::text||':'||COALESCE((SELECT materialrevision FROM credentials WHERE id=r.credentialid FOR SHARE),0)::text FROM registries r WHERE r.id=$1 AND r.status<>'Disabled' FOR SHARE").bind(registry.id).fetch_optional(&mut *tx).await.map_err(storage)?;
+                if current.as_deref() != Some(registry.revision.as_str()) {
+                    return Err(failure("Registry changed during observation."));
+                }
+            }
             // Serialize checks and inventory writers on the image, keeping the
             // observation fence and optional Registry association atomic.
             let changed = sqlx::query("WITH current_image AS (SELECT id FROM images WHERE platformid=$1 AND dockerimageid=$2 AND tags::jsonb ? $3 FOR UPDATE) INSERT INTO imageupdateobservations(imageid,reference,registrykey,registryrevision,attemptedat,result) SELECT id,$3,$4,$5,$6,$7 FROM current_image ON CONFLICT(imageid,reference,registrykey) DO UPDATE SET registryrevision=EXCLUDED.registryrevision,attemptedat=EXCLUDED.attemptedat,result=EXCLUDED.result WHERE imageupdateobservations.attemptedat<=EXCLUDED.attemptedat")

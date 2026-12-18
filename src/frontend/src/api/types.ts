@@ -28,7 +28,7 @@ export type ResourceType =
   | 'Instance'
   | 'Stack'
   | 'GitRepository'
-  | 'GitAccount'
+  | 'Credential'
   | 'Webhook'
   | 'Script'
   | 'Build'
@@ -67,7 +67,7 @@ export const PluralResourceMap = {
   Stack: 'Stacks',
   AlertChannel: 'AlertChannels',
   GitRepository: 'GitRepositories',
-  GitAccount: 'GitAccounts',
+  Credential: 'Credentials',
   Webhook: 'Webhooks',
   Script: 'Scripts',
   Build: 'Builds',

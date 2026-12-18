@@ -415,6 +415,10 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Provider")]
         provider: Box<OidcProviderActivitySnapshot>,
     },
+    CredentialChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
     RegistryCreated {
         #[serde(rename = "Registry")]
         registry: RegistryActivitySnapshot,
@@ -1560,6 +1564,7 @@ impl ActivityEventInfo {
             Self::OidcProviderUpdated { .. } => ActivityEventType::OidcProviderUpdated,
             Self::OidcProviderRenamed { .. } => ActivityEventType::OidcProviderRenamed,
             Self::OidcProviderDeleted { .. } => ActivityEventType::OidcProviderDeleted,
+            Self::CredentialChanged { .. } => ActivityEventType::CredentialChanged,
             Self::RegistryCreated { .. } => ActivityEventType::RegistryCreated,
             Self::RegistryUpdated { .. } => ActivityEventType::RegistryUpdated,
             Self::RegistryRenamed { .. } => ActivityEventType::RegistryRenamed,

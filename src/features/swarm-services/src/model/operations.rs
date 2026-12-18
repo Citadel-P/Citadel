@@ -50,6 +50,8 @@ impl SwarmServiceProgressItem {
 
 #[derive(Debug, Clone)]
 pub struct ServiceOperationClaim {
+    /// Registry ID and association version captured for this dispatch only.
+    pub registry_association: Option<(Uuid, i64)>,
     pub actor_id: Uuid,
     pub operation_id: Uuid,
     pub id: Uuid,

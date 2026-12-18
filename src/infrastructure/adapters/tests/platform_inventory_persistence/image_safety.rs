@@ -29,7 +29,7 @@ async fn image_safety_local_dependencies_reviews_authorization_and_tag_moves() {
         .execute(&pool)
         .await
         .unwrap();
-    let store = PostgresImageMutationStore(pool.clone());
+    let store = PostgresImageMutationStore(pool.clone(), None);
     let image = RuntimeImageSummary {
         id: format!("sha256:{}", "a".repeat(64)),
         repo_tags: vec!["nginx:latest".into()],
@@ -209,7 +209,7 @@ async fn image_safety_local_dependencies_reviews_authorization_and_tag_moves() {
     );
     assert!(store.deletion_snapshots(platform, &ids).await.unwrap()[0].has_local_dependency);
     let private_registry = Uuid::now_v7();
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,'{}',$2,$1::text,'registry.example','Enabled')").bind(private_registry).bind(actor).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) VALUES($1,json_build_object('$type','Custom'),$2,$1::text,'registry.example','Enabled')").bind(private_registry).bind(actor).execute(&pool).await.unwrap();
     let mut external = input.clone();
     external.name = format!("hub-{platform}");
     external.spec.image = citadel_deployments::DeploymentImageInfo::External {
@@ -335,7 +335,7 @@ async fn image_usage_fills_matching_pages_and_resumes_bounded_scans() {
     let platform = Uuid::now_v7();
     let actor = Uuid::now_v7();
     seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
-    let store = PostgresImageMutationStore(pool.clone());
+    let store = PostgresImageMutationStore(pool.clone(), None);
     let image = RuntimeImageSummary {
         id: format!("sha256:{}", "c".repeat(64)),
         repo_tags: vec!["nginx:latest".into()],
@@ -435,7 +435,7 @@ async fn image_usage_reports_owner_status_separately_from_container_state() {
     let platform = Uuid::now_v7();
     let actor = Uuid::now_v7();
     seed_platform(&pool, platform, actor, Uuid::now_v7()).await;
-    let store = PostgresImageMutationStore(pool.clone());
+    let store = PostgresImageMutationStore(pool.clone(), None);
     let image = RuntimeImageSummary {
         id: format!("sha256:{}", "f".repeat(64)),
         repo_tags: vec!["nginx:latest".into()],
@@ -529,9 +529,10 @@ async fn image_update_observations_fence_old_checks_and_tag_moves() {
     let image = format!("sha256:{}", "a".repeat(64));
     sqlx::query("INSERT INTO images(id,dockerimageid,name,platformid,createdat,tags) VALUES($1,$2,'nginx',$3,now(),'[\"nginx:17\"]')").bind(image_id).bind(&image).bind(platform).execute(&pool).await.unwrap();
     let registry = ImageUpdateRegistry {
+        namespace: None,
         id: Uuid::from_u128(0x100),
         host: "docker.io".into(),
-        revision: "one".into(),
+        revision: "1:0".into(),
     };
     let store = PostgresImageUpdateStore(pool.clone());
     let now = Utc::now();
@@ -582,6 +583,7 @@ async fn image_update_observations_fence_old_checks_and_tag_moves() {
     };
     citadel_adapters::persistence::postgres::platforms::images::PostgresImageMutationStore(
         pool.clone(),
+        None,
     )
     .persist_pull(platform, None, &pulled)
     .await
@@ -676,15 +678,17 @@ async fn image_update_registry_association_requires_success_and_preserves_concur
     let platform = Uuid::now_v7();
     seed_platform(&pool, platform, Uuid::now_v7(), Uuid::now_v7()).await;
     let registry = ImageUpdateRegistry {
+        namespace: None,
         id: Uuid::from_u128(0x100),
         host: "docker.io".into(),
-        revision: "one".into(),
+        revision: "1:0".into(),
     };
     let other = ImageUpdateRegistry {
+        namespace: None,
         id: Uuid::now_v7(),
         ..registry.clone()
     };
-    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) SELECT $1,configuration,createdbyactorid,$1::text,registryhost,status FROM registries WHERE id=$2")
+    sqlx::query("INSERT INTO registries(id,configuration,createdbyactorid,name,registryhost,status) SELECT $1,json_build_object('$type','Custom'),createdbyactorid,$1::text,registryhost,status FROM registries WHERE id=$2")
         .bind(other.id).bind(registry.id).execute(&pool).await.unwrap();
     let store = PostgresImageUpdateStore(pool.clone());
     for (status, remember, expected) in [
