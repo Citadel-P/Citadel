@@ -79,6 +79,9 @@ impl DatabaseNotificationHub {
                         hub.publish_resource_change("Dashboard", id, "resourceChanged");
                     }
                 }
+                Ok(RuntimeNotification::CredentialUsageChanged) => {
+                    self.refresh_catalog("Credential")
+                }
                 Ok(RuntimeNotification::TagUsageChanged) => {
                     if let Some(hub) = &self.realtime {
                         hub.publish_tag_usage_changed();
@@ -97,6 +100,7 @@ impl DatabaseNotificationHub {
                         "BackupPolicy",
                         "BackupRepository",
                         "GitRepository",
+                        "Credential",
                         "Alert",
                         "Dashboard",
                         "Activity",

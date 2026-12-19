@@ -546,6 +546,22 @@ pub enum ActivityEventInfoSchema {
         provider: Box<citadel_activities::OidcProviderActivitySnapshot>,
     },
 
+    BindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    StackBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    DeploymentBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    SwarmServiceBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
     CredentialChanged {
         #[serde(rename = "Action")]
         action: String,
@@ -1648,6 +1664,18 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::OidcProviderDeleted { provider } => {
                 Self::OidcProviderDeleted { provider }
             }
+            citadel_activities::ActivityEventInfo::BindingChanged { action } => {
+                Self::BindingChanged { action }
+            }
+            citadel_activities::ActivityEventInfo::StackBindingChanged { action } => {
+                Self::StackBindingChanged { action }
+            }
+            citadel_activities::ActivityEventInfo::DeploymentBindingChanged { action } => {
+                Self::DeploymentBindingChanged { action }
+            }
+            citadel_activities::ActivityEventInfo::SwarmServiceBindingChanged { action } => {
+                Self::SwarmServiceBindingChanged { action }
+            }
             citadel_activities::ActivityEventInfo::CredentialChanged { action } => {
                 Self::CredentialChanged { action }
             }
@@ -2248,6 +2276,7 @@ enum_schema!(
     [
         Platform,
         Credential,
+        Binding,
         Registry,
         Deployment,
         Stack,
@@ -2300,6 +2329,10 @@ enum_schema!(
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         CredentialChanged,
+        BindingChanged,
+        StackBindingChanged,
+        DeploymentBindingChanged,
+        SwarmServiceBindingChanged,
         RegistryCreated,
         RegistryRenamed,
         RegistryUpdated,

@@ -4,12 +4,26 @@ use utoipa::{
     openapi::{RefOr, schema::Schema},
 };
 
+fn native_event_schema() -> &'static RefOr<Schema> {
+    // The generated event union alone uses nearly 2 MiB of stack in debug builds.
+    static SCHEMA: std::sync::LazyLock<RefOr<Schema>> = std::sync::LazyLock::new(|| {
+        std::thread::Builder::new()
+            .name("activity-schema".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(
+                crate::api::resources::schema_models::activities::ActivityEventInfoSchema::schema,
+            )
+            .expect("start activity schema construction")
+            .join()
+            .expect("construct activity schema")
+    });
+    &SCHEMA
+}
+
 pub struct PublicActivityEventInfo;
 impl PartialSchema for PublicActivityEventInfo {
     fn schema() -> RefOr<Schema> {
-        public_schema(
-            crate::api::resources::schema_models::activities::ActivityEventInfoSchema::schema(),
-        )
+        public_schema(native_event_schema().clone())
     }
 }
 impl ToSchema for PublicActivityEventInfo {
@@ -84,10 +98,7 @@ mod tests {
                 .contains(&json!("platformId"))
         );
 
-        let native = serde_json::to_value(
-            crate::api::resources::schema_models::activities::ActivityEventInfoSchema::schema(),
-        )
-        .unwrap();
+        let native = serde_json::to_value(native_event_schema()).unwrap();
         let public = serde_json::to_value(PublicActivityEventInfo::schema()).unwrap();
         assert_eq!(
             native["oneOf"].as_array().unwrap().len(),

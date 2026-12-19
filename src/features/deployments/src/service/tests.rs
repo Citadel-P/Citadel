@@ -278,6 +278,7 @@ fn deployment_environment_injects_only_referenced_bindings_and_masks_secrets() {
     ];
     let referenced = referenced_binding_names(&configured).unwrap();
     let resolved = ResolvedDeploymentBindings {
+        evidence: Default::default(),
         entries: vec![
             resolved_binding("LOG_LEVEL", "debug", false),
             resolved_binding("API_TOKEN", "very-secret", true),
@@ -1036,6 +1037,7 @@ async fn rejected_start_reports_the_reason_once_and_masks_secrets() {
         ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
             Box::pin(async {
                 Ok(ResolvedDeploymentBindings {
+                    evidence: Default::default(),
                     entries: vec![resolved_binding("TOKEN", "private-token", true)],
                 })
             })

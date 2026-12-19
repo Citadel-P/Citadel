@@ -119,6 +119,21 @@ pub trait DeploymentRuntime: Send + Sync {
 }
 
 pub trait DeploymentBindingResolverPort: Send + Sync {
+    fn verify<'a>(
+        &'a self,
+        _target: Uuid,
+        evidence: &'a citadel_primitives::environment::BindingEvidence,
+    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+        Box::pin(async move {
+            if evidence.keys.is_empty() {
+                Ok(())
+            } else {
+                Err(DeploymentError::Validation(
+                    "Cannot verify binding sources.".into(),
+                ))
+            }
+        })
+    }
     fn resolve<'a>(
         &'a self,
         deployment_id: Uuid,

@@ -1013,7 +1013,7 @@ async fn update_repository(
     Ok(no_store(
         Json(api_result(
             BackupRepositoryView::try_from(result(
-                s.backups.update_repository(id, &patch).await,
+                s.backups.update_repository(p.actor_id, id, &patch).await,
                 &h,
             )?)
             .map_err(ApiError::internal),
@@ -1091,6 +1091,7 @@ async fn update_repository_credentials(
     let repository = result(
         s.backups
             .update_repository_credentials(
+                p.actor_id,
                 id,
                 &credentials,
                 match location.location {

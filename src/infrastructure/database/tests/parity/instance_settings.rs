@@ -14,7 +14,7 @@ async fn instance_settings_restart_preserves_setup_choices_and_applied_history()
             .unwrap();
     let result = MigrationRunner::migrate(&database.url).await.unwrap();
     assert_eq!(result.applied, 0);
-    assert_eq!(result.already_applied, 1);
+    assert_eq!(result.already_applied, crate::migration_count());
     let settings: (bool,i32,String,serde_json::Value) = sqlx::query_as("SELECT updatechecksenabled,updatecheckintervalhours,mfapolicy,instanceconfiguration FROM instancesetupstates WHERE id=1").fetch_one(&mut connection).await.unwrap();
     assert_eq!(
         settings,

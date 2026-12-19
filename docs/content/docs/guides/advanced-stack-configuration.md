@@ -105,7 +105,7 @@ Wait to deploy until you've linked the files.
 
 ## 4. Create the Stack bindings
 
-In **Bindings**, choose **Add Binding → Add variable** twice.
+In **Bindings**, choose **Add Binding → Variable** twice.
 
 | Name | Value |
 | --- | --- |
@@ -115,11 +115,10 @@ In **Bindings**, choose **Add Binding → Add variable** twice.
 For the password, use a throwaway value. Nginx doesn't need a database.
 This entry lets you verify secret delivery without displaying its value.
 
-1. Choose **Add Binding → Create stored secret**. Name it `stack-files-password` and supply a dummy value.
-2. Choose **Add Binding → Add secret key**. Enter `DEMO_PASSWORD`, select `stack-files-password`, and choose **Environment variable** delivery.
+Choose **Add Binding → Secret**. Enter `DEMO_PASSWORD`, choose **Citadel encrypted secret**, supply a dummy value and save.
 
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings.png)
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings-dark.png)
+![Local Stack bindings with DEMO_TITLE, DEMO_LOG_LEVEL and a masked DEMO_PASSWORD](../../../public/screenshots/stack-tutorial-bindings.png)
+![Local Stack bindings with DEMO_TITLE, DEMO_LOG_LEVEL and a masked DEMO_PASSWORD](../../../public/screenshots/stack-tutorial-bindings-dark.png)
 
 ## 5. Link the placeholders
 

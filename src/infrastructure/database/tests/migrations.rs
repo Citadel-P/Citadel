@@ -26,20 +26,19 @@ async fn instance_updates_restart_preserves_existing_settings_and_migration_hist
             .await
             .unwrap();
     let result = MigrationRunner::migrate(&url).await.unwrap();
-    assert_eq!(result.applied, migration_count() - 1);
-    assert_eq!(result.already_applied, 1);
+    assert_eq!(result.applied, 0);
+    assert_eq!(result.already_applied, migration_count());
     let settings: (bool, String, i32, bool) = sqlx::query_as("SELECT updatechecksenabled, mfapolicy, updatecheckintervalhours, updateregistrationdeferred FROM instancesetupstates WHERE id=1")
         .fetch_one(&mut connection).await.unwrap();
     assert_eq!(
         settings,
         (false, "RequiredForAdministrators".into(), 6, false)
     );
-    let retained: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, checksum FROM citadel_schema_migrations WHERE id = '0001' ORDER BY id",
-    )
-    .fetch_all(&mut connection)
-    .await
-    .unwrap();
+    let retained: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, checksum FROM citadel_schema_migrations ORDER BY id")
+            .fetch_all(&mut connection)
+            .await
+            .unwrap();
     assert_eq!(retained, before);
     assert!(
         sqlx::query("UPDATE instancesetupstates SET updatecheckintervalhours=7")

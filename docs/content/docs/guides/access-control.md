@@ -65,6 +65,16 @@ These Role permissions apply across the resource type, so review the intended
 scope before granting them. Access to dependencies, such as the selected backup
 repository and source, is also required.
 
+### Global Bindings
+
+Operators can open **Configuration → Bindings** to see global variable values
+and secret metadata. Secret values stay hidden. Among the built-in Roles, only
+Admin can change global bindings. Viewer has no global Bindings access.
+
+The **Resource Bindings** capability on a Deployment, Stack or Swarm Service
+controls access to that workload's Bindings tab separately. Selecting a new
+Vault or OpenBao path also requires global **Binding → Write**.
+
 ### Delegate a login
 
 [Credentials](/resources/credentials) use **Read** for metadata and **Write** for

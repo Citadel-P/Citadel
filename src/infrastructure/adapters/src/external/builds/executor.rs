@@ -420,12 +420,18 @@ impl AgentDockerBuildExecutor {
             .transpose()?;
         let mut secrets = Vec::with_capacity(claim.project.build_secrets.len());
         let mut secret_values = Vec::with_capacity(claim.project.build_secrets.len());
-        for secret in &claim.project.build_secrets {
-            let value = self
-                .secrets
-                .resolve(secret.secret_id, claim.project.id)
-                .await
-                .map_err(|error| BuildFailure::Validation(error.to_string()))?;
+        let ids = claim
+            .project
+            .build_secrets
+            .iter()
+            .map(|s| s.secret_id)
+            .collect::<Vec<_>>();
+        let values = self
+            .secrets
+            .resolve_many(&ids, claim.project.id)
+            .await
+            .map_err(|error| BuildFailure::Validation(error.to_string()))?;
+        for (secret, value) in claim.project.build_secrets.iter().zip(values) {
             secrets.push((secret.id.clone(), value.to_string()));
             secret_values.push(value);
         }
@@ -731,12 +737,18 @@ impl LocalDockerBuildExecutor {
             let dockerfile = safe_child(&workspace, &claim.run.dockerfile_path).await?;
             let references = image_references(claim, &commit)?;
             let mut secrets = Vec::new();
-            for secret in &claim.project.build_secrets {
-                let value = self
-                    .secrets
-                    .resolve(secret.secret_id, claim.project.id)
-                    .await
-                    .map_err(|error| BuildFailure::Validation(error.to_string()))?;
+            let ids = claim
+                .project
+                .build_secrets
+                .iter()
+                .map(|s| s.secret_id)
+                .collect::<Vec<_>>();
+            let values = self
+                .secrets
+                .resolve_many(&ids, claim.project.id)
+                .await
+                .map_err(|error| BuildFailure::Validation(error.to_string()))?;
+            for (secret, value) in claim.project.build_secrets.iter().zip(values) {
                 secrets.push((secret.id.clone(), value));
             }
             self.admission

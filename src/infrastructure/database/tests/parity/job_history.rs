@@ -3,7 +3,6 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
 async fn job_history_restart_preserves_settings_and_applied_checksums() {
-    let version = 1;
     let database = Database::create().await;
     let mut connection = PgConnection::connect(&database.url).await.unwrap();
     MigrationRunner::migrate(&database.url).await.unwrap();
@@ -15,8 +14,8 @@ async fn job_history_restart_preserves_settings_and_applied_checksums() {
             .await
             .unwrap();
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(outcome.already_applied, version);
-    assert_eq!(outcome.applied, super::super::migration_count() - version);
+    assert_eq!(outcome.already_applied, crate::migration_count());
+    assert_eq!(outcome.applied, 0);
     let settings: (bool, String) =
         sqlx::query_as("SELECT updatechecksenabled, mfapolicy FROM instancesetupstates WHERE id=1")
             .fetch_one(&mut connection)
@@ -67,8 +66,7 @@ async fn job_history_restart_preserves_settings_and_applied_checksums() {
     .unwrap();
     assert_eq!(saved, context);
     let after: Vec<(String, String)> =
-        sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id LIMIT $1")
-            .bind(version as i64)
+        sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id")
             .fetch_all(&mut connection)
             .await
             .unwrap();

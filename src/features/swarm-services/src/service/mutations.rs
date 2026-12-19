@@ -134,7 +134,15 @@ impl SwarmServiceService {
     pub(super) async fn resolve_environment(
         &self,
         claim: &mut ServiceOperationClaim,
-    ) -> Result<(Vec<String>, Vec<String>, String), SwarmServiceError> {
+    ) -> Result<
+        (
+            Vec<String>,
+            Vec<String>,
+            String,
+            citadel_primitives::environment::BindingEvidence,
+        ),
+        SwarmServiceError,
+    > {
         let referenced = referenced_binding_names(&claim.spec.environment)?;
         let links = citadel_primitives::config_file::links(&claim.spec.config_files)
             .map_err(SwarmServiceError::Validation)?;
@@ -184,6 +192,6 @@ impl SwarmServiceService {
         } else {
             format!("Injected {variables} Citadel variable(s) and {secrets} secret(s).")
         };
-        Ok((environment, redaction_values, message))
+        Ok((environment, redaction_values, message, resolved.evidence))
     }
 }

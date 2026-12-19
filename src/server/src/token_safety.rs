@@ -2,6 +2,9 @@
 use citadel_identity::AuthenticatedPrincipalType;
 use citadel_identity::{ActorPrincipal, AuthenticatedBearer, IdentityError, IdentityService};
 
+#[derive(Clone, Copy)]
+pub(crate) struct ScriptRun;
+
 pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(), IdentityError> {
     let path = path.to_ascii_lowercase();
     if auth.principal.principal_type == AuthenticatedPrincipalType::ServiceAccount
@@ -22,7 +25,7 @@ pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(
             "/api/v1/scripts",
             "/api/v1/installation",
             "/api/v1/resourcebindings/secrets",
-            "/api/v1/resourcebindings/secret-providers",
+            "/api/v1/credentials/vault-kv2",
         ]
         .iter()
         .any(|prefix| starts_with_segments(&path, prefix))
@@ -121,7 +124,7 @@ mod tests {
                 "/API/V1/SCRIPTS/id/run",
                 "/API/V1/INSTALLATION/settings",
                 "/api/v1/resourceBindings/secrets",
-                "/api/v1/resourceBindings/SECRET-PROVIDERS/id",
+                "/api/v1/CREDENTIALS/vault-kv2/test",
                 "/api/v1/platforms/id/containers/id/Terminal",
                 "/api/v1/containers/id/exec/start",
                 "/api/v1/containers/id/exec-resize",
@@ -137,6 +140,8 @@ mod tests {
                 "/api/v1/containers/id/logs",
                 "/api/v1/scripts-other",
                 "/api/v1/resourceBindings/secrets-other",
+                "/api/v1/credentials",
+                "/api/v1/credentials/id/replace",
             ] {
                 assert!(authorize_http(&auth, path).is_ok(), "{path}");
             }

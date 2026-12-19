@@ -1,8 +1,5 @@
 use super::*;
-use citadel_primitives::{
-    ResourceType,
-    environment::{EnvironmentImport, validate_import},
-};
+use citadel_primitives::environment::{EnvironmentImport, validate_import};
 
 /// Called after authorization, within the transaction that writes the workload.
 pub(crate) async fn save(
@@ -15,27 +12,23 @@ pub(crate) async fn save(
     protector: Option<&dyn citadel_identity::SecretProtector>,
 ) -> Result<(), BindingError> {
     validate_import(entries, mappings).map_err(|s| BindingError::Validation(s.into()))?;
-    let resource_type = match scope {
-        ResourceBindingScope::Deployment => ResourceType::Deployment,
-        ResourceBindingScope::SwarmService => ResourceType::SwarmService,
+    match scope {
+        ResourceBindingScope::Deployment | ResourceBindingScope::SwarmService => (),
         _ => return Err(BindingError::Validation("Unsupported import scope.".into())),
     };
-    let scope = scope.as_database_str();
-    let existing = sqlx::query_as::<_, (String, String)>(
-        "SELECT lower(name),scope FROM resourcebindings WHERE lower(name)=ANY($3)
-         AND ((scope=$1 AND resourceid=$2) OR scope='Global')",
-    )
-    .bind(scope)
-    .bind(id)
-    .bind(
+    if entries.is_empty() {
+        return Ok(());
+    }
+    check_inherited(
+        tx,
+        scope,
+        id,
         entries
             .iter()
-            .map(|e| e.name.to_ascii_lowercase())
-            .collect::<Vec<_>>(),
+            .map(|item| (item.name.as_str(), item.inherited_revision.as_deref())),
     )
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(storage)?;
+    .await?;
+    let scope = scope.as_database_str();
     // Only Global links can be shadowed by a new scoped binding. A deleted
     // scoped source stays pinned to its old ID until explicitly confirmed.
     if !files.is_empty() {
@@ -56,42 +49,46 @@ pub(crate) async fn save(
         }
     }
     for item in entries {
-        if existing.iter().any(|(name, origin)| {
-            name.eq_ignore_ascii_case(&item.name) && (origin == scope || !item.override_inherited)
-        }) {
-            return Err(BindingError::Conflict(format!(
-                "Binding '{}' already exists. Review the import before saving.",
-                item.name
-            )));
-        }
+        let binding = Uuid::now_v7();
         let secret = if item.secret {
-            let secret = Uuid::now_v7();
             let encrypted = protector
                 .ok_or(BindingError::Credential)?
                 .protect(item.value.as_bytes())
                 .map_err(|_| BindingError::Credential)?;
-            sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,createdat,updatedat) VALUES($1,$2,'InternalEncrypted',now(),now())")
-                .bind(secret).bind(format!("IMPORTED_{}_{secret}",&item.name[..item.name.len().min(80)])).execute(&mut **tx).await.map_err(database_error)?;
-            sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue,createdat,updatedat) VALUES($1,$2,now(),now())")
-                .bind(secret).bind(encrypted).execute(&mut **tx).await.map_err(storage)?;
-            access::grant(
-                tx,
-                secret,
-                citadel_bindings::SecretUseScope::Resource {
-                    resource_type,
-                    resource_id: id,
-                },
-            )
-            .await?;
-            Some(secret)
+            Some(lifecycle::create_encrypted(tx, &item.name, &encrypted, scope, id).await?)
         } else {
             None
         };
         sqlx::query("INSERT INTO resourcebindings(id,name,kind,scope,resourceid,value,secretid,secretdeliverymode,createdat,updatedat)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,now(),now())")
-            .bind(Uuid::now_v7()).bind(&item.name).bind(if item.secret {"Secret"}else{"Variable"})
+            .bind(binding).bind(&item.name).bind(if item.secret {"Secret"}else{"Variable"})
             .bind(scope).bind(id).bind((!item.secret).then_some(&item.value)).bind(secret)
             .bind(item.secret.then_some("EnvironmentVariable")).execute(&mut **tx).await.map_err(database_error)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn check_inherited<'a>(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: ResourceBindingScope,
+    id: Uuid,
+    entries: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+) -> Result<(), BindingError> {
+    let entries: Vec<_> = entries.collect();
+    let names = entries.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let current = super::changes::lock_sources(tx, scope, Some(id), names).await?;
+    for (name, expected) in entries {
+        let winner = current
+            .effective_entries
+            .iter()
+            .find(|row| row.name.eq_ignore_ascii_case(name));
+        if winner.is_some_and(|row| !row.is_inherited)
+            || winner.map(|row| row.revision.as_str()) != expected
+        {
+            return Err(BindingError::Conflict(format!(
+                "The source for '{name}' changed or already exists. Review the import before saving."
+            )));
+        }
     }
     Ok(())
 }

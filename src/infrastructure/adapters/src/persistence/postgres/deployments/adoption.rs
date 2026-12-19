@@ -1,7 +1,9 @@
+use super::super::bindings;
 use super::*;
 use crate::connectors::containers::ownership::{Owner, owner};
 use crate::connectors::routing::containers::ContainerRuntimeRouter;
 use crate::connectors::routing::containers::Runtime;
+use citadel_bindings::{BindingRepository, ResourceBindingScope};
 use citadel_deployments::adoption::*;
 use citadel_identity::SecretProtector;
 use citadel_platforms::image_reference::repository;
@@ -254,14 +256,36 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 .available_name(&context.source.name, context.source.platform_id)
                 .await?;
             let fingerprint = self.fingerprint(&context)?;
-            map_draft(
+            let mut draft = map_draft(
                 context.source,
                 &context.inspection,
                 context.image_id,
                 context.defaults.as_ref(),
                 fingerprint,
                 name,
-            )
+            )?;
+            if draft.can_import_sensitive_environment_values {
+                let globals = bindings::PostgresBindingRepository::new(self.pool.clone())
+                    .get_bindings(ResourceBindingScope::Global, None)
+                    .await
+                    .map_err(storage)?;
+                for entry in draft.draft.spec.environment_variables.iter().flatten() {
+                    let Some((name, _)) = entry.split_once('=') else {
+                        continue;
+                    };
+                    if sensitive(name)
+                        && let Some(binding) = globals
+                            .entries
+                            .iter()
+                            .find(|b| b.name.eq_ignore_ascii_case(name))
+                    {
+                        draft
+                            .inherited_revisions
+                            .insert(name.to_owned(), binding.revision.clone());
+                    }
+                }
+            }
+            Ok(draft)
         })
     }
     fn adopt<'a>(
@@ -424,12 +448,41 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 validate_image_references(&mut tx, context.source.platform_id, &input.spec.image)
                     .await?;
             }
-            let globals: Vec<String> =
-                sqlx::query_scalar("SELECT name FROM resourcebindings WHERE scope='Global'")
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-            if !input.import_sensitive_environment_as_secrets {
+            let deployment_id = Uuid::now_v7();
+            if input.import_sensitive_environment_as_secrets {
+                if input
+                    .inherited_revisions
+                    .keys()
+                    .any(|name| !encrypted.iter().any(|(key, _)| key == name))
+                {
+                    return Err(DeploymentError::Conflict(
+                        "Imported keys changed. Review the adoption draft again.".into(),
+                    ));
+                }
+                bindings::import::check_inherited(
+                    &mut tx,
+                    ResourceBindingScope::Deployment,
+                    deployment_id,
+                    encrypted.iter().map(|(name, _)| {
+                        (
+                            name.as_str(),
+                            input.inherited_revisions.get(name).map(String::as_str),
+                        )
+                    }),
+                )
+                .await
+                .map_err(|error| match error {
+                    citadel_bindings::BindingError::Conflict(message) => {
+                        DeploymentError::Conflict(message)
+                    }
+                    _ => storage(error),
+                })?;
+            } else {
+                let globals: Vec<String> =
+                    sqlx::query_scalar("SELECT name FROM resourcebindings WHERE scope='Global'")
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(storage)?;
                 for entry in strings(field(field(&context.inspection, "Config"), "Env")) {
                     let name = entry
                         .split_once('=')
@@ -464,7 +517,6 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                     "Redacted environment placeholders cannot be saved.".into(),
                 ));
             }
-            let deployment_id = Uuid::now_v7();
             let now = Utc::now();
             let spec = input.spec.to_storage_value()?;
             let status = match context.source.state.to_ascii_lowercase().as_str() {
@@ -479,20 +531,16 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 .bind(deployment_id).bind(&input.name).bind(&input.description).bind(context.source.platform_id).bind(status).bind(now).bind(actor.value()).bind(&spec).execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, deployment_id, actor, &input.tag_ids).await?;
             for (name, value) in encrypted {
-                let secret_id = Uuid::now_v7();
-                let secret_name = format!("ADOPTED_{}_{secret_id}", &name[..name.len().min(80)]);
-                sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,createdat,updatedat) VALUES($1,$2,'InternalEncrypted',$3,$3)").bind(secret_id).bind(secret_name).bind(now).execute(&mut *tx).await.map_err(database_error)?;
-                sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue,createdat,updatedat) VALUES($1,$2,$3,$3)").bind(secret_id).bind(value).bind(now).execute(&mut *tx).await.map_err(storage)?;
-                crate::persistence::postgres::bindings::access::grant(
-                    &mut tx,
-                    secret_id,
-                    citadel_bindings::SecretUseScope::Resource {
-                        resource_type: citadel_primitives::ResourceType::Deployment,
-                        resource_id: deployment_id,
-                    },
-                )
-                .await
-                .map_err(|error| DeploymentError::Validation(error.to_string()))?;
+                let secret_id =
+                    crate::persistence::postgres::bindings::lifecycle::create_encrypted(
+                        &mut tx,
+                        &name,
+                        &value,
+                        "Deployment",
+                        deployment_id,
+                    )
+                    .await
+                    .map_err(storage)?;
                 sqlx::query("INSERT INTO resourcebindings(id,name,kind,scope,resourceid,secretid,secretdeliverymode,createdat,updatedat) VALUES($1,$2,'Secret','Deployment',$3,$4,'EnvironmentVariable',$5,$5)").bind(Uuid::now_v7()).bind(name).bind(deployment_id).bind(secret_id).bind(now).execute(&mut *tx).await.map_err(database_error)?;
             }
             sqlx::query(

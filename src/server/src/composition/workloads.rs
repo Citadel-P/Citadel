@@ -96,7 +96,6 @@ pub(super) fn build(
             ),
             entitlements.clone(),
             Arc::new(PostgresDeploymentBindingResolver::with_resolver(
-                pool.clone(),
                 runtime.secret_values.clone(),
             )),
             cancellation.clone(),
@@ -125,7 +124,7 @@ pub(super) fn build(
             ),
             Arc::new(PostgresSwarmServiceRepository::new(pool.clone()).with_protector(secret_protector.clone())),
             Arc::new(swarm_runtime.clone()),
-            Arc::new(PostgresSwarmServiceBindingResolver::with_resolver(pool.clone(), runtime.secret_values.clone())),
+            Arc::new(PostgresSwarmServiceBindingResolver::with_resolver(runtime.secret_values.clone())),
             cancellation.clone(),
         )
         .with_image_digests(Arc::new(swarm_runtime.clone()))
@@ -153,7 +152,6 @@ pub(super) fn build(
             ),
             Arc::new(stack_runtime.clone()),
             Arc::new(PostgresStackBindingResolver::with_resolver(
-                pool.clone(),
                 runtime.secret_values.clone(),
             )),
             Arc::new(

@@ -16,12 +16,14 @@ export const CredentialComponents: RegularResourceComponents<AuthorizedCredentia
   Icon: CitadelIcons.Credential,
   Content: CredentialsTable,
   header: {
-    subtitle: 'Manage reusable logins for Git repositories and container registries.',
+    subtitle: 'Manage reusable logins for Git repositories, container registries and secret providers.',
     showTagFilter: true,
     Filters: CredentialFilters,
     activeFilterParams: ['usage', 'method'],
   },
-  emptyState: { description: 'Add a login to reuse it across Git repositories or container registries.' },
+  emptyState: {
+    description: 'Add a login to reuse it across Git repositories, container registries or secret providers.',
+  },
   DropdownActions: CredentialDropdownActions,
   GroupActions: resourceGroupActions('Credential', CredentialGroupActions),
 

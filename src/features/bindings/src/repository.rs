@@ -6,31 +6,47 @@ pub trait SecretProtector: Send + Sync {
     fn protect(&self, plaintext: &[u8]) -> Result<String, BindingError>;
     fn unprotect(&self, envelope: &str) -> Result<Zeroizing<Vec<u8>>, BindingError>;
 }
+pub struct BindingMutation<T> {
+    pub value: T,
+    pub credential_usage_changed: bool,
+}
+
 pub trait BindingRepository: Send + Sync {
+    fn global_usage(
+        &self,
+        actor: citadel_primitives::ActorId,
+        consumer: Option<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<BindingUse>, BindingError>>;
+
+    fn replace_internal_secret<'a>(
+        &'a self,
+        actor: citadel_primitives::ActorId,
+        id: Uuid,
+        expected: &'a str,
+        protected_value: &'a str,
+    ) -> BoxFuture<'a, Result<(), BindingError>>;
+
     fn get_bindings<'a>(
         &'a self,
         scope: ResourceBindingScope,
         resource_id: Option<Uuid>,
     ) -> BoxFuture<'a, Result<ResourceBindings, BindingError>>;
 
-    fn create_binding<'a>(
-        &'a self,
-        binding: &'a NewResourceBinding,
-    ) -> BoxFuture<'a, Result<ResourceBindings, BindingError>>;
+    fn change_binding(
+        &self,
+        change: BindingChange,
+    ) -> BoxFuture<'_, Result<BindingMutation<ResourceBindings>, BindingError>>;
 
-    fn update_binding<'a>(
-        &'a self,
-        binding: &'a ResourceBindingInput,
-        scope: ResourceBindingScope,
-        resource_id: Option<Uuid>,
-    ) -> BoxFuture<'a, Result<ResourceBindings, BindingError>>;
+    fn unassigned_secrets(
+        &self,
+        actor: citadel_primitives::ActorId,
+    ) -> BoxFuture<'_, Result<Vec<SecretDefinition>, BindingError>>;
 
-    fn delete_binding<'a>(
-        &'a self,
+    fn secret_definition(
+        &self,
         id: Uuid,
-        scope: ResourceBindingScope,
-        resource_id: Option<Uuid>,
-    ) -> BoxFuture<'a, Result<ResourceBindings, BindingError>>;
+        scope: SecretUseScope,
+    ) -> BoxFuture<'_, Result<SecretDefinition, BindingError>>;
 
     fn list_secret_definitions<'a>(
         &'a self,
@@ -46,36 +62,20 @@ pub trait BindingRepository: Send + Sync {
 
     fn create_external_secret<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
         input: &'a ExternalSecretInput,
     ) -> BoxFuture<'a, Result<SecretDefinition, BindingError>>;
 
     fn update_external_secret<'a>(
         &'a self,
+        actor: citadel_primitives::ActorId,
         id: Uuid,
         input: &'a ExternalSecretPatch,
-    ) -> BoxFuture<'a, Result<SecretDefinition, BindingError>>;
+    ) -> BoxFuture<'a, Result<BindingMutation<SecretDefinition>, BindingError>>;
 
-    fn delete_secret_definition<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<(), BindingError>>;
-
-    fn list_secret_providers<'a>(
+    fn delete_secret_definition<'a>(
         &'a self,
-    ) -> BoxFuture<'a, Result<Vec<SecretProvider>, BindingError>>;
-
-    fn get_secret_provider<'a>(
-        &'a self,
+        actor: citadel_primitives::ActorId,
         id: Uuid,
-    ) -> BoxFuture<'a, Result<SecretProvider, BindingError>>;
-
-    fn create_secret_provider<'a>(
-        &'a self,
-        input: &'a StoredSecretProviderInput,
-    ) -> BoxFuture<'a, Result<SecretProvider, BindingError>>;
-
-    fn update_secret_provider<'a>(
-        &'a self,
-        id: Uuid,
-        input: &'a StoredSecretProviderPatch,
-    ) -> BoxFuture<'a, Result<SecretProvider, BindingError>>;
-
-    fn delete_secret_provider<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<(), BindingError>>;
+    ) -> BoxFuture<'a, Result<BindingMutation<()>, BindingError>>;
 }

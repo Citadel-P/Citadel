@@ -12,16 +12,43 @@ pub(crate) struct VaultClient {
     client: reqwest::Client,
 }
 
-pub(crate) struct VaultSecretRequest<'a> {
-    pub name: &'a str,
-    pub address: &'a str,
-    pub mount: &'a str,
-    pub path: &'a str,
-    pub key: &'a str,
-    pub version: Option<i32>,
-    pub token: &'a str,
+use citadel_bindings::secret_providers::{Values, VaultKvV2, VaultRead};
+use futures_util::future::BoxFuture;
+impl VaultKvV2 for VaultClient {
+    fn probe<'a>(
+        &'a self,
+        address: &'a str,
+        token: &'a str,
+        supplied: bool,
+    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
+        Box::pin(self.test_connection(address, token, supplied))
+    }
+    fn read<'a>(
+        &'a self,
+        request: VaultRead<'a>,
+    ) -> BoxFuture<'a, Result<Values, SecretValueError>> {
+        Box::pin(self.resolve(request))
+    }
 }
-
+pub fn reader() -> Result<std::sync::Arc<dyn VaultKvV2>, SecretValueError> {
+    Ok(std::sync::Arc::new(VaultClient::new()?))
+}
+async fn payload(response: reqwest::Response) -> Result<Value, SecretValueError> {
+    let mut body = Zeroizing::new(Vec::new());
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk =
+            chunk.map_err(|_| SecretValueError::External("Response interrupted.".into()))?;
+        if body.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
+            return Err(SecretValueError::External(
+                "Response exceeded 1 MiB.".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body)
+        .map_err(|_| SecretValueError::External("Invalid provider response.".into()))
+}
 impl VaultClient {
     pub(crate) fn new() -> Result<Self, SecretValueError> {
         let client = reqwest::Client::builder()
@@ -50,7 +77,7 @@ impl VaultClient {
             Err(_) => {
                 return Ok(SecretTestResult::new(
                     false,
-                    "Vault could not be reached within the connection timeout.",
+                    "Could not complete the connection test.",
                 ));
             }
         };
@@ -71,21 +98,36 @@ impl VaultClient {
             .send()
             .await;
         Ok(match response {
-            Ok(response) if response.status().is_success() => SecretTestResult::new(
-                true,
-                if supplied {
-                    "Connection successful. Vault is reachable and the token is valid."
-                } else {
-                    "Connection successful using the stored token. Vault is reachable and the token is valid."
-                },
-            ),
+            Ok(response) if response.status().is_success() => {
+                if !payload(response).await.is_ok_and(|v| {
+                    v.pointer("/data/id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.is_empty())
+                        || v.pointer("/data/policies")
+                            .and_then(Value::as_array)
+                            .is_some_and(|p| !p.is_empty() && p.iter().all(Value::is_string))
+                }) {
+                    return Ok(SecretTestResult::new(
+                        false,
+                        "Vault returned an invalid token lookup response.",
+                    ));
+                }
+                SecretTestResult::new(
+                    true,
+                    if supplied {
+                        "Token verified."
+                    } else {
+                        "Token verified using the stored token."
+                    },
+                )
+            }
             Ok(response)
                 if matches!(response.status().as_u16(), 404 | 405)
                     && matches!(health, 200 | 429 | 472 | 473) =>
             {
                 SecretTestResult::new(
-                    true,
-                    "Vault is reachable. Token lookup is not supported by this provider; test a secret reference to verify token and KV access.",
+                    false,
+                    "Reachable — token verification unavailable. Test access to a secret reference to verify read access.",
                 )
             }
             Ok(response) => SecretTestResult::new(
@@ -95,16 +137,10 @@ impl VaultClient {
                     response.status().as_u16()
                 ),
             ),
-            Err(_) => SecretTestResult::new(
-                false,
-                "Vault could not be reached within the connection timeout.",
-            ),
+            Err(_) => SecretTestResult::new(false, "Could not complete the connection test."),
         })
     }
-    pub(crate) async fn resolve(
-        &self,
-        request: VaultSecretRequest<'_>,
-    ) -> Result<Zeroizing<String>, SecretValueError> {
+    pub(crate) async fn resolve(&self, request: VaultRead<'_>) -> Result<Values, SecretValueError> {
         let mut url = provider_url(request.address)?;
         let mount = safe_segments(request.mount)?;
         let path = safe_segments(request.path)?;
@@ -131,57 +167,44 @@ impl VaultClient {
             .header("X-Vault-Token", request.token)
             .send()
             .await
-            .map_err(|error| {
-                SecretValueError::External(format!(
-                    "Secret '{}' could not be resolved: {error}",
-                    request.name
-                ))
+            .map_err(|e| {
+                SecretValueError::External(
+                    if e.is_timeout() {
+                        "Request timed out."
+                    } else {
+                        "Provider unavailable."
+                    }
+                    .into(),
+                )
             })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(SecretValueError::External(format!(
-                "Secret '{}' could not be resolved: HTTP {}.",
-                request.name,
-                status.as_u16()
-            )));
+        if !response.status().is_success() {
+            return Err(SecretValueError::External(
+                match response.status().as_u16() {
+                    403 => "Access denied.",
+                    429 => "Rate limited.",
+                    _ => "Reference unavailable.",
+                }
+                .into(),
+            ));
         }
-        let mut body = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| SecretValueError::External(error.to_string()))?;
-            if body.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
-                return Err(SecretValueError::External(format!(
-                    "Secret '{}' provider response exceeded 1 MiB.",
-                    request.name
-                )));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let payload: Value = serde_json::from_slice(&body).map_err(|_| {
-            SecretValueError::External(format!(
-                "Secret '{}' provider returned invalid JSON.",
-                request.name
-            ))
-        })?;
-        let value = payload
+        let payload = payload(response).await?;
+        let data = payload
             .pointer("/data/data")
             .and_then(Value::as_object)
-            .and_then(|values| values.get(request.key))
-            .ok_or_else(|| {
-                SecretValueError::External(format!(
-                    "Secret '{}' key '{}' was not found in the provider response.",
-                    request.name, request.key
-                ))
-            })?;
-        Ok(Zeroizing::new(match value {
-            Value::String(value) => value.clone(),
-            value => serde_json::to_string(value).map_err(|error| {
-                SecretValueError::External(format!(
-                    "Secret '{}' value could not be decoded: {error}",
-                    request.name
-                ))
-            })?,
-        }))
+            .ok_or_else(|| SecretValueError::External("Invalid KV v2 response.".into()))?;
+        request
+            .fields
+            .iter()
+            .map(|field| {
+                let value = data.get(field).ok_or_else(|| {
+                    SecretValueError::External("Requested key was not found.".into())
+                })?;
+                Ok(Zeroizing::new(match value {
+                    Value::String(value) => value.clone(),
+                    other => other.to_string(),
+                }))
+            })
+            .collect()
     }
 }
 fn provider_url(address: &str) -> Result<reqwest::Url, SecretValueError> {

@@ -63,3 +63,17 @@ it('still loads resources from the lookup API when no items are supplied', async
   await user.click(await screen.findByRole('option', { name: 'Docker host' }));
   expect(onSelect).toHaveBeenCalledWith({ id: 'platform', name: 'Docker host' });
 });
+
+it('keeps keyboard selection tied to an ID when names match', async () => {
+  const items = [
+    { id: 'a', name: 'DB_PASSWORD' },
+    { id: 'b', name: 'DB_PASSWORD' },
+  ];
+  const onSelect = vi.fn();
+  const { user } = renderCitadel(
+    <ResourceSelectorField items={items} selected={items[0]} allowClear={false} onSelect={onSelect} />,
+  );
+  await user.click(screen.getByRole('combobox'));
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(onSelect).toHaveBeenCalledWith(items[1]);
+});

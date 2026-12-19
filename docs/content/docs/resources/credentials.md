@@ -1,9 +1,9 @@
 ---
 title: "Credentials"
-description: "Create, reuse, test and rotate Git and registry logins."
+description: "Create, reuse, test and rotate Git, registry and secret provider logins."
 ---
 
-Open **Configuration → Credentials** to manage logins for [Git Repositories](/resources/git-repositories) and [Container Registries](/resources/registries). Choose a Git repository for source files or a container registry for images. Each resource can use a saved credential.
+Open **Configuration → Credentials** to manage logins for [Git Repositories](/resources/git-repositories), [Container Registries](/resources/registries) and secret providers. Choose a Git repository for source files or a container registry for images. Each resource can use a saved credential.
 
 Search by name, destination, resource type, method or ID. Combine **Tag**, **Resource type** and **Method** filters to narrow the list. On small screens, open **Filters** to see these controls.
 
@@ -25,11 +25,21 @@ Search by name, destination, resource type, method or ID. Combine **Tag**, **Res
 
 For example, if `octocat` created the token for `ghcr.io/acme/api`, enter `octocat` as the **Login username** and set the Registry’s **Namespace** to `acme`.
 
-Prefer HTTPS. Explicit HTTP destinations transmit credentials without encryption. Never put secrets in a URL, name, description or tag.
+Prefer HTTPS. Explicit HTTP destinations transmit credentials without encryption. Confirm the warning when creating the credential or replacing its login material. Never put secrets in a URL, name, description or tag.
+
+## Connect Vault or OpenBao
+
+Select **Add Credential → Resource type → Secret Provider**. Citadel uses **Vault / OpenBao · KV v2**. Enter the base URL, including any reverse proxy prefix, the mount path (for example `secret`) and a token with read access to the required records. Configure a separate credential for each mount.
+
+**Test connection** checks token lookup when available. A reachable server may restrict token lookup. Use **Test access** in [Bindings](/guides/variables-and-secrets) to check a particular reference. Saving does not require the server to be online.
+
+The usage count represents visible secret definitions. A single definition can serve several workloads. Changing the endpoint requires a new token. A mount change can reuse the token on the same endpoint. Review the impact on every consuming workload before confirming either change.
+
+If an active or archived backup repository uses a secret from this credential, Citadel blocks endpoint and mount changes. You can still rotate the token. Make sure the new token can read the same secrets.
 
 ## Access and delegation
 
-Read lets you see safe metadata and the linked resources you can read. A new credential requires global Write. Attaching one requires Write on the target and Read plus Use on the credential. An existing association can appear as **Existing credential** when you cannot inspect it.
+Read lets you see safe metadata and the linked resources you can read. A new credential requires global Write. Attaching one requires Write on the target and Read plus Use on the credential. Choosing a new Vault path also requires global Binding Write. Reusing an existing secret requires a grant for the target. An existing association can appear as **Existing credential** when you cannot inspect it.
 
 Access to a configured resource can allow operations through its saved login. For example, someone authorized to publish through a Build can use the selected Registry's push rights. Review access to publisher Registries independently of Credential permissions.
 
@@ -37,13 +47,13 @@ Admin has both Use and Manage Credentials. Operator can create, edit and use cre
 
 ## Test and rotate
 
-Open a credential and select its name or description in the header to edit it. Save each field separately, or press Escape to cancel. Changing the method or destination requires a new credential.
+Open a credential and select its name or description in the header to edit it. Save each field separately, or press Escape to cancel. Changing a Git or registry destination requires a new credential.
 
-In **Config**, **Linked resources** lists only the Git repositories and container registries you can read.
+In **Config**, **Linked resources** lists the Git repositories, container registries or secret definitions visible to you. Each secret definition counts once, even when multiple workloads use it.
 
 A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. Disabled and custom registries appear in the list without a read check. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
 
-Under **Authentication**, review the destination and current revision, then choose **Replace credential material**. Supply the complete new login. Citadel keeps the destination and method fixed. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
+Under **Authentication**, review the destination and current revision, then choose **Replace credential material**. For Git and registries, supply the complete new login. Citadel keeps the destination and method fixed for these logins. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
 
 Verify the new login on each intended execution path before revoking the old one. If another user edited the credential, reload and review the current revision before retrying.
 

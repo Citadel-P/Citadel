@@ -1,3 +1,4 @@
+import { Checkbox } from '@/components/ui/checkbox';
 import { advancedSection } from './advanced';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
@@ -193,6 +194,11 @@ export const DeploymentForm = ({
   const importSensitiveEnvironmentAsSecrets =
     adoptionDraft?.canImportSensitiveEnvironmentValues === true &&
     (sensitiveImportPreference?.containerId === adoptFrom ? sensitiveImportPreference.enabled : true);
+  const overrides = importSensitiveEnvironmentAsSecrets ? adoptionDraft?.inheritedRevisions : undefined;
+  const reviewedOverrides = useRef<typeof overrides>(undefined);
+  const overrideNames = Object.keys(overrides ?? {});
+  const overrideKey = JSON.stringify(overrides);
+  const [confirmedOverrides, setConfirmedOverrides] = useState<string>();
   const visibleAdoptionIssues = importSensitiveEnvironmentAsSecrets
     ? adoptionIssues.filter((issue) => issue.code !== 'SENSITIVE_ENVIRONMENT_VALUE_REQUIRED')
     : adoptionIssues;
@@ -210,6 +216,7 @@ export const DeploymentForm = ({
   const confirmAdoption = useCallback(
     () =>
       new Promise<boolean>((resolve) => {
+        setConfirmedOverrides(undefined);
         adoptionConfirmationResolver.current = resolve;
         setAdoptionConfirmationOpen(true);
       }),
@@ -349,6 +356,7 @@ export const DeploymentForm = ({
           previewFingerprint,
           tagIds: createPayload.tagIds ?? undefined,
           importSensitiveEnvironmentAsSecrets,
+          inheritedRevisions: reviewedOverrides.current,
         };
         return adoptContainer({ id: adoptFrom, data: adoptionPayload }).then(async (response) => {
           const platformId = adoptionDraft.source.platformId;
@@ -939,14 +947,26 @@ export const DeploymentForm = ({
         name={adoptionContainerName}
         title="Adopt"
         icon={<PackagePlus className="h-4 w-4" />}
-        disabled={!adoptionContainerName}
-        onClick={() => resolveAdoptionConfirmation(true)}
+        disabled={!adoptionContainerName || (overrideNames.length > 0 && confirmedOverrides !== overrideKey)}
+        onClick={() => {
+          reviewedOverrides.current = overrides;
+          resolveAdoptionConfirmation(true);
+        }}
         description={
           <>
             Citadel will adopt this container as a managed deployment without changing the running container. The next
             Apply will recreate it using the reviewed configuration.
             {importSensitiveEnvironmentAsSecrets &&
               ' Any detected sensitive values will be saved as encrypted Citadel secrets.'}
+            {overrideNames.length > 0 && (
+              <label className="mt-3 flex items-start gap-2">
+                <Checkbox
+                  checked={confirmedOverrides === overrideKey}
+                  onCheckedChange={(checked) => setConfirmedOverrides(checked === true ? overrideKey : undefined)}
+                />
+                Override the inherited bindings for {overrideNames.join(', ')} with local secrets.
+              </label>
+            )}
           </>
         }
       />

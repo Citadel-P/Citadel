@@ -177,5 +177,6 @@ pub struct ResolvedDeploymentBinding {
 
 #[derive(Debug, Default)]
 pub struct ResolvedDeploymentBindings {
+    pub evidence: citadel_primitives::environment::BindingEvidence,
     pub entries: Vec<ResolvedDeploymentBinding>,
 }

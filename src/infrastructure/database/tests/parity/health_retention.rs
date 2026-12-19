@@ -19,7 +19,7 @@ async fn health_retention_restart_preserves_history_and_indexes_local_caps() {
             .await
             .unwrap();
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(outcome.already_applied, 1);
+    assert_eq!(outcome.already_applied, crate::migration_count());
     assert_eq!(outcome.applied, 0);
     let after: Vec<(i64, serde_json::Value)> =
         sqlx::query_as("SELECT id,to_jsonb(h) FROM containerhealthtransitions h ORDER BY id")

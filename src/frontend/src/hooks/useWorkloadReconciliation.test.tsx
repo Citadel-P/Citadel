@@ -356,7 +356,11 @@ it('keeps the deployment subscribed when deleting one of its bindings', async ()
   function BindingsTab() {
     useRead('getResourceBindings', args);
     const remove = useMutate('deleteResourceBinding');
-    return <button onClick={() => remove.mutate({ ...args, id: 'b1' })}>{remove.status}</button>;
+    return (
+      <button onClick={() => remove.mutate({ ...args, id: 'b1', data: { expected: 'revision' } })}>
+        {remove.status}
+      </button>
+    );
   }
   const { user, queryClient } = renderCitadel(
     <ResourceDeletionBoundary>

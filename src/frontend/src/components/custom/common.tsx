@@ -355,7 +355,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
         align={align}
         className="w-full max-w-lg p-0"
         style={contentWidth ? { width: `${contentWidth}px` } : undefined}>
-        <Command shouldFilter={false} defaultValue={selectedItem?.name ?? '__none__'}>
+        <Command shouldFilter={false} defaultValue={selectedItem?.id ?? '__none__'}>
           <CommandInput
             placeholder={searchPlaceholder ?? `Search ${getLookupResourceName(targetType ?? sourceType)}`}
             value={search}
@@ -392,7 +392,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
                     <CommandItem
                       key={item.id}
                       disabled={isItemDisabled?.(item)}
-                      value={defaultDisplay(item)}
+                      value={item.id}
                       onSelect={() => handleSelect(item)}
                       className="flex items-start justify-between cursor-pointer my-0.5 px-2 py-2 rounded-sm">
                       <div className="min-w-0 flex-1">{renderItem?.(item) ?? <span>{defaultDisplay(item)}</span>}</div>

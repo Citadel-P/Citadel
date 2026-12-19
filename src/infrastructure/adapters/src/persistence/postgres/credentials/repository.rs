@@ -94,6 +94,7 @@ impl CredentialRepository for PostgresCredentialRepository {
                         name: r.get("name"),
                         description: r.get("description"),
                         scope: Scope {
+                            mount_path: r.get("mountpath"),
                             method: serde_json::from_value(method.into())
                                 .map_err(|_| Error::Storage)?,
                             destination: r.get("destination"),
@@ -141,8 +142,9 @@ impl CredentialRepository for PostgresCredentialRepository {
     }
     fn material(&self, id: Uuid) -> BoxFuture<'_, Result<SealedCredential, Error>> {
         Box::pin(async move {
-            let (method,destination,revision,envelope):(String,String,i64,String)=sqlx::query_as("SELECT method,destination,materialrevision,protectedconfiguration FROM credentials WHERE id=$1").bind(id).fetch_optional(&self.pool).await.map_err(storage)?.ok_or(Error::NotFound)?;
+            let (method,destination,mount_path,revision,envelope):(String,String,Option<String>,i64,String)=sqlx::query_as("SELECT method,destination,mountpath,materialrevision,protectedconfiguration FROM credentials WHERE id=$1").bind(id).fetch_optional(&self.pool).await.map_err(storage)?.ok_or(Error::NotFound)?;
             let mut scope = Scope {
+                mount_path,
                 method: serde_json::from_value(method.into()).map_err(|_| Error::Storage)?,
                 destination,
             };
@@ -167,8 +169,8 @@ impl CredentialRepository for PostgresCredentialRepository {
             let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut tx = self.pool.begin().await.map_err(storage)?;
             authorize(&mut tx, actor, id, 2, 0).await?;
-            sqlx::query("INSERT INTO credentials(id,name,description,usage,method,destination,protectedconfiguration,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
-              .bind(id).bind(&name).bind(description).bind(sealed.scope.method.usage()).bind(sealed.scope.method.name()).bind(sealed.scope.destination).bind(sealed.envelope).bind(actor.value()).execute(&mut *tx).await.map_err(storage)?;
+            sqlx::query("INSERT INTO credentials(id,name,description,usage,method,destination,protectedconfiguration,createdbyactorid,mountpath) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+              .bind(id).bind(&name).bind(description).bind(sealed.scope.method.usage()).bind(sealed.scope.method.name()).bind(sealed.scope.destination).bind(sealed.envelope).bind(actor.value()).bind(sealed.scope.mount_path).execute(&mut *tx).await.map_err(storage)?;
             set_tags(&mut tx, actor, id, &ids).await?;
             event(&mut tx, actor, id, name, "Created").await?;
             tx.commit().await.map_err(storage)
@@ -197,9 +199,14 @@ impl CredentialRepository for PostgresCredentialRepository {
                 },
             )
             .await?;
-            let name=sqlx::query_scalar("UPDATE credentials SET name=coalesce($3,name),description=CASE WHEN $4 THEN description ELSE $5 END,protectedconfiguration=coalesce($6,protectedconfiguration),materialrevision=coalesce($7,materialrevision),rowversion=rowversion+1,updatedat=now() WHERE id=$1 AND rowversion=$2 RETURNING name")
+            if let Some(sealed) = &replacement
+                && sealed.scope.method == Method::VaultKvV2
+            {
+                guard_vault_redirect(&mut tx, id, patch.row_version, &sealed.scope).await?;
+            }
+            let name=sqlx::query_scalar("UPDATE credentials SET name=coalesce($3,name),description=CASE WHEN $4 THEN description ELSE $5 END,protectedconfiguration=coalesce($6,protectedconfiguration),materialrevision=coalesce($7,materialrevision),destination=coalesce($8,destination),mountpath=coalesce($9,mountpath),rowversion=rowversion+1,updatedat=now() WHERE id=$1 AND rowversion=$2 RETURNING name")
                 .bind(id).bind(patch.row_version).bind(patch.name).bind(matches!(patch.description,PatchField::Missing)).bind(patch.description.merge_optional(None))
-                .bind(replacement.as_ref().map(|v|&v.envelope)).bind(replacement.as_ref().map(|v|v.revision)).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(||Error::Conflict("Credential changed. Reload and retry.".into()))?;
+                .bind(replacement.as_ref().map(|v|&v.envelope)).bind(replacement.as_ref().map(|v|v.revision)).bind(replacement.as_ref().map(|v|&v.scope.destination)).bind(replacement.as_ref().and_then(|v|v.scope.mount_path.as_ref())).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(||Error::Conflict("Credential changed. Reload and retry.".into()))?;
             if let Some(ids) = patch.tag_ids {
                 set_tags(&mut tx, actor, id, &ids).await?
             }
@@ -239,4 +246,41 @@ impl CredentialRepository for PostgresCredentialRepository {
     fn delete<'a>(&'a self, actor: ActorId, ids: &'a [Uuid]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(self.delete_credentials(actor, ids))
     }
+}
+
+async fn guard_vault_redirect(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    row_version: i64,
+    scope: &Scope,
+) -> Result<(), Error> {
+    let redirect = sqlx::query(
+        "SELECT id FROM credentials WHERE id=$1 AND rowversion=$2
+         AND (destination,mountpath) IS DISTINCT FROM ($3::text,$4::text) FOR UPDATE",
+    )
+    .bind(id)
+    .bind(row_version)
+    .bind(&scope.destination)
+    .bind(&scope.mount_path)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if redirect.is_some() {
+        // A backup attachment may have committed while we waited for the credential lock.
+        let used: bool = sqlx::query_scalar(concat!(
+            "SELECT EXISTS(SELECT FROM secretdefinitions d JOIN (",
+            include_str!("../bindings/backup_secret_ids.sql"),
+            ") refs ON refs.secretid=d.id WHERE d.credentialid=$1)",
+        ))
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(storage)?;
+        if used {
+            return Err(Error::Validation(
+                "A backup repository uses this credential. Keep its endpoint and mount unchanged. You can still rotate the token.".into(),
+            ));
+        }
+    }
+    Ok(())
 }

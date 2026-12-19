@@ -30,6 +30,7 @@ impl ApplicationGroupReader {
                 };
             }
             InstanceJobs | InstanceSchedules => return Ok(()),
+            Bindings => ResourceType::Binding,
             ContainerExec { .. } | SwarmTaskExec { .. } => {
                 self.terminal_target(p, g).await?;
                 return Ok(());

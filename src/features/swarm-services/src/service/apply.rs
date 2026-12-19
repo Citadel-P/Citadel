@@ -164,33 +164,38 @@ impl SwarmServiceService {
                     "Resolving Service variables and secrets...",
                 ))
                 .await;
-            let (runtime_environment, secrets, binding_message) =
-                match self.resolve_environment(&mut runtime_claim).await {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = error.to_string();
-                        let persisted = self
-                            .store
-                            .fail_operation(
-                                actor_id,
-                                &claim,
-                                &message,
-                                ServiceOperationFailure::Rejected,
-                            )
-                            .await;
-                        self.report_operation_observation(&claim, kind.as_str(), &message, true)
-                            .await;
-                        let _ = sender
-                            .send(SwarmServiceProgressItem::failed(
-                                id,
-                                Some(claim.operation_id),
-                                message,
-                            ))
-                            .await;
-                        persisted?;
-                        return Err(error);
-                    }
-                };
+            let resolution = tokio::select! {
+                biased;
+                () = self.shutdown.cancelled() => Err(SwarmServiceError::Cancelled),
+                result = tokio::time::timeout(self.operation_timeout, self.resolve_environment(&mut runtime_claim)) =>
+                    result.unwrap_or_else(|_| Err(SwarmServiceError::Validation("Binding resolution timed out.".into()))),
+            };
+            let (runtime_environment, secrets, binding_message, evidence) = match resolution {
+                Ok(value) => value,
+                Err(error) => {
+                    let message = error.to_string();
+                    let persisted = self
+                        .store
+                        .fail_operation(
+                            actor_id,
+                            &claim,
+                            &message,
+                            ServiceOperationFailure::Rejected,
+                        )
+                        .await;
+                    self.report_operation_observation(&claim, kind.as_str(), &message, true)
+                        .await;
+                    let _ = sender
+                        .send(SwarmServiceProgressItem::failed(
+                            id,
+                            Some(claim.operation_id),
+                            message,
+                        ))
+                        .await;
+                    persisted?;
+                    return Err(error);
+                }
+            };
             let _ = sender
                 .send(SwarmServiceProgressItem::info(
                     id,
@@ -199,6 +204,25 @@ impl SwarmServiceService {
                     binding_message,
                 ))
                 .await;
+            if let Err(error) = self.bindings.verify(claim.id, &evidence).await {
+                let message = error.to_string();
+                self.store
+                    .fail_operation(
+                        actor_id,
+                        &claim,
+                        &message,
+                        ServiceOperationFailure::Rejected,
+                    )
+                    .await?;
+                let _ = sender
+                    .send(SwarmServiceProgressItem::failed(
+                        id,
+                        Some(claim.operation_id),
+                        message,
+                    ))
+                    .await;
+                return Err(error);
+            }
             runtime_claim.spec.environment = runtime_environment;
             redaction_values = secrets;
         }

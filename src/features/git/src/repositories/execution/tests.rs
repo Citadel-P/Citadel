@@ -22,6 +22,7 @@ fn account_relative_urls_preserve_transport_and_ssh_username() {
         normalize_remote_url(
             "team/repository.git",
             Some(&Scope {
+                mount_path: None,
                 method: Method::Token,
                 destination: "https://git.example.test".into()
             }),
@@ -34,6 +35,7 @@ fn account_relative_urls_preserve_transport_and_ssh_username() {
         normalize_remote_url(
             "team/repository.git",
             Some(&Scope {
+                mount_path: None,
                 method: Method::SshKey,
                 destination: "ssh://git.example.test".into()
             }),

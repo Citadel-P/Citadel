@@ -1,4 +1,4 @@
-import { deleteSecretProvidersByPrefix } from '../../support/admin-api';
+import { getAdminAccessToken } from '../../support/admin-api';
 import { test, expect } from '../../support/test';
 
 const providerPrefix = 'vault-e2e-';
@@ -13,48 +13,39 @@ test('Vault provider can be tested, saved, and edited without replacing its toke
   const providerName =
     `${providerPrefix}${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 
+  const headers = { Authorization: `Bearer ${await getAdminAccessToken(request)}` };
+  const path = '/api/v1/credentials';
+  let id: string | undefined;
   try {
-    await page.goto('/bindings');
-    const createProviderButton = page
-      .getByRole('button', { name: 'Create Vault Provider' })
-      .first();
-    await expect(createProviderButton).toBeVisible();
-    await createProviderButton.click();
-    const createDialog = page.getByRole('dialog', { name: 'Create Vault Provider' });
-    await createDialog.getByPlaceholder('Production Vault').fill(providerName);
-    await createDialog.getByPlaceholder('https://vault.example.com').fill(vaultAddress);
-    await createDialog.getByPlaceholder('secret').fill('secret');
-    await createDialog.getByPlaceholder('Vault token').fill(vaultToken);
-
-    await createDialog.getByRole('button', { name: 'Test Connection' }).click();
-    await expect(
-      page.getByText(
-        'Connection successful. Vault is reachable and the token is valid.',
-        { exact: true },
-      ),
-    ).toBeVisible();
-
-    await createDialog.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText('Secret provider created', { exact: true })).toBeVisible();
-
-    const providerCard = page.getByRole('button').filter({ hasText: providerName });
-    await expect(providerCard).toBeVisible();
-    await providerCard.click();
-
-    const editDialog = page.getByRole('dialog', { name: 'Edit Vault Provider' });
-    await expect(editDialog.getByPlaceholder('Vault token')).toHaveValue('');
-    await editDialog.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText('Secret provider updated', { exact: true })).toBeVisible();
-
-    await providerCard.click();
-    await editDialog.getByRole('button', { name: 'Test Stored Token' }).click();
-    await expect(
-      page.getByText(
-        'Connection successful using the stored token. Vault is reachable and the token is valid.',
-        { exact: true },
-      ),
-    ).toBeVisible();
+    await page.goto('/credentials/add');
+    await page.getByLabel('Name', { exact: true }).fill(providerName);
+    await page.getByRole('combobox', { name: 'Resource type' }).click();
+    await page.getByRole('option', { name: /Secret Provider/ }).click();
+    await expect(page.getByRole('combobox', { name: 'Method' })).toHaveCount(0);
+    await page.getByPlaceholder('https://vault.example.com').fill(vaultAddress);
+    await expect(page.getByLabel('Mount path')).toHaveValue('secret');
+    if (vaultAddress.startsWith('http:')) await page.getByRole('checkbox', { name: /without encryption/ }).check();
+    await page.locator('[name=material]').fill(vaultToken);
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await expect(page.getByText('Token verified.', { exact: true })).toBeVisible();
+    const saved = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const result = await saved;
+    expect(result.ok()).toBeTruthy();
+    const body = await result.json();
+    id = body.id;
+    expect(id).toBeTruthy();
+    expect(JSON.stringify(body).includes(vaultToken)).toBe(false);
+    await page.getByRole('button', { name: 'Edit name' }).click();
+    const title = page.getByPlaceholder('Name', { exact: true });
+    await title.fill(`${providerName}-edited`);
+    await title.press('Enter');
+    await expect(page.getByRole('button', { name: `${providerName}-edited` })).toBeVisible();
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await expect(page.getByText('Token verified using the stored token.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Replace credential material' }).click();
+    await expect(page.getByRole('dialog').locator('[name=material]')).toHaveValue('');
   } finally {
-    await deleteSecretProvidersByPrefix(request, providerName);
+    if (id) expect((await request.delete(path, { headers, data: { ids: [id] } })).ok()).toBeTruthy();
   }
 });

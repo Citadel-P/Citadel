@@ -38,9 +38,11 @@ export async function captureWorkloadFiles({ page, expect, captureThemes, routes
     { name: "IMAGE_TAG", value: "1.4.2", kind: "Variable", id: id(98) },
     { name: password.name, kind: password.kind, id: password.bindingId, secretDeliveryMode: "EnvironmentVariable", secretId },
   ].map(entry => ({ ...entry, scope: "Stack", resourceId: apiId, isInherited: false }));
-  routes[`/resourceBindings/Stack/${apiId}`] = { entries, effectiveEntries: entries };
+  const inherited = { id: host.bindingId, name: host.name, kind: host.kind, scope: host.scope, value: "db", isInherited: true };
+  routes[`/resourceBindings/Stack/${apiId}`] = { entries, effectiveEntries: [...entries, inherited] };
   routes["/resourceBindings/secrets"] = {
-    secrets: [{ id: secretId, name: "prod-db-password" }], capabilities: { canWrite: true },
+    secrets: [{ id: secretId, name: password.name, providerType: "InternalEncrypted" }],
+    capabilities: { canRead: true, canWrite: true },
   };
 
   project({ routes, stack, platform }, webId, [
@@ -93,7 +95,9 @@ export async function captureWorkloadFiles({ page, expect, captureThemes, routes
 
     await page.getByRole("tab", { name: "Bindings" }).click();
     const panel = page.getByRole("tabpanel", { name: "Bindings" });
-    await expect(panel.getByText("prod-db-password")).toBeVisible();
+    await panel.getByRole("radio", { name: "All 4" }).click();
+    await expect(panel.getByText(host.name)).toBeVisible();
+    await expect(panel.getByRole("row").filter({ hasText: password.name })).toContainText("Citadel");
     await expect(panel.getByText("********")).toBeVisible();
     await capture("stack-bindings", panel);
   });
@@ -117,7 +121,8 @@ export async function captureStackTutorial(context) {
   lookups.ResourceBinding = [title, level, password].map(binding => ({ id: binding.bindingId, name: binding.name, binding }));
   routes[`/resourceBindings/Stack/${stackId}`] = { entries, effectiveEntries: entries };
   routes["/resourceBindings/secrets"] = {
-    secrets: [{ id: password.secretRef, name: "stack-files-password" }], capabilities: { canWrite: true },
+    secrets: [{ id: password.secretRef, name: password.name, providerType: "InternalEncrypted" }],
+    capabilities: { canRead: true, canWrite: true },
   };
   const tutorial = project(context, stackId, compose, [
     { path: ".env", kind: "Environment", revision: id(195), project: true, content: stage },
@@ -163,7 +168,7 @@ export async function captureStackTutorial(context) {
 
     await page.getByRole("tab", { name: "Bindings" }).click();
     const panel = page.getByRole("tabpanel", { name: "Bindings" });
-    await expect(panel.getByText("stack-files-password")).toBeVisible();
+    await expect(panel.getByRole("row").filter({ hasText: password.name })).toContainText("Citadel");
     await expect(panel.getByText("********")).toBeVisible();
     await capture("stack-tutorial-bindings", panel);
 

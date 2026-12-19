@@ -1,26 +1,24 @@
 use std::sync::Arc;
 
-use citadel_bindings::SecretProtector;
+use citadel_bindings::{ResourceBindingScope, SecretProtector, SecretValueError};
 use citadel_swarm_services::{
     ResolvedSwarmServiceBinding, ResolvedSwarmServiceBindings, SwarmServiceBindingResolverPort,
     SwarmServiceError,
 };
 use futures_util::future::BoxFuture;
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
 
 #[derive(Clone)]
 pub struct PostgresSwarmServiceBindingResolver {
-    pool: PgPool,
     secrets: PostgresSecretValueResolver,
 }
 
 impl PostgresSwarmServiceBindingResolver {
-    pub fn with_resolver(pool: PgPool, secrets: PostgresSecretValueResolver) -> Self {
-        Self { pool, secrets }
+    pub fn with_resolver(secrets: PostgresSecretValueResolver) -> Self {
+        Self { secrets }
     }
 
     pub fn new(
@@ -28,7 +26,6 @@ impl PostgresSwarmServiceBindingResolver {
         protector: Arc<dyn SecretProtector>,
     ) -> Result<Self, SwarmServiceError> {
         Ok(Self {
-            pool: pool.clone(),
             secrets: PostgresSecretValueResolver::new(pool, protector)
                 .map_err(|error| SwarmServiceError::Storage(error.to_string()))?,
         })
@@ -36,6 +33,19 @@ impl PostgresSwarmServiceBindingResolver {
 }
 
 impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
+    fn verify<'a>(
+        &'a self,
+        target: Uuid,
+        evidence: &'a citadel_primitives::environment::BindingEvidence,
+    ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
+        Box::pin(async move {
+            self.secrets
+                .verify_workload(ResourceBindingScope::SwarmService, target, evidence)
+                .await
+                .map_err(binding_error)
+        })
+    }
+
     fn resolve<'a>(
         &'a self,
         service_id: Uuid,
@@ -44,85 +54,33 @@ impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
         apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedSwarmServiceBindings, SwarmServiceError>> {
         Box::pin(async move {
-            let effective = super::super::bindings::files::effective(
-                &self.pool,
-                "SwarmService",
-                service_id,
-                referenced_names,
-                links,
-                true,
-            )
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| {
-                SwarmServiceError::Validation(super::super::bindings::files::REVIEW.into())
-            })?;
-            if let Some(version) = apply_version {
-                super::super::bindings::files::stage_sources(
-                    &self.pool,
-                    "SwarmService",
+            let (bindings, evidence) = self
+                .secrets
+                .resolve_workload(
+                    ResourceBindingScope::SwarmService,
                     service_id,
-                    version,
                     referenced_names,
                     links,
-                    &effective,
+                    apply_version,
                 )
                 .await
-                .map_err(storage)?;
-            }
-            let mut entries = Vec::with_capacity(effective.len());
-            for row in effective {
-                let name: String = row.try_get("name").map_err(storage)?;
-                let secret = row.try_get::<String, _>("kind").map_err(storage)? == "Secret";
-                let value = if secret {
-                    if row
-                        .try_get::<Option<String>, _>("secretdeliverymode")
-                        .map_err(storage)?
-                        .as_deref()
-                        != Some("EnvironmentVariable")
-                    {
-                        return Err(SwarmServiceError::Validation(format!(
-                            "Secret '{name}' must use environment-variable delivery for a Service."
-                        )));
-                    }
-                    let secret_id = row
-                        .try_get::<Option<Uuid>, _>("secretid")
-                        .map_err(storage)?
-                        .ok_or_else(|| {
-                            SwarmServiceError::Validation(format!(
-                                "Secret binding '{name}' has no Secret reference."
-                            ))
-                        })?;
-                    self.secrets
-                        .resolve(secret_id, "SwarmService", service_id)
-                        .await
-                        .map_err(|error| {
-                            SwarmServiceError::Validation(format!(
-                                "Secret '{name}' could not be resolved: {error}"
-                            ))
-                        })?
-                } else {
-                    Zeroizing::new(
-                        row.try_get::<Option<String>, _>("value")
-                            .map_err(storage)?
-                            .ok_or_else(|| {
-                                SwarmServiceError::Validation(format!(
-                                    "Variable '{name}' has no value."
-                                ))
-                            })?,
-                    )
-                };
-                entries.push(ResolvedSwarmServiceBinding {
-                    name,
-                    value,
-                    secret,
-                });
-            }
-            Ok(ResolvedSwarmServiceBindings { entries })
+                .map_err(binding_error)?;
+            let entries = bindings
+                .into_iter()
+                .map(|binding| ResolvedSwarmServiceBinding {
+                    name: binding.name,
+                    value: binding.value,
+                    secret: binding.secret_id.is_some(),
+                })
+                .collect();
+            Ok(ResolvedSwarmServiceBindings { entries, evidence })
         })
     }
 }
 
-fn storage(error: impl std::fmt::Display) -> SwarmServiceError {
-    SwarmServiceError::Storage(error.to_string())
+fn binding_error(error: SecretValueError) -> SwarmServiceError {
+    match error {
+        SecretValueError::Storage(message) => SwarmServiceError::Storage(message),
+        _ => SwarmServiceError::Validation(error.to_string()),
+    }
 }

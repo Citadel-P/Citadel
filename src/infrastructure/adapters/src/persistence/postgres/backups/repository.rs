@@ -65,20 +65,22 @@ impl BackupPersistence for PostgresBackupPersistence {
 
     fn update_repository<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         patch: &'a Value,
     ) -> BoxFuture<'a, Result<BackupRepository, BackupError>> {
-        self.update_repository_impl(id, patch)
+        self.update_repository_impl(actor, id, patch)
     }
 
     fn commit_repository_credentials<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         operation_id: Uuid,
         row_version: i64,
         credentials: &'a BackupRepositoryCredentials,
     ) -> BoxFuture<'a, Result<BackupRepository, BackupError>> {
-        self.commit_repository_credentials_impl(id, operation_id, row_version, credentials)
+        self.commit_repository_credentials_impl(actor, id, operation_id, row_version, credentials)
     }
 
     fn archive_repository(&self, id: Uuid) -> BoxFuture<'_, Result<(), BackupError>> {

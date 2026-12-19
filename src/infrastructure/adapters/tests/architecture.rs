@@ -89,3 +89,19 @@ fn concrete_persistence_and_security_implementations_stay_separate() {
         }
     }
 }
+
+#[test]
+fn secret_consumers_use_the_read_port_instead_of_the_vault_client() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in sources(&root) {
+        if path.starts_with(root.join("connectors")) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("VaultClient") && !text.contains("connectors::vault"),
+            "Vault transport belongs in the connector, found a dependency in {}",
+            path.display()
+        );
+    }
+}

@@ -86,20 +86,23 @@ export function duplicateAction({ path, useCanCreate }: { path: string; useCanCr
   };
 }
 
-type RemoveEachOptions<K extends KnownResourceName> = Omit<RemoveOptions<Identified, K>, 'title' | 'onRemoved'> & {
+type RemoveEachOptions<K extends KnownResourceName, T extends Identified> = Omit<
+  RemoveOptions<T, K>,
+  'title' | 'onRemoved'
+> & {
   icon?: LucideIcon;
   separatorBefore?: boolean;
   disabled?: boolean;
   useOnRemoved: () => () => void | Promise<unknown>;
 };
 
-export function removeEachAction<K extends KnownResourceName>({
+export function removeEachAction<K extends KnownResourceName, T extends Identified = Identified>({
   icon = Trash2,
   separatorBefore,
   disabled,
   useOnRemoved,
   ...options
-}: RemoveEachOptions<K>) {
+}: RemoveEachOptions<K, T>) {
   return {
     key: 'delete',
     type: 'command' as const,
@@ -109,7 +112,7 @@ export function removeEachAction<K extends KnownResourceName>({
     destructive: true,
     resourceType: options.type,
     requiredCapabilities: ['canWrite' as const],
-    useHandler: ({ resources, title }: { resources: Identified | Identified[]; title: string }) => {
+    useHandler: ({ resources, title }: { resources: T | T[]; title: string }) => {
       const selected = Array.isArray(resources) ? resources : [resources];
       const onRemoved = useOnRemoved();
       return useRemoveResourceAction(disabled ? [] : selected, { ...options, title, onRemoved });

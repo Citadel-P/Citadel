@@ -39,6 +39,7 @@ pub enum RuntimeNotification {
     ConnectionResync,
     PlatformFindingsChanged(uuid::Uuid),
     TagUsageChanged,
+    CredentialUsageChanged,
     AlertEventsChanged,
     RecentActivityChanged,
     DashboardChanged(Uuid),

@@ -166,6 +166,7 @@ export const TagPicker = ({
   busy,
   align = 'start',
   addLabel = 'Add tag',
+  showAddLabel = false,
   removeLabel,
   className,
 }: {
@@ -179,6 +180,7 @@ export const TagPicker = ({
   busy?: boolean;
   align?: 'start' | 'end';
   addLabel?: string;
+  showAddLabel?: boolean;
   removeLabel?: (name: string) => string;
   className?: string;
 }) => {
@@ -205,12 +207,12 @@ export const TagPicker = ({
         <PopoverTrigger asChild>
           <Button
             type="button"
-            size="icon-sm"
+            size={showAddLabel ? 'sm' : 'icon-sm'}
             variant="outline"
             className="rounded-sm"
             disabled={disabled || addDisabled}>
             {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-            <span className="sr-only">{addLabel}</span>
+            <span className={showAddLabel ? undefined : 'sr-only'}>{addLabel}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent align={align} className="w-72 p-0">
@@ -241,10 +243,12 @@ export const ResourceTagSelector = ({
   value,
   onChange,
   disabled,
+  showAddLabel,
 }: {
   value?: string[] | null;
   onChange: (tagIds: string[]) => void;
   disabled?: boolean;
+  showAddLabel?: boolean;
 }) => {
   const { data, isLoading } = useRead('listTags');
   const tags = useMemo(() => data?.data.tags ?? [], [data?.data.tags]);
@@ -265,6 +269,7 @@ export const ResourceTagSelector = ({
   return (
     <TagPicker
       className="max-w-lg"
+      showAddLabel={showAddLabel}
       selected={selectedTags.map((tag) => ({ key: tag.id, name: tag.name, color: tag.color }))}
       available={availableTags}
       onAdd={(tag) => selectTag(tag.id)}

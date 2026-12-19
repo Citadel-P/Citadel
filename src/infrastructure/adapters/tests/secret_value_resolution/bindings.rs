@@ -107,10 +107,14 @@ async fn only_winning_bindings_resolve_secrets_for_all_workloads() {
         .unwrap();
     });
     let protector = Arc::new(AesGcmSecretProtector::new(&[97; 32]).unwrap());
-    let provider = Uuid::now_v7();
-    sqlx::query("INSERT INTO secretproviders(id,name,providertype,configuration) VALUES($1,$1::text,'VaultCompatibleKvV2',$2)")
-        .bind(provider).bind(json!({"Address":format!("http://{address}"),"MountPath":"kv","ProtectedToken":protector.protect(b"fixture-token").unwrap()}))
-        .execute(&pool).await.unwrap();
+    let (_, _, provider) = fixture::vault(
+        &pool,
+        protector.clone(),
+        format!("http://{address}"),
+        "kv",
+        "fixture-token",
+    )
+    .await;
     for scope in ["Stack", "Deployment", "SwarmService"] {
         available.store(false, Ordering::SeqCst);
         requests.store(0, Ordering::SeqCst);
@@ -120,7 +124,7 @@ async fn only_winning_bindings_resolve_secrets_for_all_workloads() {
         let name = format!("B_{}", resource.simple());
         let first = format!("A_{}", resource.simple());
         let names = [name.clone(), first.clone()];
-        sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,providerid,externalpath,externalkey) VALUES($1,$1::text,'VaultCompatibleKvV2',$2,'fixture','TOKEN')")
+        sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,credentialid,externalpath,externalkey) VALUES($1,$1::text,'VaultCompatibleKvV2',$2,'fixture','TOKEN')")
             .bind(secret).bind(provider).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,$2,$3)")
             .bind(secret)
@@ -194,15 +198,15 @@ async fn only_winning_bindings_resolve_secrets_for_all_workloads() {
         if let Some(snapshot) = &values[1].3 {
             assert_eq!(snapshot, "********");
         }
-        sqlx::query("UPDATE resourcebindings SET secretdeliverymode='File' WHERE id=$1")
-            .bind(global)
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(
-            resolve(&pool, protector.clone(), scope, resource, &names)
+        let unsupported =
+            sqlx::query("UPDATE resourcebindings SET secretdeliverymode='File' WHERE id=$1")
+                .bind(global)
+                .execute(&pool)
                 .await
-                .is_err()
+                .unwrap_err();
+        assert_eq!(
+            unsupported.as_database_error().and_then(|e| e.constraint()),
+            Some("binding_delivery")
         );
         assert_eq!(
             requests.load(Ordering::SeqCst),
@@ -220,7 +224,7 @@ async fn only_winning_bindings_resolve_secrets_for_all_workloads() {
             .await
             .unwrap();
     }
-    sqlx::query("DELETE FROM secretproviders WHERE id=$1")
+    sqlx::query("DELETE FROM credentials WHERE id=$1")
         .bind(provider)
         .execute(&pool)
         .await
@@ -237,6 +241,8 @@ async fn optional_stack_reference_checks_delivery_and_grants_when_a_winner_appea
     MigrationRunner::migrate(&url).await.unwrap();
     let pool = PgPoolOptions::new().connect(&url).await.unwrap();
     let stack = Uuid::now_v7();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,$2,$3,'WebEditor','{}','{}')")
+        .bind(stack).bind(format!("optional-{stack}")).bind(citadel_identity::SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
     let key = format!("TOKEN_{}", stack.simple());
     let baseline = json!({(key.to_ascii_lowercase()): {}});
     let status = async || {
@@ -261,8 +267,8 @@ async fn optional_stack_reference_checks_delivery_and_grants_when_a_winner_appea
         .await
         .unwrap()
         .id;
-    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret',$2,'Stack',$3,$4,'MountedFile')")
-        .bind(Uuid::now_v7()).bind(&key).bind(stack).bind(secret).execute(&pool).await.unwrap();
+    assert!(sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret',$2,'Stack',$3,$4,'MountedFile')")
+        .bind(Uuid::now_v7()).bind(&key).bind(stack).bind(secret).execute(&pool).await.is_err());
     let resolve_stack = async || {
         resolve(
             &pool,
@@ -273,15 +279,8 @@ async fn optional_stack_reference_checks_delivery_and_grants_when_a_winner_appea
         )
         .await
     };
-    assert_eq!(status().await.as_deref(), Some("Missing"));
-    assert!(resolve_stack().await.is_err());
-    sqlx::query(
-        "UPDATE resourcebindings SET secretdeliverymode='EnvironmentVariable' WHERE secretid=$1",
-    )
-    .bind(secret)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret',$2,'Stack',$3,$4,'EnvironmentVariable')")
+        .bind(Uuid::now_v7()).bind(&key).bind(stack).bind(secret).execute(&pool).await.unwrap();
     assert_eq!(status().await.as_deref(), Some("Changed"));
     assert!(resolve_stack().await.is_ok());
     sqlx::query("DELETE FROM secretusegrants WHERE secretid=$1")
@@ -302,4 +301,9 @@ async fn optional_stack_reference_checks_delivery_and_grants_when_a_winner_appea
         .await
         .unwrap();
     assert_eq!(status().await, None);
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
 }

@@ -7,15 +7,10 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 
 ## Supply a secret to an application
 
-1. Open the Stack, Deployment, or managed Swarm Service's **Bindings** tab and select **Add Binding → Create stored secret**.
-   Create a local secret with a descriptive name, such as `production-api-token`.
-2. Select **Add Binding → Add secret key**, name it `API_TOKEN`, and choose that stored secret.
-   Use **Environment variable** delivery.
-3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service's `environment`,
-   or enter `API_TOKEN=${API_TOKEN}` under **Environment** on a Deployment or an independent
-   Swarm Service.
-4. Save and deploy. Verify the application's authenticated operation without
-   printing the secret in logs or a terminal.
+1. Open the Stack, Deployment or managed Swarm Service and select **Bindings → Add Binding → Secret**.
+2. Enter `API_TOKEN` as the name. Choose **Citadel encrypted secret**, enter the value and save. To reuse a saved definition, select **Existing secret** and choose one available to this workload.
+3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service’s `environment`, or enter `API_TOKEN=${API_TOKEN}` under **Environment** on a Deployment or managed Swarm Service.
+4. Save and deploy. Verify authentication without printing the secret.
 
 If another session changes a different binding, the list refreshes and your draft stays open. If the binding you are editing changes or is deleted, Citadel warns you and disables **Save**. Copy your draft before closing the dialog, then check the latest bindings.
 
@@ -29,17 +24,12 @@ Only bindings used by the last successful full deployment count, including expli
 
 For Vault secrets, Citadel tracks the provider, address, mount, path, key and version. Renaming a secret or provider or replacing the access token alone leaves the reminder unchanged. If you rotate a secret directly in Vault, redeploy the workload manually.
 
-A new binding can override a Compose default such as `${TOKEN:-fallback}`. If the new secret uses mounted-file delivery or the Stack lacks permission to use it, **Review bindings** appears. Grant access and use environment-variable delivery before redeploying.
+A new binding can override a Compose default such as `${TOKEN:-fallback}`. If the Stack lacks permission to use the secret, **Review bindings** appears. Restore access or select an authorized source before redeploying.
 
 Managed [Swarm Services](/resources/swarm-services) support variable and
 secret bindings delivered through environment variables. Reapply the Service to
 use changed values. Citadel bindings resolve values for the Service specification;
-they are separate from native Docker Secrets mounted into containers. The Stack
-**Mounted file** delivery limitation described below still applies.
-
-### After an upgrade
-
-If you are upgrading from a build without binding reminders, tracking starts with the first successful full deployment of each workload.
+they are separate from native Docker Secrets mounted into containers. Citadel offers environment-variable delivery only.
 
 ## Variables
 
@@ -73,10 +63,10 @@ Examples:
 - `API_KEY`
 - `JWT_SIGNING_KEY`
 
-In **Bindings**, the secret key `POSTGRES_PASSWORD` points to the stored secret `prod-db-password`. The table shows variable values and masks the password.
+In **Bindings**, create a secret named `POSTGRES_PASSWORD`. The table shows variable values and masks secrets.
 
-![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](../../../public/screenshots/stack-bindings.png)
-![Stack Bindings showing APP_ENV and IMAGE_TAG values and the masked stored secret for POSTGRES_PASSWORD](../../../public/screenshots/stack-bindings-dark.png)
+![Stack bindings in the All view with three local keys, a masked POSTGRES_PASSWORD and an inherited DB_HOST](../../../public/screenshots/stack-bindings.png)
+![Stack bindings in the All view with three local keys, a masked POSTGRES_PASSWORD and an inherited DB_HOST](../../../public/screenshots/stack-bindings-dark.png)
 
 Your compose file references the secret key:
 
@@ -88,8 +78,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
 ```
 
-At deploy time, Citadel resolves `POSTGRES_PASSWORD` from the stored secret
-`prod-db-password`. Citadel masks secret metadata and redacts resolved values
+At deploy time, Citadel resolves `POSTGRES_PASSWORD` from its configured source. Citadel masks secret metadata and redacts resolved values
 from its operation output. The application still receives plaintext; Docker
 inspection, application logs, or commands inside the container can expose it.
 
@@ -189,126 +178,32 @@ For Compose interpolation, later sources take precedence when they define the sa
 2. [Private attachments](/resources/stacks/git#private-environment-files) with **Compose interpolation** on.
 3. Citadel bindings for referenced keys. A Stack binding takes precedence over an inherited global binding.
 
-## Add Secret Key Vs Create Stored Secret
+## Vault and OpenBao KV v2
 
-`Create stored secret` creates a stored secret value or external secret reference.
+1. Open **Configuration → Credentials → Add Credential**. Choose **Secret Provider**. Name the credential `production-vault`, enter the base URL and mount path, then provide the Vault token. See [Credentials](/resources/credentials).
+2. In **Bindings**, select **Add Binding → Secret**. Name it `POSTGRES_PASSWORD` and choose **Vault / OpenBao · production-vault** under **Source**. You can also connect a provider here. Saving that credential and then cancelling the binding leaves the credential available.
+3. For a record at `secret/databases/postgres` on mount `secret`, enter `databases/postgres` as the path and `PASSWORD` as the key. Leave **Version** blank to read the latest value on each full deployment, or enter a positive version to pin it.
+4. **Test access** checks the selected field without displaying its value. Save the binding and use `${POSTGRES_PASSWORD}` in your workload.
 
-`Add secret key` creates a runtime secret key that points to an existing stored secret.
+Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
-Usually you do both:
+## Review bindings and saved secrets
 
-1. Create a stored secret named `prod-db-password`.
-2. Add a secret key named `POSTGRES_PASSWORD`.
-3. Select `prod-db-password` as the source for that key.
-4. Reference `${POSTGRES_PASSWORD}` in your compose file.
+Open **Configuration → Bindings**. Use **Status** to find the rows you need.
 
-The key and the stored secret can have the same name, but they do not have to. Keeping them separate is useful when:
+- **Bound** shows variables and secrets with a global binding. Workloads inherit the binding unless they override it.
+- **Saved** shows reusable secrets without a global binding. They may still have direct consumers. Select **Use in binding** to create a global binding for one.
+- **Unassigned** shows administrators secrets without a grant. These rows only offer **Delete secret**.
 
-- the compose file expects a specific environment name
-- one stored secret is reused by multiple resources
-- an external provider path/key does not match your compose environment name
-- a stack or deployment needs to override a global secret key
+Renaming a binding keeps its saved secret’s original name. When selecting a secret in Bindings, a Build Project or a Backup Repository, check the source and scope. If two labels match, Citadel adds part of the secret ID to distinguish them.
 
-Stored secret names must be unique. Secret keys are scoped resource bindings, so a resource can override a global secret key by using the same key name.
+Select the count under **Usage** to see the global bindings workloads last applied and the resources that reference a secret directly. A shared secret's count covers all its global bindings and counts each resource once. The list excludes archived builds, archived backup repositories and resources you cannot inspect. A count of zero does not guarantee that a secret is unused.
 
-## External KV v2 Providers
+Citadel removes an inline secret after its last binding and consumer grant are gone. If another workload explicitly selected that secret, it keeps access until it removes its last reference. Deleting a workload also removes its grants. Independently saved secrets remain available within their granted scopes. Citadel checks for remaining references before deleting a saved secret.
 
-Citadel can resolve secrets from Vault-compatible KV v2 providers, including Vault and OpenBao.
-
-Use this when the secret value should stay in your external secret manager instead of being stored directly in Citadel.
-
-### Create A Provider
-
-Open **Configuration → Bindings** and create a Vault provider.
-
-Provider fields:
-
-- `Name`: a friendly name, for example `Production Vault`
-- `Address`: the base Vault/OpenBao URL, for example `https://vault.example.com`
-- `Mount Path`: the KV v2 engine mount, for example `secret`
-- `Token`: a token that can read the needed KV v2 paths
-
-Do not include `/v1` or `/data` in the mount path.
-
-Changing the provider address, including its protocol or path, requires an
-explicit token. Citadel will not reuse a stored token for a different endpoint,
-either when testing the connection or saving the change.
-
-Use **Test connection** before saving. When editing a provider, leave the token
-empty to keep its stored token when the address is unchanged. Test an external secret reference as well: a valid
-token does not necessarily have permission to read every path. The test reports
-whether the reference resolves without displaying its value.
-
-Correct:
-
-```text
-Address: https://vault.example.com
-Mount Path: secret
-```
-
-Avoid:
-
-```text
-Mount Path: /v1/secret/data
-```
-
-### Create An External Secret
-
-After creating the provider, create a secret with the external source.
-
-Example Vault/OpenBao secret:
-
-```text
-Provider: Production Vault
-Path: apps/api/prod
-Key: stripe_api_key
-Version: empty
-```
-
-If the Vault UI shows a full path like `secret/apps/api/prod`, use:
-
-```text
-Mount Path: secret
-Path: apps/api/prod
-```
-
-Do not enter `secret/apps/api/prod` as the secret path, because Citadel already adds the provider mount path.
-
-Set **Version** to pin a particular secret version, or leave it empty to use
-the latest version from the provider.
-
-### Use The External Secret
-
-Creating an external secret only defines where the value comes from. You still need to add a runtime secret key.
-
-Example:
-
-```text
-External stored secret:
-  Name: stripe-prod
-  Provider: Production Vault
-  Path: apps/api/prod
-  Key: stripe_api_key
-
-Runtime secret key:
-  Name: STRIPE_API_KEY
-  Secret: stripe-prod
-```
-
-Your compose file references the runtime key:
-
-```yaml
-services:
-  api:
-    environment:
-      STRIPE_API_KEY: ${STRIPE_API_KEY}
-```
-
-At deploy time, Citadel fetches the external value and injects it as `STRIPE_API_KEY`.
+When you choose **Restore inherited value**, compare the current and inherited sources before confirming. The change takes effect on the next deployment. If the source details are out of date, select **Refresh sources**. If either binding changed, reopen the dialog and review both sources again. When importing an environment key via the Deployment or Swarm Service API, pass the inherited entry’s current `revision` as `inheritedRevision` to confirm an override.
 
 ## Delivery Mode
-
-Citadel supports two delivery modes.
 
 ### Environment Variable
 
@@ -323,21 +218,6 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
 ```
-
-### Mounted File
-
-The Stack binding editor exposes **Mounted file**, but Citadel does not currently
-deliver these bindings. A referenced secret using
-this mode fails deployment with an environment-variable delivery error;
-an unreferenced binding does not create a file mount.
-
-Use **Environment variable** for Citadel-managed secret bindings. For a Swarm
-application that needs file-based secrets, create a Docker Secret from the
-Platform's **Secrets** page and reference it as an external secret in Compose.
-This is separate from a Citadel stored-secret binding. See
-[Swarm Secrets and Configs](/resources/platforms/docker-swarm#manage-secrets-and-configs).
-
-Mounted-file bindings are also unavailable for global entries and Deployments.
 
 ### Safety Rules
 
@@ -398,21 +278,24 @@ This key is intentionally separate from `CITADEL_JWT_KEY`. JWT signing keys may 
 
 ## Rotate an application secret
 
-For a local secret, create a replacement stored secret, then edit the runtime
-secret key to reference it. Keep the runtime name stable so Compose or container
-configuration does not need to change. The current editor supports editing
-external references; it does not edit an existing local secret's plaintext value.
+If a backup repository uses a secret, Citadel protects its saved value or external reference even after the repository is archived. For Vault and OpenBao, this also prevents changing the credential’s endpoint or mount. You can still rotate the access token. Keep the repository password available for restores. To rotate S3 credentials, create new secrets and [update the repository](/resources/backups#edit-a-repository).
+
+To change one binding, edit it and choose **Citadel encrypted secret** or another source. Other bindings keep their original secret.
+
+To rotate a shared Citadel secret, open its row menu in **Configuration → Bindings** and choose **Replace value**. Enter the new value and select **Replace for all**. The change applies to every consumer, including resources you cannot see. Redeploy affected workloads to pick up the new value.
 
 For an external secret, update its value in the provider. An unpinned reference
 uses the latest version at the next apply; a reference with **Version** set
 continues using that version until you edit it. Test the reference after changing
 its provider, path, key, or version.
 
-Review every consuming resource before changing a shared reference. Deploy the
+To change a shared reference, open the row menu in **Configuration → Bindings** and select **Edit reference**. Review the impact on all consumers before confirming. Deploy the
 affected workloads, verify their authenticated operations, then revoke the old
 credential at the external service when no consumer needs it. Follow the
 application's own password-rotation procedure: changing an environment variable
 does not necessarily change an existing database user's password.
+
+When editing a Vault or OpenBao reference through the API, send the secret’s `revision` as `expected` and set `confirmImpact` to `true`. If the secret or its credential changed, reload the reference and review it before retrying.
 
 Stack rollback resolves secret references again. Keep a separate recovery plan
 for credentials; an older release does not restore an old secret value.
@@ -425,7 +308,6 @@ for credentials; an older release does not restore an old secret value.
 | A changed value is not in a running container | Save the binding and reapply the consuming workload; saving alone does not update it. |
 | External secret fails to resolve | Provider connectivity, token access to the exact KV v2 path, key name, and pinned version. Test the reference as well as the provider. |
 | Local secrets fail after recovery | Restore the original encryption key; generating another key cannot decrypt the database's existing values. |
-| Mounted file is rejected | Use the supported delivery path described under [Delivery Mode](#delivery-mode). |
 
 ## Scope And Overrides
 
@@ -449,9 +331,11 @@ For that stack, `${APP_ENV}` resolves to `staging`.
 
 Use **Configuration → Bindings** for reusable values shared by multiple resources.
 
-Use the stack or deployment `Bindings` tab for resource-specific values and overrides.
+For local values and overrides, open **Bindings** on a Stack, Deployment or managed Swarm Service.
 
-Resource tabs list only resource-specific entries. Global entries are inherited automatically at deploy time and remain searchable on **Configuration → Bindings**.
+The **Bindings** tab opens on **Local**. Choose **Inherited** to see global bindings that this workload has not overridden, or **All** to see the effective bindings. The counts show how many bindings each view contains. If you have access, **Global Bindings** opens the shared list.
+
+Open the **⋯** menu on an inherited binding and choose **Override** to supply a local value. To return to the global source, open the same menu on the override, choose **Restore inherited value** and confirm. Names are case-insensitive. A local secret that fails to resolve blocks deployment even if a global value exists.
 
 Use the stack `Config` tab to reference keys in compose content, for example `${IMAGE_TAG}` or `${POSTGRES_PASSWORD}`.
 

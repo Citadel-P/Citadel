@@ -26,6 +26,7 @@ export function Authentication({ resource, actions }: Props & { actions?: ReactN
           <span className="font-mono text-xs [overflow-wrap:anywhere]">
             <span className="sr-only">Destination </span>
             {resource.destination}
+            {resource.mountPath && ' · ' + resource.mountPath}
           </span>
         }
         actions={actions}
@@ -100,6 +101,13 @@ export function LinkedResources({ resource }: Props) {
   return (
     <ul className="divide-y">
       {data.data.map((item) => {
+        if (item.resourceType === 'SecretDefinition')
+          return (
+            <li key={item.id} className="flex items-center justify-between gap-2 py-3 text-sm">
+              <span>{item.name}</span>
+              <span className="text-muted-foreground">Secret definition</span>
+            </li>
+          );
         const registry = item.resourceType === 'Registry';
         const Icon = registry ? CitadelIcons.Registry : CitadelIcons.GitRepository;
         return (

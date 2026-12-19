@@ -345,6 +345,9 @@ impl ApplyOperation {
             )
             .await?;
         self.report_admission(messages).await?;
+        self.bindings
+            .verify(self.claim.id, &resolved.evidence)
+            .await?;
         if self.recreate
             && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
         {
