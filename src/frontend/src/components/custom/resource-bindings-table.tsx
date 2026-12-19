@@ -1,5 +1,5 @@
 import { bindingSource } from '@/lib/resource-binding-input';
-import { Link } from 'react-router';
+import { useIsMutating } from '@tanstack/react-query';
 import { useMutate } from '@/lib/hooks';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -9,15 +9,16 @@ import {
   ResourceBindingView,
   SecretDefinitionView,
 } from '@/api/generated/api.types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { DropdownActionButton, RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
 import { BindingKindBadge } from './binding-kind-badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState, type DataTableEmptyState } from '@/components/ui/data-table';
+import { selectionColumn } from './resource-columns';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { DataTable, type DataTableEmptyState } from '@/components/ui/data-table';
 import { useSetSelectedResources } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { KeyRound, Variable } from 'lucide-react';
+import { Box, CircleHelp, Globe, KeyRound, Replace, RotateCcw, ShieldCheck, Variable } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 
@@ -39,27 +40,29 @@ export type GlobalColumns = {
 
 type WorkloadColumns = {
   target: Target;
-  canViewGlobal?: boolean;
-  onOverride?: (entry: ResourceBindingView) => void;
-  onRestore?: (entry: ResourceBindingView) => void;
+  onOverride: (entry: ResourceBindingView) => void;
+  onRestore: (entry: ResourceBindingView) => void;
   actions: Record<string, DropdownActionComponent<ResourceBindingView>>;
 };
 
 type BindingTableProps = {
+  readOnly: boolean;
   canTest?: boolean;
   secrets: SecretDefinitionView[];
   isLoading: boolean;
   emptyState?: DataTableEmptyState;
 } & (
-  | { global: GlobalColumns; workload?: never; items: BindingTableRow[]; readOnly: boolean }
-  | { workload: WorkloadColumns; global?: never; items: ResourceBindingView[]; readOnly?: never }
+  | { global: GlobalColumns; workload?: never; items: BindingTableRow[] }
+  | { workload: WorkloadColumns; global?: never; items: ResourceBindingView[] }
 );
+
+const selectable = (entry: BindingTableRow) => !('status' in entry) && !entry.isInherited && !entry.inheritedRevision;
 
 export const ResourceBindingsDataTable = ({
   items,
   global,
   workload,
-  readOnly = false,
+  readOnly,
   canTest,
   secrets,
   isLoading,
@@ -67,13 +70,16 @@ export const ResourceBindingsDataTable = ({
 }: BindingTableProps) => {
   const setSelectedResources = useSetSelectedResources<BindingTableRow>('Binding');
   const definitions = useMemo(() => new Map(secrets.map((secret) => [secret.id, secret])), [secrets]);
+  const showSelection = !readOnly && (!!global || items.some(selectable));
   const cols = useMemo(
     () =>
       columns(global ?? workload, definitions, canTest).filter(
         (c) =>
-          (global ? c.id !== 'scope' : c.id !== 'usage') && (!readOnly || (c.id !== 'select' && c.id !== 'actions')),
+          (global ? c.id !== 'scope' : c.id !== 'usage') &&
+          (showSelection || c.id !== 'select') &&
+          (!readOnly || c.id !== 'actions'),
       ),
-    [global, workload, readOnly, definitions, canTest],
+    [global, workload, readOnly, showSelection, definitions, canTest],
   );
 
   return (
@@ -84,40 +90,20 @@ export const ResourceBindingsDataTable = ({
       data={items}
       isLoading={isLoading}
       emptyState={emptyState}
-      enableRowSelection={(entry) =>
-        !readOnly && !('status' in entry) && !entry.isInherited && !entry.inheritedRevision
-      }
+      enableRowSelection={(entry) => showSelection && selectable(entry)}
       onSelectionChange={setSelectedResources}
     />
   );
 };
+
+const scopeIcons = { Inherited: Globe, Override: Replace, Local: Box };
 
 const columns = (
   mode: GlobalColumns | WorkloadColumns,
   definitions: Map<string, SecretDefinitionView>,
   canTest?: boolean,
 ): ColumnDef<StockFeatures, BindingTableRow>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        disabled={!row.getCanSelect()}
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select binding"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<BindingTableRow>((entry) => ('usage' in mode || selectable(entry) ? 'Select binding' : null)),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -140,7 +126,7 @@ const columns = (
   },
   {
     accessorKey: 'value',
-    header: 'Value / Reference',
+    header: 'usage' in mode ? 'Value / Reference' : 'Value',
     enableSorting: false,
     cell: ({ row }) => <ValueCell entry={row.original} definitions={definitions} global={'usage' in mode} />,
   },
@@ -151,15 +137,29 @@ const columns = (
   },
   {
     id: 'scope',
-    header: 'Scope',
-    cell: ({ row }) =>
-      'status' in row.original
-        ? null
-        : row.original.isInherited
-          ? 'Inherited'
-          : row.original.inheritedRevision
-            ? 'Override'
-            : 'Local',
+    header: () => (
+      <span className="inline-flex items-center gap-1">
+        Scope
+        <Tooltip>
+          <TooltipTrigger aria-label="About binding scope">
+            <CircleHelp className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent>Local bindings override global bindings with the same name.</TooltipContent>
+        </Tooltip>
+      </span>
+    ),
+    cell: ({ row }) => {
+      const entry = row.original;
+      if ('status' in entry) return null;
+      const label = entry.isInherited ? 'Inherited' : entry.inheritedRevision ? 'Override' : 'Local';
+      const Icon = scopeIcons[label];
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs">
+          <Icon className="size-3.5 text-muted-foreground" />
+          {label}
+        </span>
+      );
+    },
   },
   {
     id: 'actions',
@@ -174,32 +174,31 @@ const columns = (
           </div>
         );
       if ('status' in entry) return null;
-      const { actions, canViewGlobal, onOverride, onRestore, target } = mode;
+      const { actions, onOverride, onRestore, target } = mode;
       return (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {canViewGlobal && (entry.isInherited || entry.inheritedRevision) && (
-            <Button asChild size="sm" variant="link">
-              <Link to="/bindings">View global binding</Link>
-            </Button>
-          )}
-          {canTest && definition?.credentialId && <TestSavedSecret id={definition.id} target={target} />}
-          {entry.isInherited ? (
-            onOverride && (
-              <Button type="button" size="sm" variant="outline" onClick={() => onOverride(entry)}>
-                Override
-              </Button>
-            )
-          ) : (
-            <>
-              {entry.inheritedRevision && onRestore && (
-                <Button type="button" variant="outline" size="sm" onClick={() => onRestore(entry)}>
-                  Restore inherited value
-                </Button>
-              )}
-              <RowActionMenu resource={entry} actions={actions} />
-            </>
-          )}
-        </div>
+        <RowActionMenu
+          resource={entry}
+          contentClassName={entry.inheritedRevision ? 'w-56' : undefined}
+          actions={{
+            ...(entry.isInherited ? {} : { edit: actions.edit }),
+            source: () => (
+              <>
+                {entry.isInherited && (
+                  <DropdownActionButton title="Override" icon={<Replace />} onClick={() => onOverride(entry)} />
+                )}
+                {entry.inheritedRevision && !entry.isInherited && (
+                  <DropdownActionButton
+                    title="Restore inherited value"
+                    icon={<RotateCcw />}
+                    onClick={() => onRestore(entry)}
+                  />
+                )}
+                {canTest && definition?.credentialId && <TestSavedSecret id={definition.id} target={target} />}
+              </>
+            ),
+            ...(selectable(entry) ? { delete: actions.delete } : {}),
+          }}
+        />
       );
     },
   },
@@ -240,36 +239,34 @@ const ValueCell = ({
         : undefined;
     const secretName = definition?.providerType === 'InternalEncrypted' ? definition.name : definition?.credentialName;
     return (
-      <div className="flex flex-col gap-0.5 py-2">
-        {(!global || secretName !== entry.name) && (
-          <span className="font-mono text-xs">{secretName ?? 'Restricted secret'}</span>
-        )}
+      <div className="flex flex-col gap-0.5 wrap-anywhere whitespace-normal">
+        {secretName !== entry.name && <span className="font-mono text-xs">{secretName ?? 'Restricted secret'}</span>}
         <span className="font-mono text-xs text-muted-foreground break-all">{reference ?? '********'}</span>
       </div>
     );
   }
 
-  return <span className="font-mono text-xs">{entry.value}</span>;
+  return <span className="font-mono text-xs wrap-anywhere whitespace-pre-wrap">{entry.value}</span>;
 };
 
 type Target = { scope: ResourceBindingScope; resourceId: string };
 function TestSavedSecret({ id, target }: { id: string; target?: Target }) {
-  const test = useMutate('testExternalSecret');
+  const key = { mutationKey: ['testExternalSecret', id, target] };
+  const pending = useIsMutating(key) > 0;
+  const test = useMutate('testExternalSecret', key);
+  const run = async () => {
+    try {
+      const { data } = await test.mutateAsync({ data: { secretId: id }, query: target });
+      if (data.success) toast.success(data.message);
+      else toast.error(data.message);
+    } catch {
+      toast.error('Could not verify access. Review the current secret and permissions.');
+    }
+  };
+  if (target)
+    return <DropdownActionButton title="Test access" icon={<ShieldCheck />} onClick={run} loading={pending} />;
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      disabled={test.isPending}
-      onClick={async () => {
-        try {
-          const { data } = await test.mutateAsync({ data: { secretId: id }, query: target });
-          if (data.success) toast.success(data.message);
-          else toast.error(data.message);
-        } catch {
-          toast.error('Could not verify access. Review the current secret and permissions.');
-        }
-      }}>
+    <Button type="button" size="sm" variant="outline" disabled={pending} onClick={run}>
       Test access
     </Button>
   );

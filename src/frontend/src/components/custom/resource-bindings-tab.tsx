@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { Globe } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ResourceBindingScope, type ResourceBindingView } from '@/api/generated/api.types';
 import type { ResourceResponse } from '@/api/types';
 import { TableSelectionScope } from '@/components/ui/table-selection';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   Dialog,
   DialogContent,
@@ -33,6 +35,8 @@ export function ResourceBindingsTab(props: Target) {
   return <WorkloadBindings key={props.scope + props.resourceId} {...props} />;
 }
 const empty: ResourceBindingView[] = [];
+const scopeFilters = ['All', 'Local', 'Inherited'] as const;
+
 function WorkloadBindings({ scope, resourceId, disabled }: Target) {
   const args = useMemo(() => ({ scope, resourceId }), [scope, resourceId]);
   const { data, isLoading, error, refetch } = useRead('getResourceBindings', args);
@@ -41,11 +45,12 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
   const reconcile = useWorkloadReconciliation(scope, resourceId);
   const [draft, setDraft] = useState<Draft>();
   const [restore, setRestore] = useState<ResourceBindingView>();
-  const [filter, setFilter] = useState<'All' | 'Local' | 'Inherited'>('Local');
+  const [filter, setFilter] = useState<(typeof scopeFilters)[number]>('Local');
   const entries = data?.data.effectiveEntries ?? empty;
   const local = data?.data.entries ?? empty;
   const inherited = useMemo(() => entries.filter((e) => e.isInherited), [entries]);
-  const rows = filter === 'All' ? entries : filter === 'Local' ? local : inherited;
+  const byScope = { All: entries, Local: local, Inherited: inherited };
+  const rows = byScope[filter];
   const items = useMemo(
     () =>
       rows.map((row) => ({
@@ -104,12 +109,11 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
   const workload = useMemo(
     () => ({
       target: args,
-      canViewGlobal,
       actions: actions.dropdown,
-      onOverride: disabled ? undefined : edit,
-      onRestore: disabled ? undefined : setRestore,
+      onOverride: edit,
+      onRestore: setRestore,
     }),
-    [actions.dropdown, args, canViewGlobal, disabled, edit],
+    [actions.dropdown, args, edit],
   );
   const sourceLabel = (kind?: ResourceBindingView['inheritedKind'], id?: string | null, revision?: string | null) => {
     if (kind === 'Variable') return 'Citadel variable';
@@ -139,34 +143,40 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
       </Button>
     );
   return (
-    <div className="flex w-full flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          Local bindings take precedence over inherited values.{' '}
-          {definitions.data?.data.capabilities.canRead && (
-            <Link className="underline" to="/bindings">
-              Global Bindings
-            </Link>
-          )}
-        </p>
-        <AddBinding disabled={disabled} onAdd={setDraft} />
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        {(['All', 'Local', 'Inherited'] as const).map((f) => (
-          <Button
-            type="button"
-            key={f}
-            size="sm"
-            aria-pressed={filter === f}
-            variant={filter === f ? 'secondary' : 'ghost'}
-            onClick={() => setFilter(f)}>
-            {f} {f === 'All' ? entries.length : f === 'Local' ? local.length : inherited.length}
-          </Button>
-        ))}
+    <div className="min-w-0 [&_[data-slot=table-container]]:rounded-t-none [&_[data-slot=table-container]]:border-t-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-lg border bg-sidebar p-3">
+        <SegmentedControl
+          aria-label="Binding scope"
+          className="h-(--control-height) p-0.5 *:gap-1.5 *:text-xs max-sm:w-full max-sm:*:flex-auto max-sm:*:px-1 sm:*:px-3"
+          options={scopeFilters.map((value) => ({
+            value,
+            label: (
+              <>
+                {value} <span className="text-muted-foreground tabular-nums">{byScope[value].length}</span>
+              </>
+            ),
+          }))}
+          value={filter}
+          onValueChange={(value) => setFilter(value as typeof filter)}
+        />
+        {(canViewGlobal || !disabled) && (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:w-full">
+            {canViewGlobal && (
+              <Button asChild size="sm" variant="ghost" className="max-sm:mr-auto max-sm:has-[>svg]:px-1">
+                <Link to="/bindings">
+                  <Globe className="max-sm:hidden" />
+                  Global Bindings
+                </Link>
+              </Button>
+            )}
+            {!disabled && <AddBinding primary onAdd={setDraft} />}
+          </div>
+        )}
       </div>
       <TableSelectionScope>
         <ResourceBindingsDataTable
           workload={workload}
+          readOnly={!!disabled}
           canTest={!disabled && definitions.data?.data.capabilities.canWrite}
           items={items}
           secrets={definitions.data?.data.secrets ?? []}

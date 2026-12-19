@@ -324,9 +324,11 @@ For that stack, `${APP_ENV}` resolves to `staging`.
 
 Use **Configuration → Bindings** for reusable values shared by multiple resources.
 
-Use the stack or deployment `Bindings` tab for resource-specific values and overrides.
+For local values and overrides, open **Bindings** on a Stack, Deployment or managed Swarm Service.
 
-Workload tabs open on **Local**. Choose **Inherited** to see unshadowed globals, or **All** for the effective bindings. Names are case-insensitive. Choose **Override** on an inherited key to supply a local value. To return to the global source, choose **Restore inherited value** on the override and confirm. A local secret that fails to resolve blocks deployment even if a global value exists.
+The **Bindings** tab opens on **Local**. Choose **Inherited** to see global bindings that this workload has not overridden, or **All** to see the effective bindings. The counts show how many bindings each view contains. If you have access, **Global Bindings** opens the shared list.
+
+Open the **⋯** menu on an inherited binding and choose **Override** to supply a local value. To return to the global source, open the same menu on the override, choose **Restore inherited value** and confirm. Names are case-insensitive. A local secret that fails to resolve blocks deployment even if a global value exists.
 
 Use the stack `Config` tab to reference keys in compose content, for example `${IMAGE_TAG}` or `${POSTGRES_PASSWORD}`.
 

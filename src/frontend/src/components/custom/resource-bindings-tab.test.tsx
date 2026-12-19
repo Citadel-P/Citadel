@@ -345,11 +345,12 @@ it('requires confirmation of both revisions before restoring a shadowed global',
   const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
     groups: { realtimeTransport: 'Disabled' },
   });
-  await user.click(await screen.findByRole('button', { name: 'Restore inherited value' }));
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Restore inherited value' }));
   expect(screen.getByText('Citadel variable')).toBeVisible();
   expect(await screen.findByText('REGION · production · Global · apps/web · region · v3')).toBeVisible();
   expect(restored).not.toHaveBeenCalled();
-  await user.click(screen.getAllByRole('button', { name: 'Restore inherited value' }).at(-1)!);
+  await user.click(screen.getByRole('button', { name: 'Restore inherited value' }));
   await waitFor(() =>
     expect(restored).toHaveBeenCalledWith({ expected: 'local-version', inherited: 'global-version' }),
   );
@@ -490,9 +491,10 @@ it('blocks restore until the inherited definition matches the reviewed revision'
   const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
     groups: { realtimeTransport: 'Disabled' },
   });
-  await user.click(await screen.findByRole('button', { name: 'Restore inherited value' }));
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Restore inherited value' }));
   const refresh = await screen.findByRole('button', { name: 'Refresh sources' });
-  const confirm = screen.getAllByRole('button', { name: 'Restore inherited value' }).at(-1)!;
+  const confirm = screen.getByRole('button', { name: 'Restore inherited value' });
   expect(confirm).toBeDisabled();
   expect(screen.queryByText(/apps\/old/)).not.toBeInTheDocument();
   stale = false;
@@ -601,6 +603,88 @@ it('links the empty local table to inherited bindings without requiring write ac
   expect(table.queryByRole('button', { name: 'Add Binding' })).toBeNull();
   await user.click(table.getByRole('button', { name: 'View inherited' }));
   expect(table.getByText('eu-west')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Global Bindings' })).toBeNull();
+});
+
+it('keeps global navigation in the toolbar and offers only relevant actions on inherited secrets', async () => {
+  const local = { id: 'key', name: 'REGION', kind: 'Variable', value: 'eu-west' };
+  const secret = {
+    id: 'password',
+    name: 'DB_PASSWORD',
+    kind: 'Secret',
+    secretId: 'db',
+    isInherited: true,
+    revision: 'v1',
+  };
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: { canRead: true },
+        secrets: [{ id: 'db', name: 'DB_PASSWORD', providerType: 'InternalEncrypted' }],
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/Deployment/r1', () =>
+      HttpResponse.json({ entries: [local], effectiveEntries: [local, secret] }),
+    ),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Deployment} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  expect(await screen.findByRole('radio', { name: 'Local 1' })).toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'All 2' }));
+  expect(screen.getAllByText('DB_PASSWORD')).toHaveLength(1);
+  expect(screen.getByText('********')).toBeVisible();
+  expect(screen.getAllByRole('checkbox', { name: 'Select binding' })).toHaveLength(1);
+  expect(await screen.findByRole('link', { name: 'Global Bindings' })).toHaveAttribute('href', '/bindings');
+  await user.click(screen.getByRole('radio', { name: 'Inherited 1' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Open menu' }));
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  await user.click(screen.getByRole('menuitem', { name: 'Override' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Override secret' });
+  expect(within(dialog).getByDisplayValue('DB_PASSWORD')).toHaveAttribute('readonly');
+});
+
+it('keeps the workload scope and pending state when reopening the external secret menu', async () => {
+  const pending = holdRequest();
+  const probe = vi.fn();
+  const entry = { id: 'key', name: 'TOKEN', kind: 'Secret', secretId: 'db' };
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: { canWrite: true },
+        secrets: [
+          { id: 'db', credentialId: 'vault', credentialName: 'production', providerType: 'VaultCompatibleKvV2' },
+        ],
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/Stack/r1', () =>
+      HttpResponse.json({ entries: [entry], effectiveEntries: [entry] }),
+    ),
+    http.post('*/api/v1/resourceBindings/secrets/external/test', async ({ request }) => {
+      probe(Object.fromEntries(new URL(request.url).searchParams), await request.json());
+      await pending.wait();
+      return HttpResponse.json({ success: true, message: 'Reference found' });
+    }),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await screen.findByText('production');
+  try {
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Test access' }));
+    await waitFor(() => expect(probe).toHaveBeenCalledWith({ scope: 'Stack', resourceId: 'r1' }, { secretId: 'db' }));
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(screen.getByRole('menuitem', { name: 'Test access' })).toHaveAttribute('aria-disabled', 'true');
+  } finally {
+    pending.release();
+  }
+  await waitFor(() =>
+    expect(screen.getByRole('menuitem', { name: 'Test access' })).not.toHaveAttribute('aria-disabled'),
+  );
 });
 
 it.each([false, true])('shows global binding controls only with write access (canWrite=%s)', async (canWrite) => {
