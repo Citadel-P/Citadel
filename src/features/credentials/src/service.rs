@@ -180,11 +180,14 @@ impl CredentialService {
         actor: ActorId,
         admin: bool,
         id: Uuid,
-        row_version: i64,
-        mut scope: Scope,
-        material: Option<Material>,
-        confirmed: bool,
+        input: ConfigureVault,
     ) -> Result<Credential> {
+        let ConfigureVault {
+            row_version,
+            mut scope,
+            material,
+            confirm_redirect,
+        } = input;
         let current = self.get(actor, admin, id).await?;
         if current.row_version != row_version {
             return Err(CredentialError::Conflict(
@@ -197,7 +200,7 @@ impl CredentialService {
             ));
         }
         scope.normalize()?;
-        if current.scope != scope && !confirmed {
+        if current.scope != scope && !confirm_redirect {
             return Err(CredentialError::Conflict(
                 "Confirm the change to referenced secrets.".into(),
             ));

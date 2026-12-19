@@ -164,10 +164,12 @@ async fn shared_resolvers_reuse_vault_transport_without_caching_tokens_values_or
             actor,
             true,
             first,
-            1,
-            fixture::scope(format!("http://{address}/changed"), "kv"),
-            Some(fixture::material("new-token")),
-            true,
+            ConfigureVault {
+                row_version: 1,
+                scope: fixture::scope(format!("http://{address}/changed"), "kv"),
+                material: Some(fixture::material("new-token")),
+                confirm_redirect: true,
+            },
         )
         .await
         .unwrap();

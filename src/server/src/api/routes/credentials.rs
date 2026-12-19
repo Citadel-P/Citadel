@@ -382,14 +382,16 @@ async fn replace(
                     principal.actor_id,
                     principal.is_administrator(),
                     id,
-                    input.row_version,
-                    citadel_credentials::Scope {
-                        method: citadel_credentials::Method::VaultKvV2,
-                        destination,
-                        mount_path: Some(mount),
+                    citadel_credentials::ConfigureVault {
+                        row_version: input.row_version,
+                        scope: citadel_credentials::Scope {
+                            method: citadel_credentials::Method::VaultKvV2,
+                            destination,
+                            mount_path: Some(mount),
+                        },
+                        material: material.map(Into::into),
+                        confirm_redirect: input.confirm_redirect,
                     },
-                    material.map(Into::into),
-                    input.confirm_redirect,
                 )
                 .await
         }

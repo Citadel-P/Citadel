@@ -309,7 +309,7 @@ class DemoTests(unittest.TestCase):
         unavailable = "skipped-database-inspection-unavailable"
         cases = [
             ([[expected[0][0], "0" * 64, True]], "available", incompatible),
-            (expected + [["0002", "b"*64, True]], "available", incompatible),
+            (expected + [[f"{len(expected) + 1:04d}", "b" * 64, True]], "available", incompatible),
             ([[expected[0][0], expected[0][1], False]], "available", incompatible),
             ([[f"{i:04d}", "f"*64, True] for i in range(1,16)], "available", incompatible),
             (None, None, unavailable),
@@ -359,12 +359,18 @@ class DemoTests(unittest.TestCase):
     def test_catalog_integrity_and_additive_prefix(self):
         import hashlib
         catalog = json.loads(self.payload["migrationCatalog"])
-        catalog["migrations"].append(dict(id="0002",sha256="b"*64))
+        migrations = catalog["migrations"]
+        migrations.append(dict(id=f"{len(migrations) + 1:04d}", sha256="b" * 64))
         raw = json.dumps(catalog)
         payload = dict(self.payload, migrationCatalog=raw)
         with self.assertRaisesRegex(ValueError, "integrity"):
             remote.target_entries(payload)
         payload["targetCatalogSha256"] = hashlib.sha256(raw.encode()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "Invalid deployment migration catalog"):
+            remote.target_entries(payload)
+        catalog["schemaVersion"] = len(migrations)
+        raw = json.dumps(catalog)
+        payload.update(migrationCatalog=raw, targetCatalogSha256=hashlib.sha256(raw.encode()).hexdigest())
         (self.directory / "docker-compose.yml").write_text("existing")
         with patch.object(remote.subprocess, "check_output", side_effect=[
                 "database", "postgres (PostgreSQL) 19.0", "citadel_postgres_data",

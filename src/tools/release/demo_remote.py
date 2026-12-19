@@ -225,7 +225,8 @@ def target_entries(payload):
         raise ValueError("Deployment catalog integrity check failed")
     catalog = json.loads(raw)
     entries = catalog["migrations"]
-    if (catalog.get("schemaVersion") != 1 or not entries
+    version = catalog.get("schemaVersion")
+    if (not entries or type(version) is not int or version != len(entries)
             or any(item["id"] != f"{index:04d}" or not re.fullmatch("[a-f0-9]{64}", item["sha256"])
                    for index, item in enumerate(entries, 1))):
         raise ValueError("Invalid deployment migration catalog")

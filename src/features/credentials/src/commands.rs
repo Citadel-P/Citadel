@@ -14,6 +14,13 @@ pub struct UpdateCredential {
     pub tag_ids: Option<Vec<Uuid>>,
 }
 
+pub struct ConfigureVault {
+    pub row_version: i64,
+    pub scope: Scope,
+    pub material: Option<Material>,
+    pub confirm_redirect: bool,
+}
+
 /// Authorization and version evidence for a read check. Never holds login material.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CredentialTest {
