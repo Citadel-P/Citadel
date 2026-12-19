@@ -100,11 +100,11 @@ pub(super) async fn ensure_replaceable(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<(), BindingError> {
-    let used: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM backuprepositories WHERE passwordsecretid=$1 OR $1 IN (
-            (spec->>'accessKeySecretId')::uuid, (spec->>'secretKeySecretId')::uuid,
-            (spec->>'sessionTokenSecretId')::uuid))",
-    )
+    let used: bool = sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT FROM (",
+        include_str!("backup_secret_ids.sql"),
+        ") refs WHERE secretid=$1)",
+    ))
     .bind(id)
     .fetch_one(&mut **tx)
     .await
@@ -117,13 +117,13 @@ pub(super) async fn ensure_replaceable(
     Ok(())
 }
 
-pub(super) async fn get_secret_definition(
-    pool: &PgPool,
+pub(super) async fn get_secret_definition<'a>(
+    executor: impl sqlx::Executor<'a, Database = Postgres>,
     id: Uuid,
 ) -> Result<SecretDefinition, BindingError> {
     sqlx::query("SELECT d.*,concat_ws('/',d.id,d.xmin,c.xmin) AS source_version,c.name AS credentialname, EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND g.scope='Global') AS isglobal FROM secretdefinitions d LEFT JOIN credentials c ON d.credentialid=c.id WHERE d.id=$1")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await
         .map_err(storage)?
         .ok_or(BindingError::NotFound)

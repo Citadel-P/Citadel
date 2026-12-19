@@ -34,7 +34,7 @@ pub struct ExternalSecretInput {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalSecretPatch {
-    pub expected: Option<chrono::DateTime<chrono::Utc>>,
+    pub expected: String,
     #[serde(default)]
     pub confirm_impact: bool,
     pub name: Option<String>,

@@ -275,7 +275,7 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         .await
         .unwrap();
     let omitted_version: ExternalSecretPatch =
-        serde_json::from_value(json!({"expected":external_secret.updated_at,"confirmImpact":true,"externalKey":"rotated-token"})).unwrap();
+        serde_json::from_value(json!({"expected":external_secret.revision,"confirmImpact":true,"externalKey":"rotated-token"})).unwrap();
     let external_secret = store
         .update_external_secret(admin, external_secret.id, &omitted_version)
         .await
@@ -288,7 +288,7 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
     );
     assert_eq!(external_secret.external_version, Some(3));
     let cleared_version: ExternalSecretPatch = serde_json::from_value(
-        json!({"expected":external_secret.updated_at,"confirmImpact":true,"externalVersion":null}),
+        json!({"expected":external_secret.revision,"confirmImpact":true,"externalVersion":null}),
     )
     .unwrap();
     let external_secret = store

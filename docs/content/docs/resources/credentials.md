@@ -35,6 +35,8 @@ Select **Add Credential → Resource type → Secret Provider**. Citadel uses **
 
 The usage count represents visible secret definitions. A single definition can serve several workloads. Changing the endpoint requires a new token. A mount change can reuse the token on the same endpoint. Review the impact on every consuming workload before confirming either change.
 
+If an active or archived backup repository uses a secret from this credential, Citadel blocks endpoint and mount changes. You can still rotate the token. Make sure the new token can read the same secrets.
+
 ## Access and delegation
 
 Read lets you see safe metadata and the linked resources you can read. A new credential requires global Write. Attaching one requires Write on the target and Read plus Use on the credential. Choosing a new Vault path also requires global Binding Write. Reusing an existing secret requires a grant for the target. An existing association can appear as **Existing credential** when you cannot inspect it.

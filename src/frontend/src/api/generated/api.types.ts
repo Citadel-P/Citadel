@@ -4056,8 +4056,8 @@ export interface ExternalSecretPatch {
   confirmImpact?: boolean;
   /** @format uuid */
   credentialId?: string | null;
-  /** @format date-time */
-  expected?: string | null;
+  /** Current secret definition revision, including the linked credential. */
+  expected: string;
   externalKey?: string | null;
   externalPath?: string | null;
   /** @format int32 */

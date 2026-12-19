@@ -120,7 +120,7 @@ export function EditSharedSecret({ secret, stale, close }: EditProps) {
           return save(() =>
             update.mutateAsync({
               id: secret.id,
-              data: { ...normalizeExternalSecretInput(input), expected: secret.updatedAt, confirmImpact: true },
+              data: { ...normalizeExternalSecretInput(input), expected: secret.revision, confirmImpact: true },
             }),
           );
         }}

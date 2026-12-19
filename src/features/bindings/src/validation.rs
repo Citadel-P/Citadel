@@ -184,11 +184,12 @@ mod tests {
             credential_name: None,
             global: true,
         };
-        let omitted: ExternalSecretPatch = serde_json::from_str("{}").unwrap();
+        let omitted: ExternalSecretPatch =
+            serde_json::from_str(r#"{"expected":"revision"}"#).unwrap();
         assert_eq!(omitted.merge(&current).unwrap().external_version, Some(3));
 
         let cleared: ExternalSecretPatch =
-            serde_json::from_str(r#"{"externalVersion":null}"#).unwrap();
+            serde_json::from_str(r#"{"expected":"revision","externalVersion":null}"#).unwrap();
         assert_eq!(cleared.merge(&current).unwrap().external_version, None);
     }
 }

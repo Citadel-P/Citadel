@@ -276,7 +276,7 @@ This key is intentionally separate from `CITADEL_JWT_KEY`. JWT signing keys may 
 
 ## Rotate an application secret
 
-If a backup repository uses a secret, Citadel blocks changes to its saved value or external reference, even after the repository is archived. Keep the repository password available for restores. To rotate S3 credentials, create new secrets and [update the repository](/resources/backups#edit-a-repository).
+If a backup repository uses a secret, Citadel protects its saved value or external reference even after the repository is archived. For Vault and OpenBao, this also prevents changing the credential’s endpoint or mount. You can still rotate the access token. Keep the repository password available for restores. To rotate S3 credentials, create new secrets and [update the repository](/resources/backups#edit-a-repository).
 
 To change one binding, edit it and choose **Citadel encrypted secret** or another source. Other bindings keep their original secret.
 
@@ -292,6 +292,8 @@ affected workloads, verify their authenticated operations, then revoke the old
 credential at the external service when no consumer needs it. Follow the
 application's own password-rotation procedure: changing an environment variable
 does not necessarily change an existing database user's password.
+
+When editing a Vault or OpenBao reference through the API, send the secret’s `revision` as `expected` and set `confirmImpact` to `true`. If the secret or its credential changed, reload the reference and review it before retrying.
 
 Stack rollback resolves secret references again. Keep a separate recovery plan
 for credentials; an older release does not restore an old secret value.

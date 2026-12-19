@@ -219,33 +219,34 @@ impl BindingRepository for PostgresBindingRepository {
                     .read_fence()
                     .await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
-            let current = sqlx::query("SELECT d.*,concat_ws('/',d.id,d.xmin) AS source_version,NULL::text AS credentialname,true AS isglobal FROM secretdefinitions d WHERE id=$1 AND EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND g.scope='Global') FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(storage)?
-                .ok_or(BindingError::NotFound)
-                .and_then(map_secret_definition)?;
-            if current.provider_type != SecretProviderType::VaultCompatibleKvV2 {
-                return Err(BindingError::Validation(
+            let credential: Option<Uuid> = sqlx::query_scalar(
+                "SELECT d.credentialid FROM secretdefinitions d JOIN secretusegrants g ON g.secretid=d.id
+                 WHERE d.id=$1 AND g.scope='Global' FOR UPDATE OF d,g",
+            )
+            .bind(id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(storage)?
+            .ok_or(BindingError::NotFound)?;
+            let credential = credential.ok_or_else(|| {
+                BindingError::Validation(
                     "Only external Vault-compatible Secrets can be updated with this operation."
-                        .to_owned(),
-                ));
-            }
-            if !input.confirm_impact || input.expected != Some(current.updated_at) {
+                        .into(),
+                )
+            })?;
+            super::changes::authorize_source(&mut transaction, actor, credential).await?;
+            let current = get_secret_definition(&mut *transaction, id).await?;
+            if !input.confirm_impact || input.expected != current.revision {
                 return Err(BindingError::Conflict(
                     "Review the current reference and confirm the impact on every consumer.".into(),
                 ));
             }
             let merged = input.merge(&current)?;
-            super::changes::authorize_source(
-                &mut transaction,
-                actor,
-                current.credential_id.ok_or(BindingError::NotFound)?,
-            )
-            .await?;
-            super::changes::authorize_source(&mut transaction, actor, merged.credential_id).await?;
-            if current.credential_id != Some(merged.credential_id)
+            if credential != merged.credential_id {
+                super::changes::authorize_source(&mut transaction, actor, merged.credential_id)
+                    .await?;
+            }
+            if credential != merged.credential_id
                 || current.external_path.as_deref() != Some(merged.external_path.as_str())
                 || current.external_key.as_deref() != Some(merged.external_key.as_str())
                 || current.external_version != merged.external_version
@@ -321,17 +322,19 @@ impl BindingRepository for PostgresBindingRepository {
             .await
             .map_err(storage)?
             .ok_or(BindingError::NotFound)?;
-            let deleted = super::lifecycle::remove_unused(&mut tx, id, true).await?;
-            if deleted.is_none() {
+            let Some(credential) = super::lifecycle::remove_unused(&mut tx, &[id], true)
+                .await?
+                .pop()
+            else {
                 return Err(BindingError::Conflict("The secret is still in use.".into()));
-            }
-            super::super::credentials::usage_event(&mut tx, actor, deleted.flatten(), None)
+            };
+            super::super::credentials::usage_event(&mut tx, actor, credential, None)
                 .await
                 .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             Ok(BindingMutation {
                 value: (),
-                credential_usage_changed: deleted.flatten().is_some(),
+                credential_usage_changed: credential.is_some(),
             })
         })
     }

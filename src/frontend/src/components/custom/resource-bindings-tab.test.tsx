@@ -505,6 +505,7 @@ it('blocks restore until the inherited definition matches the reviewed revision'
 
 it('refreshes a conflicted saved reference and preserves the draft until canceled', async () => {
   let version = 'initial';
+  const patch = vi.fn();
   mockGlobalBindings(true, []);
   server.use(
     http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [] })),
@@ -521,13 +522,14 @@ it('refreshes a conflicted saved reference and preserves the draft until cancele
             providerType: 'VaultCompatibleKvV2',
             externalPath: version,
             externalKey: 'token',
-            updatedAt: version,
+            updatedAt: '2026-10-10T00:00:00Z',
             revision: version,
           },
         ],
       }),
     ),
-    http.patch('*/api/v1/resourceBindings/secrets/external/secret', () => {
+    http.patch('*/api/v1/resourceBindings/secrets/external/secret', async ({ request }) => {
+      patch(await request.json());
       version = 'changed';
       return HttpResponse.json({ status: 409 }, { status: 409 });
     }),
@@ -542,6 +544,7 @@ it('refreshes a conflicted saved reference and preserves the draft until cancele
   await user.type(confirmation.getByLabelText('Enter TOKEN to confirm'), 'TOKEN');
   await user.click(confirmation.getByRole('button', { name: 'Update reference' }));
   expect(await screen.findByText(/This saved secret changed/)).toBeVisible();
+  expect(patch).toHaveBeenCalledWith(expect.objectContaining({ expected: 'initial', confirmImpact: true }));
   expect(screen.getByDisplayValue('initial/draft')).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));

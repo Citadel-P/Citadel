@@ -1094,16 +1094,16 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     }
     let substituted=request(&app,Method::POST,"/api/v1/resourceBindings/secrets/external/test",Some(administrator.clone()),Some(json!({"secretId":external_secret_id,"externalPath":"changed"}))).await;
     assert_eq!(substituted.status(),StatusCode::BAD_REQUEST);
-    let unconfirmed=request(&app,Method::PATCH,&format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),Some(administrator.clone()),Some(json!({"externalKey":"different"}))).await;
+    let unconfirmed=request(&app,Method::PATCH,&format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),Some(administrator.clone()),Some(json!({"externalKey":"different","expected":external_secret["revision"]}))).await;
     assert_eq!(unconfirmed.status(),StatusCode::CONFLICT);
     Box::pin(check_build_usage(&pool, administrator.actor_id, repository_uuid, internal_secret_id)).await;
-    Box::pin(check_backup_secret_guards(&app, &pool, &administrator, internal_secret_id, &external_secret)).await;
+    Box::pin(check_backup_secret_guards(&app, &pool, &administrator, internal_secret_id, &external_secret, &provider)).await;
     let external_secret_patch = request(
         &app,
         Method::PATCH,
         &format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),
         Some(administrator.clone()),
-        Some(json!({"externalKey":"rotated-token","confirmImpact":true,"expected":external_secret["updatedAt"]})),
+        Some(json!({"externalKey":"rotated-token","confirmImpact":true,"expected":external_secret["revision"]})),
     )
     .await;
     assert_eq!(external_secret_patch.status(), StatusCode::OK);
@@ -1448,6 +1448,7 @@ async fn check_backup_secret_guards(
     actor: &ActorPrincipal,
     password: &str,
     external: &Value,
+    provider: &Value,
 ) {
     use citadel_bindings::BindingRepository;
     let secrets = "/api/v1/resourceBindings/secrets";
@@ -1479,6 +1480,27 @@ async fn check_backup_secret_guards(
             .await
             .unwrap();
         assert_eq!(uses.len(), if archived { 0 } else { 2 });
+        let redirect = request(
+            app,
+            Method::POST,
+            &format!(
+                "/api/v1/credentials/{}/replace",
+                provider["id"].as_str().unwrap()
+            ),
+            Some(actor.clone()),
+            Some(json!({
+                "rowVersion":provider["rowVersion"], "destination":provider["destination"],
+                "mountPath":"changed", "confirmRedirect":true
+            })),
+        )
+        .await;
+        assert_eq!(redirect.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(redirect)
+                .await
+                .to_string()
+                .contains("backup repository")
+        );
         for (path, body) in [
             (
                 format!("{secrets}/internal/{password}"),
@@ -1486,7 +1508,7 @@ async fn check_backup_secret_guards(
             ),
             (
                 format!("{secrets}/external/{key}"),
-                json!({"expected":external["updatedAt"],"confirmImpact":true,"externalKey":"blocked"}),
+                json!({"expected":external["revision"],"confirmImpact":true,"externalKey":"blocked"}),
             ),
         ] {
             let response =

@@ -220,18 +220,22 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             .unwrap()
     };
     assert_eq!(status().await, None);
+    let read_reference = async || {
+        repository
+            .list_secret_definitions(citadel_bindings::SecretUseScope::Global)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|secret| secret.id == external_id)
+            .unwrap()
+    };
+    let original = read_reference().await;
     repository
         .update_external_secret(
             actor,
             external_id,
             &citadel_bindings::ExternalSecretPatch {
-                expected: Some(
-                    sqlx::query_scalar("SELECT updatedat FROM secretdefinitions WHERE id=$1")
-                        .bind(external_id)
-                        .fetch_one(&pool)
-                        .await
-                        .unwrap(),
-                ),
+                expected: original.revision,
                 confirm_impact: true,
                 external_key: Some(" TOKEN ".into()),
                 external_path: Some(" /apps/citadel/ ".into()),
@@ -257,6 +261,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         ("kv", None, "external-value"),
     ] {
         let current = service.get(actor, true, provider_id).await.unwrap();
+        let before = read_reference().await;
         service
             .configure_vault(
                 actor,
@@ -269,6 +274,21 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             )
             .await
             .unwrap();
+        let after = read_reference().await;
+        assert_eq!(before.updated_at, after.updated_at);
+        assert_ne!(before.revision, after.revision);
+        let stale = citadel_bindings::ExternalSecretPatch {
+            expected: before.revision,
+            confirm_impact: true,
+            external_key: Some("OTHER".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            repository
+                .update_external_secret(actor, external_id, &stale)
+                .await,
+            Err(BindingError::Conflict(_))
+        ));
         assert_eq!(resolve().await, value);
         assert_eq!(status().await.as_deref(), expected);
     }
@@ -333,3 +353,134 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
 mod bindings;
 #[path = "secret_value_resolution/transport.rs"]
 mod transport;
+
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn backup_password_pins_vault_destination_but_allows_token_rotation() {
+    use citadel_adapters::persistence::postgres::backups::PostgresBackupPersistence;
+    use citadel_backups::BackupPersistence;
+    use citadel_credentials::CredentialError;
+
+    let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let endpoint = "https://vault.example.com";
+    let (actor, service, id) = fixture::vault(
+        &pool,
+        Arc::new(AesGcmSecretProtector::new(&[21; 32]).unwrap()),
+        endpoint.into(),
+        "kv",
+        "original",
+    )
+    .await;
+    let secret = PostgresBindingRepository::new(pool.clone())
+        .create_external_secret(
+            actor,
+            &citadel_bindings::ExternalSecretInput {
+                name: format!("RESTIC_{}", id.simple()),
+                credential_id: id,
+                external_path: "backups/restic".into(),
+                external_key: "password".into(),
+                external_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    let input = serde_json::from_value(json!({
+        "name": format!("backup-{id}"),
+        "spec": {"$type":"FileSystem","location":"Core","path":"/tmp/disposable-backup-fixture"},
+        "passwordSecretId":secret.id
+    }))
+    .unwrap();
+    let backups = PostgresBackupPersistence::new(pool.clone());
+    // Pause the repository INSERT after it has authorized the password.
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE backuprepositories IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    let attach = backups.create_repository(actor, &input);
+    tokio::pin!(attach);
+    let writer = tokio::select! {
+        _ = &mut attach => panic!("backup attachment did not wait for the table"),
+        writer = blocked_by(&pool, pid) => writer,
+    };
+
+    let current = service.get(actor, true, id).await.unwrap();
+    let redirect = service.configure_vault(
+        actor,
+        true,
+        id,
+        current.row_version,
+        fixture::scope(endpoint.into(), "other"),
+        None,
+        true,
+    );
+    tokio::pin!(redirect);
+    tokio::select! {
+        _ = &mut redirect => panic!("redirect bypassed the pending backup attachment"),
+        _ = blocked_by(&pool, writer) => gate.commit().await.unwrap(),
+    }
+    let (backup, result) = tokio::join!(attach, redirect);
+    assert!(
+        matches!(result, Err(CredentialError::Validation(message)) if message.contains("backup repository"))
+    );
+    let backup = backup.unwrap();
+    for archived in [false, true] {
+        if archived {
+            sqlx::query("UPDATE backuprepositories SET archivedat=now() WHERE id=$1")
+                .bind(backup.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let current = service.get(actor, true, id).await.unwrap();
+        for (scope, token) in [
+            (fixture::scope(endpoint.into(), "other"), None),
+            (
+                fixture::scope("https://other.example.com".into(), "kv"),
+                Some(fixture::material("new")),
+            ),
+        ] {
+            let result = service
+                .configure_vault(actor, true, id, current.row_version, scope, token, true)
+                .await;
+            assert!(
+                matches!(result, Err(CredentialError::Validation(message)) if message.contains("backup repository"))
+            );
+        }
+        let rotated = service
+            .configure_vault(
+                actor,
+                true,
+                id,
+                current.row_version,
+                current.scope.clone(),
+                Some(fixture::material("rotated")),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rotated.scope, current.scope);
+        assert_eq!(rotated.material_revision, current.material_revision + 1);
+    }
+}
+
+async fn blocked_by(pool: &sqlx::PgPool, pid: i32) -> i32 {
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let blocked = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))",
+            ).bind(pid).fetch_optional(pool).await.unwrap();
+            if let Some(pid) = blocked {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("expected a blocked transaction")
+}

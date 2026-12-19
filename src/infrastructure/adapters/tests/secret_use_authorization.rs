@@ -416,24 +416,30 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
             .await,
         Err(citadel_backups::BackupError::Validation(_))
     ));
-    let session = store
-        .change_binding(add_alias(
-            ResourceBindingScope::Global,
-            None,
-            "SESSION_TOKEN",
-            service.encrypted_source("session").unwrap(),
-        ))
-        .await
-        .unwrap()
-        .value
-        .entries
-        .into_iter()
-        .find(|r| r.name == "SESSION_TOKEN")
-        .unwrap();
-    let session_id = session.secret_id.unwrap();
-    let mut credentials = citadel_backups::BackupRepositoryCredentials {
-        access_key_secret_id: global.id,
-        secret_key_secret_id: global.id,
+    let mut keys = Vec::new();
+    for name in ["ACCESS_KEY", "SECRET_KEY", "SESSION_TOKEN"] {
+        let binding = store
+            .change_binding(add_alias(
+                ResourceBindingScope::Global,
+                None,
+                name,
+                service.encrypted_source(name).unwrap(),
+            ))
+            .await
+            .unwrap()
+            .value
+            .entries
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap();
+        keys.push(binding);
+    }
+    let access_id = keys[0].secret_id.unwrap();
+    let retained_id = keys[1].secret_id.unwrap();
+    let session_id = keys[2].secret_id.unwrap();
+    let credentials = citadel_backups::BackupRepositoryCredentials {
+        access_key_secret_id: access_id,
+        secret_key_secret_id: retained_id,
         session_token_secret_id: Some(session_id),
     };
     let updated = backups
@@ -445,7 +451,9 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
         )
         .await
         .unwrap();
-    store.change_binding(remove(&session)).await.unwrap();
+    for key in [&keys[0], &keys[2]] {
+        store.change_binding(remove(key)).await.unwrap();
+    }
     assert!(
         resolver
             .resolve(session_id, "BackupRepository", repository.id)
@@ -455,7 +463,11 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
     // A UUID in an unrelated S3 field is not a consumer of the secret.
     sqlx::query("UPDATE backuprepositories SET spec=jsonb_set(spec,'{prefix}',to_jsonb($1::text)) WHERE id=$2")
         .bind(session_id.to_string()).bind(repository.id).execute(&pool).await.unwrap();
-    credentials.session_token_secret_id = None;
+    let credentials = citadel_backups::BackupRepositoryCredentials {
+        access_key_secret_id: global.id,
+        secret_key_secret_id: global.id,
+        session_token_secret_id: None,
+    };
     backups
         .commit_repository_credentials(repository.id, operation, updated.row_version, &credentials)
         .await
@@ -466,13 +478,14 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
             .await
             .is_err()
     );
-    assert!(
-        !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM secretdefinitions WHERE id=$1)")
-            .bind(session_id)
-            .fetch_one(&pool)
+    let remaining: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM secretdefinitions WHERE id=ANY($1)")
+            .bind([access_id, retained_id, session_id])
+            .fetch_all(&pool)
             .await
-            .unwrap()
-    );
+            .unwrap();
+    assert_eq!(remaining, [retained_id]);
+    store.change_binding(remove(&keys[1])).await.unwrap();
     backups
         .release_repository_operation(repository.id, operation)
         .await

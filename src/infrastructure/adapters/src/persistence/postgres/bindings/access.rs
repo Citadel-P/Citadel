@@ -49,11 +49,23 @@ pub(crate) async fn authorize_use(
     resource: Uuid,
     creator: Option<citadel_primitives::ActorId>,
 ) -> Result<(), BindingError> {
-    sqlx::query("SELECT id FROM secretdefinitions WHERE id=$1 FOR SHARE")
-        .bind(secret)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
+    let credential: Option<Uuid> =
+        sqlx::query_scalar("SELECT credentialid FROM secretdefinitions WHERE id=$1 FOR SHARE")
+            .bind(secret)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(storage)?
+            .flatten();
+    if scope == "BackupRepository"
+        && let Some(id) = credential
+    {
+        // Keep the Vault destination fixed until the repository reference is committed.
+        sqlx::query("SELECT id FROM credentials WHERE id=$1 FOR SHARE")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(storage)?;
+    }
     // Only one transaction can exchange a pending creator grant for a target grant.
     let allowed: bool = sqlx::query_scalar(
         "WITH claimed AS (

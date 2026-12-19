@@ -30,7 +30,7 @@ pub(super) async fn release_binding(
         .bind(secret).bind(scope.as_database_str()).bind(target.unwrap_or_default()).bind(target)
         .execute(&mut **tx).await.map_err(storage)?;
     if released.rows_affected() != 0 {
-        retire(tx, actor, secret).await?;
+        retire(tx, actor, &[secret]).await?;
     }
     Ok(())
 }
@@ -66,18 +66,19 @@ pub(crate) async fn remove_workload(
         .execute(&mut **tx)
         .await
         .map_err(storage)?;
-    for secret in secrets {
-        retire(tx, actor, secret).await?;
-    }
-    Ok(())
+    retire(tx, actor, &secrets).await
 }
 
 async fn retire(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
-    secret: Uuid,
+    secrets: &[Uuid],
 ) -> Result<(), BindingError> {
-    if let Some(Some(credential)) = remove_unused(tx, secret, false).await? {
+    for credential in remove_unused(tx, secrets, false)
+        .await?
+        .into_iter()
+        .flatten()
+    {
         credentials::usage_event(tx, actor, Some(credential), None)
             .await
             .map_err(storage)?;
@@ -105,26 +106,33 @@ pub(crate) async fn retain_consumers(
     if !retired.is_empty() {
         sqlx::query("DELETE FROM secretusegrants WHERE scope=$1 AND resourceid=$2 AND consumerowned AND secretid=ANY($3)")
             .bind(scope).bind(target).bind(&retired).execute(&mut **tx).await.map_err(storage)?;
-        for id in retired {
-            remove_unused(tx, id, false).await?;
-        }
+        remove_unused(tx, &retired, false).await?;
     }
     Ok(())
 }
 
 pub(super) async fn remove_unused(
     tx: &mut Transaction<'_, Postgres>,
-    secret: Uuid,
+    secrets: &[Uuid],
     manual: bool,
-) -> Result<Option<Option<Uuid>>, BindingError> {
-    sqlx::query_scalar("DELETE FROM secretdefinitions WHERE id=$1 AND ($2 OR isinline)
-        AND NOT EXISTS(SELECT FROM secretusegrants WHERE secretid=$1 AND (NOT $2 OR scope<>'Global'))
-        AND NOT EXISTS(SELECT FROM resourcebindings WHERE secretid=$1)
-        AND NOT EXISTS(SELECT FROM backuprepositories WHERE passwordsecretid=$1 OR $1 IN (
-            (spec->>'accessKeySecretId')::uuid, (spec->>'secretKeySecretId')::uuid,
-            (spec->>'sessionTokenSecretId')::uuid))
-        AND NOT EXISTS(SELECT FROM buildprojects, jsonb_array_elements(buildsecrets) item
-            WHERE (item->>'secretId')::uuid=$1)
-        RETURNING credentialid")
-        .bind(secret).bind(manual).fetch_optional(&mut **tx).await.map_err(database_error)
+) -> Result<Vec<Option<Uuid>>, BindingError> {
+    if secrets.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(concat!(
+        "DELETE FROM secretdefinitions d WHERE d.id=ANY($1) AND ($2 OR d.isinline)
+         AND NOT EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND (NOT $2 OR g.scope<>'Global'))
+         AND NOT EXISTS(SELECT FROM resourcebindings b WHERE b.secretid=d.id)
+         AND d.id NOT IN (SELECT secretid FROM (",
+        include_str!("backup_secret_ids.sql"),
+        " UNION ALL
+           SELECT (item->>'secretId')::uuid FROM buildprojects, jsonb_array_elements(buildsecrets) item
+         ) refs WHERE secretid IS NOT NULL)
+         RETURNING d.credentialid",
+    ))
+    .bind(secrets)
+    .bind(manual)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(database_error)
 }

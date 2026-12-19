@@ -8814,11 +8814,8 @@
             ]
           },
           "expected": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Current secret definition revision, including the linked credential.",
+            "type": "string"
           },
           "externalKey": {
             "type": [
@@ -8846,6 +8843,9 @@
             ]
           }
         },
+        "required": [
+          "expected"
+        ],
         "type": "object"
       },
       "FileBinding": {

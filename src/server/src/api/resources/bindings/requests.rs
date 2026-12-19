@@ -102,7 +102,8 @@ impl From<citadel_bindings::ExternalSecretInput> for ExternalSecretInput {
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExternalSecretPatch {
-    pub expected: Option<chrono::DateTime<chrono::Utc>>,
+    /// Current secret definition revision, including the linked credential.
+    pub expected: String,
     #[serde(default)]
     pub confirm_impact: bool,
     pub name: Option<String>,
