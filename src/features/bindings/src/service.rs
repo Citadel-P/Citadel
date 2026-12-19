@@ -54,15 +54,37 @@ impl SecretService {
     }
 
     pub fn encrypted_source(&self, value: &str) -> Result<BindingSource, BindingError> {
+        self.protect_value(value).map(BindingSource::Encrypted)
+    }
+
+    fn protect_value(&self, value: &str) -> Result<String, BindingError> {
         if value.is_empty() || value.len() > 256 * 1024 {
             return Err(BindingError::Validation(
                 "Enter a secret between 1 and 262144 bytes.".into(),
             ));
         }
-        self.protector
-            .protect(value.as_bytes())
-            .map(BindingSource::Encrypted)
+        self.protector.protect(value.as_bytes())
     }
+
+    pub async fn replace_internal_secret(
+        &self,
+        actor: citadel_primitives::ActorId,
+        id: Uuid,
+        expected: &str,
+        confirm_impact: bool,
+        value: &str,
+    ) -> Result<(), BindingError> {
+        if !confirm_impact {
+            return Err(BindingError::Conflict(
+                "Confirm the impact on every consumer.".into(),
+            ));
+        }
+        let protected = self.protect_value(value)?;
+        self.store
+            .replace_internal_secret(actor, id, expected, &protected)
+            .await
+    }
+
     pub async fn create_internal_secret(
         &self,
         name: &str,
@@ -70,12 +92,7 @@ impl SecretService {
         scope: SecretUseScope,
     ) -> Result<SecretDefinition, BindingError> {
         validate_name(name, "Secret")?;
-        if value.is_empty() || value.len() > 256 * 1024 {
-            return Err(BindingError::Validation(
-                "Secret value must contain between 1 and 262144 bytes.".to_owned(),
-            ));
-        }
-        let protected = self.protector.protect(value.as_bytes())?;
+        let protected = self.protect_value(value)?;
         self.store
             .create_internal_secret(name.trim(), &protected, scope)
             .await

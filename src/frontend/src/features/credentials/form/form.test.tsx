@@ -619,6 +619,43 @@ it('keeps inline SSH creation scoped to the Git host and exposes optional metada
   expect(screen.getByLabelText('Description')).toBeVisible();
 });
 
+it('keeps optional credential details when collapsed and blocks an overlong description', async () => {
+  const saved = vi.fn();
+  server.use(
+    http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [{ id: 'ops', name: 'Operations', color: '#2563eb' }] })),
+    http.post('*/api/v1/credentials', async ({ request }) => {
+      saved(await request.json());
+      return HttpResponse.json(resource);
+    }),
+  );
+  const { user } = renderCitadel(
+    <CredentialForm mode="add" inline usage="SecretProvider" method={CredentialMethod.VaultKvV2} onCreated={vi.fn()} />,
+  );
+  await user.type(screen.getByLabelText('Name'), 'production-vault');
+  await user.type(screen.getByLabelText('Destination'), 'https://vault.example.test');
+  await user.type(screen.getByLabelText('Vault token'), 'fixture');
+  const submit = screen.getByRole('button', { name: 'Create credential' });
+  const summary = screen.getByText('Description and tags');
+  expect(submit).toBeEnabled();
+  await user.click(summary);
+  const description = screen.getByLabelText('Description');
+  await user.click(description);
+  await user.paste('x'.repeat(601));
+  expect(submit).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Use up to 600 characters.');
+  await user.clear(description);
+  await user.type(description, 'For **production**');
+  await user.click(screen.getByRole('button', { name: 'Add tag' }));
+  await user.click(await screen.findByRole('option', { name: 'Operations' }));
+  await user.keyboard('{Escape}');
+  await user.click(summary);
+  expect(description).not.toBeVisible();
+  await user.click(submit);
+  await waitFor(() =>
+    expect(saved).toHaveBeenCalledWith(expect.objectContaining({ description: 'For **production**', tagIds: ['ops'] })),
+  );
+});
+
 it('offers one fixed Vault method and probes a candidate without caching its token', async () => {
   const probe = vi.fn();
   server.use(

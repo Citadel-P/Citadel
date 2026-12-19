@@ -11,6 +11,86 @@ impl PostgresBindingRepository {
     }
 }
 impl BindingRepository for PostgresBindingRepository {
+    fn global_usage(
+        &self,
+        actor: citadel_primitives::ActorId,
+        consumer: Option<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<citadel_bindings::BindingUse>, BindingError>> {
+        Box::pin(async move {
+            let _guard =
+                super::super::identity::authorization_cache::AuthorizationCache::attach(&self.pool)
+                    .read_fence()
+                    .await;
+            let rows = sqlx::query(concat!(
+                include_str!("../enabled_actor_scope.sql"),
+                include_str!("usage.sql")
+            ))
+            .bind(actor.value())
+            .bind(consumer)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
+            rows.into_iter()
+                .map(|row| {
+                    Ok(citadel_bindings::BindingUse {
+                        binding_id: row.try_get("bindingid").map_err(storage)?,
+                        secret_id: row.try_get("secretid").map_err(storage)?,
+                        resource_type: row.try_get("kind").map_err(storage)?,
+                        resource_id: row.try_get("id").map_err(storage)?,
+                        name: row.try_get("name").map_err(storage)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn replace_internal_secret<'a>(
+        &'a self,
+        actor: citadel_primitives::ActorId,
+        id: Uuid,
+        expected: &'a str,
+        protected_value: &'a str,
+    ) -> BoxFuture<'a, Result<(), BindingError>> {
+        Box::pin(async move {
+            let _guard =
+                super::super::identity::authorization_cache::AuthorizationCache::attach(&self.pool)
+                    .read_fence()
+                    .await;
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            super::super::credentials::check_grant(
+                &mut tx,
+                actor,
+                citadel_primitives::ResourceType::Binding,
+                Uuid::nil(),
+                2,
+                0,
+            )
+            .await
+            .map_err(|_| BindingError::NotFound)?;
+            let row = sqlx::query("SELECT concat_ws('/',d.id,d.xmin) AS source_version
+                FROM secretdefinitions d JOIN secretusegrants g ON g.secretid=d.id AND g.scope='Global'
+                WHERE d.id=$1 AND d.providertype='InternalEncrypted' FOR UPDATE OF d,g")
+                .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(BindingError::NotFound)?;
+            if source_revision(&row) != expected {
+                return Err(BindingError::Conflict(
+                    "The saved secret changed. Review it before replacing the value.".into(),
+                ));
+            }
+            ensure_replaceable(&mut tx, id).await?;
+            exactly_one(sqlx::query("UPDATE internalsecretvalues SET encryptedvalue=$2, updatedat=clock_timestamp() WHERE secretid=$1")
+                .bind(id).bind(protected_value).execute(&mut *tx).await.map_err(storage)?.rows_affected())?;
+            exactly_one(
+                sqlx::query("UPDATE secretdefinitions SET updatedat=clock_timestamp() WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?
+                    .rows_affected(),
+            )?;
+            tx.commit().await.map_err(storage)
+        })
+    }
+
     fn get_bindings<'a>(
         &'a self,
         scope: ResourceBindingScope,
@@ -165,6 +245,13 @@ impl BindingRepository for PostgresBindingRepository {
             )
             .await?;
             super::changes::authorize_source(&mut transaction, actor, merged.credential_id).await?;
+            if current.credential_id != Some(merged.credential_id)
+                || current.external_path.as_deref() != Some(merged.external_path.as_str())
+                || current.external_key.as_deref() != Some(merged.external_key.as_str())
+                || current.external_version != merged.external_version
+            {
+                ensure_replaceable(&mut transaction, id).await?;
+            }
             let affected = sqlx::query(
                 r#"UPDATE secretdefinitions SET
                 name=$2, credentialid=$3, externalpath=$4, externalkey=$5,

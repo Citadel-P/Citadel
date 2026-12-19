@@ -55,7 +55,7 @@ async fn rejected_stack_release_does_not_become_the_applied_baseline() {
         UPDATE stacks SET lastappliedspec=CASE WHEN name='first' THEN NULL WHEN name IN ('repeated','rollback','warning','manual','swarm') THEN '{"ComposeFile":"B"}'::jsonb ELSE '{"ComposeFile":"A"}'::jsonb END;
     "#).execute(&mut conn).await.unwrap();
     let result = MigrationRunner::migrate(&db.url).await.unwrap();
-    assert_eq!(result.already_applied, 1);
+    assert_eq!(result.already_applied, crate::migration_count());
     assert_eq!(result.applied, 0);
     let baselines: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT name,lastappliedspec->>'ComposeFile' FROM stacks ORDER BY name")

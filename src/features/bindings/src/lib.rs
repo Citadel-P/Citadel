@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 mod model;
 pub use model::{
-    BindingValidation, ResourceBinding, ResourceBindingKind, ResourceBindingScope,
+    BindingUse, BindingValidation, ResourceBinding, ResourceBindingKind, ResourceBindingScope,
     ResourceBindings, SecretDefinition, SecretDeliveryMode, SecretProviderType, SecretUseScope,
 };
 mod commands;

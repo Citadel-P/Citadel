@@ -216,3 +216,12 @@ pub enum AccessTest {
 pub struct SavedSecretTest {
     pub secret_id: Uuid,
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReplaceInternalSecretInput {
+    pub(crate) expected: String,
+    pub(crate) confirm_impact: bool,
+    #[schema(write_only)]
+    pub(crate) value: String,
+}

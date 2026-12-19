@@ -1,10 +1,18 @@
-import { SavedSecrets } from './saved-secrets';
-import { useEffect, useState } from 'react';
+import { EditSharedSecret, SecretActions } from './saved-secrets';
+import { bindingUsage } from './usage';
+import { useEffect, useState, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ResourceBindingKind, type ResourceBindingView } from '@/api/generated/api.types';
-import { useMutate, useRead } from '@/lib/hooks';
-import { Button } from '@/components/ui/button';
-import { ResourceBindingsDataTable } from '@/components/custom/resource-bindings-table';
+import { ResourceBindingKind, type SecretDefinitionView } from '@/api/generated/api.types';
+import { useMutate } from '@/lib/hooks';
+import { useBindingInventory } from './inventory';
+import type { ActionData } from '@/pages/types';
+import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { usePageEmptyState } from '@/components/ui/empty-state';
+import {
+  ResourceBindingsDataTable,
+  type BindingTableRow,
+  type GlobalColumns,
+} from '@/components/custom/resource-bindings-table';
 import { AddBinding, BindingEditor, type Draft } from './editor';
 import {
   BindingDropdownActions,
@@ -12,53 +20,69 @@ import {
   subscribeBindingPageActions,
   invalidateBindingQueries,
 } from './actions';
-import type { ActionData } from '@/pages/types';
 
 export function BindingsAddButton() {
-  const { data } = useRead('getGlobalResourceBindings');
-  if (!data?.data.capabilities.canWrite) return null;
+  const { canWrite } = useBindingInventory();
+  if (!canWrite) return null;
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" onClick={() => dispatchBindingPageAction({ type: 'manage' })}>
-        Manage saved secrets
-      </Button>
-      <AddBinding
-        onAdd={({ kind }) =>
-          dispatchBindingPageAction({ type: kind === ResourceBindingKind.Variable ? 'add-variable' : 'add-secret-key' })
-        }
-      />
-    </div>
+    <AddBinding
+      onAdd={({ kind }) =>
+        dispatchBindingPageAction({ type: kind === ResourceBindingKind.Variable ? 'add-variable' : 'add-secret-key' })
+      }
+    />
   );
 }
 
 export function BindingsTable({
   items,
   isLoading,
-  actions,
+  isFiltered,
 }: {
-  items: ResourceBindingView[];
+  items: BindingTableRow[];
   isLoading: boolean;
   isFiltered?: boolean;
-  actions?: Record<
-    string,
-    React.FC<{ resource: ResourceBindingView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
 }) {
   const client = useQueryClient();
-  const { data } = useRead('getGlobalResourceBindings');
-  const { data: definitions } = useRead('listSecretDefinitions');
-  const secrets = definitions?.data.secrets ?? [];
+  const { data, canWrite } = useBindingInventory();
+  const secrets = data?.secrets ?? [];
   const create = useMutate('createGlobalResourceBinding');
   const update = useMutate('updateGlobalResourceBinding');
   const [draft, setDraft] = useState<Draft>();
-  const [manage, setManage] = useState(false);
-  const canWrite = !!data?.data.capabilities.canWrite;
+  const [editing, setEditing] = useState<SecretDefinitionView>();
+  const pageEmpty = usePageEmptyState();
+  const global = useMemo<GlobalColumns>(
+    () => ({
+      usage: bindingUsage(data?.entries ?? [], data?.usage ?? []),
+      menu: (row, secret) => {
+        const standalone = 'status' in row;
+        const source = ({ onAction }: { onAction?: (key: string, action?: ActionData) => void }) =>
+          secret && (
+            <SecretActions
+              secret={secret}
+              standalone={standalone}
+              onConfirm={(action) => onAction?.('confirm', action)}
+              onUse={() => setDraft({ kind: ResourceBindingKind.Secret, selected: secret.id })}
+              onEdit={() => setEditing(secret)}
+            />
+          );
+        return standalone ? (
+          <RowActionMenu contentClassName="w-44" resource={row} actions={{ source }} />
+        ) : (
+          <RowActionMenu
+            contentClassName="w-44"
+            resource={row}
+            actions={{ edit: BindingDropdownActions.edit, source, delete: BindingDropdownActions.delete }}
+          />
+        );
+      },
+    }),
+    [data],
+  );
   useEffect(
     () =>
       subscribeBindingPageActions((action) => {
         if (!canWrite) return;
-        if (action.type === 'manage') setManage(true);
-        else if (action.type === 'edit-entry') setDraft({ entry: action.entry, kind: action.entry.kind });
+        if (action.type === 'edit-entry') setDraft({ entry: action.entry, kind: action.entry.kind });
         else
           setDraft({
             kind: action.type === 'add-variable' ? ResourceBindingKind.Variable : ResourceBindingKind.Secret,
@@ -69,40 +93,48 @@ export function BindingsTable({
   return (
     <>
       <ResourceBindingsDataTable
+        readOnly={!canWrite}
         canTest={canWrite}
         items={items}
         secrets={secrets}
         isLoading={isLoading}
-        actions={actions ?? BindingDropdownActions}
+        emptyState={
+          pageEmpty && !isFiltered && canWrite
+            ? { ...pageEmpty, action: <AddBinding primary onAdd={setDraft} /> }
+            : undefined
+        }
+        global={global}
       />
       {draft && (
         <BindingEditor
           global
           draft={draft}
-          entries={data?.data.entries ?? []}
-          secrets={secrets}
+          entries={data?.entries ?? []}
+          secrets={secrets.filter((s) => s.global)}
           disabled={!canWrite}
           canChoose={canWrite}
           onClose={() => setDraft((current) => (current === draft ? undefined : current))}
           onSave={async (input) => {
-            const result = await (input.id ? update : create).savePrivate({ data: input });
-            const queryKey = ['getGlobalResourceBindings'];
-            await client.cancelQueries({ queryKey });
-            client.setQueriesData<ResourceResponseGlobal>(
-              { queryKey },
-              (old) => old && { ...old, data: { ...old.data, ...result.data } },
-            );
+            await (input.id ? update : create).savePrivate({ data: input });
             void invalidateBindingQueries(client, draft.kind === ResourceBindingKind.Secret);
           }}
         />
       )}
-      {manage && canWrite && (
-        <SavedSecrets
-          onPick={(s) => setDraft({ kind: ResourceBindingKind.Secret, selected: s.id })}
-          close={() => setManage(false)}
+      {editing && canWrite && (
+        <EditSharedSecret
+          secret={editing}
+          stale={
+            !secrets.some(
+              (s) =>
+                s.id === editing.id &&
+                s.global &&
+                s.revision === editing.revision &&
+                (s.providerType === 'InternalEncrypted' || !!s.credentialId),
+            )
+          }
+          close={() => setEditing(undefined)}
         />
       )}
     </>
   );
 }
-type ResourceResponseGlobal = import('@/api/types').ResourceResponse<'getGlobalResourceBindings'>;

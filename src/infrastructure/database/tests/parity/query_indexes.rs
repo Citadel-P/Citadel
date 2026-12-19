@@ -22,7 +22,10 @@ async fn query_index_restart_preserves_history_and_bounds_activity_page() {
     .await
     .unwrap();
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!((outcome.applied, outcome.already_applied), (0, 1));
+    assert_eq!(
+        (outcome.applied, outcome.already_applied),
+        (0, crate::migration_count())
+    );
     let after: Vec<(String, String)> =
         sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id")
             .fetch_all(&mut connection)

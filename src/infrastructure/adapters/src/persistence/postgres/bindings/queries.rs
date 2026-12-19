@@ -95,6 +95,28 @@ pub(super) async fn ensure_binding_scope_exists_tx(
     }
 }
 
+// Run after locking the definition. Backup attachments take FOR SHARE on the same row.
+pub(super) async fn ensure_replaceable(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<(), BindingError> {
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM backuprepositories WHERE passwordsecretid=$1 OR $1 IN (
+            (spec->>'accessKeySecretId')::uuid, (spec->>'secretKeySecretId')::uuid,
+            (spec->>'sessionTokenSecretId')::uuid))",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if used {
+        return Err(BindingError::Validation(
+            "A backup repository uses this secret. Keep its encryption password unchanged. To rotate S3 credentials, select replacement secrets in the repository editor.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn get_secret_definition(
     pool: &PgPool,
     id: Uuid,

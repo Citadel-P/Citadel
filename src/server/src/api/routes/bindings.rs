@@ -8,7 +8,8 @@ use crate::{
         resources::bindings::{
             requests::{
                 AccessTest, BindingInput, BindingSourceInput, DeleteBinding, ExternalSecretInput,
-                ExternalSecretPatch, InternalSecretInput, SecretScopeQuery,
+                ExternalSecretPatch, InternalSecretInput, ReplaceInternalSecretInput,
+                SecretScopeQuery,
             },
             spec::ResourceBindingScope,
             views::{GlobalBindingsResponse, ResourceBindingsView, SecretDefinitionsResponse},
@@ -79,6 +80,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Bindings
         .normalized_routes(utoipa_axum::routes!(delete_resource_binding))
         .normalized_routes(utoipa_axum::routes!(list_secrets))
         .normalized_routes(utoipa_axum::routes!(create_internal_secret))
+        .normalized_routes(utoipa_axum::routes!(replace_internal_secret))
         .normalized_routes(utoipa_axum::routes!(create_external_secret))
         .normalized_routes(utoipa_axum::routes!(update_external_secret))
         .normalized_routes(utoipa_axum::routes!(delete_secret))
@@ -278,6 +280,15 @@ async fn get_global_bindings(
     let principal =
         global_authorization(&state, principal, PermissionLevel::Read, &headers).await?;
     let bindings = load_bindings(&state, ResourceBindingScope::Global, None, &headers).await?;
+    let usage = api_result(
+        state
+            .secrets
+            .store()
+            .global_usage(principal.actor_id, None)
+            .await
+            .map_err(metadata_error),
+        &headers,
+    )?;
     let caps = capabilities(
         &state.identity,
         &principal,
@@ -288,6 +299,7 @@ async fn get_global_bindings(
     .await?;
     Ok(no_store(
         Json(GlobalBindingsResponse {
+            usage: usage.into_iter().map(Into::into).collect(),
             bindings,
             capabilities: caps,
         })
@@ -799,6 +811,50 @@ async fn update_external_secret(
         Json(crate::api::resources::bindings::views::SecretDefinitionView::from(secret.value))
             .into_response(),
     ))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/resourceBindings/secrets/internal/{id}",
+    operation_id = "replaceInternalSecret",
+    tag = "ResourceBindings",
+    summary = "Replace an encrypted secret for every consumer",
+    request_body = ReplaceInternalSecretInput,
+    responses(
+        (status = 204, description = "Success"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("id" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn replace_internal_secret(
+    State(state): State<BindingsHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<ReplaceInternalSecretInput>, JsonRejection>,
+) -> HttpResult {
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let Path(id) = path_value(path, &headers)?;
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    api_result(
+        state
+            .secrets
+            .replace_internal_secret(
+                principal.actor_id,
+                id,
+                &input.expected,
+                input.confirm_impact,
+                &input.value,
+            )
+            .await
+            .map_err(metadata_error),
+        &headers,
+    )?;
+    publish_secret_change(&state, false);
+    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
 
 #[utoipa::path(

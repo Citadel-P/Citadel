@@ -2298,6 +2298,17 @@ export type BindingSourceInput =
       kind: "VaultKvV2";
     };
 
+export interface BindingUseView {
+  /** @format uuid */
+  bindingId: string | null;
+  name: string;
+  /** @format uuid */
+  resourceId: string;
+  resourceType: string;
+  /** @format uuid */
+  secretId: string | null;
+}
+
 export interface BuildAgentPoolActivitySnapshot {
   architecture: string;
   /** @format int32 */
@@ -4280,6 +4291,7 @@ export interface GithubPackageVersion {
 
 export type GlobalBindingsResponse = ResourceBindingsView & {
   capabilities: ResourceCapabilitiesView;
+  usage: BindingUseView[];
 };
 
 export interface GlobalSearchGroup {
@@ -7526,6 +7538,12 @@ export interface ReplaceCredentialMaterial {
   mountPath?: string | null;
   /** @format int64 */
   rowVersion: number;
+}
+
+export interface ReplaceInternalSecretInput {
+  confirmImpact: boolean;
+  expected: string;
+  value: string;
 }
 
 export interface ReplacePlatformPolicy {
@@ -20331,6 +20349,38 @@ export class Api<
         secure: true,
         type: ContentType.Json,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags ResourceBindings
+     * @name ReplaceInternalSecret
+     * @summary Replace an encrypted secret for every consumer
+     * @request PATCH:/api/v1/resourceBindings/secrets/internal/{id}
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    replaceInternalSecret: (
+      id: string,
+      data: ReplaceInternalSecretInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/resourceBindings/secrets/internal/${id}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 

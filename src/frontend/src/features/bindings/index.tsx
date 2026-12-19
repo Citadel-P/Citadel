@@ -3,16 +3,17 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
 import { bindingSource, bindingSources } from '@/lib/resource-binding-input';
 import { filterByText } from '@/lib/resource-search';
-import { ResourceBindingView, ResourceCapabilitiesView } from '@/api/generated/api.types';
+import { ResourceBindingKind, ResourceCapabilitiesView } from '@/api/generated/api.types';
 import { resourceGroupActions } from '@/components/custom/action-bar';
 import { CitadelIcons } from '@/lib/icons';
-import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
-import { useRead } from '@/lib/hooks';
+import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
+import { useBindingInventory } from './inventory';
 import { useCallback, useMemo } from 'react';
-import { BindingDropdownActions, BindingGroupActions } from './actions';
+import { BindingGroupActions } from './actions';
+import type { BindingTableRow } from '@/components/custom/resource-bindings-table';
 import { BindingsAddButton, BindingsTable } from './table';
 import { ResourceMultiFilter } from '@/components/custom/resource-filter';
-import { Layers, Database } from 'lucide-react';
+import { Layers, Database, ListFilter } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
 function useGlobalBindingChanges() {
@@ -34,7 +35,7 @@ function useGlobalBindingChanges() {
   });
 }
 
-const filters = { type: ['Variable', 'Secret'], source: bindingSources };
+const filters = { type: ['Variable', 'Secret'], source: bindingSources, status: ['Bound', 'Saved', 'Unassigned'] };
 function BindingFilters() {
   const [params, setParams] = useSearchParams();
   function filter(key: keyof typeof filters) {
@@ -54,47 +55,60 @@ function BindingFilters() {
   return (
     <>
       <ResourceMultiFilter label="Type" icon={Layers} {...filter('type')} />
+      <ResourceMultiFilter label="Status" icon={ListFilter} {...filter('status')} />
       <ResourceMultiFilter label="Source" icon={Database} {...filter('source')} />
     </>
   );
 }
 const EMPTY_CAPABILITIES: ResourceCapabilitiesView = { canRead: false, canWrite: false, canExecute: false };
 
-export const BindingComponents: RequiredComponents<ResourceBindingView> = {
+export const BindingComponents: RegularResourceComponents<BindingTableRow> = {
   Icon: CitadelIcons.Binding,
-  Content: ({ items, actions, isLoading, isFiltered }) => (
-    <div className="flex flex-col gap-6">
-      <BindingsTable items={items} actions={actions} isLoading={isLoading} isFiltered={isFiltered} />
-    </div>
-  ),
-  DropdownActions: BindingDropdownActions,
+  Content: BindingsTable,
+  emptyState: {
+    description: 'Global variables and secrets are shared across workloads.',
+  },
   GroupActions: resourceGroupActions('Binding', BindingGroupActions),
   header: {
     title: 'Bindings',
-    subtitle: 'Manage global variables and secrets inherited by workloads.',
+    subtitle: 'Manage global variables, saved secrets and their usage across resources.',
     showAdd: false,
     Filters: BindingFilters,
-    activeFilterParams: ['type', 'source'],
+    activeFilterParams: ['type', 'source', 'status'],
     Extra: BindingsAddButton,
   },
-  useData(): ResourceDataHookResult<ResourceBindingView> {
+  useData(): ResourceDataHookResult<BindingTableRow> {
     useGlobalBindingChanges();
-    const { data, isLoading, error, refetch, isFetching } = useRead('getGlobalResourceBindings');
-    const capabilities = data?.data.capabilities ?? EMPTY_CAPABILITIES;
+    const { data, isLoading, error, refetch, isFetching } = useBindingInventory();
+    const capabilities = error ? EMPTY_CAPABILITIES : (data?.capabilities ?? EMPTY_CAPABILITIES);
     const [params] = useSearchParams();
-    const definitions = useRead('listSecretDefinitions').data?.data.secrets;
+    const definitions = data?.secrets;
     const entries = useMemo(() => {
       const types = filters.type.filter((t) => params.getAll('type').includes(t));
       const sources = filters.source.filter((t) => params.getAll('source').includes(t));
-      const byId = new Map(definitions?.map((s) => [s.id, bindingSource(s)]));
-      return (data?.data.entries ?? [])
-        .filter(
-          (row) =>
-            (!types.length || types.includes(row.kind)) &&
-            (!sources.length || sources.includes(row.secretId ? (byId.get(row.secretId) ?? 'Restricted') : 'Citadel')),
-        )
-        .map((entry) => ({ ...entry, capabilities }));
-    }, [params, definitions, data?.data.entries, capabilities]);
+      const statuses = filters.status.filter((t) => params.getAll('status').includes(t));
+      const byId = new Map(definitions?.map((s) => [s.id, s]));
+      const bindings = data?.entries ?? [];
+      const bound = new Set(bindings.map((row) => row.secretId));
+      const rows: BindingTableRow[] = bindings.map((entry) => ({ ...entry, capabilities }));
+      for (const secret of definitions ?? []) {
+        if (bound.has(secret.id)) continue;
+        rows.push({
+          id: 'secret-' + secret.id,
+          name: secret.name,
+          secretId: secret.id,
+          kind: ResourceBindingKind.Secret,
+          value: null,
+          status: secret.global ? 'Saved' : 'Unassigned',
+        });
+      }
+      return rows.filter(
+        (row) =>
+          (!types.length || types.includes(row.kind)) &&
+          (!statuses.length || statuses.includes('status' in row ? row.status : 'Bound')) &&
+          (!sources.length || sources.includes(row.secretId ? bindingSource(byId.get(row.secretId)) : 'Citadel')),
+      );
+    }, [params, definitions, data?.entries, capabilities]);
     return { error, refetch, isFetching, items: entries, isLoading, capabilities };
   },
   filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.kind, item.value]),

@@ -3402,6 +3402,42 @@
           }
         ]
       },
+      "BindingUseView": {
+        "properties": {
+          "bindingId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "secretId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindingId",
+          "secretId",
+          "resourceType",
+          "resourceId",
+          "name"
+        ],
+        "type": "object"
+      },
       "BuildAgentPoolActivitySnapshot": {
         "properties": {
           "architecture": {
@@ -9752,9 +9788,16 @@
             "properties": {
               "capabilities": {
                 "$ref": "#/components/schemas/ResourceCapabilitiesView"
+              },
+              "usage": {
+                "items": {
+                  "$ref": "#/components/schemas/BindingUseView"
+                },
+                "type": "array"
               }
             },
             "required": [
+              "usage",
               "capabilities"
             ],
             "type": "object"
@@ -18899,6 +18942,27 @@
         },
         "required": [
           "rowVersion"
+        ],
+        "type": "object"
+      },
+      "ReplaceInternalSecretInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmImpact": {
+            "type": "boolean"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "expected",
+          "confirmImpact",
+          "value"
         ],
         "type": "object"
       },
@@ -58902,6 +58966,129 @@
           }
         ],
         "summary": "Update an external Secret definition",
+        "tags": [
+          "ResourceBindings"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/resourceBindings/secrets/internal/{id}": {
+      "patch": {
+        "operationId": "replaceInternalSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceInternalSecretInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Replace an encrypted secret for every consumer",
         "tags": [
           "ResourceBindings"
         ],

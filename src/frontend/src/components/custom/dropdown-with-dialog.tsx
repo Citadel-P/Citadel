@@ -58,10 +58,12 @@ export const DropdownActions = ({ items }: DropdownActionsProps) => (
 export const RowActionMenu = <T extends { id: string }>({
   actions,
   resource,
+  contentClassName,
   onAction,
 }: {
   actions: Record<string, DropdownActionComponent<T>>;
   resource: T;
+  contentClassName?: string;
   onAction?: (action: { key: string; data?: ActionData }) => void;
 }) => {
   const [confirmation, setConfirmation] = useState<ActionData>();
@@ -71,6 +73,7 @@ export const RowActionMenu = <T extends { id: string }>({
       <RowActionDropdown
         actions={actions}
         resource={resource}
+        contentClassName={contentClassName}
         onActionSelect={(action) => {
           if (action.key === 'confirm') {
             setConfirmation(action.data);
@@ -97,10 +100,12 @@ export const RowActionMenu = <T extends { id: string }>({
 export const RowActionDropdown = <T,>({
   actions,
   resource,
+  contentClassName,
   onActionSelect,
 }: {
   actions: Record<string, DropdownActionComponent<T>>;
   resource: T;
+  contentClassName?: string;
   onActionSelect: (action: { key: string; data?: ActionData }) => void;
 }) => {
   const entries = Object.entries(actions);
@@ -120,7 +125,7 @@ export const RowActionDropdown = <T,>({
 
       <DropdownMenuContent
         align="end"
-        className="w-38 py-2"
+        className={cn('w-38 py-2', contentClassName)}
         onCloseAutoFocus={(event) => {
           // The confirmation owns focus; the closing menu must not reclaim it.
           if (openingConfirmation.current) event.preventDefault();

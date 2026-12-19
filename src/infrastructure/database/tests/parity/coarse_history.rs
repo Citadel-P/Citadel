@@ -22,7 +22,7 @@ async fn coarse_history_restart_preserves_minute_rows_and_applied_checksums() {
             .await
             .unwrap();
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(outcome.already_applied, 1);
+    assert_eq!(outcome.already_applied, crate::migration_count());
     assert_eq!(outcome.applied, 0);
     let after: serde_json::Value =
         sqlx::query_scalar("SELECT to_jsonb(s) FROM platformiorollups s")

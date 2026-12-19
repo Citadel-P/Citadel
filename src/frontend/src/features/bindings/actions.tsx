@@ -4,10 +4,7 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useQueryClient } from '@tanstack/react-query';
 
 export type BindingPageAction =
-  | { type: 'add-variable' }
-  | { type: 'add-secret-key' }
-  | { type: 'manage' }
-  | { type: 'edit-entry'; entry: ResourceBindingView };
+  { type: 'add-variable' } | { type: 'add-secret-key' } | { type: 'edit-entry'; entry: ResourceBindingView };
 
 const bindingActions = new EventTarget();
 
@@ -31,11 +28,12 @@ export const invalidateBindingQueries = async (queryClient: ReturnType<typeof us
 };
 
 const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
-  .addAction(
-    editInPlaceAction<ResourceBindingView>((entry) => dispatchBindingPageAction({ type: 'edit-entry', entry })),
-  )
-  .addAction(
-    removeEachAction({
+  .addAction({
+    ...editInPlaceAction<ResourceBindingView>((entry) => dispatchBindingPageAction({ type: 'edit-entry', entry })),
+    title: 'Edit binding',
+  })
+  .addAction({
+    ...removeEachAction({
       type: 'Binding',
       mutateKey: 'deleteGlobalResourceBinding',
       variables: (item: ResourceBindingView) => ({ id: item.id, data: { expected: item.revision } }),
@@ -46,7 +44,9 @@ const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
       message: (count) => `${count} ${count === 1 ? 'entry' : 'entries'} deleted`,
       rejectOnFailure: true,
     }),
-  )
+    title: 'Delete binding',
+    separatorBefore: true,
+  })
   .build();
 
 export const BindingDropdownActions = dropdown;

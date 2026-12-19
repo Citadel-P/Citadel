@@ -373,6 +373,7 @@ export const foundationOperations = {
   replaceCredentialTags: { method: 'PUT', path: '/api/v1/credentials/{id}/tags' },
   replaceDeploymentTags: { method: 'PUT', path: '/api/v1/deployments/{deploymentId}/tags' },
   replaceGitRepositoryTags: { method: 'PUT', path: '/api/v1/gitRepositories/{id}/tags' },
+  replaceInternalSecret: { method: 'PATCH', path: '/api/v1/resourceBindings/secrets/internal/{id}' },
   replacePlatformPolicy: { method: 'PUT', path: '/api/v1/platforms/{id}/security' },
   replacePlatformTags: { method: 'PUT', path: '/api/v1/platforms/{id}/tags' },
   replaceRegistryTags: { method: 'PUT', path: '/api/v1/registries/{id}/tags' },

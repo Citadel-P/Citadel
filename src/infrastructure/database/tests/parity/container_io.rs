@@ -22,17 +22,16 @@ async fn block_io_restart_preserves_recorded_statistics_and_applied_migrations()
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
     assert_eq!(
         (outcome.applied, outcome.already_applied),
-        (super::super::migration_count() - 1, 1)
+        (0, crate::migration_count())
     );
     let recorded: (f64,f64,Option<f64>,Option<f64>) = sqlx::query_as("SELECT rxbytes,txbytes,blockreadbytes,blockwritebytes FROM containerstats WHERE containerid=$1")
         .bind(container).fetch_one(&mut connection).await.unwrap();
     assert_eq!(recorded, (1000., 2000., None, None));
-    let after: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id,checksum FROM citadel_schema_migrations WHERE id='0001' ORDER BY id",
-    )
-    .fetch_all(&mut connection)
-    .await
-    .unwrap();
+    let after: Vec<(String, String)> =
+        sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id")
+            .fetch_all(&mut connection)
+            .await
+            .unwrap();
     assert_eq!(before, after);
     assert_eq!(
         MigrationRunner::migrate(&database.url)
@@ -62,7 +61,10 @@ async fn platform_io_restart_preserves_existing_platform_history_and_applied_che
             .await
             .unwrap();
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!((outcome.applied, outcome.already_applied), (0, 1));
+    assert_eq!(
+        (outcome.applied, outcome.already_applied),
+        (0, crate::migration_count())
+    );
     let retained: (f64, f64, Option<serde_json::Value>) =
         sqlx::query_as("SELECT rxbytes,txbytes,containerio FROM platformstats WHERE platformid=$1")
             .bind(platform)

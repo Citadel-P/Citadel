@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { AddBinding, BindingEditor, type Draft } from '@/features/bindings/editor';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
+import { CitadelIcons } from '@/lib/icons';
 import { savedSecretLabel } from '@/lib/resource-binding-input';
 import { useMutate, useRead } from '@/lib/hooks';
 import { editInPlaceAction, removeEachAction } from './resource-actions';
@@ -99,6 +100,17 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
         .build(),
     [edit, disabled, args, scope, resourceId],
   );
+  const canViewGlobal = definitions.data?.data.capabilities.canRead;
+  const workload = useMemo(
+    () => ({
+      target: args,
+      canViewGlobal,
+      actions: actions.dropdown,
+      onOverride: disabled ? undefined : edit,
+      onRestore: disabled ? undefined : setRestore,
+    }),
+    [actions.dropdown, args, canViewGlobal, disabled, edit],
+  );
   const sourceLabel = (kind?: ResourceBindingView['inheritedKind'], id?: string | null, revision?: string | null) => {
     if (kind === 'Variable') return 'Citadel variable';
     if (definitions.error || definitions.isFetching) return;
@@ -151,24 +163,30 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
             {f} {f === 'All' ? entries.length : f === 'Local' ? local.length : inherited.length}
           </Button>
         ))}
-        {filter === 'Local' && !local.length && !!inherited.length && (
-          <Button type="button" variant="link" size="sm" onClick={() => setFilter('Inherited')}>
-            View inherited
-          </Button>
-        )}
       </div>
       <TableSelectionScope>
         <ResourceBindingsDataTable
-          workload
-          target={args}
-          canViewGlobal={definitions.data?.data.capabilities.canRead}
+          workload={workload}
           canTest={!disabled && definitions.data?.data.capabilities.canWrite}
           items={items}
           secrets={definitions.data?.data.secrets ?? []}
           isLoading={isLoading}
-          actions={actions.dropdown}
-          onOverride={disabled ? undefined : edit}
-          onRestore={disabled ? undefined : setRestore}
+          emptyState={{
+            icon: <CitadelIcons.Binding />,
+            title: filter === 'All' ? 'No bindings yet' : `No ${filter.toLowerCase()} bindings yet`,
+            description:
+              filter === 'Inherited'
+                ? 'Global bindings appear here unless a local binding overrides them.'
+                : 'Local variables and secrets apply only to this workload.',
+            action:
+              filter === 'Local' && inherited.length > 0 ? (
+                <Button type="button" variant="outline" size="sm" onClick={() => setFilter('Inherited')}>
+                  View inherited
+                </Button>
+              ) : (
+                filter !== 'Inherited' && !disabled && <AddBinding primary onAdd={setDraft} />
+              ),
+          }}
         />
         <ActionBar type="Binding" items={items} actions={Object.values(actions.group)} />
       </TableSelectionScope>

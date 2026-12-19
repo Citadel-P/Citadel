@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ChevronDown, LoaderCircle, Plug, RefreshCw, Tags } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -246,9 +246,26 @@ export function CredentialForm(props: Props) {
       {http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />}
     </div>
   );
+  const testButton = vault && (
+    <Button
+      className={props.inline ? 'mr-auto max-[29rem]:w-full' : 'mt-2'}
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={
+        blocked ||
+        !destination.trim() ||
+        !current.mountPath.trim() ||
+        (!current.loginReady && (!resource?.canUse || redirect)) ||
+        (http && !current.confirmed)
+      }
+      onClick={() => void testConnection()}>
+      {props.inline && (testing ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />)}
+      Test connection
+    </Button>
+  );
   const loginFields = (set: (patch: Partial<Fields>) => void) => (
     <>
-      {' '}
       <LoginFields
         optional={optional}
         key={method}
@@ -259,23 +276,7 @@ export function CredentialForm(props: Props) {
           if (loginReady !== current.loginReady) set({ loginReady });
         }}
       />
-      {vault && (
-        <Button
-          className="mt-2"
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={
-            blocked ||
-            !destination.trim() ||
-            !current.mountPath.trim() ||
-            (!current.loginReady && (!resource?.canUse || redirect)) ||
-            (http && !current.confirmed)
-          }
-          onClick={() => void testConnection()}>
-          Test connection
-        </Button>
-      )}
+      {!props.inline && testButton}
     </>
   );
   const canSubmit =
@@ -287,15 +288,18 @@ export function CredentialForm(props: Props) {
 
   if (mode === 'replace' || props.inline) {
     const Icon = methodIcons[method];
+    const descriptionError = props.inline && validateCredentialDescription(current.description);
+    const submitDisabled =
+      blocked || !canSubmit || !validName(current.name) || !destination.trim() || !!descriptionError;
     const set = (patch: Partial<Fields>) => setUpdate((prev) => ({ ...prev, ...patch }));
     return (
       <form
-        className={props.inline ? 'flex min-h-0 flex-col' : 'grid gap-4'}
+        className={props.inline ? 'flex min-h-0 flex-col [&_input]:max-w-full' : 'grid gap-4'}
         autoComplete="off"
         onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!blocked && canSubmit)
+          if (!submitDisabled)
             void save(current).catch(() => {
               /* The request handler reports failures. */
             });
@@ -316,7 +320,7 @@ export function CredentialForm(props: Props) {
               </AlertMessage>
             ) : (
               <>
-                {(props.destination || props.method) && (
+                {(props.destination || (props.method && !vault)) && (
                   <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-muted/30 px-3 py-2.5">
                     <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span className="font-medium">{props.method ? methodLabels[method] : usageLabel(usage)}</span>
@@ -331,7 +335,6 @@ export function CredentialForm(props: Props) {
                   <Label htmlFor="inline-credential-name">Name</Label>
                   <FieldInput
                     id="inline-credential-name"
-                    className="max-w-full"
                     value={current.name}
                     onChange={(name) => set({ name })}
                     placeholder={vault ? 'production-vault' : usage === 'Git' ? 'git-reader' : 'image-pull'}
@@ -375,45 +378,58 @@ export function CredentialForm(props: Props) {
             )}
             {!disabled && loginFields(set)}
             {props.inline && (
-              <details className="group rounded-md border">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-medium [&::-webkit-details-marker]:hidden">
-                  Description and tags
-                  <ChevronDown
-                    aria-hidden
-                    className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
-                  />
-                </summary>
-                <div className="grid gap-4 border-t p-3">
-                  <div className="grid gap-2">
-                    <Label htmlFor="inline-credential-description">Description</Label>
+              <div className="border-t pt-2">
+                <details
+                  className="group scroll-mb-(--surface-padding)"
+                  onToggle={({ currentTarget }) => {
+                    if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest' });
+                  }}>
+                  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                    <Tags aria-hidden className="size-4 text-muted-foreground" />
+                    <span>Description and tags</span>
+                    <span className="ml-auto text-xs font-normal text-muted-foreground">Optional</span>
+                    <ChevronDown
+                      aria-hidden
+                      className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                    />
+                  </summary>
+                  <div className="grid gap-3 pt-1">
                     <MarkdownDescriptionEditor
-                      id="inline-credential-description"
+                      aria-label="Description"
+                      aria-invalid={!!descriptionError}
                       value={current.description}
-                      placeholder="What is this credential used for?"
+                      placeholder="Describe how this credential is used"
                       onChange={(event) => set({ description: event.target.value })}
                     />
-                  </div>
-                  <div className="grid gap-2">
-                    <span className="font-medium">Tags</span>
                     <ResourceTagSelector
+                      showAddLabel
                       value={current.tagIds}
                       disabled={blocked}
                       onChange={(tagIds) => set({ tagIds })}
                     />
                   </div>
-                </div>
-              </details>
+                </details>
+                {descriptionError && (
+                  <p role="alert" className="mt-2 text-xs text-destructive">
+                    Description is too long. {descriptionError}
+                  </p>
+                )}
+              </div>
             )}
           </fieldset>
         </div>
-        <DialogFooter className={props.inline ? 'bg-muted/20 px-(--surface-padding) py-3' : undefined}>
+        <DialogFooter
+          className={
+            props.inline ? 'flex-row flex-wrap justify-end bg-muted/20 px-(--surface-padding) py-3' : undefined
+          }>
+          {props.inline && !disabled && testButton}
           {onClose && (
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
           )}
           {!disabled && (
-            <Button type="submit" disabled={blocked || !canSubmit || !validName(current.name) || !destination.trim()}>
+            <Button type="submit" disabled={submitDisabled}>
               {pending && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
               {mode === 'replace' ? 'Replace credential material' : 'Create credential'}
             </Button>

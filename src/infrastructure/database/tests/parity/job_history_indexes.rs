@@ -29,7 +29,7 @@ async fn job_history_index_restart_preserves_checkpoints_and_scoped_reads() {
         .unwrap();
     let baseline = read_plans(&mut connection, &boots).await;
     let outcome = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(outcome.already_applied, 1);
+    assert_eq!(outcome.already_applied, crate::migration_count());
     assert_eq!(outcome.applied, 0);
     let removed: bool =
         sqlx::query_scalar("SELECT to_regclass('public.jobdiagnosticbuckets_job') IS NULL")
@@ -55,7 +55,7 @@ async fn job_history_index_restart_preserves_checkpoints_and_scoped_reads() {
         assert_eq!(after["Temp Written Blocks"], 0);
     }
     let retained: Vec<(String, String)> =
-        sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id LIMIT 8")
+        sqlx::query_as("SELECT id,checksum FROM citadel_schema_migrations ORDER BY id")
             .fetch_all(&mut connection)
             .await
             .unwrap();

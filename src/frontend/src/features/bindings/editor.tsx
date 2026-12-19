@@ -30,7 +30,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { ChevronDown, KeyRound, Variable } from 'lucide-react';
+import { ChevronDown, KeyRound, Plus, Variable, Vault } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { CredentialForm } from '@/features/credentials/form/form';
 import { credentialKeys } from '@/features/credentials/queries';
 import { useCredentialsGroup } from '@/features/credentials/useCredentialsGroup';
@@ -38,13 +39,21 @@ import { invalidateBindingQueries } from './actions';
 import { EXTERNAL_SECRET_INPUT, savedSecretLabel, toExternalSecretTestInput } from '@/lib/resource-binding-input';
 import { ExternalSecretFields, useExternalSecretTest } from './secret-fields';
 
-import { SavedSecrets } from './saved-secrets';
 export type Draft = { selected?: string; kind: ResourceBindingKind; entry?: ResourceBindingView };
-export function AddBinding({ disabled, onAdd }: { disabled?: boolean; onAdd: (draft: Draft) => void }) {
+export function AddBinding({
+  disabled,
+  primary,
+  onAdd,
+}: {
+  disabled?: boolean;
+  primary?: boolean;
+  onAdd: (draft: Draft) => void;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" disabled={disabled} size="sm" variant="outline">
+        <Button type="button" disabled={disabled} size="sm" variant={primary ? 'default' : 'outline'}>
+          {primary && <Plus className="size-3.5" />}
           Add Binding
           <ChevronDown />
         </Button>
@@ -93,7 +102,6 @@ export function BindingEditor({
   const [value, setValue] = useState(edit?.value ?? '');
   const [source, setSource] = useState(edit?.secretId || draft.selected ? 'existing' : 'local');
   const [existing, setExisting] = useState(edit?.secretId ?? draft.selected);
-  const [manage, setManage] = useState(false);
   const [reference, setReference] = useState(EXTERNAL_SECRET_INPUT);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -184,7 +192,9 @@ export function BindingEditor({
           </DialogTitle>
           <DialogDescription>
             {global
-              ? 'Global bindings are inherited unless a workload overrides them.'
+              ? edit && !variable
+                ? 'Changing the source affects only this binding and workloads that inherit it. Other bindings keep their saved secret.'
+                : 'Global bindings are inherited unless a workload overrides them.'
               : override
                 ? 'This local binding will replace the inherited ' + entry?.kind.toLowerCase() + ' for this workload.'
                 : `This binding applies only to this ${target?.scope === 'SwarmService' ? 'Swarm Service' : (target?.scope ?? 'workload')}. Citadel reads the value during deployment.`}
@@ -246,14 +256,7 @@ export function BindingEditor({
                 </Label>
               ) : source === 'existing' ? (
                 <div className="grid gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Saved secret</Label>
-                    {canChoose && (
-                      <Button type="button" variant="link" size="sm" onClick={() => setManage(true)}>
-                        Manage saved secrets
-                      </Button>
-                    )}
-                  </div>
+                  <Label>Saved secret</Label>
                   <ResourceSelectorField
                     aria-label="Saved secret"
                     items={secrets}
@@ -311,12 +314,15 @@ export function BindingEditor({
             {variable || edit ? 'Save' : 'Add secret'}
           </Button>
         </DialogFooter>
-        {manage && canChoose && <SavedSecrets close={() => setManage(false)} onPick={(s) => setExisting(s.id)} />}
         <Dialog open={creating} onOpenChange={setCreating}>
-          <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden p-0">
-            <DialogHeader className="px-5 pt-5">
-              <DialogTitle>Connect secret provider</DialogTitle>
-              <DialogDescription>The credential stays available even if you cancel this binding.</DialogDescription>
+          <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0">
+            <DialogHeader className="px-(--surface-padding) py-4 pr-12">
+              <DialogTitle className="flex items-center gap-2">
+                <Vault aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+                <span>Vault / OpenBao</span>
+                <Badge variant="secondary">KV v2</Badge>
+              </DialogTitle>
+              <DialogDescription>You can reuse this credential even if you cancel the binding.</DialogDescription>
             </DialogHeader>
             <CredentialForm
               inline

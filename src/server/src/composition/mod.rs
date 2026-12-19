@@ -306,6 +306,7 @@ impl ServerComponents {
                     image_store: platform_state.image_store.clone(),
                     image_updates: platform_state.image_updates.clone(),
                     credentials: credentials.clone(),
+                    bindings: secrets.store().clone(),
                     registries: platform_state.registries.clone(),
                     copy_eligibility: Some(copies.clone()),
                     backup_coverage: Some(backup_coverage.clone()),

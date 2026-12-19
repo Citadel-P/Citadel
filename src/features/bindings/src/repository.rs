@@ -12,6 +12,20 @@ pub struct BindingMutation<T> {
 }
 
 pub trait BindingRepository: Send + Sync {
+    fn global_usage(
+        &self,
+        actor: citadel_primitives::ActorId,
+        consumer: Option<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<BindingUse>, BindingError>>;
+
+    fn replace_internal_secret<'a>(
+        &'a self,
+        actor: citadel_primitives::ActorId,
+        id: Uuid,
+        expected: &'a str,
+        protected_value: &'a str,
+    ) -> BoxFuture<'a, Result<(), BindingError>>;
+
     fn get_bindings<'a>(
         &'a self,
         scope: ResourceBindingScope,

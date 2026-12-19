@@ -322,8 +322,13 @@ recheck the sources after I/O. A batch has a 90-second deadline, shorter than
 Swarm's prepared-operation expiry. File rendering stays separate from scalar lookup.
 A temporary Creator grant is consumed atomically with the first Build or Backup
 Repository attachment. The target grant survives independently.
+Backup attachments lock secret definitions for share. Value and external reference
+changes lock the same definitions for update and reject references held by active
+or archived repositories.
 The global Bindings group sends an invalidation on join and after committed global
-changes. Authorized HTTP reads provide the data. Restore compares opaque source
+changes. Consumer changes trigger an invalidation only when the viewer's visible
+usage changes. Archived builds and repositories are excluded from usage.
+Authorized HTTP reads provide the data. Restore compares opaque source
 revisions across binding and definition reads before offering confirmation.
 
 To add a scalar source, define its credential settings in `features/credentials`

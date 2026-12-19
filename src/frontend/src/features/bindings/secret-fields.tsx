@@ -66,10 +66,9 @@ export const EditExternalSecretDialog = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-137.5" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>Edit Stored Secret</DialogTitle>
+          <DialogTitle>Edit shared reference</DialogTitle>
           <DialogDescription>
-            Update the Vault reference used by resource secret keys. Existing bindings keep pointing to this stored
-            secret.
+            This changes the Vault or OpenBao reference for every consumer of this secret.
           </DialogDescription>
         </DialogHeader>
         {stale && (

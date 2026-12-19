@@ -184,9 +184,17 @@ For Compose interpolation, later sources take precedence when they define the sa
 
 Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
-Use **Configuration → Bindings → Manage saved secrets** to review global definitions, including those without a binding. Changing a shared external reference affects all its consumers. To change only one binding, edit that binding and choose a different source.
+## Review bindings and saved secrets
 
-Citadel removes an inline secret after its last binding and consumer grant are gone. If another workload explicitly selected that secret, it keeps access until it removes its last reference. Deleting a workload also removes its grants. Independently saved secrets remain available within their granted scopes. Administrators can delete unassigned definitions in **Manage saved secrets**.
+Open **Configuration → Bindings**. Use **Status** to find the rows you need.
+
+- **Bound** shows variables and secrets with a global binding. Workloads inherit the binding unless they override it.
+- **Saved** shows reusable secrets without a global binding. They may still have direct consumers. Select **Use in binding** to create a global binding for one.
+- **Unassigned** shows administrators secrets without a grant. These rows only offer **Delete secret**.
+
+Select the count under **Usage** to see the global bindings workloads last applied and the resources that reference a secret directly. A shared secret's count covers all its global bindings and counts each resource once. The list excludes archived builds, archived backup repositories and resources you cannot inspect. A count of zero does not guarantee that a secret is unused.
+
+Citadel removes an inline secret after its last binding and consumer grant are gone. If another workload explicitly selected that secret, it keeps access until it removes its last reference. Deleting a workload also removes its grants. Independently saved secrets remain available within their granted scopes. Citadel checks for remaining references before deleting a saved secret.
 
 When you choose **Restore inherited value**, compare the current and inherited sources before confirming. The change takes effect on the next deployment. If the source details are out of date, select **Refresh sources**. If either binding changed, reopen the dialog and review both sources again. When importing an environment key via the Deployment or Swarm Service API, pass the inherited entry’s current `revision` as `inheritedRevision` to confirm an override.
 
@@ -265,14 +273,18 @@ This key is intentionally separate from `CITADEL_JWT_KEY`. JWT signing keys may 
 
 ## Rotate an application secret
 
-For a local secret, edit the binding, select **Citadel encrypted secret** and enter a replacement. This changes only the selected binding. Other explicit references to the original definition keep using it.
+If a backup repository uses a secret, Citadel blocks changes to its saved value or external reference, even after the repository is archived. Keep the repository password available for restores. To rotate S3 credentials, create new secrets and [update the repository](/resources/backups#edit-a-repository).
+
+To change one binding, edit it and choose **Citadel encrypted secret** or another source. Other bindings keep their original secret.
+
+To rotate a shared Citadel secret, open its row menu in **Configuration → Bindings** and choose **Replace value**. Enter the new value and select **Replace for all**. The change applies to every consumer, including resources you cannot see. Redeploy affected workloads to pick up the new value.
 
 For an external secret, update its value in the provider. An unpinned reference
 uses the latest version at the next apply; a reference with **Version** set
 continues using that version until you edit it. Test the reference after changing
 its provider, path, key, or version.
 
-To change a shared reference, open **Configuration → Bindings → Manage saved secrets** and select **Edit**. Review every consuming resource before confirming. Deploy the
+To change a shared reference, open the row menu in **Configuration → Bindings** and select **Edit reference**. Review the impact on all consumers before confirming. Deploy the
 affected workloads, verify their authenticated operations, then revoke the old
 credential at the external service when no consumer needs it. Follow the
 application's own password-rotation procedure: changing an environment variable

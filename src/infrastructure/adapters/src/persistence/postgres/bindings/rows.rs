@@ -2,7 +2,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-fn source_revision(row: &PgRow) -> String {
+pub(super) fn source_revision(row: &PgRow) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(row.get::<&str, _>("source_version")))
 }
 

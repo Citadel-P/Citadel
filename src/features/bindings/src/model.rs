@@ -1,5 +1,14 @@
 use super::*;
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct BindingUse {
+    pub binding_id: Option<Uuid>,
+    pub secret_id: Option<Uuid>,
+    pub resource_type: String,
+    pub resource_id: Uuid,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResourceBindingKind {
     Variable,

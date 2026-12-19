@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "0cda1426e74cdbd3de5fdd6663a4e7558cb40cb98d1ac118e923af224aba4631"
+    "sha256": "fe8095a6ddc4ca6165ac82010abf039326aab0b9705c86439602eee738014112"
   },
   "migrations": [
     {
@@ -26,6 +26,14 @@
       "name": "secret_grant_lifecycle",
       "file": "0003_secret_grant_lifecycle.sql",
       "sha256": "7cb40f06cd5f9a7900d658146ab9d43373b545c67aae1191a555f7bc32cbb6ff",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0004",
+      "name": "operator_binding_read",
+      "file": "0004_operator_binding_read.sql",
+      "sha256": "e96e71c2352ed8673690ae494df6e898d053b4b556e349f9f9632b4873eaed86",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

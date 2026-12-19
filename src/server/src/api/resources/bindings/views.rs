@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub(crate) struct GlobalBindingsResponse {
     #[serde(flatten)]
     pub(crate) bindings: ResourceBindingsView,
+    pub(crate) usage: Vec<BindingUseView>,
     pub(crate) capabilities: ResourceCapabilitiesView,
 }
 
@@ -183,6 +184,30 @@ impl From<citadel_bindings::SecretDefinition> for SecretDefinitionView {
             revision: value.revision,
             credential_name: value.credential_name,
             global: value.global,
+        }
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BindingUseView {
+    #[schema(required = true)]
+    binding_id: Option<Uuid>,
+    #[schema(required = true)]
+    secret_id: Option<Uuid>,
+    resource_type: String,
+    resource_id: Uuid,
+    name: String,
+}
+
+impl From<citadel_bindings::BindingUse> for BindingUseView {
+    fn from(value: citadel_bindings::BindingUse) -> Self {
+        Self {
+            binding_id: value.binding_id,
+            secret_id: value.secret_id,
+            resource_type: value.resource_type,
+            resource_id: value.resource_id,
+            name: value.name,
         }
     }
 }
