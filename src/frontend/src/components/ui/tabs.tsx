@@ -5,7 +5,7 @@ import { ActiveIndicator } from '@/components/ui/active-indicator';
 import { cn } from '@/lib/utils';
 
 function Tabs({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) {
-  return <TabsPrimitive.Root data-slot="tabs" className={cn('flex flex-col gap-2', className)} {...props} />;
+  return <TabsPrimitive.Root data-slot="tabs" className={cn('flex min-w-0 flex-col gap-2', className)} {...props} />;
 }
 
 function TabsList({
@@ -18,7 +18,7 @@ function TabsList({
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        'relative inline-flex h-9 items-center justify-start overflow-y-hidden rounded-none border-b border-border bg-transparent p-0 text-foreground',
+        'relative inline-flex h-9 items-center justify-start overflow-y-hidden rounded-none border-b border-border bg-transparent p-0 text-foreground max-md:scrollbar-none max-md:[&::-webkit-scrollbar]:hidden',
         className,
       )}
       {...props}>

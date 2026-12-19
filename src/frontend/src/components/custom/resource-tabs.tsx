@@ -19,7 +19,7 @@ const getTabHash = (label: string) => label.toLowerCase().replace(/\s+/g, '-');
 
 export const resourceTabBarClassName = 'flex min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-sidebar';
 export const resourceTabTriggerClassName =
-  'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none px-2 sm:px-4 sm:text-sm';
+  'h-[calc(var(--control-height)+0.5rem)] shrink-0 rounded-none px-2 max-md:gap-1.5 max-md:[&>svg:first-child]:hidden md:px-4';
 export const resourceTabIndicatorClassName = 'rounded-none';
 
 export const ResourceTabs = <T extends RequiredFormFields>({
