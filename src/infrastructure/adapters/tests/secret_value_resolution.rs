@@ -14,6 +14,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
+use citadel_credentials::ConfigureVault;
 use citadel_database::MigrationRunner;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
@@ -281,10 +282,12 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
                 actor,
                 true,
                 provider_id,
-                current.row_version,
-                fixture::scope(format!("http://{address}"), mount),
-                None,
-                true,
+                ConfigureVault {
+                    row_version: current.row_version,
+                    scope: fixture::scope(format!("http://{address}"), mount),
+                    material: None,
+                    confirm_redirect: true,
+                },
             )
             .await
             .unwrap();
@@ -320,10 +323,12 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
                 actor,
                 true,
                 provider_id,
-                current.row_version,
-                changed.clone(),
-                None,
-                true
+                ConfigureVault {
+                    row_version: current.row_version,
+                    scope: changed.clone(),
+                    material: None,
+                    confirm_redirect: true
+                },
             )
             .await,
         Err(citadel_credentials::CredentialError::Validation(_))
@@ -337,10 +342,12 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             actor,
             true,
             provider_id,
-            current.row_version,
-            changed,
-            Some(fixture::material("explicit-test-token")),
-            true,
+            ConfigureVault {
+                row_version: current.row_version,
+                scope: changed,
+                material: Some(fixture::material("explicit-test-token")),
+                confirm_redirect: true,
+            },
         )
         .await
         .unwrap();
@@ -435,10 +442,12 @@ async fn backup_password_pins_vault_destination_but_allows_token_rotation() {
         actor,
         true,
         id,
-        current.row_version,
-        fixture::scope(endpoint.into(), "other"),
-        None,
-        true,
+        ConfigureVault {
+            row_version: current.row_version,
+            scope: fixture::scope(endpoint.into(), "other"),
+            material: None,
+            confirm_redirect: true,
+        },
     );
     tokio::pin!(redirect);
     tokio::select! {
@@ -467,7 +476,17 @@ async fn backup_password_pins_vault_destination_but_allows_token_rotation() {
             ),
         ] {
             let result = service
-                .configure_vault(actor, true, id, current.row_version, scope, token, true)
+                .configure_vault(
+                    actor,
+                    true,
+                    id,
+                    ConfigureVault {
+                        row_version: current.row_version,
+                        scope,
+                        material: token,
+                        confirm_redirect: true,
+                    },
+                )
                 .await;
             assert!(
                 matches!(result, Err(CredentialError::Validation(message)) if message.contains("backup repository"))
@@ -478,10 +497,12 @@ async fn backup_password_pins_vault_destination_but_allows_token_rotation() {
                 actor,
                 true,
                 id,
-                current.row_version,
-                current.scope.clone(),
-                Some(fixture::material("rotated")),
-                false,
+                ConfigureVault {
+                    row_version: current.row_version,
+                    scope: current.scope.clone(),
+                    material: Some(fixture::material("rotated")),
+                    confirm_redirect: false,
+                },
             )
             .await
             .unwrap();
