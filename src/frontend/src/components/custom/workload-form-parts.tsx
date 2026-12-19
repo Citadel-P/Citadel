@@ -42,7 +42,7 @@ export function WorkloadDiagnostics({ resource, kind }: { resource: Workload; ki
     <div
       role="group"
       aria-label={`${kind === 'SwarmService' ? 'Swarm Service' : kind} diagnostics`}
-      className="flex items-center gap-1.5">
+      className={kind === 'Deployment' ? 'flex items-center gap-1.5' : 'flex items-center gap-3'}>
       <WorkloadNetworkAction resource={resource} kind={kind} />
       <WorkloadHealthCard resource={resource} kind={kind} triggerVariant="icon" />
       <ResourceBackupIndicator source={source[kind]} coverage={backupCoverage} />

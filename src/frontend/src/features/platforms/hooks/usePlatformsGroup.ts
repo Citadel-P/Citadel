@@ -1,8 +1,6 @@
-import { resourceQueryKey } from '@/api/dispatch';
-import { hashKey, useQueryClient } from '@tanstack/react-query';
-import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
+import { useCollectionStructuralSharing, useCurrentRead } from '@/hooks/useQueryReconciliation';
 import { useCollectionScope } from '@/hooks/useCollectionScope';
-import { applyPlatformStats } from '../platform-stats';
+import { applyPlatformStats, mergePlatformStats } from '../platform-stats';
 import { useCollectionRows } from '@/hooks/useCollectionRows';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { use, useCallback, useEffect } from 'react';
@@ -12,8 +10,6 @@ import { PlatformStatsBatchView } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
-
-const inventoryKey = hashKey(resourceQueryKey('listPlatforms'));
 
 type UsePlatformsGroupOptions = {
   useTagFilter?: boolean;
@@ -39,9 +35,7 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     staleTime: shellLive ? Infinity : 0,
     structuralSharing,
   });
-  // Other screens can start or supersede the same list request between renders.
-  const client = useQueryClient();
-  const currentRead = useCallback(() => client.getQueryCache().get(inventoryKey)?.promise, [client]);
+  const currentRead = useCurrentRead('listPlatforms', readArgs);
   const capabilities = data?.data.capabilities;
   const snapshot = data?.data.platforms;
   const reload = useCallback(async () => {
@@ -56,7 +50,10 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     onCollectionSnapshot,
     transformRows: setPlatforms,
   } = useCollectionRows(snapshot, groupName, reload, isSuccess ? dataUpdatedAt : undefined, {
-    currentRead: groupName === 'platforms' && shellLive === undefined ? currentRead : undefined,
+    currentRead,
+    keepInitialRowsOnError: groupName === 'platforms',
+    mergeSnapshot: mergePlatformStats,
+    merge: mergePlatformStats,
   });
   const handlePlatformsUpdated = useCallback(
     (rows: PlatformView[]) => {

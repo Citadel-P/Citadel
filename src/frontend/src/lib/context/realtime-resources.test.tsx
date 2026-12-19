@@ -1,3 +1,6 @@
+import { useGitReposGroup } from '@/features/git-repos/hooks/useGitReposGroup';
+import { useBuildsGroup } from '@/features/builds/hooks/useBuildsGroup';
+import { useBackupPoliciesGroup } from '@/features/backup-policies/hooks/useBackupPoliciesGroup';
 import { collectionGroup, collectionEventKey } from '@/lib/collection-scope';
 import { act, screen, waitFor } from '@testing-library/react';
 import type { AuthorizedProject } from '@/api/generated/api.types';
@@ -204,12 +207,154 @@ function PlatformNames() {
   return <output>{platformsMessage?.map((row) => row.name).join(', ')}</output>;
 }
 
-it('keeps platform updates and deletions that precede the initial HTTP response', async () => {
-  const fake = new FakeRealtimeConnection();
+function holdResponse() {
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
+  return { pending, release };
+}
+
+it.each([
+  {
+    path: 'gitRepositories',
+    field: 'gitRepositories',
+    key: 'listGitRepositories',
+    event: 'GitRepositoryInfoUpdated',
+    useRows: () => useGitReposGroup().gitRepos,
+    cancel: false,
+  },
+  {
+    path: 'backupPolicies',
+    field: 'policies',
+    key: 'listBackupPolicies',
+    event: 'BackupPolicyInfoUpdated',
+    useRows: () => useBackupPoliciesGroup().policies,
+    cancel: true,
+  },
+  {
+    path: 'buildProjects',
+    field: 'projects',
+    key: 'listBuildProjects',
+    event: 'BuildProjectInfoUpdated',
+    useRows: () => useBuildsGroup().projects,
+    cancel: false,
+  },
+])(
+  'only carries creates from the successful $path request into its baseline',
+  async ({ path, field, key, event, useRows, cancel }) => {
+    const fake = new FakeRealtimeConnection();
+    const first = holdResponse();
+    const retry = holdResponse();
+    const read = vi.fn(async () => {
+      if (read.mock.calls.length === 1) {
+        await first.pending;
+        return HttpResponse.json({}, { status: 503 });
+      }
+      await retry.pending;
+      return HttpResponse.json({ [field]: [], capabilities: {} });
+    });
+    server.use(http.get('*/api/v1/' + path, read));
+    function Probe() {
+      return (
+        <output>
+          {useRows()
+            ?.map((row) => row.name)
+            .join(', ')}
+        </output>
+      );
+    }
+    const { queryClient } = renderCitadel(<Probe />, {
+      groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+    });
+    const queryKey = [key, {}];
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fake.listenerCount(event)).toBe(1));
+    act(() => fake.emit(event, { id: 'a', name: 'Stale' }, 'create'));
+    expect(screen.getByText('Stale')).toBeVisible();
+    if (cancel) await act(() => queryClient.cancelQueries({ queryKey }));
+    first.release();
+    if (!cancel) await waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe('error'));
+    await waitFor(() => expect(screen.queryByText('Stale')).not.toBeInTheDocument());
+    const refresh = queryClient.refetchQueries({ queryKey });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    if (path === 'buildProjects') act(() => fake.emit(event, { id: 'b', name: 'Fresh' }, 'create'));
+    retry.release();
+    await act(() => refresh);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(path === 'buildProjects' ? 'Fresh' : ''));
+  },
+);
+
+it('preserves a newer statistics sample while accepting refreshed platform metadata and later HTTP stats', async () => {
+  const fake = new FakeRealtimeConnection();
+  const refreshGate = holdResponse();
+  const read = vi.fn(async () => {
+    const n = read.mock.calls.length;
+    if (n === 2) await refreshGate.pending;
+    const stat = n === 4 ? { created: 300, cpuUsage: 41 } : { created: 100, cpuUsage: 3 };
+    return HttpResponse.json({
+      platforms: [{ id: 'p', name: n <= 2 ? 'Original' : 'Renamed', stats: [stat], memTotal: n === 4 ? 4096 : 1024 }],
+      capabilities: {},
+    });
+  });
+  server.use(http.get('*/api/v1/platforms', read));
+  function Probe() {
+    const { platformsMessage } = usePlatformsGroup({ useTagFilter: false });
+    const p = platformsMessage?.[0];
+    return (
+      <output>
+        {p?.name} {p?.stats?.[0].cpuUsage} {p?.memTotal}
+      </output>
+    );
+  }
+  const { queryClient } = renderCitadel(<Probe />, {
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  expect(await screen.findByText('Original 3 1024')).toBeVisible();
+  const refresh = queryClient.refetchQueries({ queryKey: ['listPlatforms'] });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  act(() =>
+    fake.emit('PlatformStatsUpdated', { platformId: 'p', stat: { created: 200, cpuUsage: 73 }, memTotal: 2048 }),
+  );
+  expect(screen.getByText('Original 73 2048')).toBeVisible();
+  refreshGate.release();
+  await act(() => refresh);
+  expect(screen.getByText('Original 73 2048')).toBeVisible();
+  await act(() => queryClient.refetchQueries({ queryKey: ['listPlatforms'] }));
+  expect(await screen.findByText('Renamed 73 2048')).toBeVisible();
+  await act(() => queryClient.refetchQueries({ queryKey: ['listPlatforms'] }));
+  expect(await screen.findByText('Renamed 41 4096')).toBeVisible();
+});
+
+it('keeps the picker usable and refreshes an empty HTTP inventory on disconnect', async () => {
+  const fake = new FakeRealtimeConnection();
+  const fallback = holdResponse();
+  const read = vi.fn(async () => {
+    const initial = read.mock.calls.length === 1;
+    if (!initial) await fallback.pending;
+    return HttpResponse.json({ platforms: initial ? [] : [{ id: 'p', name: 'Refreshed' }], capabilities: {} });
+  });
+  server.use(http.get('*/api/v1/platforms', read));
+  const { user } = renderPlatformShell(fake, <ResourcePlatformFilter />);
+  const toggle = screen.getByRole('button', { name: 'Toggle page' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  act(() => fake.emit('PlatformUpdated', { id: 'p', name: 'Live' }));
+  const filter = screen.getByRole('button', { name: 'Platform filter' });
+  expect(filter).toBeEnabled();
+  act(() => fake.reconnecting());
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(filter).toBeEnabled();
+  await user.click(filter);
+  expect(await screen.findByText('Live')).toBeVisible();
+  fallback.release();
+  expect(await screen.findByText('Refreshed')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('keeps platform updates and deletions that precede the initial HTTP response', async () => {
+  const fake = new FakeRealtimeConnection();
+  const { pending, release } = holdResponse();
   const read = vi.fn(async () => {
     await pending;
     return HttpResponse.json({
@@ -240,10 +385,7 @@ it('keeps platform updates and deletions that precede the initial HTTP response'
 
 it('discards updates from a failed initial read when the inventory is retried offline', async () => {
   const fake = new FakeRealtimeConnection();
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { pending, release } = holdResponse();
   server.use(
     http.get(
       '*/api/v1/platforms',
@@ -270,10 +412,7 @@ it('discards updates from a failed initial read when the inventory is retried of
 
 it('keeps only updates overlapping a shared platform refresh and accepts the next fresh read', async () => {
   const fake = new FakeRealtimeConnection();
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { pending, release } = holdResponse();
   const read = vi.fn(async () => {
     const count = read.mock.calls.length;
     if (count === 2) await pending;

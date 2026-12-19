@@ -1,4 +1,4 @@
-import type { PlatformView } from '@/api/generated/api.types';
+import type { DockerPlatformDescriptor, PlatformView } from '@/api/generated/api.types';
 import type { PlatformStatsBatchView } from '@/api/types';
 import { mergePlatformIoSample } from './platform-io';
 
@@ -8,22 +8,33 @@ export function applyPlatformStats(platform: PlatformView, batch: PlatformStatsB
   const sample = mergePlatformIoSample(previous, batch.stat, batch.ioNodeId);
   if (sample === previous) return platform;
   const next = { ...platform, stats: [sample] };
-  if (batch.ioOnly) return next;
+  return batch.ioOnly ? next : withCounters(next, batch, batch);
+}
 
-  next.networkCount = batch.networkCount;
-  next.volumeCount = batch.volumeCount;
-  next.imageCount = batch.imageCount;
-  next.memTotal = batch.memTotal;
-  if (platform.platformDescriptor?.$type === 'Docker') {
+export function mergePlatformStats(incoming: PlatformView, previous: PlatformView): PlatformView {
+  const latest = previous.stats?.[0];
+  if (!latest || latest.created <= (incoming.stats?.[0]?.created ?? 0)) return incoming;
+  const docker = previous.platformDescriptor?.$type === 'Docker' ? previous.platformDescriptor : undefined;
+  return withCounters({ ...incoming, stats: previous.stats }, previous, docker);
+}
+
+function withCounters(
+  platform: PlatformView,
+  counters: Pick<PlatformView, 'networkCount' | 'volumeCount' | 'imageCount' | 'memTotal'>,
+  docker?: DockerPlatformDescriptor,
+): PlatformView {
+  const { networkCount, volumeCount, imageCount, memTotal } = counters;
+  const next = { ...platform, networkCount, volumeCount, imageCount, memTotal };
+  if (docker && platform.platformDescriptor?.$type === 'Docker') {
     next.platformDescriptor = {
       ...platform.platformDescriptor,
-      containerCount: batch.containerCount,
-      containersRunning: batch.containersRunning,
-      containersPaused: batch.containersPaused,
-      containersStopped: batch.containersStopped,
+      containerCount: docker.containerCount,
+      containersRunning: docker.containersRunning,
+      containersPaused: docker.containersPaused,
+      containersStopped: docker.containersStopped,
     };
-    if (batch.imageUsedBytes !== undefined) next.platformDescriptor.imageUsedBytes = batch.imageUsedBytes;
-    if (batch.volumeUsedBytes !== undefined) next.platformDescriptor.volumeUsedBytes = batch.volumeUsedBytes;
+    if (docker.imageUsedBytes !== undefined) next.platformDescriptor.imageUsedBytes = docker.imageUsedBytes;
+    if (docker.volumeUsedBytes !== undefined) next.platformDescriptor.volumeUsedBytes = docker.volumeUsedBytes;
   }
   return next;
 }

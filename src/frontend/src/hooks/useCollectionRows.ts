@@ -25,11 +25,20 @@ export function collectionSnapshot<T extends Row>(previous: Collection<T>, snaps
   return { ...previous, rows };
 }
 
-function reconcileRead<T extends Row>(current: Collection<T>, snapshot: T[], initial = false) {
-  if (!current.rows?.length || (!initial && !current.pending)) return snapshot;
+function reconcileRead<T extends Row>(
+  current: Collection<T>,
+  snapshot: T[],
+  mergeSnapshot?: (incoming: T, previous: T) => T,
+) {
+  if (!current.rows?.length || (!current.pending && !mergeSnapshot)) return snapshot;
   const rows = new Map(snapshot.map((row) => [row.id, row]));
-  for (const row of current.rows) {
-    if (initial || current.pending?.ids.has(row.id)) rows.set(row.id, row);
+  for (const previous of current.rows) {
+    const incoming = rows.get(previous.id);
+    if (current.pending?.ids.has(previous.id)) {
+      rows.set(previous.id, incoming && mergeSnapshot ? mergeSnapshot(previous, incoming) : previous);
+    } else if (incoming && mergeSnapshot) {
+      rows.set(previous.id, mergeSnapshot(incoming, previous));
+    }
   }
   return [...rows.values()];
 }
@@ -83,10 +92,14 @@ export function useCollectionRows<T extends Row>(
   successfulRead?: number,
   {
     merge,
+    mergeSnapshot,
     currentRead,
+    keepInitialRowsOnError = false,
   }: {
     merge?: (incoming: T, existing: T) => T;
+    mergeSnapshot?: (incoming: T, previous: T) => T;
     currentRead?: () => Promise<unknown> | undefined;
+    keepInitialRowsOnError?: boolean;
   } = {},
 ) {
   const [state, setState] = useState<Collection<T>>({ rows: snapshot, deleted: new Set() });
@@ -105,23 +118,30 @@ export function useCollectionRows<T extends Row>(
         successfulRead !== undefined &&
         successfulRead !== baseline.successfulRead
       ) {
-        return collectionSnapshot({ ...current, recovering: false }, snapshot);
+        return collectionSnapshot(
+          { ...current, recovering: false, pending: undefined },
+          snapshot && reconcileRead(current, snapshot, mergeSnapshot),
+        );
       }
       if (baseline.snapshot === snapshot && (!currentRead || successfulRead === undefined)) return current;
       if (!snapshot || current.liveSnapshot || current.recovering) return collectionSnapshot(current, snapshot);
-      const rows = reconcileRead(current, snapshot, !currentRead && !baseline.snapshot);
+      const rows = reconcileRead(current, snapshot, mergeSnapshot);
       return collectionSnapshot({ ...current, pending: undefined }, rows);
     });
   }
 
   const pendingRead = state.pending?.read;
+  const provisional = !snapshot && !state.recovering && !keepInitialRowsOnError;
   useEffect(() => {
     if (!pendingRead) return;
     // A canceled or failed read must not carry its updates into a later response.
     void pendingRead.catch(() => {
-      setState((current) => (current.pending?.read === pendingRead ? { ...current, pending: undefined } : current));
+      setState((current) => {
+        if (current.pending?.read !== pendingRead) return current;
+        return { ...current, pending: undefined, rows: provisional ? undefined : current.rows };
+      });
     });
-  }, [pendingRead]);
+  }, [pendingRead, provisional]);
 
   // A scoped HTTP read started after these deletes can retire the markers. If a
   // delete overlaps that read, keep the fence and use the next fresh baseline.
@@ -162,7 +182,8 @@ export function useCollectionRows<T extends Row>(
           : fence === deletes.current
             ? {
                 ...current,
-                rows: reconcileRead(current, rows),
+                rows: reconcileRead(current, rows, mergeSnapshot),
+                pending: undefined,
                 deleted: new Set(),
                 recovering: false,
                 saturated: false,
@@ -175,7 +196,7 @@ export function useCollectionRows<T extends Row>(
     return () => {
       active = false;
     };
-  }, [refresh, reload, scope, state.refreshAttempt, state.recovering, state.generation]);
+  }, [refresh, reload, scope, mergeSnapshot, state.refreshAttempt, state.recovering, state.generation]);
 
   const onDelete = useCallback((id: string) => {
     deletes.current++;

@@ -23,7 +23,11 @@ it('keeps early events when the join completes before the first HTTP baseline', 
   const renamed = { ...row, value: 2 };
   const reload = vi.fn(async () => stale);
   const initialProps: { snapshot: typeof stale | undefined } = { snapshot: undefined };
-  const hook = renderHook(({ snapshot }) => useCollectionRows(snapshot, 'all', reload), { initialProps });
+  const read = Promise.resolve(stale);
+  const hook = renderHook(
+    ({ snapshot }) => useCollectionRows(snapshot, 'all', reload, undefined, { currentRead: () => read }),
+    { initialProps },
+  );
 
   act(() => {
     hook.result.current.onEvent(renamed, 'create');

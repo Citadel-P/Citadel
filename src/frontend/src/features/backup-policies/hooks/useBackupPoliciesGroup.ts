@@ -1,5 +1,5 @@
 import { useCollectionScope } from '@/hooks/useCollectionScope';
-import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
+import { useCollectionStructuralSharing, useCurrentRead } from '@/hooks/useQueryReconciliation';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
 import { BackupPolicyView } from '@/api/generated/api.types';
 import { useResourceTagFilter } from '@/features/tags/components';
@@ -13,6 +13,7 @@ const mergeRun = (incoming: BackupPolicyView, existing: BackupPolicyView) => ({
 export const useBackupPoliciesGroup = () => {
   const { selectedTagNames, filterReady } = useResourceTagFilter();
   const { groupName, readArgs } = useCollectionScope('backup-policies', selectedTagNames);
+  const currentRead = useCurrentRead('listBackupPolicies', readArgs);
   const structuralSharing = useCollectionStructuralSharing(groupName);
   const query = useRead('listBackupPolicies', readArgs, {
     enabled: filterReady,
@@ -27,6 +28,7 @@ export const useBackupPoliciesGroup = () => {
     enabled: filterReady,
     field: 'policies',
     query,
+    currentRead,
     merge: mergeRun,
   });
   return { error, refetch, isFetching, policies: policies ?? [], isLoading, capabilities, selectedTagNames };

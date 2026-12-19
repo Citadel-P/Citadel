@@ -33,12 +33,12 @@ export const ResourcePlatformFilter = () => {
   const [open, setOpen] = useState(false);
   const { selectedPlatformId, setSelectedPlatformId } = useResourcePlatformFilter();
   const shell = useContext(PlatformInventoryContext);
-  // The shell already loads this list. Without live updates, refresh it on
-  // opening the picker or when resolving an existing URL filter.
   const { data, isLoading } = useRead('listPlatforms', undefined, {
-    enabled: !shell?.platformsLive && (!shell?.platforms?.length || open || !!selectedPlatformId),
+    enabled: (query) =>
+      !shell?.platformsLive &&
+      (!shell?.platforms?.length || !query.state.data?.data.platforms?.length || open || !!selectedPlatformId),
   });
-  const platforms = shell?.platformsLive ? shell.platforms : data?.data.platforms;
+  const platforms = shell?.platforms ?? data?.data.platforms;
   const selectedPlatform = platforms?.find((platform) => platform.id === selectedPlatformId);
 
   const selectPlatform = (platform: PlatformView) => {
@@ -60,7 +60,7 @@ export const ResourcePlatformFilter = () => {
       <ResourceFilterDropdown
         label="Platform"
         icon={Server}
-        disabled={isLoading}
+        disabled={isLoading && !platforms?.length}
         open={open}
         onOpenChange={setOpen}
         contentClassName="w-80"

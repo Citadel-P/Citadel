@@ -8,7 +8,7 @@ export type AddAction = { title: string; disabled: boolean; onAdd: () => void };
 export function ResourceAddButton({ action, small }: { action: AddAction; small?: boolean }) {
   return (
     <Button type="button" size={small ? 'sm' : 'default'} onClick={action.onAdd} disabled={action.disabled}>
-      <Plus className={small ? 'size-3.5' : 'size-3'} />
+      <Plus className={small ? 'size-3.5' : 'size-4'} />
       {action.title}
     </Button>
   );
