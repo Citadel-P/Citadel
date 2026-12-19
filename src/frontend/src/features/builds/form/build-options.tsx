@@ -1,3 +1,4 @@
+import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { BuildArgSpec, BuildSecretSpec, SecretDefinitionView } from '@/api/generated/api.types';
 import {
   FieldInput,
@@ -66,16 +67,7 @@ const BuildSecretsField = ({
 }) => {
   const buildSecrets = value ?? [];
   const secretOptions = useMemo(
-    () =>
-      secrets.map((secret) => ({
-        value: secret.id,
-        label: (
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{secret.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{secret.providerType}</span>
-          </span>
-        ),
-      })),
+    () => savedSecretOptions(secrets, 'Build').map(({ id, name }) => ({ value: id, label: name })),
     [secrets],
   );
 

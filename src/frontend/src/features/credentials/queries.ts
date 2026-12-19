@@ -1,3 +1,4 @@
+import { useResourceSnapshot } from '@/hooks/useResourceSnapshot';
 import { useQueryClient } from '@tanstack/react-query';
 import { resourceCache } from '@/lib/resource-cache';
 import { resourceQueryKey } from '@/api/dispatch';
@@ -21,7 +22,16 @@ export function useCredentialList(args: CredentialListArgs, enabled = true) {
 }
 
 export function useCredentialConfig(id?: string) {
-  return useRead('getCredentialConfig', { id });
+  const operation = 'getCredentialConfig';
+  const query = useRead(operation, { id });
+  useResourceSnapshot(id, {
+    operation,
+    groupName: 'credentials',
+    eventName: 'CredentialInfoUpdated',
+    onDelete: 'clear',
+    relatedQuery: credentialKeys.usage,
+  });
+  return query;
 }
 
 export function useCredentialDeletionEffects(ids: readonly string[]) {

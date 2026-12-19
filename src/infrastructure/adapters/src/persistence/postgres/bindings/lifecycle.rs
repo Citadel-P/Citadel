@@ -60,13 +60,28 @@ pub(crate) async fn remove_workload(
         .execute(&mut **tx)
         .await
         .map_err(storage)?;
-    sqlx::query("DELETE FROM secretusegrants WHERE scope=$1 AND resourceid=$2")
-        .bind(scope)
-        .bind(target)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    retire(tx, actor, &secrets).await
+    release_consumers(tx, actor, scope, target, &secrets).await
+}
+
+async fn release_consumers(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    scope: &str,
+    target: Uuid,
+    secrets: &[Uuid],
+) -> Result<(), BindingError> {
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("WITH removed AS (
+        DELETE FROM secretusegrants WHERE scope=$1 AND resourceid=$2 AND secretid=ANY($3)
+        RETURNING secretid
+    ) SELECT pg_notify('citadel_credential_usage','') WHERE EXISTS (
+        SELECT FROM removed r JOIN secretdefinitions d ON d.id=r.secretid WHERE d.credentialid IS NOT NULL
+    )")
+        .bind(scope).bind(target).bind(secrets)
+        .execute(&mut **tx).await.map_err(storage)?;
+    retire(tx, actor, secrets).await
 }
 
 async fn retire(
@@ -88,6 +103,7 @@ async fn retire(
 
 pub(crate) async fn retain_consumers(
     tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
     scope: &str,
     target: Uuid,
     current: &[Uuid],
@@ -103,12 +119,7 @@ pub(crate) async fn retain_consumers(
     .fetch_all(&mut **tx)
     .await
     .map_err(storage)?;
-    if !retired.is_empty() {
-        sqlx::query("DELETE FROM secretusegrants WHERE scope=$1 AND resourceid=$2 AND consumerowned AND secretid=ANY($3)")
-            .bind(scope).bind(target).bind(&retired).execute(&mut **tx).await.map_err(storage)?;
-        remove_unused(tx, &retired, false).await?;
-    }
-    Ok(())
+    release_consumers(tx, actor, scope, target, &retired).await
 }
 
 pub(super) async fn remove_unused(

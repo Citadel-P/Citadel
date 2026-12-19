@@ -38,7 +38,7 @@ beforeEach(() => {
   );
 });
 
-function renderCredentialPage() {
+function renderCredentialPage(connection?: FakeRealtimeConnection) {
   return renderCitadelRoutes(
     [
       {
@@ -46,9 +46,38 @@ function renderCredentialPage() {
         element: <ResourceFormView type="Credential" mode="edit" Components={CredentialFormComponents} />,
       },
     ],
-    { route: '/credentials/edit/login-1', groups: { realtimeTransport: 'Disabled' } },
+    {
+      route: '/credentials/edit/login-1',
+      groups: connection
+        ? { connectionFactory: () => connection, startConnection: (hub) => hub.start() }
+        : { realtimeTransport: 'Disabled' },
+    },
   );
 }
+
+it('refreshes linked resources when a consumer drops the last use without changing the credential version', async () => {
+  const connection = new FakeRealtimeConnection();
+  let attached = true;
+  const config = vi.fn(() => HttpResponse.json(resource));
+  const usage = vi.fn(() =>
+    HttpResponse.json(attached ? [{ id: 'secret-1', name: 'DB_PASSWORD', resourceType: 'SecretDefinition' }] : []),
+  );
+  server.use(
+    http.get('*/api/v1/credentials/login-1/usage', usage),
+    http.get('*/api/v1/credentials/login-1/_cfg', config),
+  );
+  renderCredentialPage(connection);
+  await waitFor(() => expect(connection.invoke).toHaveBeenCalledWith('JoinGroup', 'credentials'));
+  expect(await screen.findByText('DB_PASSWORD')).toBeVisible();
+  expect(screen.getByText('1 visible')).toBeVisible();
+  attached = false;
+  act(() => connection.emit('CredentialInfoUpdated', { ...resource, id: 'other', visibleUses: 0 }, 'update'));
+  act(() => connection.emit('CredentialInfoUpdated', { ...resource, visibleUses: 0 }, 'update'));
+  expect(await screen.findByText('No linked resources are visible to you.')).toBeVisible();
+  expect(screen.getByText('0 visible')).toBeVisible();
+  expect(config).toHaveBeenCalledOnce();
+  expect(usage).toHaveBeenCalledTimes(2);
+});
 
 it('opens Config with independent actions and no duplicate metadata fields or save bar', async () => {
   renderCitadel(

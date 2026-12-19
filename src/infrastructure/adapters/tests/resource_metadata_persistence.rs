@@ -287,6 +287,23 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         Some("rotated-token")
     );
     assert_eq!(external_secret.external_version, Some(3));
+    // Change the row at commit so a second read would return another edit's metadata.
+    sqlx::raw_sql(
+        "
+        CREATE FUNCTION edit_reference_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE secretdefinitions SET externalkey='later-edit' WHERE id=NEW.id;
+            RETURN NULL;
+        END $$;
+        CREATE CONSTRAINT TRIGGER edit_reference_at_commit AFTER UPDATE ON secretdefinitions
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (OLD.externalversion IS NOT NULL AND NEW.externalversion IS NULL)
+        EXECUTE FUNCTION edit_reference_at_commit();
+    ",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let cleared_version: ExternalSecretPatch = serde_json::from_value(
         json!({"expected":external_secret.revision,"confirmImpact":true,"externalVersion":null}),
     )
@@ -297,7 +314,18 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         .unwrap();
     assert!(!external_secret.credential_usage_changed);
     let external_secret = external_secret.value;
+    sqlx::raw_sql("DROP TRIGGER edit_reference_at_commit ON secretdefinitions; DROP FUNCTION edit_reference_at_commit()")
+        .execute(&pool).await.unwrap();
     assert_eq!(external_secret.external_version, None);
+    assert_eq!(
+        external_secret.external_key.as_deref(),
+        Some("rotated-token")
+    );
+    let latest = store
+        .secret_definition(external_secret.id, citadel_bindings::SecretUseScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(latest.external_key.as_deref(), Some("later-edit"));
     store
         .delete_secret_definition(admin, external_secret.id)
         .await

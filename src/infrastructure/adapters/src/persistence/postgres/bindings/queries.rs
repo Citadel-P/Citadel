@@ -13,14 +13,15 @@ pub(super) async fn snapshot(
     scope: ResourceBindingScope,
     resource_id: Option<Uuid>,
 ) -> Result<ResourceBindings, BindingError> {
-    let rows=sqlx::query("SELECT b.*, concat_ws('/',d.id,d.xmin,c.xmin) AS source_version, lower(b.name) AS normalized, b.scope<>$1 AS inherited,
-        encode(sha256(convert_to(concat_ws('/',b.id,b.xmin,d.id,d.xmin,c.id,c.xmin,i.xmin,g.xmin), 'UTF8')),'hex') AS evidence
-        FROM resourcebindings b LEFT JOIN secretdefinitions d ON d.id=b.secretid LEFT JOIN credentials c ON c.id=d.credentialid
+    let rows = sqlx::query(concat!(
+        "SELECT b.*, d.source_version, lower(b.name) AS normalized, b.scope<>$1 AS inherited,
+        encode(sha256(convert_to(concat_ws('/',b.id,b.xmin,d.source_version,i.xmin,g.xmin), 'UTF8')),'hex') AS evidence
+        FROM resourcebindings b LEFT JOIN (", include_str!("secret_sources.sql"), ") d ON d.id=b.secretid
         LEFT JOIN internalsecretvalues i ON i.secretid=d.id
         LEFT JOIN secretusegrants g ON g.secretid=d.id AND g.scope=b.scope
             AND g.resourceid=coalesce(b.resourceid,'00000000-0000-0000-0000-000000000000')
         WHERE (b.scope=$1 AND b.resourceid IS NOT DISTINCT FROM $2) OR b.scope='Global'
-        ORDER BY lower(b.name),b.scope='Global' DESC")
+        ORDER BY lower(b.name),b.scope='Global' DESC"))
         .bind(scope.as_database_str()).bind(resource_id).fetch_all(conn).await.map_err(storage)?;
     let mut entries = Vec::new();
     let mut winners = std::collections::BTreeMap::new();
@@ -120,14 +121,23 @@ pub(super) async fn ensure_replaceable(
 pub(super) async fn get_secret_definition<'a>(
     executor: impl sqlx::Executor<'a, Database = Postgres>,
     id: Uuid,
+    scope: citadel_bindings::SecretUseScope,
 ) -> Result<SecretDefinition, BindingError> {
-    sqlx::query("SELECT d.*,concat_ws('/',d.id,d.xmin,c.xmin) AS source_version,c.name AS credentialname, EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND g.scope='Global') AS isglobal FROM secretdefinitions d LEFT JOIN credentials c ON d.credentialid=c.id WHERE d.id=$1")
-        .bind(id)
-        .fetch_optional(executor)
-        .await
-        .map_err(storage)?
-        .ok_or(BindingError::NotFound)
-        .and_then(map_secret_definition)
+    let (scope, resource) = super::access::database_parts(scope)?;
+    sqlx::query(concat!(
+        include_str!("secret_sources.sql"),
+        "WHERE d.id=$1 AND EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND
+            ((g.scope='Global' AND g.resourceid='00000000-0000-0000-0000-000000000000')
+              OR (g.scope=$2 AND g.resourceid=$3)))"
+    ))
+    .bind(id)
+    .bind(scope)
+    .bind(resource)
+    .fetch_optional(executor)
+    .await
+    .map_err(storage)?
+    .ok_or(BindingError::NotFound)
+    .and_then(map_secret_definition)
 }
 
 pub(crate) fn exactly_one(value: u64) -> Result<(), BindingError> {

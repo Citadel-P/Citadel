@@ -1,3 +1,5 @@
+#[path = "secret_value_resolution/fixture.rs"]
+mod fixture;
 use citadel_adapters::{
     persistence::postgres::bindings::{
         PostgresBindingRepository, secret_resolver::PostgresSecretValueResolver,
@@ -23,7 +25,7 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
     let store = Arc::new(PostgresBindingRepository::new(pool.clone()));
     let protector = Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap());
     let service = SecretService::new(store.clone(), protector.clone());
-    let resolver = PostgresSecretValueResolver::new(pool.clone(), protector).unwrap();
+    let resolver = PostgresSecretValueResolver::new(pool.clone(), protector.clone()).unwrap();
     let a = Uuid::now_v7();
     let b = Uuid::now_v7();
     for id in [a, b] {
@@ -54,6 +56,18 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
         )
         .await
         .unwrap();
+    assert!(matches!(
+        store
+            .secret_definition(
+                secret.id,
+                SecretUseScope::Resource {
+                    resource_type: ResourceType::Stack,
+                    resource_id: b,
+                }
+            )
+            .await,
+        Err(citadel_bindings::BindingError::NotFound)
+    ));
     let global = service
         .create_internal_secret("GLOBAL", "synthetic-global", SecretUseScope::Global)
         .await
@@ -373,6 +387,7 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
     // Password identity is immutable in the metadata patch API.
     let unchanged = backups
         .update_repository(
+            actor,
             repository.id,
             &serde_json::json!({"passwordSecretId":secret.id}),
         )
@@ -408,6 +423,7 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
     assert!(matches!(
         backups
             .commit_repository_credentials(
+                actor,
                 repository.id,
                 operation,
                 repository.row_version,
@@ -416,6 +432,14 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
             .await,
         Err(citadel_backups::BackupError::Validation(_))
     ));
+    let (_, _, provider) = fixture::vault(
+        &pool,
+        protector,
+        "https://vault.example.test".into(),
+        "kv",
+        "token",
+    )
+    .await;
     let mut keys = Vec::new();
     for name in ["ACCESS_KEY", "SECRET_KEY", "SESSION_TOKEN"] {
         let binding = store
@@ -423,7 +447,17 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
                 ResourceBindingScope::Global,
                 None,
                 name,
-                service.encrypted_source(name).unwrap(),
+                if name == "ACCESS_KEY" {
+                    BindingSource::VaultKvV2(citadel_bindings::ExternalSecretInput {
+                        name: name.into(),
+                        credential_id: provider,
+                        external_path: "backup".into(),
+                        external_key: "access".into(),
+                        external_version: None,
+                    })
+                } else {
+                    service.encrypted_source(name).unwrap()
+                },
             ))
             .await
             .unwrap()
@@ -444,6 +478,7 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
     };
     let updated = backups
         .commit_repository_credentials(
+            actor,
             repository.id,
             operation,
             repository.row_version,
@@ -460,6 +495,11 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
             .await
             .is_ok()
     );
+    use citadel_adapters::persistence::postgres::notifications::PostgresNotifications;
+    use citadel_runtime::notifications::{NotificationSource, RuntimeNotification};
+    let mut changes = PostgresNotifications::connect(&pool, "citadel_credential_usage")
+        .await
+        .unwrap();
     // A UUID in an unrelated S3 field is not a consumer of the secret.
     sqlx::query("UPDATE backuprepositories SET spec=jsonb_set(spec,'{prefix}',to_jsonb($1::text)) WHERE id=$2")
         .bind(session_id.to_string()).bind(repository.id).execute(&pool).await.unwrap();
@@ -469,7 +509,13 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
         session_token_secret_id: None,
     };
     backups
-        .commit_repository_credentials(repository.id, operation, updated.row_version, &credentials)
+        .commit_repository_credentials(
+            actor,
+            repository.id,
+            operation,
+            updated.row_version,
+            &credentials,
+        )
         .await
         .unwrap();
     assert!(
@@ -485,6 +531,16 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
             .await
             .unwrap();
     assert_eq!(remaining, [retained_id]);
+    assert!(matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(3), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        RuntimeNotification::CredentialUsageChanged
+    ));
+    let detached: Vec<Uuid> = sqlx::query_scalar("SELECT createdbyactorid FROM activityevents WHERE resourceid=$1 AND eventtype='CredentialChanged' AND info::jsonb->>'Action'='Detached'")
+        .bind(provider).fetch_all(&pool).await.unwrap();
+    assert_eq!(detached, [actor.value()]);
     store.change_binding(remove(&keys[1])).await.unwrap();
     backups
         .release_repository_operation(repository.id, operation)

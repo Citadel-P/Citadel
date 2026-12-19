@@ -1,3 +1,4 @@
+import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { statusTextClass } from '@/components/custom/status-tone';
 import { useBackupRepositoryDraft } from '../hooks/useBackupRepositoryDraft';
 import { storageProviderLabel, type S3Spec } from '../presets';
@@ -514,10 +515,11 @@ export function SecretSelector({
     return <span className="text-sm text-muted-foreground">{value ? 'Configured' : 'None'}</span>;
   }
 
+  const options = savedSecretOptions(secrets, 'Repository');
   return (
     <ResourceSelectorField
-      items={secrets}
-      selected={value ? (secrets.find((secret) => secret.id === value) ?? { id: value, name: value }) : undefined}
+      items={options}
+      selected={value ? (options.find((secret) => secret.id === value) ?? { id: value, name: value }) : undefined}
       allowClear={allowNone}
       clearLabel="No session token"
       disabled={disabled || isLoading}

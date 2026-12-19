@@ -35,6 +35,33 @@ impl SecretService {
             .await
     }
 
+    pub async fn saved_test_reference(
+        &self,
+        scope: SecretUseScope,
+        id: Uuid,
+    ) -> Result<(VaultReference, String), BindingError> {
+        let item = self.store.secret_definition(id, scope).await?;
+        let reference = VaultReference {
+            credential_id: item.credential_id.ok_or(BindingError::NotFound)?,
+            external_path: item.external_path.ok_or(BindingError::NotFound)?,
+            external_key: item.external_key.ok_or(BindingError::NotFound)?,
+            external_version: item.external_version,
+        };
+        Ok((reference, item.revision))
+    }
+
+    pub async fn verify_saved_test(
+        &self,
+        scope: SecretUseScope,
+        id: Uuid,
+        revision: &str,
+    ) -> Result<(), BindingError> {
+        if self.store.secret_definition(id, scope).await?.revision != revision {
+            return Err(BindingError::Conflict("Secret reference changed.".into()));
+        }
+        Ok(())
+    }
+
     pub async fn test_external_secret(
         &self,
         input: VaultReference,

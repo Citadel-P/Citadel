@@ -1,5 +1,5 @@
 use super::*;
-use citadel_bindings::BindingMutation;
+use citadel_bindings::{BindingMutation, SecretUseScope};
 #[derive(Clone)]
 pub struct PostgresBindingRepository {
     pub(crate) pool: PgPool,
@@ -114,14 +114,13 @@ impl BindingRepository for PostgresBindingRepository {
         actor: citadel_primitives::ActorId,
     ) -> BoxFuture<'_, Result<Vec<SecretDefinition>, BindingError>> {
         Box::pin(async move {
-            let rows = sqlx::query(
-                "SELECT d.*,concat_ws('/',d.id,d.xmin,c.xmin) AS source_version,c.name AS credentialname,false AS isglobal FROM secretdefinitions d
-                LEFT JOIN credentials c ON c.id=d.credentialid
-                WHERE EXISTS(SELECT FROM actorroles WHERE actorid=$1 AND roleid=$2)
+            let rows = sqlx::query(concat!(
+                include_str!("secret_sources.sql"),
+                "WHERE EXISTS(SELECT FROM actorroles WHERE actorid=$1 AND roleid=$2)
                 AND NOT EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id)
                 AND NOT EXISTS(SELECT FROM resourcebindings b WHERE b.secretid=d.id)
-                ORDER BY d.name,d.id",
-            )
+                ORDER BY d.name,d.id"
+            ))
             .bind(actor.value())
             .bind(citadel_identity::ADMIN_ROLE_ID)
             .fetch_all(&self.pool)
@@ -131,14 +130,32 @@ impl BindingRepository for PostgresBindingRepository {
         })
     }
 
+    fn secret_definition(
+        &self,
+        id: Uuid,
+        scope: SecretUseScope,
+    ) -> BoxFuture<'_, Result<SecretDefinition, BindingError>> {
+        Box::pin(get_secret_definition(&self.pool, id, scope))
+    }
+
     fn list_secret_definitions<'a>(
         &'a self,
         scope: citadel_bindings::SecretUseScope,
     ) -> BoxFuture<'a, Result<Vec<SecretDefinition>, BindingError>> {
         Box::pin(async move {
             let (scope, resource) = super::access::database_parts(scope)?;
-            let rows = sqlx::query("SELECT secret.*,concat_ws('/',secret.id,secret.xmin,c.xmin) AS source_version,c.name AS credentialname, EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=secret.id AND g.scope='Global') AS isglobal FROM secretdefinitions secret LEFT JOIN credentials c ON c.id=secret.credentialid WHERE EXISTS(SELECT 1 FROM secretusegrants use_grant WHERE use_grant.secretid=secret.id AND ((use_grant.scope='Global' AND use_grant.resourceid='00000000-0000-0000-0000-000000000000') OR (use_grant.scope=$1 AND use_grant.resourceid=$2))) ORDER BY secret.name,secret.id")
-                .bind(scope).bind(resource).fetch_all(&self.pool).await.map_err(storage)?;
+            let rows = sqlx::query(concat!(
+                include_str!("secret_sources.sql"),
+                "WHERE EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND
+                    ((g.scope='Global' AND g.resourceid='00000000-0000-0000-0000-000000000000')
+                      OR (g.scope=$1 AND g.resourceid=$2)))
+                ORDER BY d.name,d.id"
+            ))
+            .bind(scope)
+            .bind(resource)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
             rows.into_iter().map(map_secret_definition).collect()
         })
     }
@@ -162,8 +179,9 @@ impl BindingRepository for PostgresBindingRepository {
             sqlx::query("INSERT INTO internalsecretvalues (secretid,encryptedvalue,createdat,updatedat) VALUES ($1,$2,$3,$3)")
                 .bind(id).bind(protected_value).bind(now).execute(&mut *transaction).await.map_err(storage)?;
             super::access::grant(&mut transaction, id, scope).await?;
+            let definition = get_secret_definition(&mut *transaction, id, scope).await?;
             transaction.commit().await.map_err(storage)?;
-            get_secret_definition(&self.pool, id).await
+            Ok(definition)
         })
     }
 
@@ -202,8 +220,10 @@ impl BindingRepository for PostgresBindingRepository {
                 citadel_bindings::SecretUseScope::Global,
             )
             .await?;
+            let definition =
+                get_secret_definition(&mut *transaction, id, SecretUseScope::Global).await?;
             transaction.commit().await.map_err(storage)?;
-            get_secret_definition(&self.pool, id).await
+            Ok(definition)
         })
     }
 
@@ -235,7 +255,8 @@ impl BindingRepository for PostgresBindingRepository {
                 )
             })?;
             super::changes::authorize_source(&mut transaction, actor, credential).await?;
-            let current = get_secret_definition(&mut *transaction, id).await?;
+            let current =
+                get_secret_definition(&mut *transaction, id, SecretUseScope::Global).await?;
             if !input.confirm_impact || input.expected != current.revision {
                 return Err(BindingError::Conflict(
                     "Review the current reference and confirm the impact on every consumer.".into(),
@@ -279,9 +300,11 @@ impl BindingRepository for PostgresBindingRepository {
             )
             .await
             .map_err(storage)?;
+            let value =
+                get_secret_definition(&mut *transaction, id, SecretUseScope::Global).await?;
             transaction.commit().await.map_err(storage)?;
             Ok(BindingMutation {
-                value: get_secret_definition(&self.pool, id).await?,
+                value,
                 credential_usage_changed: current.credential_id != Some(merged.credential_id)
                     || current.name != merged.name.trim(),
             })

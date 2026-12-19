@@ -27,10 +27,11 @@ impl BackupService {
 
     pub async fn update_repository(
         &self,
+        actor: ActorId,
         id: Uuid,
         patch: &Value,
     ) -> Result<BackupRepository, BackupError> {
-        let repository = self.store.update_repository(id, patch).await?;
+        let repository = self.store.update_repository(actor, id, patch).await?;
         self.repository_changed(id);
         Ok(repository)
     }
@@ -43,6 +44,7 @@ impl BackupService {
 
     pub async fn update_repository_credentials(
         &self,
+        actor: ActorId,
         id: Uuid,
         credentials: &BackupRepositoryCredentials,
         location: &str,
@@ -86,7 +88,13 @@ impl BackupService {
                 ));
             }
             self.store
-                .commit_repository_credentials(id, operation_id, candidate.row_version, credentials)
+                .commit_repository_credentials(
+                    actor,
+                    id,
+                    operation_id,
+                    candidate.row_version,
+                    credentials,
+                )
                 .await
         };
         let (result, owned) = self

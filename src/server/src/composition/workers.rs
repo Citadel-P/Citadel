@@ -92,6 +92,7 @@ pub async fn register(
         .await?;
     for channel in [
         citadel_adapters::persistence::postgres::tags::links::USAGE_CHANGED_CHANNEL,
+        "citadel_credential_usage",
         "citadel_backup_coverage",
         "citadel_resource_recovery",
         "citadel_dashboard_changes",

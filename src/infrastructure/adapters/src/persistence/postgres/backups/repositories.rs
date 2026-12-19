@@ -83,6 +83,7 @@ impl PostgresBackupPersistence {
 impl PostgresBackupPersistence {
     pub(super) fn update_repository_impl<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         patch: &'a Value,
     ) -> BoxFuture<'a, Result<BackupRepository, BackupError>> {
@@ -130,6 +131,7 @@ impl PostgresBackupPersistence {
             let repository = map_repository(row)?;
             crate::persistence::postgres::bindings::lifecycle::retain_consumers(
                 &mut tx,
+                actor,
                 "BackupRepository",
                 id,
                 &repository.spec.secret_ids(repository.password_secret_id),
@@ -303,6 +305,7 @@ impl PostgresBackupPersistence {
 impl PostgresBackupPersistence {
     pub(super) fn commit_repository_credentials_impl<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         operation_id: Uuid,
         row_version: i64,
@@ -350,6 +353,7 @@ impl PostgresBackupPersistence {
             let repository = map_repository(row)?;
             crate::persistence::postgres::bindings::lifecycle::retain_consumers(
                 &mut tx,
+                actor,
                 "BackupRepository",
                 id,
                 &repository.spec.secret_ids(repository.password_secret_id),

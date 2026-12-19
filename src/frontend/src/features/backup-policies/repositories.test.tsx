@@ -67,7 +67,7 @@ beforeEach(() => {
           { id: 'secret', name: 'Current secret' },
           { id: 'replacement', name: 'Replacement key' },
           { id: 'rotated', name: 'Rotated key' },
-        ],
+        ].map((secret) => ({ ...secret, providerType: 'InternalEncrypted', global: true })),
       }),
     ),
   );
@@ -158,7 +158,7 @@ it('hides previously loaded secret names if repository write access is lost', as
     capabilities: { canWrite: false },
   } as ReturnType<typeof useBackupRepositoriesGroup>);
   rerender(<BackupRepositoriesSection />);
-  expect(dialog.queryByText('Restic password')).not.toBeInTheDocument();
+  expect(dialog.queryByText(/Restic password/)).not.toBeInTheDocument();
   expect(dialog.getAllByText('Configured')).toHaveLength(3);
   expect(dialog.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 });
@@ -193,7 +193,7 @@ it('validates replacement credentials separately from repository metadata', asyn
   const { user, dialog, credentials } = await openCredentialEditor();
   expect(dialog.getByRole('button', { name: 'Validate and update' })).toBeDisabled();
   await user.click(credentials.getAllByRole('combobox')[0]);
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   await user.click(dialog.getByRole('button', { name: 'Validate and update' }));
   await vi.waitFor(() =>
@@ -222,7 +222,7 @@ it('keeps rejected credential selections for retry without closing the editor', 
   );
   const { user, dialog, credentials } = await openCredentialEditor();
   await user.click(credentials.getAllByRole('combobox')[0]);
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   await user.click(dialog.getByRole('button', { name: 'Validate and update' }));
   expect(await dialog.findByRole('alert')).toHaveTextContent('Existing credentials were not changed.');
   expect(notify).toHaveBeenCalledWith('Request failed', { description: 'Existing credentials were not changed.' });
@@ -257,7 +257,7 @@ it('preserves edits on metadata refresh and requires a reset after a concurrent 
   const access = within(screen.getByRole('group', { name: 'Access key secret' }));
   await vi.waitFor(() => expect(access.getByRole('combobox')).toBeEnabled());
   await user.click(access.getByRole('combobox'));
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   rerender(<RepositoryCredentials repository={{ ...repository, name: 'Renamed' }} />);
   expect(access.getByRole('combobox')).toHaveTextContent('Replacement key');
   expect(screen.getByRole('button', { name: 'Validate and update' })).toBeEnabled();
@@ -274,7 +274,7 @@ it('preserves edits on metadata refresh and requires a reset after a concurrent 
   expect(access.getByRole('combobox')).toHaveTextContent('Rotated key');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await user.click(access.getByRole('combobox'));
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   expect(screen.getByRole('button', { name: 'Validate and update' })).toBeEnabled();
 });
 
@@ -290,7 +290,7 @@ it('does not treat refreshed credentials as unsaved repository metadata', async 
   const access = within(dialog.getByRole('group', { name: 'Access key secret' }));
   expect(access.getByRole('combobox')).toHaveTextContent('Rotated key');
   await user.click(access.getByRole('combobox'));
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   expect(dialog.getByRole('button', { name: 'Validate and update' })).toBeEnabled();
 });
 
@@ -300,7 +300,7 @@ it('allows a new edit when refreshed credentials already match the previous sele
   const access = within(screen.getByRole('group', { name: 'Access key secret' }));
   await vi.waitFor(() => expect(access.getByRole('combobox')).toBeEnabled());
   await user.click(access.getByRole('combobox'));
-  await user.click(screen.getByRole('option', { name: 'Replacement key' }));
+  await user.click(screen.getByRole('option', { name: 'Replacement key · Citadel · Global' }));
   rerender(
     <RepositoryCredentials
       repository={{ ...repository, spec: { ...repository.spec, accessKeySecretId: 'replacement' } }}
@@ -308,7 +308,7 @@ it('allows a new edit when refreshed credentials already match the previous sele
   );
   expect(screen.getByRole('button', { name: 'Validate and update' })).toBeDisabled();
   await user.click(access.getByRole('combobox'));
-  await user.click(screen.getByRole('option', { name: 'Rotated key' }));
+  await user.click(screen.getByRole('option', { name: 'Rotated key · Citadel · Global' }));
   expect(screen.getByRole('button', { name: 'Validate and update' })).toBeEnabled();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -368,7 +368,7 @@ it.each([true, false])('creates ordinary B2 storage immediately after paste (dia
   await user.type(screen.getByPlaceholderText('production/core'), 'prod');
   for (const name of ['Restic password', 'Current access', 'Current secret']) {
     await user.click((await screen.findAllByText('Select a stored secret'))[0].closest('button')!);
-    await user.click(screen.getByRole('option', { name }));
+    await user.click(screen.getByRole('option', { name: name + ' · Citadel · Global' }));
   }
   await user.click(screen.getByPlaceholderText('s3.us-west-002.backblazeb2.com'));
   await user.paste('s3.us-west-002.backblazeb2.com');
@@ -584,13 +584,13 @@ it.each([true, false])('keeps refreshed credentials while correcting a region (d
   };
   const { user, rerender } = renderCitadel(editor('access'));
   if (dialog) await user.click(screen.getByText(repository.name));
-  expect(await screen.findByText('Current access')).toBeVisible();
+  expect(await screen.findByText('Current access · Citadel · Global')).toBeVisible();
   const region = screen.getByRole('textbox', { name: 'Region' });
   await user.type(region, 'us-east-1');
   rerender(editor('rotated'));
   expect(region).toHaveValue('us-east-1');
-  expect(screen.getByText('Rotated key')).toBeVisible();
-  expect(screen.queryByText('Current access')).not.toBeInTheDocument();
+  expect(screen.getByText('Rotated key · Citadel · Global')).toBeVisible();
+  expect(screen.queryByText(/Current access/)).not.toBeInTheDocument();
 });
 
 it('keeps a pending creation in its original dialog until it resolves', async () => {
@@ -612,7 +612,7 @@ it('keeps a pending creation in its original dialog until it resolves', async ()
   await user.paste('https://account.r2.cloudflarestorage.com');
   for (const name of ['Restic password', 'Current access', 'Current secret']) {
     await user.click((await screen.findAllByText('Select a stored secret'))[0].closest('button')!);
-    await user.click(screen.getByRole('option', { name }));
+    await user.click(screen.getByRole('option', { name: name + ' · Citadel · Global' }));
   }
   try {
     await user.click(screen.getByRole('button', { name: 'Create repository' }));
@@ -668,7 +668,7 @@ it('hides stored secret choices when create permission is revoked mid-setup', as
   const { user, select, rerender } = await openS3Form(true);
   await select('Wasabi');
   await user.click((await screen.findAllByText('Select a stored secret'))[0].closest('button')!);
-  await user.click(screen.getByRole('option', { name: 'Restic password' }));
+  await user.click(screen.getByRole('option', { name: 'Restic password · Citadel · Global' }));
   vi.mocked(useBackupRepositoriesGroup).mockReturnValue({
     repositories: [],
     isLoading: false,
@@ -678,7 +678,7 @@ it('hides stored secret choices when create permission is revoked mid-setup', as
     capabilities: { canRead: true, canWrite: false, canExecute: false },
   });
   rerender(<BackupRepositoriesSection />);
-  expect(screen.queryByText('Restic password')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Restic password/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Create repository' })).not.toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('permission');
 });
@@ -720,5 +720,5 @@ it('stops showing a repository that disappears from the authorized collection', 
   });
   rerender(<BackupRepositoriesSection />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.queryByText('Restic password')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Restic password/)).not.toBeInTheDocument();
 });

@@ -36,7 +36,7 @@ import { CredentialForm } from '@/features/credentials/form/form';
 import { credentialKeys } from '@/features/credentials/queries';
 import { useCredentialsGroup } from '@/features/credentials/useCredentialsGroup';
 import { invalidateBindingQueries } from './actions';
-import { EXTERNAL_SECRET_INPUT, savedSecretLabel, toExternalSecretTestInput } from '@/lib/resource-binding-input';
+import { EXTERNAL_SECRET_INPUT, savedSecretOptions, toExternalSecretTestInput } from '@/lib/resource-binding-input';
 import { ExternalSecretFields, useExternalSecretTest } from './secret-fields';
 
 export type Draft = { selected?: string; kind: ResourceBindingKind; entry?: ResourceBindingView };
@@ -259,12 +259,11 @@ export function BindingEditor({
                   <Label>Saved secret</Label>
                   <ResourceSelectorField
                     aria-label="Saved secret"
-                    items={secrets}
-                    selected={saved}
+                    items={savedSecretOptions(secrets)}
+                    selected={saved?.id}
                     placeholder="Choose a secret"
                     allowClear={false}
                     onSelect={(s) => setExisting(s?.id)}
-                    renderItem={(s) => <span>{savedSecretLabel(s)}</span>}
                   />
                 </div>
               ) : (

@@ -58,3 +58,13 @@ export function savedSecretLabel(secret: SecretDefinitionView, localScope = 'Loc
     .filter(Boolean)
     .join(' · ');
 }
+
+export function savedSecretOptions(secrets: SecretDefinitionView[], localScope = 'Local') {
+  const options = secrets.map((secret) => ({ id: secret.id, name: savedSecretLabel(secret, localScope) }));
+  const counts = new Map<string, number>();
+  for (const { name } of options) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return options.map(({ id, name }) => ({
+    id,
+    name: counts.get(name) === 1 ? name : name + ' · ' + id.slice(-8),
+  }));
+}

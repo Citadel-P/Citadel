@@ -195,6 +195,8 @@ Open **Configuration → Bindings**. Use **Status** to find the rows you need.
 - **Saved** shows reusable secrets without a global binding. They may still have direct consumers. Select **Use in binding** to create a global binding for one.
 - **Unassigned** shows administrators secrets without a grant. These rows only offer **Delete secret**.
 
+Renaming a binding keeps its saved secret’s original name. When selecting a secret in Bindings, a Build Project or a Backup Repository, check the source and scope. If two labels match, Citadel adds part of the secret ID to distinguish them.
+
 Select the count under **Usage** to see the global bindings workloads last applied and the resources that reference a secret directly. A shared secret's count covers all its global bindings and counts each resource once. The list excludes archived builds, archived backup repositories and resources you cannot inspect. A count of zero does not guarantee that a secret is unused.
 
 Citadel removes an inline secret after its last binding and consumer grant are gone. If another workload explicitly selected that secret, it keeps access until it removes its last reference. Deleting a workload also removes its grants. Independently saved secrets remain available within their granted scopes. Citadel checks for remaining references before deleting a saved secret.

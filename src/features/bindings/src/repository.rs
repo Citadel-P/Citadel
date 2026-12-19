@@ -42,6 +42,12 @@ pub trait BindingRepository: Send + Sync {
         actor: citadel_primitives::ActorId,
     ) -> BoxFuture<'_, Result<Vec<SecretDefinition>, BindingError>>;
 
+    fn secret_definition(
+        &self,
+        id: Uuid,
+        scope: SecretUseScope,
+    ) -> BoxFuture<'_, Result<SecretDefinition, BindingError>>;
+
     fn list_secret_definitions<'a>(
         &'a self,
         scope: SecretUseScope,

@@ -57,8 +57,17 @@ async fn every_fixed_topic_obeys_commit_and_rollback() {
     let mut listener = super::super::listener(&pool, "citadel_notify_transaction_test")
         .await
         .unwrap();
-    let usage_channel = citadel_adapters::persistence::postgres::tags::links::USAGE_CHANGED_CHANNEL;
-    listener.listen(usage_channel).await.unwrap();
+    let usage_channels = [
+        (
+            citadel_adapters::persistence::postgres::tags::links::USAGE_CHANGED_CHANNEL,
+            "TagUsage",
+            "tagUsageChanged",
+        ),
+        ("citadel_credential_usage", "Credential", "resourceChanged"),
+    ];
+    for (channel, _, _) in usage_channels {
+        listener.listen(channel).await.unwrap();
+    }
     let realtime = crate::realtime::RealtimeHub::new(
         8,
         std::sync::Arc::new(crate::metrics::Metrics::default()),
@@ -72,28 +81,31 @@ async fn every_fixed_topic_obeys_commit_and_rollback() {
     }
     let token = CancellationToken::new();
     let worker = tokio::spawn(hub.run(Box::new(listener), token.clone()));
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_notify($1, '')")
-        .bind(usage_channel)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.rollback().await.unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), catalogue.recv())
+    for (usage_channel, resource, kind) in usage_channels {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_notify($1, '')")
+            .bind(usage_channel)
+            .execute(&mut *tx)
             .await
-            .is_err()
-    );
-    sqlx::query("SELECT pg_notify($1, '')")
-        .bind(usage_channel)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let event = tokio::time::timeout(Duration::from_secs(3), catalogue.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(event.event_kind, "tagUsageChanged");
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), catalogue.recv())
+                .await
+                .is_err()
+        );
+        sqlx::query("SELECT pg_notify($1, '')")
+            .bind(usage_channel)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(3), catalogue.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.resource_type(), resource);
+        assert_eq!(event.event_kind, kind);
+    }
     for (signal, receiver) in RuntimeSignal::ALL.into_iter().zip(&mut receivers) {
         let mut tx = pool.begin().await.unwrap();
         sqlx::query("SELECT pg_notify($1, '')")

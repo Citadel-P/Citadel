@@ -51,6 +51,7 @@ fn decode(channel: &str, payload: &str) -> Option<RuntimeNotification> {
                 }),
         ),
         super::tags::links::USAGE_CHANGED_CHANNEL => Some(TagUsageChanged),
+        "citadel_credential_usage" => Some(CredentialUsageChanged),
         "citadel_alert_changes" => Some(AlertEventsChanged),
         "citadel_platform_findings" => payload.parse().ok().map(PlatformFindingsChanged),
         "citadel_dashboard_changes" if payload == "activity" => Some(RecentActivityChanged),

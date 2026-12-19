@@ -204,36 +204,19 @@ async fn test_external_secret(
         )
     };
     authorize().await?;
-    let saved = async |id: Uuid| -> HttpResult<citadel_bindings::SecretDefinition> {
-        let items = state
-            .secrets
-            .store()
-            .list_secret_definitions(secret_creation_scope(&query, principal.actor_id))
-            .await;
-        api_result(
-            items
-                .and_then(|rows| {
-                    rows.into_iter()
-                        .find(|r| r.id == id && r.credential_id.is_some())
-                        .ok_or(citadel_bindings::BindingError::NotFound)
-                })
-                .map_err(metadata_error),
-            &headers,
-        )
-    };
+    let scope = secret_creation_scope(&query, principal.actor_id);
     let (reference, evidence) = match input {
         AccessTest::Candidate(input) => (input.into(), None),
         AccessTest::Saved(input) => {
-            let item = saved(input.secret_id).await?;
-            (
-                citadel_bindings::VaultReference {
-                    credential_id: item.credential_id.unwrap_or_default(),
-                    external_path: item.external_path.unwrap_or_default(),
-                    external_key: item.external_key.unwrap_or_default(),
-                    external_version: item.external_version,
-                },
-                Some((item.id, item.updated_at)),
-            )
+            let (reference, revision) = api_result(
+                state
+                    .secrets
+                    .saved_test_reference(scope, input.secret_id)
+                    .await
+                    .map_err(metadata_error),
+                &headers,
+            )?;
+            (reference, Some((input.secret_id, revision)))
         }
     };
     let id = reference.credential_id;
@@ -248,13 +231,15 @@ async fn test_external_secret(
     )?;
     authorize().await?;
     use_source(&state, &principal, id, &headers).await?;
-    if let Some((id, revision)) = evidence
-        && saved(id).await?.updated_at != revision
-    {
-        return api_result(
-            Err(ApiError::Conflict("Secret reference changed.".into())),
+    if let Some((id, revision)) = evidence {
+        api_result(
+            state
+                .secrets
+                .verify_saved_test(scope, id, &revision)
+                .await
+                .map_err(metadata_error),
             &headers,
-        );
+        )?;
     }
     Ok(no_store(Json(result).into_response()))
 }

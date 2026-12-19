@@ -48,11 +48,13 @@ pub trait BackupPersistence: Send + Sync {
     fn get_repository(&self, id: Uuid) -> BoxFuture<'_, Result<BackupRepository, BackupError>>;
     fn update_repository<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         patch: &'a Value,
     ) -> BoxFuture<'a, Result<BackupRepository, BackupError>>;
     fn commit_repository_credentials<'a>(
         &'a self,
+        actor: ActorId,
         id: Uuid,
         operation_id: Uuid,
         row_version: i64,

@@ -58,7 +58,14 @@ pub(super) async fn recover(
     };
     assert!(matches!(
         service
-            .update_repository_credentials(id, &invalid, "Platform", Some(platform), cancel)
+            .update_repository_credentials(
+                ActorId::new(SYSTEM_ACTOR_ID),
+                id,
+                &invalid,
+                "Platform",
+                Some(platform),
+                cancel
+            )
             .await,
         Err(BackupError::Validation(_))
     ));
@@ -72,7 +79,9 @@ pub(super) async fn recover(
         .bind(id).execute(pool).await.unwrap();
     let correction = json!({"spec": original.spec});
     assert!(matches!(
-        service.update_repository(id, &correction).await,
+        service
+            .update_repository(ActorId::new(SYSTEM_ACTOR_ID), id, &correction)
+            .await,
         Err(BackupError::Validation(_))
     ));
     let validate =
@@ -87,7 +96,10 @@ pub(super) async fn recover(
         BackupRepositoryStatus::Unavailable
     );
 
-    service.update_repository(id, &correction).await.unwrap();
+    service
+        .update_repository(ActorId::new(SYSTEM_ACTOR_ID), id, &correction)
+        .await
+        .unwrap();
     let recovered = validate().await.unwrap();
     assert_eq!(
         recovered.validation.status,

@@ -195,7 +195,13 @@ pub(super) async fn verify(
     // Commit requires the current unexpired lease owner and unchanged row version.
     assert!(
         store
-            .commit_repository_credentials(id, owner, before.row_version, &credentials)
+            .commit_repository_credentials(
+                admin.actor_id,
+                id,
+                owner,
+                before.row_version,
+                &credentials
+            )
             .await
             .is_err()
     );
@@ -212,17 +218,33 @@ pub(super) async fn verify(
     );
     assert!(
         store
-            .commit_repository_credentials(id, Uuid::now_v7(), before.row_version, &credentials)
+            .commit_repository_credentials(
+                admin.actor_id,
+                id,
+                Uuid::now_v7(),
+                before.row_version,
+                &credentials
+            )
             .await
             .is_err()
     );
     store
-        .update_repository(id, &json!({"name":format!("concurrent edit {id}")}))
+        .update_repository(
+            admin.actor_id,
+            id,
+            &json!({"name":format!("concurrent edit {id}")}),
+        )
         .await
         .unwrap();
     assert!(
         store
-            .commit_repository_credentials(id, owner, before.row_version, &credentials)
+            .commit_repository_credentials(
+                admin.actor_id,
+                id,
+                owner,
+                before.row_version,
+                &credentials
+            )
             .await
             .is_err()
     );
@@ -230,7 +252,13 @@ pub(super) async fn verify(
     sqlx::query("UPDATE backuprepositoryleases SET expiresat=CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE backuprepositoryid=$1").bind(id).execute(pool).await.unwrap();
     assert!(
         store
-            .commit_repository_credentials(id, owner, current.row_version, &credentials)
+            .commit_repository_credentials(
+                admin.actor_id,
+                id,
+                owner,
+                current.row_version,
+                &credentials
+            )
             .await
             .is_err()
     );
@@ -239,7 +267,14 @@ pub(super) async fn verify(
     cancellation.cancel();
     assert!(
         service
-            .update_repository_credentials(id, &credentials, "Core", None, &cancellation)
+            .update_repository_credentials(
+                admin.actor_id,
+                id,
+                &credentials,
+                "Core",
+                None,
+                &cancellation
+            )
             .await
             .is_err()
     );

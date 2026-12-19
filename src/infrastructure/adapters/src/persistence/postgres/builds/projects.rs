@@ -222,7 +222,7 @@ impl PostgresBuildRepository {
                 .map(|s| s.secret_id)
                 .collect::<Vec<_>>();
             crate::persistence::postgres::bindings::lifecycle::retain_consumers(
-                &mut tx, "Build", current.id, &retained,
+                &mut tx, actor, "Build", current.id, &retained,
             )
             .await
             .map_err(storage)?;

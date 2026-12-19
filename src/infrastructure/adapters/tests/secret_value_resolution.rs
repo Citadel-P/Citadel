@@ -177,6 +177,9 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     );
 
     let repository = PostgresBindingRepository::new(pool.clone());
+    let secrets =
+        citadel_bindings::SecretService::new(Arc::new(repository.clone()), protector.clone());
+    let scope = citadel_bindings::SecretUseScope::Global;
     let stack_id = Uuid::now_v7();
     let binding_id = Uuid::now_v7();
     sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES($1,'Secret','TOKEN','Stack',$2,$3,'EnvironmentVariable')")
@@ -245,6 +248,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         )
         .await
         .unwrap();
+    let before_rotation = read_reference().await;
     service
         .replace(
             actor,
@@ -255,6 +259,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         )
         .await
         .unwrap();
+    assert_ne!(before_rotation.revision, read_reference().await.revision);
     assert_eq!(status().await, None);
     for (mount, expected, value) in [
         ("kv2", Some("Changed"), "second-value"),
@@ -262,6 +267,15 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     ] {
         let current = service.get(actor, true, provider_id).await.unwrap();
         let before = read_reference().await;
+        let (reference, evidence) = secrets
+            .saved_test_reference(scope, external_id)
+            .await
+            .unwrap();
+        assert_eq!(reference.credential_id, provider_id);
+        secrets
+            .verify_saved_test(scope, external_id, &evidence)
+            .await
+            .unwrap();
         service
             .configure_vault(
                 actor,
@@ -277,6 +291,12 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         let after = read_reference().await;
         assert_eq!(before.updated_at, after.updated_at);
         assert_ne!(before.revision, after.revision);
+        assert!(matches!(
+            secrets
+                .verify_saved_test(scope, external_id, &evidence)
+                .await,
+            Err(BindingError::Conflict(_))
+        ));
         let stale = citadel_bindings::ExternalSecretPatch {
             expected: before.revision,
             confirm_impact: true,

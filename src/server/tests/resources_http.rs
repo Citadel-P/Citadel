@@ -142,10 +142,11 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             stale_after: std::time::Duration::from_secs(60),
         },
     ));
+    let tag_hub = citadel_server::realtime::RealtimeHub::new(32, Arc::default());
     let app = tags::router(tags::TagsHttpState {
         identity: Arc::clone(&identity),
         tags: Arc::new(citadel_adapters::persistence::postgres::tags::PostgresTagRepository::new(pool.clone())),
-        realtime: None,
+        realtime: Some(tag_hub.clone()),
     })
     .merge(registries::router(registries::RegistriesHttpState {
         registry_connections: Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints("http://127.0.0.1:1", "http://127.0.0.1:1").unwrap()),
@@ -1135,6 +1136,18 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         .to_owned();
 
     Box::pin(check_binding_usage(&app, &pool, &secret_binding_id, external_secret_id)).await;
+    let mut changes = tag_hub.subscribe();
+    let tagged = request(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/credentials/{provider_id}/tags"),
+        Some(administrator.clone()),
+        Some(json!({"tagIds":[tag_id]})),
+    ).await;
+    assert_eq!(tagged.status(), StatusCode::OK);
+    assert_eq!(changes.try_recv().unwrap().resource_type(), "Credential");
+    assert!(changes.is_empty());
+
     let secret_list = response_json(
         request(
             &app,
@@ -1151,7 +1164,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             .as_array()
             .unwrap()
             .iter()
-            .any(|secret| secret["id"] == external_secret_id)
+            .any(|secret| secret["id"] == external_secret_id && secret["revision"] == external_secret["revision"])
     );
 
     assert_eq!(
